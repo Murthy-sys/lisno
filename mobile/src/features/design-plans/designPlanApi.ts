@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { DesignSignoffCommand } from "../../../../shared/projects/designSignoff";
+import { parseDesignSignoff } from "./designSignoffModel";
 import type { ClassifyDesignLayoutCommand, DesignLayoutType } from "../../../../shared/projects/designLayoutRequirements";
 import { ApiProtocolError } from "../../core/http/apiClient";
 import { privateQueryKey } from "../../core/query/queryClient";
@@ -24,6 +26,12 @@ export const revisionImagePath = (id: string) => `/estimate-design-revisions/${e
 export const planRequestPath = (id: string) => `/estimate-plan-change-requests/${encodeURIComponent(id)}`;
 function parsed<T>(schema: z.ZodType<T>, value: unknown): T { const result = schema.safeParse(value); if (!result.success) throw new ApiProtocolError(); return result.data; }
 export async function getDesignPlanTasks(runtime: MobileRuntime, signal?: AbortSignal) { const rows = parsed(z.array(taskSchema), await runtime.api.authenticated.get("/designer/design-plan-tasks", { signal })); if (new Set(rows.map(row => row.id)).size !== rows.length) throw new ApiProtocolError(); return rows; }
+export async function signOffDesign(runtime: MobileRuntime, projectId: string, estimateId: string, input: DesignSignoffCommand) {
+  const result = parseDesignSignoff(await runtime.api.authenticated.post(`/projects/${encodeURIComponent(projectId)}/design-plan/signoff`, input), projectId, estimateId);
+  if (result.state !== "signed_off" || result.signoff?.reviewRoundId !== input.expectedReviewRoundId ||
+    result.signoff.designPlanVersion !== input.expectedDesignPlanVersion || result.signoff.sourceDigest !== input.expectedSourceDigest) throw new ApiProtocolError();
+  return result;
+}
 export async function getDesignWorkspace(runtime: MobileRuntime, id: string, signal?: AbortSignal) { return parseDesignWorkspace(await runtime.api.authenticated.get(`${estimateDesignPath(id)}/design-uploads`, { signal }), id); }
 export async function getDesignDocuments(runtime: MobileRuntime, id: string, signal?: AbortSignal) { return parsed(documentsSchema, await runtime.api.authenticated.get(`${estimateDesignPath(id)}/design-plan-documents`, { signal })); }
 export async function prepareDesignDocuments(runtime: MobileRuntime, id: string, expectedManifestHash: string) {

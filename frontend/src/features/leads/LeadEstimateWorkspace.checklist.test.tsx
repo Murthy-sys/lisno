@@ -9,6 +9,8 @@ import { FeedbackProvider } from "../../components/feedback/FeedbackProvider";
 import { quotationKeys } from "../client/quotationApi";
 import { LeadEstimateWorkspace } from "./LeadEstimateWorkspace";
 import { leadKeys, type ConfiguredEstimateLine, type EstimateDraft, type EstimateDraftInput, type EstimateStatus } from "./leadsApi";
+import { customCostingFixture, customCostingRequestFixture, customCostingSuggestionsFixture } from "./customCosting.test-support";
+import type { CustomCostingWorkspace } from "../../../../shared/estimation/estimateCustomCosting";
 
 const session = vi.hoisted(() => ({ current: {
   status: "authenticated",
@@ -40,7 +42,7 @@ function deferred() {
 }
 
 function setup(options: { status?: EstimateStatus; workflow3?: boolean; configured?: boolean;
-  amendEstimate?: (estimate: EstimateDraft) => void; revisionGate?: Promise<void>; openRequest?: boolean } = {}) {
+  amendEstimate?: (estimate: EstimateDraft) => void; revisionGate?: Promise<void>; openRequest?: boolean; customCosting?: CustomCostingWorkspace | "unavailable" } = {}) {
   const estimate = fixture(options.status);
   if (options.workflow3) {
     estimate.estimation = { workflowVersion: 3, phase: "pre", status: estimate.status, requirementsVersion: 1,
@@ -64,6 +66,8 @@ function setup(options: { status?: EstimateStatus; workflow3?: boolean; configur
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = new URL(String(input), "http://localhost").pathname.replace(/^\/api\/v1/, "");
     const method = init?.method ?? "GET";
+    if (path === "/estimates/estimate-one/custom-costing" && method === "GET") return options.customCosting === "unavailable"
+      ? Response.json({ error: { code: "UNAVAILABLE", message: "Costing unavailable." } }, { status: 503 }) : response(options.customCosting);
     if (method !== "GET") writes.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) });
     if (path === "/leads/lead-one/estimate" && method === "GET") {
       await state.getGate;
@@ -129,6 +133,72 @@ beforeEach(() => {
 });
 
 describe("Estimator submission checklist integration", () => {
+  it("opens assignment from its Custom Main Line with one shared costing read and shows pending status inline", async () => {
+    session.current.authorization = authorizationFor("estimator_sales", [...permissions, "estimation.custom_costing.read", "estimation.custom_costing.manage"]);
+    const costing = { ...customCostingFixture(), assignment: null, estimateVersion: 7, canReadCosts: false };
+    costing.lines[0] = { ...costing.lines[0]!, lineId: "saved-ceiling", state: "awaiting_assignment", canSave: false, canApprove: false, canRequestChanges: false };
+    setup({ workflow3: true, configured: true, customCosting: costing,
+      amendEstimate: estimate => { const line = estimate.lineItems[0] as ConfiguredEstimateLine; line.customizationType = "custom"; line.rateSource = "configuration"; line.ratePaise = null; line.amountPaise = null; } });
+    const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+    const suggestions = customCostingSuggestionsFixture(); const requests: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path.endsWith("/custom-costing/designer-suggestions")) return response(suggestions);
+      if (path.endsWith("/custom-costing/requests") && init?.method === "POST") {
+        requests.push(JSON.parse(String(init.body)));
+        costing.requests = [{ ...customCostingRequestFixture(), canCancel: true }]; suggestions.pendingRequests = costing.requests;
+        return response(costing.requests[0]);
+      }
+      return originalFetch(input, init);
+    });
+    const countReads = (suffix: string) => vi.mocked(fetch).mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname.endsWith(suffix)).length;
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Custom item type.*Ceiling finish/ })).toBeEnabled());
+    const assign = screen.getByRole("button", { name: "Assign Designer for Ceiling finish in Living Room" });
+    await waitFor(() => expect(assign).toBeEnabled());
+    expect(assign.closest(".configured-estimate-line")).toContainElement(screen.getByRole("radio", { name: /^Custom item type.*Ceiling finish/ }));
+    expect(screen.queryByRole("heading", { name: "Custom item costing" })).not.toBeInTheDocument();
+    expect(countReads("/custom-costing")).toBe(1); expect(countReads("/designer-suggestions")).toBe(0);
+    assign.focus(); await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Assign Designer" });
+    expect(within(dialog).getByText("Ceiling finish · Living Room")).toBeVisible();
+    expect(within(dialog).getByText("The Designer will receive a costing task for all Custom items in this estimate.")).toBeVisible();
+    expect(within(dialog).queryByRole("list", { name: "Custom item costing status" })).not.toBeInTheDocument();
+    const send = await within(dialog).findByRole("button", { name: "Send assignment request to Mira" });
+    expect(countReads("/custom-costing")).toBe(1); await user.click(send);
+    await waitFor(() => expect(requests).toEqual([{ designerId: "designer-one", expectedSourceRevision: "a".repeat(64), expectedAssignmentVersion: 2, idempotencyKey: expect.any(String) }]));
+    await within(dialog).findByText("Request sent"); await waitFor(() => expect(dialog).not.toHaveAttribute("aria-busy", "true"));
+    await user.keyboard("{Escape}"); await waitFor(() => expect(screen.queryByRole("dialog", { name: "Assign Designer" })).not.toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "View request for Ceiling finish in Living Room" })).toHaveFocus();
+    expect(screen.getByText("Request sent to Mira")).toBeVisible();
+  });
+
+  it("shows a compact saved-draft requirement only after a Main Line becomes Custom", async () => {
+    session.current.authorization = authorizationFor("estimator_sales", [...permissions, "estimation.custom_costing.read", "estimation.custom_costing.manage"]);
+    setup({ workflow3: true, configured: true }); const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Custom item type.*Ceiling finish/ })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /^Assign Designer/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /^Custom item type.*Ceiling finish/ }));
+    expect(screen.getByRole("button", { name: "Assign Designer for Ceiling finish in Living Room" })).toBeDisabled();
+    expect(screen.getByText("Save draft to request Designer costing.")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Designer suggestions" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /^Standard item type.*Ceiling finish/ }));
+    expect(screen.queryByRole("button", { name: /^Assign Designer/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["awaiting_cost", "stale", "unavailable"] as const)("blocks Client submission when Custom costing is %s", async state => {
+    session.current.authorization = authorizationFor("estimator_sales", [...permissions, "estimation.custom_costing.read"]);
+    const costing = customCostingFixture(); costing.estimateVersion = 7; costing.canReadCosts = false; costing.canRequestDesigner = false;
+    costing.lines[0] = { ...costing.lines[0]!, lineId: "saved-ceiling", state: state === "unavailable" ? "awaiting_cost" : state,
+      canSave: false, canApprove: false, canRequestChanges: false };
+    const data = setup({ workflow3: true, configured: true, customCosting: state === "unavailable" ? state : costing,
+      amendEstimate: estimate => { const line = estimate.lineItems[0] as ConfiguredEstimateLine; line.customizationType = "custom"; line.rateSource = "configuration"; line.ratePaise = null; line.amountPaise = null; } });
+    const user = userEvent.setup(); const submit = await screen.findByRole("button", { name: "Submit" });
+    await waitFor(() => expect(submit).toHaveAccessibleDescription(state === "unavailable" ? "Refresh custom costing before sending the estimate." : "Custom items require Designer cost approval."));
+    await user.click(submit);
+    expect(screen.queryByRole("dialog", { name: title })).not.toBeInTheDocument(); expect(data.writes).toEqual([]);
+  });
+
   it("shows Save draft and Submit after setup and hides them when editing Main Baskets", async () => {
     const data = setup({ workflow3: true, configured: true }); const user = userEvent.setup();
     await screen.findByRole("button", { name: "Submit" });

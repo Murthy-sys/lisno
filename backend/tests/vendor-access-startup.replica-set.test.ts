@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import type { Server } from "node:http";
 import jwt from "jsonwebtoken";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,6 +122,7 @@ async function seed() {
     projectId, reviews: [{ actorId: adminId, action: "client_approved", note: "Approved", occurredAt: at }],
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: at, designPlanApprovedById: adminId,
     designPlanApprovalSource: "admin_proof", clientDecisionAt: at });
+  await seedApprovedDesignSignoff(projectId, at);
   await EstimateClientReviewRoundModel.create({ _id: "startup-round", estimateId: "startup-estimate", leadId: "startup-lead", projectId: null,
     estimateVersion: 1, sendGeneration: 1, dedupeKey: "a".repeat(64), recipientEmail: "startup-client@example.test",
     recipientEmailNormalized: "startup-client@example.test", estimateSnapshot: { clientName: "Client", projectName: "Startup Fixture",

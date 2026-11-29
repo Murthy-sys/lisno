@@ -1,4 +1,5 @@
 import { calculateEstimatePmcPayable, type EstimatePmcPricing } from "../../../../shared/estimation/estimatePmcPayable";
+import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 import { estimateAggregatePricingMatchesLine, toEstimateAggregatePricing, type EstimateAggregatePricing } from "../../../../shared/estimation/estimateAggregatePricing";
 import { estimateDimensionRulesEqual, estimateLineDimensionsValid, type EstimateDimensions, type EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import { estimateComponentPricingMatchesLine, type EstimateComponentPricing, type ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
@@ -23,6 +24,9 @@ export interface ConfiguredLineDraft {
   mainBasketName: string;
   itemType: "main_line" | "temporary";
   classification?: EstimateClassification | undefined;
+  customizationType?: "standard" | "custom" | undefined;
+  customCostApproval?: CustomCostApprovalReference | undefined;
+  customCostAmountPaise?: number | null | undefined;
   pricingMode?: EstimatePricingMode | undefined;
   modeTier?: EstimateModeTier | undefined;
   dimensionsMandatory?: boolean | undefined;
@@ -104,10 +108,21 @@ export function updateConfiguredLinePricing(
   change: Partial<ConfiguredLineDraft>,
   inheritedClassification: EstimateClassification = "standard"
 ): ConfiguredLineDraft {
+  if (line.itemType === "main_line" && change.customizationType !== undefined && change.customizationType !== (line.customizationType ?? "standard")) {
+    const next = { ...line, ...change, customCostApproval: undefined, customCostAmountPaise: null, savedPmc: undefined,
+      componentPricing: undefined, aggregatePricing: undefined, pricingBasis: undefined };
+    return change.customizationType === "custom" ? { ...next, rateSource: undefined, rateInput: "" }
+      : { ...next, rateSource: "configuration", rateInput: next.pricingMode ? formatRateInput(configuredModeBaseRate(next, next.pricingMode)) : "" };
+  }
   if (hasNativeReadOnlyDimensionQuantity(line) || hasNativeReadOnlyTierPricing(line) || hasNativeReadOnlyInHousePricing(line) || change.modeTier !== undefined && change.modeTier !== (line.modeTier ?? "signature") || change.pricingMode === "in_house" && (line.inHouseComponents !== undefined || line.inHouseUsage !== undefined || line.inHousePricingState !== undefined)) return line;
   const classification = line.classification ?? inheritedClassification;
   const explicitTypeOrMode = change.classification !== undefined || change.pricingMode !== undefined;
   const next = { ...line, ...(explicitTypeOrMode ? { classification } : {}), ...change };
+  if (next.customizationType === "custom") {
+    if (change.rateInput !== undefined || change.rateSource !== undefined) return line;
+    const sourceChanged = (Object.keys(change) as Array<keyof ConfiguredLineDraft>).some(key => !["included", "roomName"].includes(key) && change[key] !== line[key]);
+    return sourceChanged ? { ...next, customCostApproval: undefined, customCostAmountPaise: null, savedPmc: undefined, componentPricing: undefined, aggregatePricing: undefined, pricingBasis: undefined, rateSource: undefined, rateInput: "" } : next;
+  }
   const mode = change.classification === "standard" && classification === "special"
     ? "sub_vendor"
     : change.pricingMode !== undefined && change.pricingMode !== line.pricingMode ? change.pricingMode : undefined;
@@ -170,6 +185,7 @@ export function configuredLineAmountPaise(line: ConfiguredLineDraft): number | n
 
 export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): number | null {
   if (line.uomNeedsQuantityReview) return null;
+  if (line.customizationType === "custom") return line.rateSource === "designer_approved" && line.customCostApproval ? line.customCostAmountPaise ?? null : null;
   if (line.pricingMode === "pmc") return line.savedPmc ? line.savedPmc.amountPaise : nativePmcPricing(line)?.finalVendorChargesPaise ?? null;
   if (line.aggregatePricing !== undefined) {
     return estimateAggregatePricingMatchesLine({ ...line, source: "configuration" }) ? line.aggregatePricing.totalPaise : null;
@@ -207,6 +223,9 @@ export function restoreConfiguredLine(line: ConfiguredEstimateLine): ConfiguredL
     mainBasketName: line.mainBasketName,
     itemType: line.itemType ?? "main_line",
     classification: line.classification ?? "standard",
+    customizationType: line.customizationType,
+    customCostApproval: line.customCostApproval,
+    customCostAmountPaise: line.customizationType === "custom" ? line.amountPaise : undefined,
     pricingMode: line.pricingMode,
     savedPmc: line.pricingMode === "pmc" ? { amountPaise: line.amountPaise, vendorPayable: line.pmcVendorPayable === true, margin: line.pmcMarginSnapshot } : undefined,
     modeTier: line.modeTier,
@@ -240,7 +259,7 @@ export function restoreConfiguredLine(line: ConfiguredEstimateLine): ConfiguredL
     uomName: line.uomName,
     uomDecimalScale: line.uomDecimalScale,
     quantity: line.quantity,
-    rateInput: formatRateInput(line.ratePaise),
+    rateInput: line.customizationType === "custom" && (!line.customCostApproval || line.rateSource !== "designer_approved") ? "" : formatRateInput(line.ratePaise),
     included: line.included,
     sourceMissing: true,
     uomNeedsQuantityReview: line.configurationUomChanged === true,
@@ -263,6 +282,7 @@ function currentInHousePolicy(mainLine: EstimationCatalogueMainLine | Estimation
 }
 
 function applyCurrentInHouseVisibility(saved: ConfiguredLineDraft, fresh?: ConfiguredLineDraft): ConfiguredLineDraft {
+  if (saved.customizationType === "custom") return saved;
   if (saved.pricingMode !== "in_house" || fresh && fresh.inHouseUsage === undefined && fresh.inHousePricingState === undefined &&
       saved.inHouseUsage === undefined && saved.inHousePricingState === undefined && saved.aggregatePricing === undefined) return saved;
   const needsReview = Boolean(saved.inHouseComponentsNeedReview || !saved.aggregatePricing || !fresh ||
@@ -353,6 +373,15 @@ export function buildConfiguredLines(
       if (!previous) return fresh;
       const scopeChanged = previous.mainBasketId !== fresh.mainBasketId || previous.subBasketId !== fresh.subBasketId || previous.itemType !== fresh.itemType;
       const saved = applyCurrentInHouseVisibility(previous, scopeChanged ? undefined : fresh);
+      if (saved.customizationType === "custom") {
+        const changed = scopeChanged || saved.uomId !== fresh.uomId || saved.uomDecimalScale !== fresh.uomDecimalScale;
+        return { ...saved, mainLineName: fresh.mainLineName, mainBasketName: fresh.mainBasketName, subBasketName: fresh.subBasketName,
+          modeBaseRatesPaise: fresh.modeBaseRatesPaise, pmcPricing: fresh.pmcPricing, inHouseComponents: fresh.inHouseComponents ?? saved.inHouseComponents,
+          sourceMissing: scopeChanged, uomNeedsQuantityReview: saved.uomNeedsQuantityReview || saved.uomId !== fresh.uomId || saved.uomDecimalScale !== fresh.uomDecimalScale,
+          ...(!preservePersisted ? { revisionId: fresh.revisionId, itemVersion: fresh.itemVersion, revisionVersion: fresh.revisionVersion } : {}),
+          ...(changed && !preservePersisted ? { customCostApproval: undefined, customCostAmountPaise: null, rateInput: "", rateSource: undefined,
+            revisionId: fresh.revisionId, itemVersion: fresh.itemVersion, revisionVersion: fresh.revisionVersion, uomId: fresh.uomId, uomName: fresh.uomName, uomDecimalScale: fresh.uomDecimalScale } : {}) };
+      }
       // Dimension-owned quantities cannot be changed or rebased by this scalar-only native editor.
       if (saved.dimensionsMandatory === true || fresh.dimensionsMandatory === true) return {
         ...saved,

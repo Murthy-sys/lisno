@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
+import { designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError } from "../../api/client";
@@ -9,10 +11,11 @@ import { issuePreparedOrder, reconcilePreparedOrder } from "./purchaseOrderApi";
 import { WorkOrderReadiness } from "./ProcurementEstimateSource";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 
-type Source = { id: string; projectId: string; version: number; status: string; issueReadiness?: WorkOrderIssueReadiness };
+type Source = { designSignoff?: DesignSignoffView; id: string; projectId: string; version: number; status: string; issueReadiness?: WorkOrderIssueReadiness };
 export function PreparedOrderActions({ source, kind, canManage, disabled = false, reconcileAllowed = true }: {
   source: Source; kind: "order" | "request"; canManage: boolean; disabled?: boolean; reconcileAllowed?: boolean;
 }) {
+  disabled = disabled || !designSignoffAllowed(source.designSignoff, source.projectId);
   const client = useQueryClient();
   const [dialog, setDialog] = useState<{ action: "issue" | "reconcile"; source: Source } | null>(null);
   const [reason, setReason] = useState("");

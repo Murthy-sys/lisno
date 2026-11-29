@@ -1,5 +1,11 @@
 import type { KnowledgeModeConfigurationScope } from "./knowledgeModeTiers";
 import type {
+  KnowledgeConfigurationCategory,
+  KnowledgeMaterialConfiguration,
+  KnowledgeMaterialItemChange,
+  KnowledgeMaterialOption,
+  KnowledgeMaterialOptionKind,
+  KnowledgeMaterialOptionListResponse,
   KnowledgeBasket,
   KnowledgeBasketQuality,
   KnowledgeSubBasket,
@@ -134,6 +140,15 @@ export interface KnowledgeSectionUpdate<TPayload extends KnowledgeJsonObject> {
 export interface KnowledgeExpectedVersionCommand {
   readonly expectedVersion: number;
   readonly reason?: string;
+}
+
+export interface KnowledgeMaterialConfigurationUpdate {
+  readonly expectedVersion: number;
+  readonly category: KnowledgeConfigurationCategory;
+  /** Omit to keep the saved Material branch when switching category. */
+  readonly material?: KnowledgeMaterialConfiguration;
+  /** Mutually exclusive with the legacy single-object material payload. */
+  readonly itemChange?: KnowledgeMaterialItemChange;
 }
 
 export interface KnowledgeTierDescriptionInitializationInput {
@@ -339,6 +354,30 @@ function getKnowledgeItem(mainLineId: string): Promise<KnowledgeItemDetail> {
   return apiClient.get<KnowledgeItemDetail>(
     `${ADMIN_PREFIX}/main-lines/${segment(mainLineId)}`
   );
+}
+
+function updateKnowledgeMaterialConfiguration(
+  mainLineId: string,
+  revisionId: string,
+  input: KnowledgeMaterialConfigurationUpdate
+): Promise<KnowledgeItemDetail> {
+  return apiClient.put<KnowledgeItemDetail>(
+    `${ADMIN_PREFIX}/main-lines/${segment(mainLineId)}/revisions/${segment(revisionId)}/material-configuration`, input
+  );
+}
+
+function listKnowledgeMaterialOptions(params: {
+  readonly kind: KnowledgeMaterialOptionKind;
+  readonly mainLineId?: string;
+}): Promise<KnowledgeMaterialOptionListResponse> {
+  return apiClient.get<KnowledgeMaterialOptionListResponse>(withQuery(`${ADMIN_PREFIX}/material-options`, params));
+}
+
+function createKnowledgeMaterialOption(input: {
+  readonly kind: KnowledgeMaterialOptionKind;
+  readonly name: string;
+}): Promise<KnowledgeMaterialOption> {
+  return apiClient.post<KnowledgeMaterialOption>(`${ADMIN_PREFIX}/material-options`, input);
 }
 
 function getKnowledgeHistory(
@@ -700,6 +739,9 @@ function updateKnowledgeBasketQuality(basketId: string, input: {
 }
 
 return {
+  updateKnowledgeMaterialConfiguration,
+  listKnowledgeMaterialOptions,
+  createKnowledgeMaterialOption,
   listKnowledgeItems,
   getKnowledgeItem,
   getKnowledgeHistory,

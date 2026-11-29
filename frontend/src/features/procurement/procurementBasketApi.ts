@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { EstimationPreparationSource } from "../../api/types";
 import { apiClient } from "../../api/client";
 import type { PurchaseOrderComponentIdentity, PurchaseOrderModeResolution } from "./purchaseOrderApi";
@@ -523,6 +524,7 @@ export interface BasketAwardLineTerms {
   deliveryLocation?: string;
 }
 export interface BasketAward {
+  designSignoff?: DesignSignoffView;
   id: string;
   enquiryId: string;
   projectId: string;
@@ -551,6 +553,7 @@ export interface VendorBoqInspection {
 export interface VendorBoqReceipt { bidId: string; submittedAt: string; totals: { netPaise: number; gstPaise: number; totalPaise: number } }
 
 export interface BasketPackageMonitor {
+  designSignoff?: DesignSignoffView;
   award: { id: string; status: "issued"; vendorId: string };
   order: {
     id: string; orderNumber: string; status: string; revision: number; terms: string | null;

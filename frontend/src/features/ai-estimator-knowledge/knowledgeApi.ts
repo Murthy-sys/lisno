@@ -3,6 +3,9 @@ import { createKnowledgeApi } from "../../../../shared/knowledge/knowledgeApi";
 export * from "../../../../shared/knowledge/knowledgeApi";
 
 export const {
+  updateKnowledgeMaterialConfiguration,
+  listKnowledgeMaterialOptions,
+  createKnowledgeMaterialOption,
   listKnowledgeItems,
   getKnowledgeItem,
   getKnowledgeHistory,

@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -16,7 +17,7 @@ vi.mock("../../auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "admin-viewer", role: "super_admin" }, status: "authenticated", authorization: authorizationFor("super_admin", ["procurement.purchase_orders.approve", "projects.status.read"]) })
 }));
 
-const order: PurchaseOrder = {
+const order: PurchaseOrder = { designSignoff: designSignoffFixture("project-one"),
   id: "order-one", orderNumber: "PO-ONE", projectId: "project-one", vendor: { id: "vendor-one", code: "VEN-1", name: "Oak Works" },
   status: "pending_approval", version: 4, revision: 1, estimateSource: { estimateId: "estimate-one", estimateVersion: 2, estimateReviewRoundId: "review-one" },
   terms: "Install at site", draftLines: [], draftTotals: { netPaise: 600000, gstPaise: 108000, totalPaise: 708000 },
@@ -25,7 +26,7 @@ const order: PurchaseOrder = {
   createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z"
 };
 
-const projectRequest = {
+const projectRequest = { designSignoff: designSignoffFixture("project-one"),
   id: "request-project-one", projectId: "project-one", projectName: "Aurora Villa", status: "pending_approval",
   version: 4, revision: 2, submittedRevisionId: "request-revision-two", preparationDigest: "a".repeat(64),
   estimateSource: { estimateId: "estimate-one", estimateVersion: 2, estimateReviewRoundId: "review-one" },

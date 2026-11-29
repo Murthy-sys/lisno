@@ -163,6 +163,8 @@ import { createOrganizationRouter } from "./routes/organization.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createProjectWorkflowRouter } from "./routes/project-workflow.js";
 import { createDesignerAssignmentRouter } from "./routes/designer-assignment.js";
+import { createEstimateCustomCostingRouter } from "./routes/estimate-custom-costing.js";
+import { createEstimateCustomCostingService } from "./services/estimate-custom-costing.service.js";
 import { createProjectFinanceRouter } from "./routes/project-finance.js";
 import { createProcurementRouter } from "./routes/procurement.js";
 import { createVendorKpiRouter } from "./routes/vendor-kpi.js";
@@ -613,6 +615,7 @@ export function createApp(dependencies: AppDependencies) {
     now: clock
   });
   const designerAssignmentService = createDesignerAssignmentService({ audit: auditService, now: clock });
+  const estimateCustomCostingService = createEstimateCustomCostingService({ audit: auditService, now: clock });
   const keyCollectionReminders = createKeyCollectionRemindersService(repository, clock);
   const keyCollectionScheduler = createKeyCollectionReminderScheduler({
     audit: auditService, now: clock,
@@ -776,6 +779,7 @@ export function createApp(dependencies: AppDependencies) {
   );
   app.use("/api/v1", createDesignRequirementsRouter(authService, designRequirementsService));
   app.use("/api/v1", createDesignerAssignmentRouter(authService, designerAssignmentService));
+  app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
   app.use("/api/v1", createDesignWorkflowStateRouter(authService, designWorkflowStateService, createWorkflowEvidenceStorage(storage), maxUploadBytes));
   app.use(

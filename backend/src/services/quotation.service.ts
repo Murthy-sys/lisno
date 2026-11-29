@@ -1,3 +1,5 @@
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
+import { normalizeCustomCostLine, customCostEstimateTotals } from "./estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments } from "../domain/estimate-pmc-payment-split.js";
 import { isMainLineApplicableToRoom } from "../domain/estimate-room-options.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
@@ -178,7 +180,7 @@ async function present(context: Awaited<ReturnType<typeof contextFor>>, session?
     const safeOrigins = origins?.every((id: string) => visible.has(id) && !estimate.lineItems.some((row: Row) => row.mainLineId === id && row.clientVisible === false))
       ? origins : undefined;
     const classification = saved?.classification ?? quotationClassification(estimate, line.mainLineId, saved?.mainBasketId);
-    const pricingModeChoices = saved ? await quotationPricingModeChoices({ ...saved, classification }, source, session) : [];
+    const pricingModeChoices = saved ? await quotationPricingModeChoices({ ...saved, classification, _customCostEstimateId: estimate._id }, source, session) : [];
     presented.push({ ...line, roomId: saved?.roomId ?? null, included: saved?.included === true,
       ...(detail.editingAllowed && saved && source &&
         !isMainLineApplicableToRoom(source.line.applicableRoomCategories, roomTypes.get(saved.roomId) as string | undefined)
@@ -212,7 +214,7 @@ async function supersedePending(estimate: Row, actor: PublicUser, session: Clien
   if (changed.matchedCount !== 1) conflict();
 }
 
-async function pricedLine(prior: Row, source: Source, operation: LineOperation, session: ClientSession): Promise<Row> {
+async function pricedLine(estimateId: string, prior: Row, source: Source, operation: LineOperation, session: ClientSession): Promise<Row> {
   const next: Row = { ...prior, ...currentFields(source) };
   delete next.pmcPaymentSplit;
   delete next.pmcMarginSnapshot;
@@ -240,12 +242,17 @@ async function pricedLine(prior: Row, source: Source, operation: LineOperation, 
   const selectingPrice = operation.kind === "add" || prior.included === false ||
     tier !== (prior.modeTier ?? "signature") || next.pricingMode !== prior.pricingMode ||
     operation.selectedInHouseComponentIds !== undefined && !isDeepStrictEqual(operation.selectedInHouseComponentIds, prior.selectedInHouseComponentIds);
-  if (selectingPrice && source.line.basePriceAvailability[tier as KnowledgeModeTier][next.pricingMode as "pmc" | "sub_vendor" | "in_house"] !== true) return unavailable();
+  if (!isCustomCostLine(next) && selectingPrice && source.line.basePriceAvailability[tier as KnowledgeModeTier][next.pricingMode as "pmc" | "sub_vendor" | "in_house"] !== true) return unavailable();
   if (source.line.dimensionsMandatory && next.included) {
     if (!source.line.dimensionRule || !next.dimensions) throw new ApiError(400, "ESTIMATE_DIMENSIONS_REQUIRED", "Enter the item dimensions.");
     const calculated = calculateDimensionQuantity(source.line.dimensionRule, next.dimensions);
     if (!calculated) throw new ApiError(400, "ESTIMATE_DIMENSIONS_REQUIRED", "Enter valid item dimensions.");
     next.quantity = calculated.quantity;
+  }
+  if (isCustomCostLine(next)) {
+    if (next.pricingMode === "in_house") next.selectedInHouseComponentIds = resolveEstimateInHouseSelection(source, tier as KnowledgeModeTier,
+      pricing.inHousePolicy ? operation.selectedInHouseComponentIds : operation.selectedInHouseComponentIds ?? next.selectedInHouseComponentIds);
+    return normalizeCustomCostLine(estimateId, next, prior, source, session);
   }
   next.rateSource = "configuration";
   delete next.componentPricing;
@@ -520,7 +527,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
               !isMainLineApplicableToRoom(source.line.applicableRoomCategories, room.typeId);
             const next = removingRestricted
               ? { ...prior, included: false, amountPaise: 0, amount: 0 } as Row
-              : await pricedLine(base, source, operation, session);
+              : await pricedLine(String(estimate._id), base, source, operation, session);
             if (removingRestricted) {
               delete next.pmcVendorPayable;
               delete next.pmcMarginSnapshot;
@@ -561,7 +568,9 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
           if (!rounded) return unavailable();
           const { totalPaise, roundOffPaise } = rounded;
           let pmcPayments: ReturnType<typeof buildEstimatePmcPayments>;
-          try { pmcPayments = buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
+          try { pmcPayments = lineItems.some(line => line.included && isCustomCostLine(line) && line.pricingMode === "pmc" && line.amountPaise === null)
+            ? customCostEstimateTotals(lineItems) as ReturnType<typeof buildEstimatePmcPayments>
+            : buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
           catch { return unavailable(); }
           lineItems = pmcPayments.lineItems;
           if (isDeepStrictEqual(lineItems, estimate.lineItems) &&

@@ -1,10 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { tokenStorage } from "../../api/client";
 import { authorizationFor } from "../../test/authFixtures";
 import { renderApp } from "../../test/render";
+import { customCostingRequestFixture } from "../leads/customCosting.test-support";
 
 const designer = {
   id: "user-designer-ananya",
@@ -204,15 +205,33 @@ function installDashboardApi(options?: {
   unestimated?: boolean;
   statusDenied?: boolean;
   unlinkedTask?: boolean;
+  customCosting?: boolean;
 }) {
   let projectRequests = 0;
+  let costingRequest = options?.customCosting ? { ...customCostingRequestFixture(), designer: { id: designer.id, name: designer.name } } : undefined;
+  let costingDenied = false;
+  let costingReads = 0;
+  const costingDecisions: unknown[] = [];
   const mainKpiRequests: string[] = [];
   const taskFeedRequests: string[] = [];
   const statusRequests: string[] = [];
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url.startsWith("/api/v1/designer/custom-costing-requests?")) {
+      costingReads += 1;
+      if (costingDenied) return Response.json({ error: { code: "FORBIDDEN", message: "Unavailable" } }, { status: 403 });
+      return response({ items: costingRequest ? [costingRequest] : [], pagination: { limit: 20, offset: 0, total: costingRequest ? 1 : 0, hasMore: false } });
+    }
+    if (url === "/api/v1/designer/custom-costing-requests/request-one/decision" && init?.method === "POST" && costingRequest) {
+      const command = JSON.parse(String(init.body));
+      costingDecisions.push(command);
+      costingRequest = { ...costingRequest, status: command.decision === "accept" ? "accepted" : "declined", version: 2, canDecide: false, canOpenWorkspace: command.decision === "accept" };
+      return response(costingRequest);
+    }
     if (url === "/api/v1/auth/me") return response(designer);
-    if (url === "/api/v1/auth/authorization") return response(authorizationFor(designer.role));
+    if (url === "/api/v1/auth/authorization") return response(options?.customCosting
+      ? authorizationFor(designer.role, [...authorizationFor(designer.role).permissions, "design.custom_costing.read", "design.custom_costing.decide", "estimation.custom_costing.read"])
+      : authorizationFor(designer.role));
     if (url === "/api/v1/designer/design-plan-tasks") {
       const tasks = options?.reverseDesignTasks
         ? [...designPlanTasks].reverse()
@@ -364,6 +383,9 @@ function installDashboardApi(options?: {
     throw new Error(`Unhandled request: ${url}`);
   });
   return {
+    getCostingDecisions: () => costingDecisions,
+    getCostingReads: () => costingReads,
+    revokeCostingAccess: () => { costingDenied = true; },
     getMainKpiRequests: () => mainKpiRequests,
     getTaskFeedRequests: () => taskFeedRequests,
     getStatusRequests: () => statusRequests
@@ -371,6 +393,45 @@ function installDashboardApi(options?: {
 }
 
 describe("DesignerDashboard", () => {
+  it("shows Custom costing as an actionable task without any assigned design project", async () => {
+    tokenStorage.set("designer-token");
+    const api = installDashboardApi({ empty: true, customCosting: true });
+    const user = userEvent.setup();
+    renderApp(["/designer"]);
+    const tasks = await screen.findByRole("region", { name: "Custom item costing" });
+    const accept = await within(tasks).findByRole("button", { name: "Accept costing request for Harbour House" });
+    expect(await screen.findByText("No design projects assigned")).toBeVisible();
+    expect(within(tasks).getByRole("heading", { name: "Harbour House", level: 3 })).toBeVisible();
+    expect(within(tasks).queryByRole("link", { name: "Open costing for Harbour House" })).not.toBeInTheDocument();
+    expect(api.getCostingReads()).toBe(1);
+    await user.click(accept);
+    expect(await within(tasks).findByRole("link", { name: "Open costing for Harbour House" })).toHaveAttribute("href", "/designer/custom-costing/estimate-one");
+    expect(api.getCostingDecisions()).toEqual([{ decision: "accept", expectedVersion: 1, idempotencyKey: expect.any(String) }]);
+    expect(within(tasks).queryByRole("textbox", { name: /Base cost/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps Custom costing tasks available when project loading fails", async () => {
+    tokenStorage.set("designer-token");
+    installDashboardApi({ failProjectsOnce: true, customCosting: true });
+    renderApp(["/designer"]);
+    expect(await screen.findByText("We couldn't load your designer workspace.")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Accept costing request for Harbour House" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Custom item costing", level: 2 })).toBeVisible();
+  });
+
+  it("removes cached costing task details when access is revoked", async () => {
+    tokenStorage.set("designer-token");
+    const api = installDashboardApi({ empty: true, customCosting: true });
+    const view = renderApp(["/designer"]);
+    const tasks = await screen.findByRole("region", { name: "Custom item costing" });
+    expect(await within(tasks).findByText("Harbour House")).toBeVisible();
+    api.revokeCostingAccess();
+    await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["estimate-custom-costing"] }); });
+    expect(await within(tasks).findByText("Your current access does not allow these costing requests.")).toBeVisible();
+    expect(within(tasks).queryByText("Harbour House")).not.toBeInTheDocument();
+    expect(within(tasks).queryByRole("button", { name: /Accept costing request/ })).not.toBeInTheDocument();
+  });
+
   it("opens assigned projects before an approved estimate has created any design task", async () => {
     tokenStorage.set("designer-token");
     installDashboardApi({ unestimated: true });
@@ -393,6 +454,7 @@ describe("DesignerDashboard", () => {
 
     expect(await screen.findByRole("heading", { name: "Design workspace" }))
       .toBeVisible();
+    await screen.findByRole("article", { name: "Aurora Villa" });
     const hero = screen.getByRole("heading", { name: "Design workspace" })
       .closest("header")!;
     // The greeting is supporting copy on the page header, not the page title.
@@ -488,7 +550,7 @@ describe("DesignerDashboard", () => {
     installDashboardApi({ reverseDesignTasks: true });
     renderApp(["/designer"]);
 
-    await screen.findByRole("heading", { name: "Design workspace" });
+    await screen.findByRole("article", { name: "Aurora Villa" });
     const rows = screen.getAllByRole("article").filter((row) =>
       row.classList.contains("designer-project-row")
     );
@@ -574,7 +636,7 @@ describe("DesignerDashboard", () => {
     const api = installDashboardApi({ kpiHasMore: true });
     renderApp(["/designer"]);
 
-    await screen.findByRole("heading", { name: "Design workspace" });
+    await screen.findByRole("article", { name: "Aurora Villa" });
     expect(api.getMainKpiRequests()).toHaveLength(1);
     // Every number on the page comes from the aggregate, so the paginated
     // task feed that backed the removed queue is never requested.

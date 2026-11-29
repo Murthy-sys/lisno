@@ -1,3 +1,4 @@
+import { readDesignSignoff } from "../services/design-signoff.service.js";
 import { WORKFLOW_TIMELINES_ID, type WorkflowTimelineConfigurationRecord } from "../contracts/workflow-timelines.js";
 import { executionChoicePreservationIssue } from "../domain/project-execution-choice.js";
 import { WorkflowTimelineConfigurationModel } from "../models/WorkflowTimelineConfiguration.js";
@@ -567,6 +568,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       return row ? { id: String(row._id), status: row.status as "active" | "inactive" | "archived" } : null;
     },
     findProjectStatusEstimateEvidence: projectId => readMongoProjectStatusEstimateEvidence(projectId, session),
+    findProjectDesignSignoff: projectId => readDesignSignoff(projectId, session),
     async findDesignerAssignmentEvidence(projectId, lock = false) {
       if (lock) {
         if (!session) throw new Error("Assignment coordination requires a transaction.");
@@ -773,6 +775,13 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const choiceIssue = executionChoicePreservationIssue(current, state);
       if (choiceIssue) throw new RepositoryConflictError(choiceIssue);
       const saved = { ...state, projectId, version: expectedVersion + 1 };
+      if (options?.purpose === "execution_choice") {
+        if (!session) throw new Error("Saving an execution choice requires a transaction.");
+        // A first choice changes required layouts and must serialize with signoff and Procurement writes.
+        const fenced = await ProjectModel.updateOne({ _id: projectId },
+          { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
+        if (fenced.matchedCount !== 1) throw new RepositoryConflictError("The project Design source changed.");
+      }
       if (expectedVersion === 0) {
         try { await DesignWorkflowStateModel.create([{ _id: projectId, ...saved }], { session }); }
         catch (error) { if (isMongoDuplicateKeyError(error)) throw new RepositoryConflictError("Design workflow changed."); throw error; }

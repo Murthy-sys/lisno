@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { act, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
@@ -26,6 +27,7 @@ describe("FinanceWorkOrderAssessments", () => {
           assessmentStatus: reviewed ? "reviewed" : "pending", assessmentVersion: reviewed ? 1 : 0 }], total: 1, limit: 20, offset: 0
       } })),
       http.get("/api/v1/finance/work-orders/order-a/invoice-assessment", () => HttpResponse.json({ data: {
+        designSignoff: designSignoffFixture("project-a"),
         order: { id: "order-a", orderNumber: "PO-001", projectId: "project-a", vendorName: "Vendor A",
           netPaise: 100_000, gstPaise: 18_000, totalPaise: 118_000 }, assessment: reviewed ? review : null
       } })),
@@ -72,6 +74,7 @@ describe("FinanceWorkOrderAssessments", () => {
           assessmentStatus: "reviewed", assessmentVersion: version }], total: 1, limit: 20, offset: 0
       } })),
       http.get("/api/v1/finance/work-orders/order-a/invoice-assessment", () => HttpResponse.json({ data: {
+        designSignoff: designSignoffFixture("project-a"),
         order: { id: "order-a", orderNumber: "PO-001", projectId: "project-a", vendorName: "Vendor A",
           netPaise: 100_000, gstPaise: 18_000, totalPaise: 118_000 },
         assessment: { ...review, version, invoiceNumber: `INV-00${version}` }

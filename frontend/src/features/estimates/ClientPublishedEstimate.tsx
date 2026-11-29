@@ -100,7 +100,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
     }
     group.items.push(item);
   }
-  const pricing = (item: typeof included[number]) => !hasGovernedInHousePrice(item) && item.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && item.pricingMode === "in_house" && item.rateSource === "configuration" && readEstimateComponentPricing(item.componentPricing)?.totalPaise === item.amountPaise ? readEstimateComponentPricing(item.componentPricing) : null;
+  const pricing = (item: typeof included[number]) => !hasGovernedInHousePrice(item) && item.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && item.pricingMode === "in_house" && (item.rateSource === "configuration" || item.rateSource === "designer_approved" && item.customCostApproval) && readEstimateComponentPricing(item.componentPricing)?.totalPaise === item.amountPaise ? readEstimateComponentPricing(item.componentPricing) : null;
   const amount = (value: typeof included[number]) => value.pmcPaymentSplit !== undefined
     ? (() => { const split = readEstimatePmcPaymentSplit(value.pmcPaymentSplit); return split ? split.estimatedValuePaise / 100 : null; })()
     : value.amountPaise === undefined ? value.amount : value.amountPaise === null ? null : value.amountPaise / 100;

@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
@@ -64,7 +66,7 @@ export function createProjectPurchaseOrderInvoiceAssessmentService(input: { audi
           assessmentVersion: byOrder.get(String(order._id)) ?? 0 })), total, ...page };
       }, { readConcern: { level: "snapshot" }, readPreference: "primary" });
     },
-    async get(actor: PublicUser, orderId: string): Promise<{ order: { id: string; orderNumber: string; projectId: string;
+    async get(actor: PublicUser, orderId: string): Promise<{ designSignoff?: DesignSignoffView; order: { id: string; orderNumber: string; projectId: string;
       vendorName: string; netPaise: number; gstPaise: number; totalPaise: number }; assessment: InvoiceAssessmentDto | null }> {
       return mongoose.connection.transaction(async session => {
         if (actor.role !== "finance_head" || !await UserModel.exists({ _id: actor.id, role: "finance_head", active: true }).session(session))
@@ -77,7 +79,7 @@ export function createProjectPurchaseOrderInvoiceAssessmentService(input: { audi
         const revision = current ? await ProcurementBasketInvoiceAssessmentRevisionModel.findById(current.currentRevisionId)
           .session(session).lean() as Row | null : null;
         if (current && !revision) throw new ApiError(409, "INVOICE_ASSESSMENT_CONFLICT", "Finance review revision is unavailable.");
-        return { order: { id: orderId, orderNumber: String(order.orderNumber), projectId: String(order.projectId),
+        return { designSignoff: await readDesignSignoff(String(order.projectId), session), order: { id: orderId, orderNumber: String(order.orderNumber), projectId: String(order.projectId),
           vendorName: String(order.vendorName), netPaise: Number(order.approvedNetPaise),
           gstPaise: Number(order.approvedGstPaise), totalPaise: Number(order.approvedTotalPaise) },
           assessment: revision ? dto(revision, Number(current!.version)) : null };
@@ -108,6 +110,7 @@ export function createProjectPurchaseOrderInvoiceAssessmentService(input: { audi
           if (replay.digest !== requestDigest) throw new ApiError(409, "INVOICE_ASSESSMENT_REPLAY_CONFLICT", "This submission key was used for a different assessment.");
           return dto(replay, Number(replay.revision));
         }
+        await assertDesignSignoffForProcurement(String(order.projectId), session);
         if ((current?.version ?? 0) !== fields.expectedVersion) throw new ApiError(409, "INVOICE_ASSESSMENT_STALE", "The invoice review changed. Refresh before saving.");
         if (fields.invoiceTotalPaise > Number(order.approvedTotalPaise) || fields.tdsBasisPaise > fields.invoiceTotalPaise)
           throw new ApiError(400, "VALIDATION_ERROR", "Invoice amount or withholding basis exceeds this work order.");

@@ -14,6 +14,7 @@ import { designPlanKeys, getDesignPlanTasks, reconcilePlanScope } from "./design
 import { designTaskOptions, type DesignPlanTask } from "./designPlanModel";
 import { DesignCommandState, isDesignDenied, useDesignCommand, useDesignOwner, useDesignRefresh } from "./DesignPlanControls";
 import { EstimateDesignPreparation } from "./EstimateDesignPreparation";
+import { DesignSignoffPanel } from "./DesignSignoffPanel";
 
 const operationalSchema = z.object({ status: z.enum(["not_started", "in_progress", "in_review", "blocked", "completed"]), blockingReasons: z.array(z.string()), timing: z.object({ state: z.string() }), spacePlanning: z.object({ estimateId: z.string(), designPlanVersion: z.number().int().nonnegative(), reviewRoundId: z.string().nullable() }).passthrough().optional(), availableActions: z.array(z.object({ id: z.string(), label: z.string(), disabledReason: z.string().optional() })) });
 export const designPlanWorkflowSchema = z.object({ projectId: z.string(), initialPayment: z.object({ workflowVersion: z.union([z.literal(2), z.literal(3)]).optional(), designStartedAt: z.string().nullable().optional(), confirmedAt: z.string().nullable() }).optional(), projectStages: z.array(z.object({ id: z.string(), name: z.string(), type: z.string(), order: z.number(), status: z.string().optional(), operational: operationalSchema.optional() })).optional() });
@@ -63,6 +64,7 @@ function SelectedPlan({ task, session, checking, onOpenProject, onOpenEstimate }
       <Button label="Refresh project Design workflow" variant="quiet" disabled={blocked} onPress={() => void workflow.refetch()} />
     </KnowledgeCard>
     <WorkflowWorkspace projectId={task.projectId} session={session} />
+    <DesignSignoffPanel key={`${session.user.id}:${task.projectId}:${task.estimateId}`} projectId={task.projectId} estimateId={task.estimateId} view={task.designSignoff} session={session} checking={checking} />
     {availability?.show ? <EstimateDesignPreparation estimateId={task.estimateId} session={session} {...designTaskOptions(task)} designerMode readOnly={!fresh || !availability.editable} allowDeletion={fresh && availability.allowDeletion} /> : null}
     {reconcileOpen && task.scopeReconciliation ? <KnowledgeModal title="Reopen Design review for changed scope?" busy={command.busy} onClose={() => setReconcileOpen(null)}><KnowledgeText>Existing uploads and approval history remain. Review the affected drawings and submit them for Client approval again.</KnowledgeText><DesignCommandState command={command} onRefresh={async () => { await refresh(); setReconcileOpen(null); }} /><Button label="Reopen design review" loading={command.busy} disabled={!fresh || command.blocked || reconcileOpen.expectedDesignPlanVersion !== task.designPlanVersion || reconcileOpen.expectedScopeRevision !== task.scopeReconciliation.designScopeRevision} onPress={() => { const input = reconcileOpen; void command.run(() => reconcilePlanScope(owner.context.runtime, task.projectId, input), { replaySafe: true, after: () => setReconcileOpen(null) }); }} /></KnowledgeModal> : null}
   </View>;

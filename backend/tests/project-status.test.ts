@@ -1,3 +1,4 @@
+import { signedDesignSignoffView } from "./helpers/design-signoff-view.js";
 import { describe, expect, it } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { emptyDesignWorkflowState, type WorkflowStageState } from "../src/domain/design-workflow-state.js";
@@ -58,6 +59,7 @@ function through(input: ProjectStatusInput, stage: "payment" | "internal" | "kic
   });
 }
 function readyDesign(input: ProjectStatusInput) {
+  input.designSignoff = signedDesignSignoffView("project-a", "estimate-a", "round-a", 2);
   input.estimate!.designPlanStatus = "approved";
   input.estimate!.designPlanVersion = 2;
   input.design = { estimateId: "estimate-a", designPlanVersion: 2, reviewRoundId: "round-a", totalImages: 2, approvedImages: 2, readyForCompletion: true, entryBlockingReasons: [], blockingReasons: [] };

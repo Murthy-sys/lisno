@@ -1,8 +1,10 @@
+import { designSignoffFixture } from "../../../test/fixtures/designSignoff";
 import type { PaymentOrder, PaymentOrdersPage, ProcurementPaymentAction } from "./lifecycleApi";
 
 /** Synthetic contracts used by the rendered regression and browser checks. */
 export function paymentOrderFixture(actions: ProcurementPaymentAction[] = ["propose_dates", "record", "request_correction"]): PaymentOrder {
   return {
+    designSignoff: designSignoffFixture("project-a"),
     id: "order-a", projectId: "project-a", vendorId: "vendor-a", vendorName: "Synthetic Joinery", orderNumber: "PO-104",
     orderRevisionId: "issued-revision-a", version: 2, sourceDigest: "a".repeat(64), sourceAvailable: true, openingConfirmed: true,
     openingReconciliation: { id: "opening-a", balances: [{ milestoneId: "advance", amountPaise: 20000 }, { milestoneId: "final", amountPaise: 0 }] },
@@ -19,5 +21,5 @@ export function paymentOrderFixture(actions: ProcurementPaymentAction[] = ["prop
   };
 }
 export function paymentPageFixture(order = paymentOrderFixture()): PaymentOrdersPage {
-  return { projectId: order.projectId, serverNow: "2026-11-27T06:00:00Z", items: [order], total: 1, limit: 20, offset: 0, availableVendors: [{ id: order.vendorId, name: order.vendorName }, { id: "vendor-b", name: "Synthetic Stone" }] };
+  return { designSignoff: order.designSignoff, projectId: order.projectId, serverNow: "2026-11-27T06:00:00Z", items: [order], total: 1, limit: 20, offset: 0, availableVendors: [{ id: order.vendorId, name: order.vendorName }, { id: "vendor-b", name: "Synthetic Stone" }] };
 }

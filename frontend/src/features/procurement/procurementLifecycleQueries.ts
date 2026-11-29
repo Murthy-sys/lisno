@@ -5,7 +5,7 @@ export async function refreshProcurementLifecycle(client: QueryClient) {
     ["super-admin-dashboard"], ["project-workflow"], ["project-finance"],
     ["vendor", "work"], ["vendor", "purchase-order"], ["execution"], ["vendor-work"],
     ["procurement-lifecycle"], ["procurement-lifecycle-notifications"], ["site-completion"], ["project-manager"],
-    ["admin", "project-completion-tasks"], ["finance", "work-orders"], ["finance", "work-order-assessment"],
+    ["admin", "project-completion-tasks"], ["admin", "project-completion"], ["finance", "work-orders"], ["finance", "work-order-assessment"],
     ["assigned-projects"], ["project-status"]
   ].map((queryKey) => client.invalidateQueries({ queryKey })));
 }

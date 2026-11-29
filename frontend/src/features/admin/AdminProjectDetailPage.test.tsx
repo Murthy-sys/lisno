@@ -15,6 +15,8 @@ import { AdminProjectDetailPage } from "./AdminProjectDetailPage";
 import { adminProjectKeys } from "./adminProjectsApi";
 import { procurementProjectIdentityKeys } from "./procurementProjectIdentityApi";
 import { server } from "../../test/server";
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
+import { customCostingFixture, customCostingSuggestionsFixture } from "../leads/customCosting.test-support";
 
 beforeEach(() => {
   server.use(http.get("/api/v1/projects/:projectId/design-workflow", ({ params }) =>
@@ -22,6 +24,22 @@ beforeEach(() => {
       projectId: params.projectId, projectName: "Project", serverNow: new Date().toISOString(), floors: []
     } })
   ));
+});
+
+it("opens scoped custom costing for Super Admin before initial Client approval without assigning project Design", async () => {
+  installSuperAdminFinanceSession(["estimation.custom_costing.read", "estimation.custom_costing.manage"], false);
+  const costing = { ...customCostingFixture(), estimateId: "estimate-1", assignment: null, canReadCosts: false };
+  let costingReads = 0;
+  server.use(http.get("/api/v1/admin/projects/project-1", () => HttpResponse.json({ data: project })),
+    http.get("/api/v1/estimates/estimate-1/custom-costing", () => { costingReads += 1; return HttpResponse.json({ data: costing }); }),
+    http.get("/api/v1/estimates/estimate-1/custom-costing/designer-suggestions", () => HttpResponse.json({ data: { ...customCostingSuggestionsFixture(), estimateId: "estimate-1" } })));
+  const user = userEvent.setup(); renderApp(["/admin/projects/project-1"]);
+  await openProjectTool(user, "Custom item costing");
+  expect(await screen.findByRole("button", { name: "Send assignment request to Mira" })).toBeEnabled();
+  expect(screen.getByRole("textbox", { name: "Search Designers by name" })).toBeVisible();
+  expect(costingReads).toBeGreaterThan(0);
+  expect(screen.queryByRole("textbox", { name: /Base cost/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("Initial Client approval is required before assigning a Designer.")).not.toBeInTheDocument();
 });
 
 const project = {
@@ -899,13 +917,18 @@ const completionReady = {
 };
 
 it.each([false, true])("closes an active project from the header without a current finance baseline (finance permission: %s)", async (includeFinancePermissions) => {
-  installSuperAdminFinanceSession(["procurement.project_completion.decide"], includeFinancePermissions);
+  installSuperAdminFinanceSession(["procurement.project_completion.decide", "projects.status.read"], includeFinancePermissions);
   let completed = false;
   let projectRequests = 0;
   let readinessRequests = 0;
   let financeRequests = 0;
   const decisions: Array<Record<string, unknown>> = [];
   server.use(
+    http.get("/api/v1/projects/project-murthy/status", () => HttpResponse.json({ data: {
+      projectId: "project-murthy", projectName: "murthy-1", projectStatus: completed ? "completed" : "active",
+      state: completed ? "completed" : "active", serverNow: "2026-11-28T10:00:00.000Z", issue: null,
+      currentStage: null, pendingActions: [], designSignoff: designSignoffFixture("project-murthy")
+    } })),
     http.get("/api/v1/admin/projects/project-murthy", () => {
       projectRequests += 1;
       return HttpResponse.json({ data: {

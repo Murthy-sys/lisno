@@ -1,0 +1,53 @@
+.design-signoff.ui-surface,
+.ui-app-shell[data-role] .design-signoff.ui-surface {
+  --radius-surface: 0;
+  --radius-control: 0;
+  --button-secondary-bg: var(--lc-surface, var(--color-surface-subtle));
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1.1rem, 2.4vw, 2rem);
+  border: 1px solid var(--color-border);
+  border-radius: 0;
+  background: var(--lc-surface, var(--color-surface-subtle));
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.design-signoff :is(input, textarea, .ui-button),
+.ui-app-shell[data-role] .design-signoff.ui-surface :is(input, textarea, .ui-button) {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: none;
+}
+
+.design-signoff textarea,
+.ui-app-shell[data-role] .design-signoff.ui-surface textarea {
+  background: var(--color-canvas);
+}
+
+.design-signoff .ui-button:is(:hover, :active),
+.ui-app-shell[data-role] .design-signoff.ui-surface .ui-button:is(:hover, :active) {
+  box-shadow: none;
+  transform: none;
+}
+
+.design-signoff :is(input, textarea, .ui-button):focus-visible,
+.ui-app-shell[data-role] .design-signoff.ui-surface :is(input, textarea, .ui-button):focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--button-primary-bg);
+  outline-offset: 3px;
+}
+.design-signoff h2, .design-signoff h3, .design-signoff p { margin: 0; }
+.design-signoff__form { display: grid; gap: .75rem; }
+.design-signoff__confirmation { display: flex; align-items: flex-start; gap: .65rem; line-height: 1.6; }
+.design-signoff__confirmation input { margin-top: .35rem; flex: 0 0 auto; }
+.design-signoff__actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.design-signoff__record, .design-signoff-notice { display: grid; gap: .5rem; padding: 1rem; border: 1px solid var(--color-border, #d5d8cd); }
+.design-signoff-notice { margin-block: .75rem; }
+.design-signoff-notice p, .design-signoff-notice ul { margin: 0; }
+.design-signoff-notice ul { padding-inline-start: 1.25rem; }
+.design-signoff__record { overflow-wrap: anywhere; }
+@media (max-width: 36rem) { .design-signoff__actions > button { width: 100%; } }

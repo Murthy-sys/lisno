@@ -1,3 +1,4 @@
+import { readDesignSignoff } from "../src/services/design-signoff.service.js";
 import { insertProjectInitiationDefault } from "./helpers/project-initiation-defaults.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
@@ -138,6 +139,13 @@ describe("collaborative estimation service journey", () => {
       submittedRevisionIds: ["journey-drawing-revision"], attachments: [{ uploadId: "journey-upload", filename: "plan.pdf", mimeType: "application/pdf", byteSize: pdfBytes.length, sha256: sha256Hex(pdfBytes), storageReference: "synthetic/plan.pdf" }],
       submittedById: designer.id, submittedAt: at, assignedAdminId: admin.id, deliveryStatus: "disabled", status: "pending", version: 1 });
     await workflow.decideDesignReviewAsAdmin({ actor: admin, roundId: "journey-design-round", expectedVersion: 1, decision: "approve", note: "Signed client design approval", proof: { storageReference: "synthetic/design-approval.pdf", originalFilename: "approval.pdf", mimeType: "application/pdf", byteSize: pdfBytes.length, sha256: sha256Hex(pdfBytes) } });
+    expect(await ProjectModel.findById(project.id).lean()).toMatchObject({ status: "planning" });
+    const signoff = await readDesignSignoff(project.id, undefined, designer);
+    expect(signoff).toMatchObject({ canSignOff: true, procurementAllowed: false });
+    await workflow.signOffDesign(designer, project.id, { expectedReviewRoundId: signoff.source!.reviewRoundId,
+      expectedDesignPlanVersion: signoff.source!.designPlanVersion, expectedDesignLifecycleVersion: signoff.source!.designLifecycleVersion,
+      expectedSourceDigest: signoff.source!.sourceDigest, expectedAssignmentDigest: signoff.source!.assignmentDigest,
+      confirmation: true, note: null, idempotencyKey: "journey-designer-signoff" });
     expect(await ProjectModel.findById(project.id).lean()).toMatchObject({ status: "planning" });
     const final = await publish(); await approve(final.clientReview);
     expect(await EstimateModel.findById(estimateId).lean()).toMatchObject({ estimation: { editClosedAt: at.toISOString(), finalApproval: { reviewRoundId: final.clientReview.id, designReviewRoundId: "journey-design-round", requirementsVersion: 2 } } });

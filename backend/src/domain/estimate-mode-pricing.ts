@@ -2,7 +2,7 @@ import { calculateEstimatePmcPayable, readEstimatePmcPricing, type EstimatePmcPr
 import { isKnowledgeModeTier } from "./ai-estimator-knowledge-mode-tiers.js";
 import { hasInHouseComponents, selectedInHouseComponents, selectedInHouseBaseRate, type InHouseComponentRate } from "./ai-estimator-knowledge-in-house-components.js";
 export const ESTIMATE_PRICING_MODES = ["pmc", "sub_vendor", "in_house"] as const;
-export const ESTIMATE_RATE_SOURCES = ["configuration", "manual"] as const;
+export const ESTIMATE_RATE_SOURCES = ["configuration", "manual", "designer_approved"] as const;
 export type EstimatePricingMode = (typeof ESTIMATE_PRICING_MODES)[number];
 export type EstimateRateSource = (typeof ESTIMATE_RATE_SOURCES)[number];
 export type EstimateModeBaseRatesPaise = Record<EstimatePricingMode, number | null>;

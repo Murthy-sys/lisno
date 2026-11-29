@@ -344,6 +344,13 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
     async findVendorInvitationTarget(vendorId) {
       return clone(state.vendorInvitationTargets?.find((vendor) => vendor.id === vendorId) ?? null);
     },
+    async findProjectDesignSignoff(projectId) {
+      return clone(state.projectDesignSignoffs?.find(row => row.projectId === projectId) ?? {
+        projectId, estimateId: null, state: "source_issue" as const, responsibleDesigner: null,
+        source: null, clientApproval: null, signoff: null, canSignOff: false, procurementAllowed: false,
+        blockers: [{ code: "DESIGN_SIGNOFF_REQUIRED", message: "Awaiting designer signoff before Procurement can proceed." }]
+      });
+    },
     async findProjectStatusEstimateEvidence(projectId) {
       const evidence = clone(state.projectStatusEstimateEvidence?.find(row => row.projectId === projectId) ?? {
         projectId,

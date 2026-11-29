@@ -1,0 +1,104 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { DesignSignoffCommand, DesignSignoffView } from "../../../../shared/projects/designSignoff";
+import { ApiError } from "../../api/client";
+import { Button } from "../../components/ui/Button";
+import { Textarea } from "../../components/ui/Field";
+import { Surface } from "../../components/ui/Surface";
+import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQueries";
+import { refreshProcurementLifecycle } from "../procurement/procurementLifecycleQueries";
+import { signOffDesign } from "./projectWorkflowApi";
+import "./designSignoff.css";
+
+export function designSignoffAllowed(view: DesignSignoffView | null | undefined, projectId: string) {
+  return view?.projectId === projectId && view.state === "signed_off" && view.procurementAllowed === true;
+}
+
+function at(value: string) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(date) : "Date unavailable";
+}
+
+export function DesignSignoffNotice({ view, projectId }: { view?: DesignSignoffView | null; projectId: string }) {
+  if (designSignoffAllowed(view, projectId)) return null;
+  const valid = view?.projectId === projectId ? view : null;
+  const title = !valid ? "Designer signoff status unavailable" : valid.state === "awaiting_client_approval" ? "Awaiting Client design approval" : valid.state === "source_issue" ? "Design source needs review" : "Awaiting designer signoff";
+  return <div className="design-signoff-notice" role="status"><strong>{title}</strong>
+    {valid?.blockers.length ? <ul>{valid.blockers.map((blocker, index) => <li key={`${blocker.code}:${index}`}>{blocker.message}</li>)}</ul> : <p>{valid ? "The responsible designer must sign off the approved design before Procurement actions can continue." : "Refresh the project to verify its approved design before making Procurement changes."}</p>}
+    {valid?.responsibleDesigner ? <p>Responsible designer: {valid.responsibleDesigner.name}</p> : null}
+  </div>;
+}
+
+interface Props { projectId: string; actorId: string; view?: DesignSignoffView | null; disabled?: boolean; onRefresh?: () => Promise<unknown>; }
+export function DesignSignoffSection(props: Props) {
+  const source = props.view?.source;
+  const identity = `${props.actorId}:${props.projectId}:${source?.reviewRoundId ?? ""}:${source?.designPlanVersion ?? ""}:${source?.designLifecycleVersion ?? ""}:${source?.sourceDigest ?? ""}:${source?.assignmentDigest ?? ""}`;
+  return <SignoffForm key={identity} {...props} />;
+}
+
+function SignoffForm({ projectId, actorId, view, disabled = false, onRefresh }: Props) {
+  const client = useQueryClient(); const id = useId();
+  const [confirmed, setConfirmed] = useState(false); const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  const [saved, setSaved] = useState<DesignSignoffView | null>(null); const [refreshFailed, setRefreshFailed] = useState(false);
+  const [uncertain, setUncertain] = useState(false); const [conflict, setConflict] = useState(false);
+  const command = useRef<DesignSignoffCommand | null>(null); const pending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const current = saved ?? (view?.projectId === projectId ? view : null);
+  const source = current?.source;
+  const canSign = Boolean(actorId && current?.canSignOff && source && !saved && !disabled && !conflict);
+  const refresh = async () => {
+    await Promise.all([refreshEstimateCollaboration(client), refreshProcurementLifecycle(client), onRefresh?.()]);
+  };
+  async function submit(event?: FormEvent, retry = false) {
+    event?.preventDefault();
+    if (pending.current || (!retry && (!canSign || !confirmed || uncertain)) || (retry && !command.current)) return;
+    if (!retry) command.current = {
+      expectedReviewRoundId: source!.reviewRoundId,
+      expectedDesignPlanVersion: source!.designPlanVersion,
+      expectedDesignLifecycleVersion: source!.designLifecycleVersion,
+      expectedSourceDigest: source!.sourceDigest,
+      expectedAssignmentDigest: source!.assignmentDigest,
+      confirmation: true, note: note.trim() || null, idempotencyKey: crypto.randomUUID()
+    };
+    pending.current = true; setBusy(true); setError("");
+    try {
+      const result = await signOffDesign(projectId, command.current!);
+      if (!mounted.current) return;
+      setSaved(result); setUncertain(false); command.current = null;
+      try { await refresh(); if (mounted.current) setRefreshFailed(false); }
+      catch { if (mounted.current) setRefreshFailed(true); }
+    } catch (cause) {
+      if (!mounted.current) return;
+      const definitive = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
+      if (definitive) {
+        command.current = null; setUncertain(false);
+        const stale = [401, 403, 404, 409].includes(cause.status);
+        setConflict(stale);
+        setError(cause.message);
+        if (stale) await refresh().catch(() => undefined);
+      } else {
+        setUncertain(true);
+        setError("The result could not be confirmed. Retry the saved signoff request to recover its result.");
+      }
+    } finally { pending.current = false; if (mounted.current) setBusy(false); }
+  }
+  return <Surface as="section" className="design-signoff" aria-labelledby={`${id}-title`}>
+    <div><p className="eyebrow">Design release</p><h2 id={`${id}-title`}>Designer signoff</h2></div>
+    <p>The responsible designer confirms the Client-approved design is ready for Procurement.</p>
+    {current?.clientApproval ? <p>Client design approval recorded {at(current.clientApproval.at)}{current.clientApproval.actorName ? ` by ${current.clientApproval.actorName}` : ""}.</p> : null}
+    {source ? <p>Approved design version {source.designPlanVersion}</p> : null}
+    <DesignSignoffNotice view={current} projectId={projectId} />
+    {current?.signoff ? <div className="design-signoff__record"><h3>{current.state === "signed_off" ? "Design signed off" : "Previous designer signoff"}</h3><p>Design version {current.signoff.designPlanVersion} · {current.signoff.signerName} · {at(current.signoff.signedAt)}</p>{current.signoff.note ? <p>{current.signoff.note}</p> : null}</div> : null}
+    {current?.canSignOff && !saved ? <form onSubmit={event => void submit(event)} className="design-signoff__form">
+      <label className="design-signoff__confirmation"><input type="checkbox" checked={confirmed} disabled={!canSign || busy || uncertain} onChange={event => setConfirmed(event.target.checked)} />I confirm that the Client-approved design is ready for Procurement.</label>
+      <label htmlFor={`${id}-note`}>Signoff note (optional)</label><Textarea id={`${id}-note`} value={note} maxLength={2000} rows={3} disabled={!canSign || busy || uncertain} onChange={event => setNote(event.target.value)} />
+      <div className="design-signoff__actions"><Button type="submit" busy={busy} disabled={!canSign || !confirmed || uncertain}>Sign off design</Button>{uncertain ? <Button variant="secondary" disabled={disabled || busy} onClick={() => void submit(undefined, true)}>Retry saved signoff</Button> : null}</div>
+    </form> : null}
+    {error ? <p role="alert">{error}</p> : null}
+    {conflict ? <p>Refresh the Design workspace and review the current approval before signing.</p> : null}
+    {saved ? <p role="status">Designer signoff recorded.{refreshFailed ? " The latest project state could not be loaded." : ""}</p> : null}
+    {refreshFailed || conflict ? <Button variant="secondary" disabled={busy} onClick={() => { void refresh().then(() => { if (mounted.current) { setRefreshFailed(false); setConflict(false); } }).catch(() => { if (mounted.current) setRefreshFailed(true); }); }}>Refresh Design state</Button> : null}
+  </Surface>;
+}

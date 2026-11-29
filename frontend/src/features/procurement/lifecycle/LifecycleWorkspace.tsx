@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../../workflow/DesignSignoffSection";
 import { useEffect, useRef, type ReactNode, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { lifecycleApi, type LifecycleTab } from "./lifecycleApi";
@@ -44,10 +45,11 @@ export function LifecycleWorkspace({ children, ...props }: LifecyclePanelProps &
     const count = tab === "payments" ? attention?.overduePayments : tab === "progress" ? attention?.progressActions : tab === "handover" ? attention?.handoverActions : tab === "signoff" ? attention?.signoffBlockers : visibleSummary?.blockers.filter(blocker => blocker.tab === tab).length;
     return <button key={tab} ref={element => { buttons.current[index] = element; }} id={`lc-tab-${tab}`} role="tab" type="button" aria-selected={active === tab} aria-controls={`lc-panel-${tab}`} tabIndex={active === tab ? 0 : -1} onClick={() => choose(tab)} onKeyDown={event => keydown(event, index)}><span className="lc-tab-step" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>{lifecycleTabLabels[tab]}{count != null && count > 0 ? <span className="lc-tab-count" aria-label={tab === "payments" ? `${count} overdue payment${count === 1 ? "" : "s"}` : `${count} action${count === 1 ? "" : "s"} needed`}>{count}</span> : null}</button>;
   })}</div></nav>
+    {visibleSummary ? <DesignSignoffNotice projectId={props.projectId} view={visibleSummary.designSignoff} /> : null}
     {visibleSummary?.availability === "legacy_completed" ? <p className="lc-message">This project was completed before lifecycle tracking. Its original closeout is retained; earlier inspections and payments have not been invented.</p> : null}
     {tabs.map(tab => <section key={tab} id={`lc-panel-${tab}`} role="tabpanel" aria-labelledby={`lc-tab-${tab}`} hidden={active !== tab} tabIndex={0}>
       {tab === "vendors" ? children ?? <div className="lc-panel"><h2>Bids & vendor appointment</h2><p>Vendor appointment and issued work orders remain in the existing Procurement workspace.</p></div> : visited.current.has(tab) ? <ReadState query={query}>{(summary, stale) => {
-        const panelProps = { ...props, disabled: props.disabled || stale };
+        const panelProps = { ...props, disabled: props.disabled || stale || !designSignoffAllowed(summary.designSignoff, props.projectId) };
         if (tab === "payments") return <PaymentsPanel projectId={props.projectId} actorId={props.actorId} audience={props.audience ?? "procurement"} disabled={panelProps.disabled} />;
         if (tab === "progress") return <ProgressPanel {...panelProps} summary={summary} />;
         if (tab === "handover") return <HandoverPanel {...panelProps} summary={summary} />;

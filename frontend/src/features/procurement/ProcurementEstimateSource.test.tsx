@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,7 +18,7 @@ const readiness: WorkOrderIssueReadiness = {
   required: true, canIssue: true, blockers: [],
   finalSource: { estimateId: "estimate-one", estimateVersion: 4, estimateReviewRoundId: "review-one" }
 };
-const order = { id: "order-one", projectId: "project-one", version: 5, status: "ready_to_issue", issueReadiness: readiness };
+const order = { designSignoff: designSignoffFixture("project-one"), id: "order-one", projectId: "project-one", version: 5, status: "ready_to_issue", issueReadiness: readiness };
 
 describe("procurement release conditions", () => {
   it.each([2, 3] as const)("shows ready v%s work without requesting initial-payment confirmation", (workflowVersion) => {

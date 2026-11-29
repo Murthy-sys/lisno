@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -12,7 +13,7 @@ import { EstimateProcurementItems } from "./EstimateProcurementItems";
 let permissions: PermissionCode[];
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ authorization: { role: "procurement", permissions } }) }));
 const uom = { id: "uom-one", code: "nos", name: "Number", decimalScale: 0, status: "active" as const };
-const project: ProcurementProject = {
+const project: ProcurementProject = { designSignoff: designSignoffFixture("project-one"),
   projectId: "project-one", projectName: "Project One", estimateId: "estimate-one", estimateVersion: 3,
   taskId: "task-one", taskVersion: 1, taskStatus: "open", taskProgress: 0, openedAt: "2026-09-18T00:00:00Z", updatedAt: "2026-09-18T00:00:00Z",
   sections: [{ id: "CA", label: "Carpentry", estimatedAmountPaise: 455055, actualSpendPaise: 0, items: [

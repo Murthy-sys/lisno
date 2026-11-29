@@ -67,7 +67,7 @@ export interface AuthPayload {
 }
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-11-27.procurement-lifecycle.v1" as const;
+  "2026-11-28.custom-costing.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

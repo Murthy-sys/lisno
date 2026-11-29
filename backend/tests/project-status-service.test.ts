@@ -1,3 +1,4 @@
+import { signedDesignSignoffView } from "./helpers/design-signoff-view.js";
 import { describe, expect, it, vi } from "vitest";
 import { statusFixture } from "./helpers/project-status.js";
 import { CHAT_NOW } from "./helpers/project-chat.js";
@@ -47,6 +48,7 @@ describe("project status participant-safe source projection", () => {
         requirementsVersion: 2, designReviewRoundId: "design-a", designPlanVersion: 2, designScopeRevision: 3 });
       evidence.financeSource = { estimateId: estimate.id, estimateVersion: 8, reviewRoundId: "final-a" };
       data.seed.designWorkflowStates = [{ ...emptyDesignWorkflowState("a"), version: 1, initialPaymentAt }];
+      data.seed.projectDesignSignoffs = [signedDesignSignoffView("a", estimate.id, "design-a", 2)];
       data.seed.designPlanReviewSources = [{ projectId: "a", estimateId: estimate.id, designPlanStatus: "approved", designPlanVersion: 2,
         approvedAt: CHAT_NOW, approvedById: "client-a", approvalSource: "client_portal", frozenAt: CHAT_NOW, openFeedback: 0,
         rounds: [{ id: "design-a", projectId: "a", estimateId: estimate.id, designPlanVersion: 2, status: "approved", decision: "approve",
@@ -154,7 +156,7 @@ describe("project status participant-safe source projection", () => {
     expect(await f.service.get(f.actor("sales-a"), "a")).toEqual(client);
     expect(await f.service.get(f.actor("admin-a"), "a")).toEqual(client);
     expect(await f.service.get(f.actor("super"), "a")).toEqual(client);
-    expect(Object.keys(client).sort()).toEqual(["projectId", "projectName", "projectNumber", "projectStatus", "serverNow", "state", "currentStage", "pendingActions", "issue"].sort());
+    expect(Object.keys(client).sort()).toEqual(["designSignoff", "projectId", "projectName", "projectNumber", "projectStatus", "serverNow", "state", "currentStage", "pendingActions", "issue"].sort());
     expect(JSON.stringify(client)).not.toMatch(/chat\.test|subtotal|total|lineItems|proof|storageReference|clientEmail|nextActionAt/);
     expect(mutate).not.toHaveBeenCalled();
     expect(await f.chatRepository.snapshot(async tx => ({ messages: await tx.messages({ projectId: "a", userId: "client-a", filter: "all", limit: 100 }), selections: await tx.selections("a") }))).toEqual(before);

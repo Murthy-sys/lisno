@@ -1,3 +1,4 @@
+import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
 import { effectiveCommercialStatus, estimateWorkingCopyEditable } from "../domain/estimation-lifecycle.js";
 import { createEstimateProposal } from "../domain/estimate-proposal.js";
 import { ApiError } from "../middleware/errors.js";
@@ -41,6 +42,7 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
   if (!estimate.lineItems.some(line => line.included)) {
     throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Save a priced item before viewing the draft quotation PDF.");
   }
+  await assertEstimateCustomCostingReady(estimate);
   assertPublishableConfiguredLines(estimate);
   const hasPmc = estimate.lineItems.some(line => line.included && line.pricingMode === "pmc");
   if (hasPmc) await assertCurrentConfiguredPublication({ ...estimate, lineItems: estimate.lineItems.filter(line => line.included && line.pricingMode === "pmc") });
@@ -62,6 +64,7 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
 
   // Rendering can outlive a save, a membership change or a visibility edit.
   const latest = await currentEstimate();
+  await assertEstimateCustomCostingReady(latest);
   if (hasPmc) {
     assertPublishableConfiguredLines(latest);
     await assertCurrentConfiguredPublication({ ...latest, lineItems: latest.lineItems.filter(line => line.included && line.pricingMode === "pmc") });

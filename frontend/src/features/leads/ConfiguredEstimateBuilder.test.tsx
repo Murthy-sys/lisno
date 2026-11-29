@@ -69,6 +69,25 @@ describe("Main Line customization labels", () => {
     roomTotal: () => 0, roomIcons: {}, moneyPaise, editable: true, pricingModeEditable: false
   });
 
+  it("places the costing action beneath included Custom Main Lines only", async () => {
+    const user = userEvent.setup();
+    const input = props();
+    const mainLine = input.lines.find(line => line.itemType === "main_line")!;
+    const onAssign = vi.fn();
+    const action = (line: ConfiguredLineDraft) => <button onClick={() => onAssign(line.key)}>Assign Designer for {line.mainLineName}</button>;
+    const view = render(<ConfiguredEstimateBuilder {...input} renderCustomCostingAction={action} />);
+    expect(screen.queryByRole("button", { name: /Assign Designer/ })).not.toBeInTheDocument();
+    view.rerender(<ConfiguredEstimateBuilder {...input} renderCustomCostingAction={action}
+      lines={input.lines.map(line => ({ ...line, customizationType: "custom" }))} />);
+    const assign = screen.getByRole("button", { name: "Assign Designer for POP false ceiling" });
+    expect(screen.getAllByRole("button", { name: /Assign Designer/ })).toHaveLength(1);
+    expect(assign.closest(".configured-estimate-line")).toContainElement(screen.getByRole("radio", { name: /^Custom item type.*POP false ceiling/ }));
+    assign.focus(); await user.keyboard("{Enter}"); expect(onAssign).toHaveBeenCalledWith(mainLine.key);
+    view.rerender(<ConfiguredEstimateBuilder {...input} renderCustomCostingAction={action} itemPresentation="catalogue"
+      lines={[{ ...mainLine, customizationType: "custom", included: false, persistedId: "saved-main" }]} />);
+    expect(screen.queryByRole("button", { name: /Assign Designer/ })).not.toBeInTheDocument();
+  });
+
   it("uses native keyboard radios and emits only metadata without requiring pricing-mode access", async () => {
     const user = userEvent.setup();
     const input = props();
@@ -304,7 +323,8 @@ describe("Sales direct catalogue browsing", () => {
     const changes = vi.fn();
     render(<LiveBuilder availableCatalogue={current} initialLines={[retained!]} itemPresentation="catalogue" onLinesChange={changes} />);
     const review = screen.getByRole("region", { name: "Room applicability review" });
-    expect(review).toHaveTextContent("Before GST: ₹864.15");
+    expect(review).toHaveTextContent("Before GST: Incomplete");
+    expect(review).toHaveTextContent("Designer costing and approval required");
     const itemType = within(review).getByRole("group", { name: /Item type for .*POP false ceiling in Living & Dining/ });
     expect(within(itemType).getByRole("radio", { name: /^Custom item type/ })).toBeChecked();
     within(itemType).getAllByRole("radio").forEach(radio => expect(radio).toBeDisabled());

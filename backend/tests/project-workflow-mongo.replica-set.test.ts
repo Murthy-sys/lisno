@@ -1,3 +1,5 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { readDesignSignoff } from "../src/services/design-signoff.service.js";
 import { layoutChoiceFixture, LAYOUT_AT } from "./fixtures/design-layout.js";
 import { DesignerAssignmentRequestModel } from "../src/models/DesignerAssignmentRequest.js";
 import { createDesignerAssignmentService } from "../src/services/designer-assignment.service.js";
@@ -1991,6 +1993,20 @@ describe("approved Design plan operational queues", () => {
       version: 2
     });
 
+    // Client approval is durable while Procurement remains pending the responsible Designer.
+    expect(await EstimateModel.findById(estimateId).lean()).toMatchObject({ designPlanStatus: "approved" });
+    expect(await ProjectModel.findById(projectId).lean()).toMatchObject({ status: "planning", actualStartAt: null });
+    expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(1); // Existing historical task is preserved.
+    expect(openFinance).not.toHaveBeenCalled();
+    const designer = { id: "workflow-designer", name: "Responsible Designer", email: "designer@example.test", role: "designer" as const };
+    await UserModel.collection.insertOne({ _id: designer.id, ...designer, active: true, deletedAt: null } as never);
+    const pendingSignoff = await readDesignSignoff(projectId, undefined, designer);
+    expect(pendingSignoff).toMatchObject({ state: "awaiting_designer_signoff", canSignOff: true, procurementAllowed: false });
+    const signoffCommand = commandFromSignoff(pendingSignoff);
+    await expect(workflow.signOffDesign(designer, projectId, signoffCommand)).resolves.toMatchObject({ state: "signed_off", procurementAllowed: true });
+    await workflow.signOffDesign(designer, projectId, signoffCommand);
+    expect(openFinance).toHaveBeenCalledTimes(1);
+
     const [estimate, project, revision, round, proofCount, tasks] = await Promise.all([
       EstimateModel.findById(estimateId).lean(),
       ProjectModel.findById(projectId).lean(),
@@ -2023,7 +2039,7 @@ describe("approved Design plan operational queues", () => {
     expect(openFinance).toHaveBeenCalledWith({
       projectId,
       designPlanVersion: 1,
-      openedById: superAdmin.id,
+      openedById: designer.id,
       occurredAt: NOW,
       fallbackBaseline: {
         estimateId,
@@ -3368,6 +3384,10 @@ async function createOperationalCompletionFixture(
     createdAt,
     updatedAt: createdAt
   });
+  await EstimateModel.collection.insertOne({ _id: `estimate-${projectId}`, projectId,
+    status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1,
+    designPlanDesignerId: "workflow-completion-designer" } as never);
+  if (projectState.status !== "completed") await seedApprovedDesignSignoff(projectId, createdAt);
   await ProjectWorkflowTaskModel.create(tasks.map((task) => ({
     _id: task.id,
     dedupeKey: `${task.id}:dedupe`,
@@ -3558,7 +3578,8 @@ describe("collaborative Design approval boundary", () => {
     const finalApproval = { reviewRoundId: "collaborative-final-round", estimateVersion: 7, approvedAt: executionAt.toISOString(), requirementsVersion: 0, designReviewRoundId: "evidence-round", designPlanVersion: 3, designScopeRevision: 1 };
     await EstimateModel.updateOne({ _id: "evidence-estimate" }, { $set: { designPlanStatus: "approved", designPlanVersion: 3, "estimation.finalApproval": finalApproval, "estimation.approvedDesignScopeRevision": 1, "estimation.editClosedAt": executionAt.toISOString() } });
     await EstimateClientReviewRoundModel.collection.insertOne({ _id: finalApproval.reviewRoundId, dedupeKey: "collaborative-final-round", sendGeneration: 2, estimateId: "evidence-estimate", projectId: "evidence-project", estimateVersion: 7, phase: "post", status: "approved", decision: "approve", decidedById: "evidence-client", decisionSource: "client_portal", decidedAt: executionAt, estimateSnapshot: { lineItems: [], subtotal: 0, gst: 0, total: 0, subtotalPaise: 0, gstPaise: 0, totalPaise: 0 } } as never);
-    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "evidence-round" }, { $set: { designPlanVersion: 3, status: "approved", decision: "approve" } });
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "evidence-round" }, { $set: { designPlanVersion: 3, status: "approved", decision: "approve", decidedAt: executionAt, decidedById: "evidence-client", decisionSource: "client_portal" } });
+    await seedApprovedDesignSignoff("evidence-project", executionAt);
     await mongoose.connection.transaction(session => ensurePendingProjectFinanceBucket({ workflowVersion: 2, projectId: "evidence-project", estimateId: "evidence-estimate", estimateVersion: 7, estimateReviewRoundId: finalApproval.reviewRoundId, approvedSubtotalRupees: 0, approvedGstRupees: 0, approvedContractTotalRupees: 0, createdById: "evidence-client", occurredAt: executionAt }, session));
   }
   it("keeps early Site assignments outside execution queues and KPI after ten days", async () => {
@@ -3650,6 +3671,10 @@ describe("collaborative Design approval boundary", () => {
     expect(await EstimateModel.findById("evidence-estimate").lean()).toMatchObject({ designPlanStatus: "approved", estimation: {
       editClosedAt: NOW.toISOString(), finalApproval: { reviewRoundId: "quotation-final", designReviewRoundId: null, designPlanVersion: null },
       designApproval: { reviewRoundId: "evidence-round", estimateReviewRoundId: "quotation-final", designScopeRevision: 1 } } });
+    expect(await QuotationDesignHandoffModel.countDocuments({ estimateId: "evidence-estimate" })).toBe(0);
+    expect(await ProjectModel.findById("evidence-project").lean()).toMatchObject({ status: "planning" });
+    const signoff = await readDesignSignoff("evidence-project", undefined, f.designer);
+    await f.workflow.signOffDesign(f.designer, "evidence-project", commandFromSignoff(signoff));
     expect(await QuotationDesignHandoffModel.countDocuments({ estimateId: "evidence-estimate" })).toBe(1);
     expect(await ProjectModel.findById("evidence-project").lean()).toMatchObject({ status: "active", actualStartAt: NOW });
     expect(await DesignWorkflowStateModel.findById("evidence-project").lean()).toBeNull();
@@ -3764,3 +3789,11 @@ describe("collaborative Design approval boundary", () => {
     await expect(f.workflow.reconcileDesignScope(f.designer, "evidence-project", 1, 2)).rejects.toMatchObject({ code: "ESTIMATE_EDIT_WINDOW_CLOSED" });
   });
 });
+
+function commandFromSignoff(view: Awaited<ReturnType<typeof readDesignSignoff>>) {
+  if (!view.source) throw new Error(`Missing approved source: ${view.blockers.map(blocker => blocker.code).join(", ")}`);
+  return { expectedReviewRoundId: view.source.reviewRoundId, expectedDesignPlanVersion: view.source.designPlanVersion,
+    expectedDesignLifecycleVersion: view.source.designLifecycleVersion, expectedSourceDigest: view.source.sourceDigest,
+    expectedAssignmentDigest: view.source.assignmentDigest, confirmation: true as const, note: null,
+    idempotencyKey: `workflow-signoff-${view.projectId}` };
+}

@@ -1,3 +1,5 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Pencil, Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -22,6 +24,7 @@ import { procurementKeys } from "./procurementApi";
 import "./projectProcurementItems.css";
 
 interface Props {
+  designSignoff?: DesignSignoffView;
   projectId: string;
   projectName: string;
   source?: ProcurementParentSource;
@@ -36,13 +39,13 @@ export function ProjectProcurementItems(props: Props) {
   return <ProjectProcurementItemsTable key={JSON.stringify([projectId, source, unassigned])} {...props} />;
 }
 
-function ProjectProcurementItemsTable({ projectId, projectName, source, estimateItem, unassigned = false, assignmentOptions, onEditorRequested }: Props) {
+function ProjectProcurementItemsTable({ projectId, projectName, source, estimateItem, unassigned = false, assignmentOptions, onEditorRequested, designSignoff }: Props) {
   const id = useId();
   const [expanded, setExpanded] = useState(!estimateItem);
   const auth = useAuth();
   const queryClient = useQueryClient();
   const canRead = hasFrontendPermission(auth.authorization, "procurement.items.read");
-  const canManage = hasFrontendPermission(auth.authorization, "procurement.items.manage");
+  const canManage = hasFrontendPermission(auth.authorization, "procurement.items.manage") && designSignoffAllowed(designSignoff, projectId);
   const [searchInput, setSearchInput] = useState("");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);

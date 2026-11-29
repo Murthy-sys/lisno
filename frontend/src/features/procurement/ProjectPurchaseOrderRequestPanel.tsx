@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
@@ -163,7 +164,7 @@ function assignmentLabel(line: PurchaseOrderPreparationEstimateLine) {
   return [line.roomName, line.mainBasketName, line.subBasketName, line.mainLineName || "Estimate main line"].filter(Boolean).join(" / ");
 }
 
-export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canManage, canReadItems, canManageItems,
+export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canManage: canManagePermission, canReadItems, canManageItems: canManageItemsPermission,
   projectSourceStale = false, currentEstimate }: {
   projectId: string; projectName: string; canManage: boolean; canReadItems: boolean; canManageItems: boolean;
   projectSourceStale?: boolean; currentEstimate?: { estimateId: string; estimateVersion: number };
@@ -190,6 +191,9 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
   const modeKeyRef = useRef<{ signature: string; key: string } | null>(null);
   const previewTasksRef = useRef(new Map<string, ModePreviewTask>());
   const source = preparation.data;
+  const designAllowed = designSignoffAllowed(source?.designSignoff, projectId);
+  const canManage = canManagePermission && designAllowed;
+  const canManageItems = canManageItemsPermission && designAllowed;
   const projectSourceMismatch = projectSourceStale || Boolean(currentEstimate && source &&
     (currentEstimate.estimateId !== source.estimateSource.estimateId || currentEstimate.estimateVersion !== source.estimateSource.estimateVersion));
   const canUseRecoveryFailure = preparation.isError && preparation.error instanceof ApiError &&
@@ -542,12 +546,12 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
 
   const itemsBusy = itemWorkflowBusy || editItem.isPending || prepareRemoveItem.isPending || removeItem.isPending ||
     modeSave.isPending || applyRate.isPending || quote.isPending || send.isPending;
-  const recoveryBusy = (projectSourceMismatch && !canUseRecoveryFailure) || preparation.isFetching || Boolean(editor) || Boolean(removing) ||
+  const recoveryBusy = !designAllowed || (projectSourceMismatch && !canUseRecoveryFailure) || preparation.isFetching || Boolean(editor) || Boolean(removing) ||
     editItem.isPending || prepareRemoveItem.isPending || removeItem.isPending || modeSave.isPending ||
     applyRate.isPending || quote.isPending || send.isPending || (preparation.isError && !canUseRecoveryFailure);
-  const removalBlocked = (projectSourceMismatch && !(removing?.recovery && canUseRecoveryFailure)) || preparation.isFetching ||
+  const removalBlocked = !designAllowed || (projectSourceMismatch && !(removing?.recovery && canUseRecoveryFailure)) || preparation.isFetching ||
     (preparation.isError && !(removing?.recovery && canUseRecoveryFailure));
-  const editorSourceStale = Boolean(editor && (!source || projectSourceMismatch || preparation.isFetching || preparation.isError ||
+  const editorSourceStale = Boolean(editor && (!designAllowed || !source || projectSourceMismatch || preparation.isFetching || preparation.isError ||
     editor.estimate.estimateId !== source.estimateSource.estimateId ||
     editor.estimate.estimateVersion !== source.estimateSource.estimateVersion ||
     editor.estimate.estimateReviewRoundId !== source.estimateSource.estimateReviewRoundId ||
@@ -633,6 +637,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
   }
 
   return <div className="purchase-orders__project-request">
+    <DesignSignoffNotice projectId={projectId} view={source?.designSignoff} />
     <div className="purchase-orders__request-heading"><div><p className="eyebrow">Project order preparation</p>
       <h3 ref={itemFallbackFocusRef} tabIndex={-1}>Planned purchase order</h3><p>Review every approved estimate line for {projectName}, confirm its mode and supplier tax, then obtain a backend quote.</p></div></div>
     {outdatedModeSessions.length ? <InlineMessage tone="warning" action={<Button variant="secondary" size="compact" onClick={() => {

@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
@@ -48,7 +49,8 @@ beforeEach(async () => {
   const line = { id: "line-a", catalogueId: "CA01", roomName: "Living", roomId: "room-a", specification: "Material A", unit: "nos", quantity: 2, rate: 100, included: true, amount: 200 };
   await EstimateModel.create({ _id: "estimate-a", leadId: "lead-a", ownerId: designer.id, projectId: "project-a", status: "client_approved", version: 2, propertyType: "villa", lineItems: [{ ...line, source: "configuration", mainLineId: "main-a" }],
     subtotal: 200, gst: 36, total: 236, reviews: [{ actorId: designer.id, action: "client_approved", note: "Approved", occurredAt: at }],
-    designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: at, designPlanApprovedById: designer.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: at });
+    designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: designer.id, designPlanApprovedAt: at, designPlanApprovedById: designer.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: at });
+  await seedApprovedDesignSignoff("project-a", at);
   await EstimateClientReviewRoundModel.collection.insertOne({ _id: "round-a", estimateId: "estimate-a", estimateVersion: 1, status: "approved", decision: "approve", decisionSource: "admin_proof", decidedAt: at, decidedById: designer.id,
     estimateSnapshot: { clientName: "Client A", projectName: "Synthetic A", location: "Fixture", propertyType: "villa", lineItems: [line], subtotal: 200, gst: 36, total: 236 } } as never);
   await AiEstimatorKnowledgeMainLineModel.collection.insertOne({ _id: "main-a", name: "Material A", nameNormalized: "material-a", basketId: "basket-a", subBasketId: "sub-a", status: "draft", itemType: "main_line", draftRevisionId: "revision-a", activeRevisionId: null, version: 1 } as never);

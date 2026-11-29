@@ -28,6 +28,7 @@ import { ProjectFinanceBucketModel } from "../src/models/ProjectFinanceBucket.js
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 let key = 0;
@@ -71,6 +72,22 @@ async function recordInput(f: Fixture, id: string, amountPaise: number, mileston
 }
 
 describe("procurement external payment integrity", () => {
+  it("retains payment history, overdue alerts and exact replay while blocking unsigned payment changes", async () => {
+    const f = await fixture("unsigned-payments"); await ready(f); const current = await order(f);
+    const payload = { ...await recordInput(f, "payment-before-signoff-gate", 10000), orderId: f.orderId,
+      expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: "payment-before-signoff-key" };
+    const paid = await service.command(f.buyer, f.projectId, payload);
+    const history = await service.history(f.finance, f.projectId);
+    await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId });
+    const page = await service.list(f.finance, f.projectId, { status: "overdue" });
+    expect(page.designSignoff).toMatchObject({ procurementAllowed: false, state: "awaiting_designer_signoff" });
+    expect(page.items[0]).toMatchObject({ paidPaise: 10000, allowedActions: [] });
+    expect(await service.history(f.finance, f.projectId)).toEqual(history);
+    expect(await service.command(f.buyer, f.projectId, payload)).toEqual(paid);
+    await expect(command(f, { action: "reverse", transactionId: "payment-before-signoff-gate", reason: "Correction while unsigned" }))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(await ProcurementPaymentTransactionModel.countDocuments({ projectId: f.projectId })).toBe(1);
+  });
   it("separates gross, withholding and net across unequal projects; reads do not initialize money", async () => {
     const a = await fixture("a", 60000), b = await fixture("b", 140000);
     await FinanceLedgerEntryModel.collection.insertMany([{ _id: "cost-a", projectId: a.projectId, bucketId: "bucket-a", amountPaise: 31000 }, { _id: "cost-b", projectId: b.projectId, bucketId: "bucket-b", amountPaise: 73000 }] as any);

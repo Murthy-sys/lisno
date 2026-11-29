@@ -19,6 +19,8 @@ import type { EstimationCatalogue } from "./estimationCatalogueApi";
 import type { EstimateClassification, EstimatePricingMode } from "./leadsApi";
 import { configuredInHouseGoverned, createConfiguredLine, configuredLineCanInclude, configuredPmcMargin, configuredModeBaseRate, configuredTierPricing, formatRateInput, configuredTierGroupKey, configuredLineInTierGroup, type ConfiguredTierGroupScope, configuredAttributedAmountPaise, configuredUsesComponentPricing, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredLineAmountPaise, configuredLinePreviewAmountPaise, configuredTierUnavailableReason, configuredTierSelectionUnavailableReason, configuredQuantityUnits, parseSellingRate, type ConfiguredLineDraft } from "./configuredEstimate";
 import { EstimateInHouseComponents } from "./EstimateInHouseComponents";
+import { configuredCustomPriceIsCurrent, configuredLineIsCustom } from "./configuredEstimate";
+import { customCostingStateLabels } from "./CustomCostingPanel";
 import { EstimatorRecommendations, type RecommendationReadState } from "./EstimatorRecommendations";
 import { recommendationTargetIdentity, type RoomRecommendationView, type RecommendedLineTarget } from "./roomRecommendations";
 import { EstimateBuilderShell, type EstimateShellBasket } from "../estimates/EstimateBuilderShell";
@@ -45,7 +47,7 @@ export function ConfiguredEstimateBuilder({
   onRetryRecommendations = () => {}, onSelectRecommendedLine = () => false, onRemoveRecommendedLine = () => false, onAddLine, recommendationContextKey,
   navigation, viewState, onViewStateChange, onRemoveSubBasket, excludedReviewKeys, reviewContextKey = "current",
   itemPresentation = "selected", onUpdateAvailableLine, recommendationPopup, browseMainBasketIds, onBrowseRecommendationBasket, filterUnpricedItems = editable,
-  recommendationMode = "required", requiredBy, requiredRecommendationIssue, optionalContextByTarget
+  recommendationMode = "required", requiredBy, requiredRecommendationIssue, optionalContextByTarget, renderCustomCostingAction
 }: {
   rooms: readonly Room[];
   activeRoomId: string;
@@ -56,6 +58,7 @@ export function ConfiguredEstimateBuilder({
   lines: readonly ConfiguredLineDraft[];
   onRemoveSubBasket?: (scope: { roomId: string; mainBasketId: string; subBasketId: string }) => void;
   onUpdateLine: (key: string, change: Partial<ConfiguredLineDraft>) => void;
+  renderCustomCostingAction?: (line: ConfiguredLineDraft) => ReactNode;
   tierSuggestionContext?: string;
   getTierComparison?: (scope: ConfiguredTierGroupScope, lines: readonly ConfiguredLineDraft[]) => {
     target: { kind: "lead" | "project"; id: string }; input: EstimateTierComparisonInput;
@@ -124,6 +127,7 @@ export function ConfiguredEstimateBuilder({
     ...basket.subBaskets.flatMap(subBasket => [...subBasket.mainLines, ...(subBasket.temporaryItems ?? [])])
   ].map(item => [recommendationTargetIdentity(item), item]))), [catalogue]);
   const hasVisiblePrice = (line: ConfiguredLineDraft) => {
+    if (configuredLineIsCustom(line) && !line.sourceMissing) return true;
     const source = currentTargets.get(recommendationTargetIdentity({ mainLineId: line.mainLineId,
       basketId: line.mainBasketId, subBasketId: line.subBasketId })) ?? line;
     const mode = estimationLinePricingMode(line);
@@ -383,7 +387,7 @@ export function ConfiguredEstimateBuilder({
     const rowEditable = editable && (!previewById.has(id) || Boolean(onUpdateAvailableLine)) &&
       (!browseCatalogue || line.included || !refreshingAvailableItems && availableItemsState === "ready");
     const selectionBlocked = suggestions.get(configuredTierGroupKey(line))?.selectionBlocked;
-    const row = <ConfiguredLineRow payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
+    const row = <ConfiguredLineRow customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
       requiredBy={requiredBy?.get(line.key)}
       tierEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready" && !selectionBlocked}
       customizationEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready"}
@@ -488,7 +492,7 @@ export function ConfiguredEstimateBuilder({
           <header><h2>Items without a positive base price</h2><span>The current tier or pricing method has no usable configured price. Your selections and saved prices are preserved for review.</span></header>
           {unpricedSelections.map(line => <div className="configured-estimate-saved-line" key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow requiredBy={requiredBy?.get(line.key)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} customizationEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} selectionEditable={line.included} onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow customCostingAction={renderCustomCostingAction?.(line)} requiredBy={requiredBy?.get(line.key)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} customizationEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} selectionEditable={line.included} onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unselected.length ? <section
@@ -499,7 +503,7 @@ export function ConfiguredEstimateBuilder({
           <header><h2>Unselected saved items</h2><span>Recheck the Main Basket to edit or include these items.</span></header>
           {unselected.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={false} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={false} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unavailableSaved.length ? <section
@@ -510,7 +514,7 @@ export function ConfiguredEstimateBuilder({
           <header><h2>Saved items</h2><span>Unavailable in current Configuration</span></header>
           {unavailableSaved.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unavailableNew.length ? <section
@@ -521,7 +525,7 @@ export function ConfiguredEstimateBuilder({
           <header><h2>Unavailable selections</h2><span>Refresh available items or uncheck these new lines before saving.</span></header>
           {unavailableNew.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
     </>}
@@ -600,10 +604,11 @@ function pmcSwitchPricingIssue(line: ConfiguredLineDraft, target: EstimatePricin
   if (rate === null || rate <= 0) return `${tierName} ${methodName} pricing is incomplete for this quantity.`;
 }
 
-function ConfiguredLineCustomization({ line, disabled, onChange }: {
+function ConfiguredLineCustomization({ line, disabled, onChange, showCostingStatus = true }: {
   line: ConfiguredLineDraft;
   disabled: boolean;
   onChange?: (value: NonNullable<ConfiguredLineDraft["customizationType"]>) => void;
+  showCostingStatus?: boolean;
 }) {
   const groupId = useId();
   if (line.itemType !== "main_line") return null;
@@ -618,10 +623,13 @@ function ConfiguredLineCustomization({ line, disabled, onChange }: {
         onChange={() => { if (!disabled) onChange?.(value); }} />
       <span>{value === "standard" ? "Standard" : "Custom"}</span>
     </label>)}</div>
+    {showCostingStatus && line.customizationType === "custom" ? <p className="configured-estimate-line__message">{line.customCostingState
+      ? customCostingStateLabels[line.customCostingState]
+      : line.rateSource === "designer_approved" && line.customCostApproval ? "Designer cost approved" : "Designer costing and approval required"}</p> : null}
   </fieldset>;
 }
 
-function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy }: {
+function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy, customCostingAction }: {
   modeChangeRestriction?: string;
   getPmcToggleTarget: (line: ConfiguredLineDraft) => PmcToggleTarget;
   line: ConfiguredLineDraft;
@@ -634,22 +642,25 @@ function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "stan
   customizationEditable?: boolean;
   onUpdateLine: (key: string, change: Partial<ConfiguredLineDraft>) => void;
   moneyPaise: (value: number) => string;
+  customCostingAction?: ReactNode;
 }) {
   const customizationDisabled = !editable || !customizationEditable || !line.included || line.sourceMissing || Boolean(line.roomMismatch);
-  const componentCalculated = configuredUsesComponentPricing(line);
+  const custom = configuredLineIsCustom(line);
+  const customPending = custom && !line.customCostHistorical && !configuredCustomPriceIsCurrent(line);
+  const componentCalculated = !custom && configuredUsesComponentPricing(line);
   const aggregateOnly = configuredInHouseGoverned(line);
   const rate = parseSellingRate(line.rateInput);
   const amount = configuredLinePreviewAmountPaise(line);
   const grossAmount = payablePaise === undefined ? estimatePriceIncludingGst(amount) : payablePaise;
   const pmcMargin = configuredPmcMargin(line);
-  const netUnitPrice = aggregateOnly ? amount !== null && line.quantity > 0 ? Math.round(amount / line.quantity) : null
+  const netUnitPrice = customPending ? null : aggregateOnly ? amount !== null && line.quantity > 0 ? Math.round(amount / line.quantity) : null
     : componentCalculated ? configuredModeBaseRate(line, "in_house") : rate.kind === "value" ? rate.paise : null;
   const grossUnitPrice = estimatePriceIncludingGst(netUnitPrice);
   const displayPriceOverflow = netUnitPrice !== null && grossUnitPrice === null || amount !== null && grossAmount === null;
-  const amountTooLarge = displayPriceOverflow || !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
+  const amountTooLarge = displayPriceOverflow || !custom && !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
     && configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) !== null;
   const quantityInvalid = configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null;
-  const rateRequired = !componentCalculated && line.included && rate.kind === "blank";
+  const rateRequired = !custom && !componentCalculated && line.included && rate.kind === "blank";
   const rateInvalid = !componentCalculated && rate.kind === "invalid";
   const label = `${line.mainBasketName}${line.subBasketName ? `, ${line.subBasketName}` : ""}, ${line.mainLineName} in ${line.roomName}`;
   const sourceStatus = line.persistedId ? line.sourceItemStatus : line.itemStatus;
@@ -667,7 +678,7 @@ function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "stan
       (referenceMode !== line.pricingMode ? modeChangeRestriction : null) ?? null }));
   const tierAvailabilityId = `${inputId}-tier-availability`;
   const showTierControl = line.included || editable && tierEditable && Boolean(line.persistedId);
-  const selectedTier = line.rateSource === "configuration" ? line.modeTier ?? "signature" : null;
+  const selectedTier = line.rateSource === "configuration" || line.rateSource === "designer_approved" ? line.modeTier ?? "signature" : null;
   const required = line.included && Boolean(requiredBy?.length);
   const step = 10 ** -line.uomDecimalScale;
   const changeQuantity = (direction: -1 | 1) => {
@@ -680,10 +691,10 @@ function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "stan
       accessibleLabel={`Include ${line.mainLineName} in ${line.roomName}${required ? `, required by ${requiredBy!.join(", ")}` : ""}`}
       onToggle={included => onUpdateLine(line.key, { included })} />}
     tier={showTierControl ? <EstimateLineTierOptions label={label} groupName={`line-tier-${line.key}`}
-      value={line.rateSource === "configuration" ? line.modeTier ?? "signature" : null}
+      value={selectedTier}
       options={tierOptions} disabled={!editable || !tierEditable || line.sourceMissing} availabilityId={tierAvailabilityId}
       onChange={modeTier => { if (editable && tierEditable && !tierOptions.find(option => option.value === modeTier)?.disabledReason) onUpdateLine(line.key, { modeTier, rateSource: "configuration" }); }} /> : null}
-    type={line.itemType === "main_line" ? <ConfiguredLineCustomization line={line} disabled={customizationDisabled}
+    type={line.itemType === "main_line" ? <ConfiguredLineCustomization line={line} disabled={customizationDisabled} showCostingStatus={!customCostingAction}
       onChange={customizationType => onUpdateLine(line.key, { customizationType })} /> : null}
     pricing={line.included ? <EstimatePricingModeControl variant="pmc-only" mode={line.pricingMode ?? (editable ? referenceMode : undefined)} label={label}
       groupName={`line-pricing-mode-${line.key}`} editable={editable && !modeChangeRestriction && !line.sourceMissing} disabled={Boolean(pmcUnavailableReason)} disabledReason={pmcUnavailableReason ?? undefined}
@@ -697,6 +708,7 @@ function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "stan
         onToggle={() => onUpdateLine(line.key, { included: !line.included })}
         onResetQuantity={line.dimensionsMandatory ? undefined : () => onUpdateLine(line.key, { quantity: 1 })} />
     </>}>
+    {custom && line.included && line.itemType === "main_line" ? customCostingAction : null}
     {required ? <p className="configured-estimate-line__message">Required by {requiredBy!.join(", ")}. Remove the source item first to exclude this item.</p> : null}
     {line.included && line.pricingMode === "pmc" ? <p className="configured-estimate-line__message">
       Maximum Lisno margin (before tax): {pmcMargin ? `${pmcMargin.pmcMarginBps / 100}% · ${moneyPaise(pmcMargin.pmcMarginAmountPaise)}` : "Unavailable"}
@@ -713,8 +725,8 @@ function ConfiguredLineRow({ line, payablePaise, inheritedClassification = "stan
     {line.included && line.pricingMode === "in_house" && !aggregateOnly && line.inHouseComponents !== undefined ? <div className="configured-estimate-line__options">
       <EstimateInHouseComponents line={line} editable={editable} onChange={(selectedInHouseComponentIds) => onUpdateLine(line.key, { selectedInHouseComponentIds })} />
     </div> : null}
-    <EstimateComponentPricingStatus line={line} editable={editable}
-      displayedIssue={editable ? configuredInHouseSelectionIssue(line) : undefined} />
+    {!custom ? <EstimateComponentPricingStatus line={line} editable={editable}
+      displayedIssue={editable ? configuredInHouseSelectionIssue(line) : undefined} /> : null}
     {rateRequired || rateInvalid ? <p id={`${inputId}-message`} className="configured-estimate-line__message error">{rateRequired ? "Configured price unavailable" : "Saved price is invalid. Choose an available configured tier."}</p> : null}
     {quantityInvalid && !line.dimensionsMandatory ? <p className="configured-estimate-line__message error">Quantity must match {line.uomName} precision.</p> : null}
     {amountTooLarge ? <p id={`${inputId}-amount-overflow`} className="configured-estimate-line__message error">Amount too large for this quantity and price.</p> : null}

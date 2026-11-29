@@ -516,11 +516,12 @@ describe("OpenAPI and Swagger UI", () => {
       });
     }
     expect(schemas.ConfiguredEstimateLineInput).toHaveProperty("properties.pricingMode.enum", ["pmc", "sub_vendor", "in_house"]);
-    expect(schemas.ConfiguredEstimateLineInput).toHaveProperty("properties.rateSource.enum", ["configuration", "manual"]);
+    expect(schemas.ConfiguredEstimateLineInput).toHaveProperty("properties.rateSource.enum", ["configuration", "manual", "designer_approved"]);
+    expect(schemas.ConfiguredEstimateLineInput).toHaveProperty("properties.customCostApproval.required", ["decisionId", "sourceFingerprint"]);
     expect(schemas.ConfiguredEstimateLineInput!.required).not.toContain("pricingMode");
     expect(schemas.ConfiguredEstimateLineInput!.required).not.toContain("rateSource");
     expect(schemas.ClientEstimateSnapshot).toHaveProperty("properties.lineItems.items.properties.pricingMode.enum", ["pmc", "sub_vendor", "in_house"]);
-    expect(schemas.ClientEstimateSnapshot).toHaveProperty("properties.lineItems.items.properties.rateSource.enum", ["configuration", "manual"]);
+    expect(schemas.ClientEstimateSnapshot).toHaveProperty("properties.lineItems.items.properties.rateSource.enum", ["configuration", "manual", "designer_approved"]);
   });
   it("documents optional bedroom counts and frozen room metadata without requiring them on legacy snapshots", () => {
     const schemas = componentSchemas();
@@ -1487,7 +1488,7 @@ describe("OpenAPI and Swagger UI", () => {
     }
   });
 
-  it("contains all 600 routes without versioning paths twice", () => {
+  it("contains all 610 routes without versioning paths twice", () => {
     const methods = new Set(["get", "post", "put", "patch", "delete"]);
     const operationCount = Object.values(openApiDocument.paths).reduce(
       (total, pathItem) =>
@@ -1496,7 +1497,7 @@ describe("OpenAPI and Swagger UI", () => {
     );
 
     expect(operationCount).toBe(HUMAN_JWT_OPERATION_LIST.length + 21);
-    expect(operationCount).toBe(600);
+    expect(operationCount).toBe(610);
     expect(Object.keys(openApiDocument.paths).some((path) =>
       path.startsWith("/api/v1")
     )).toBe(false);

@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-split.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { LeadModel } from "../src/models/Lead.js";
@@ -168,12 +169,16 @@ describe("project status Mongo snapshot reads", () => {
           roomName: "Hall", specification: "Electrical", unit: "unit", quantity: 1, amount: 100, rate: 100 }] } });
     await DesignPlanReviewRoundModel.collection.insertOne({ _id: "design-a", estimateId: "estimate-a", projectId: "a", designPlanVersion: 1,
       designScopeRevision: 2, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: "client-a", decidedByRole: "client",
-      decidedAt: new Date(CHAT_NOW), submittedRevisionIds: ["drawing-revision-a"] });
+      decidedAt: new Date(CHAT_NOW), submittedRevisionIds: ["drawing-revision-a"], attachments: [{ uploadId: "drawing-upload-a", sha256: "a".repeat(64) }] });
     await EstimateDesignDrawingModel.collection.insertOne({ _id: "drawing-a", estimateId: "estimate-a", active: true });
     await EstimateDesignRevisionModel.collection.insertOne({ _id: "drawing-revision-a", drawingId: "drawing-a", revisionNumber: 1,
       reviewStatus: "approved", reviewerId: "client-a", reviewedAt: new Date(CHAT_NOW) });
     await ProjectFinanceBucketModel.collection.updateOne({ _id: "budget-a" }, { $set: { effectiveBaseline: {
       estimateId: "estimate-a", estimateVersion: 8, estimateReviewRoundId: "final-a" } } });
+    const awaitingSignoff = await f.statusService.get(f.actor("client-a"), "a");
+    expect(awaitingSignoff.designSignoff).toMatchObject({ procurementAllowed: false });
+    expect(awaitingSignoff.pendingActions).toContainEqual(expect.objectContaining({ action: "Sign off the Client-approved design before Procurement proceeds.", responsibleRole: "designer" }));
+    await seedApprovedDesignSignoff("a", new Date(CHAT_NOW));
     const payment = await f.statusService.get(f.actor("client-a"), "a");
     expect(payment).toMatchObject({ state: "active", currentStage: { key: "purchase_order" } });
     expect(payment.pendingActions).toContainEqual(expect.objectContaining({ stageKey: "purchase_order", responsibleRole: "procurement" }));

@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { readOrderPayments } from "./procurement-payments.service.js";
 import mongoose, { type ClientSession } from "mongoose";
 import PDFDocument from "pdfkit";
@@ -19,6 +21,7 @@ import { storedProcurementVendorProfile } from "./procurement-vendor-profile.js"
 
 type Row = Record<string, any>;
 export interface BasketPackageMonitorDto {
+  designSignoff?: DesignSignoffView;
   award: { id: string; status: "issued"; vendorId: string };
   order: { id: string; orderNumber: string; status: string; revision: number; terms: string | null; vendor: { name: string };
     lines: Array<{ id: string; description: string; quantityMilliUnits: number; uomCode: string;
@@ -56,6 +59,7 @@ export function createProjectPurchaseOrderBasketMonitorService(input: { audit: A
       available: boolean; shareUrl: string | null; blocker: string | null }> {
       return mongoose.connection.transaction(async session => {
         await assertProcurementProjectAccess(actor, projectId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         const { award, order } = await issuedPackage(projectId, basketId, awardId, session);
         const linked = await UserModel.exists({ vendorId: award.vendorId, role: "vendor", active: true }).session(session);
         const vendor = await AiEstimatorKnowledgeVendorModel.findById(award.vendorId).session(session).lean() as Row | null;
@@ -147,7 +151,7 @@ async function readMonitor(projectId: string, basketId: string, awardId: string,
   }
   if (!financeAssessment) push("finance-assessment", "Invoice and withholding review is pending.",
     "Finance", order.approvedAt, "info");
-  return {
+  return { designSignoff: await readDesignSignoff(projectId, session),
     award: { id: awardId, status: "issued", vendorId: String(award.vendorId) },
     order: { id: String(order._id), orderNumber: String(order.orderNumber), status: String(order.status),
       revision: Number(order.approvedRevision), terms: revision.terms ?? null, vendor: { name: String(order.vendorName) },

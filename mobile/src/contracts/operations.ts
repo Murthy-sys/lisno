@@ -16,6 +16,15 @@ export interface ProtectedOperation extends ProtectedOperationPermission {
 }
 
 const PROTECTED_OPERATION_PERMISSIONS = [
+  {"operation":"GET /estimates/:estimateId/custom-costing","permission":"estimation.custom_costing.read"},
+  {"operation":"GET /estimates/:estimateId/custom-costing/designer-suggestions","permission":"estimation.custom_costing.manage"},
+  {"operation":"POST /estimates/:estimateId/custom-costing/requests","permission":"estimation.custom_costing.manage"},
+  {"operation":"POST /estimates/:estimateId/custom-costing/requests/:requestId/cancel","permission":"estimation.custom_costing.manage"},
+  {"operation":"GET /designer/custom-costing-requests","permission":"design.custom_costing.read"},
+  {"operation":"GET /designer/custom-costing-history","permission":"design.custom_costing.read"},
+  {"operation":"POST /designer/custom-costing-requests/:requestId/decision","permission":"design.custom_costing.decide"},
+  {"operation":"PUT /estimates/:estimateId/custom-costing/lines/:lineId","permission":"design.custom_costing.decide"},
+  {"operation":"POST /estimates/:estimateId/custom-costing/lines/:lineId/decision","permission":"design.custom_costing.decide"},
   {"operation":"GET /procurement/projects/:projectId/lifecycle","permission":"procurement.lifecycle.read"},
   {"operation":"GET /procurement/projects/:projectId/lifecycle/reviews","permission":"procurement.lifecycle.read"},
   {"operation":"GET /procurement/projects/:projectId/lifecycle/reviews/:roundId","permission":"procurement.lifecycle.read"},
@@ -313,6 +322,7 @@ const PROTECTED_OPERATION_PERMISSIONS = [
   {"operation":"POST /admin/projects/:projectId/design-assignment","permission":"design.plan_assignment.manage"},
   {"operation":"POST /projects/:projectId/design-plan/reconcile-scope","permission":"estimation.drawing.submit"},
   {"operation":"GET /designer/design-plan-tasks","permission":"design.plan_task.read"},
+  {"operation":"POST /projects/:projectId/design-plan/signoff","permission":"design.plan.signoff"},
   {"operation":"GET /admin/design-plan-response-tasks","permission":"design.plan_response_tasks.read"},
   {"operation":"GET /admin/design-plan-response-tasks/:roundId/attachments/:attachmentIndex","permission":"design.plan_response_tasks.read"},
   {"operation":"GET /admin/design-plan-response-tasks/:roundId/proof","permission":"design.plan_response_tasks.read"},
@@ -598,6 +608,15 @@ const PROTECTED_OPERATION_PERMISSIONS = [
 ] as const satisfies readonly ProtectedOperationPermission[];
 
 const SUPER_ADMIN_BEHAVIORS = [
+  "global_read",
+  "global_read",
+  "admin_override",
+  "admin_override",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
   "deny_personal",
   "deny_personal",
   "deny_personal",
@@ -894,6 +913,7 @@ const SUPER_ADMIN_BEHAVIORS = [
   "deny_personal",
   "admin_override",
   "admin_override",
+  "deny_personal",
   "deny_personal",
   "global_read",
   "global_read",

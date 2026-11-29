@@ -49,8 +49,9 @@ async function loadMarginRows(basketId: string, subBasketId: string, session: Cl
     return { line, revision: revision && revision.mainLineId === line._id && revision.status === selected?.status ? revision : null,
       section: section && section.mainLineId === line._id ? section : null };
   });
-  await loadPendingMarginEdits(lines, { basketId, subBasketId }, session);
-  return { basket, subBasket, lines };
+  const workLines = lines.filter(({ revision }) => revision?.category !== "material");
+  await loadPendingMarginEdits(workLines, { basketId, subBasketId }, session);
+  return { basket, subBasket, lines: workLines };
 }
 
 type MarginRows = Awaited<ReturnType<typeof loadMarginRows>>;

@@ -1,6 +1,8 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "../../auth/AuthProvider";
 
 import { PageHeader } from "../../components/ui/PageHeader";
 import { PageState } from "../../components/ui/PageState";
@@ -28,6 +30,7 @@ function decisionMessage(award: BasketAward, value: "approve" | "reject"): strin
 }
 
 function ApprovalDetail({ item, onBack }: { item: BasketApprovalQueueItem; onBack: () => void }) {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: procurementBasketApprovalKeys.detail(item.awardId), queryFn: ({ signal }) => getBasketApprovalDetail(item.awardId, signal) });
   const [reason, setReason] = useState("");
@@ -48,6 +51,7 @@ function ApprovalDetail({ item, onBack }: { item: BasketApprovalQueueItem; onBac
     queryClient.invalidateQueries({ queryKey: vendorWorkProgressKey(item.projectId) })
   ]);
   const decision = useMutation({ mutationFn: (value: "approve" | "reject") => {
+    if (!designSignoffAllowed(detail.data?.designSignoff, item.projectId)) throw new Error("Designer signoff is required before this decision.");
     if (!detail.data?.proposalRevisionId) throw new Error("The award revision is unavailable. Refresh before deciding.");
     if (value === "reject" && !reason.trim()) throw new Error("Give a rejection reason.");
     if (value === "approve" && item.slot === "budget_override" && reason.trim().length < 10) throw new Error("Give a budget override reason of at least 10 characters.");
@@ -94,7 +98,9 @@ function ApprovalDetail({ item, onBack }: { item: BasketApprovalQueueItem; onBac
     })}</tbody></table></div>
     <div className="procurement-basket__approval-columns"><section><h3>Payment schedule</h3><ol className="procurement-basket__monitor-list">{award.proposal.milestones.map((milestone) => <li key={milestone.id}><strong>{milestone.name}</strong><span>{(milestone.basisPoints / 100).toFixed(2)}% · {formatPaise(milestone.amountPaise)}</span></li>)}</ol></section><section><h3>Required decisions</h3><ul className="procurement-basket__monitor-list">{award.proposal.requiredSlots.map((slot) => { const approval = award.approvals.find((value) => value.slot === slot); return <li key={slot}><strong>{approvalName(slot)}</strong><span>{approval ? approval.decision === "approve" ? "Approved" : "Rejected" : "Pending"}</span></li>; })}</ul></section></div>
     <section className="procurement-basket__approval-rows" aria-label="Payment rows for your approval"><h3>Payment rows for your approval</h3>{!roleSlot ? <p>The budget override covers the full award.</p> : !recordedChips ? <p>Approver chips not recorded on this earlier proposal.</p> : roleRows.length ? <ul className="procurement-basket__monitor-list">{roleRows.map((milestone) => <li key={milestone.id}><strong>{milestone.name}</strong><span>{(milestone.basisPoints / 100).toFixed(2)}% · {formatPaise(milestone.amountPaise)}</span></li>)}</ul> : <p>No payment rows are assigned to this role on the current revision.</p>}</section>
-    <section className="procurement-basket__decision"><h3>Your decision</h3>{alreadyDecided ? <p>This role slot already has a decision on the current revision.</p> : award.status !== "pending_approvals" ? <p>This award is {award.status.replaceAll("_", " ")} and is not awaiting your decision.</p> : <><label>Reason {item.slot === "budget_override" ? "for budget override" : "(required to reject)"}<textarea value={reason} onChange={(event) => { setReason(event.target.value); setError(""); }} /></label><div><button type="button" disabled={decision.isPending || detail.isFetching || item.slot === "budget_override" && reason.trim().length < 10} onClick={() => decision.mutate("approve")}>Approve revision</button><button type="button" disabled={decision.isPending || detail.isFetching || !reason.trim()} onClick={() => decision.mutate("reject")}>Reject revision</button></div></>}{error ? <p role="alert" className="procurement-basket__error">{error}</p> : null}{success ? <p role="status" className="procurement-basket__notice">{success}</p> : null}</section>
+    <DesignSignoffNotice projectId={item.projectId} view={award.designSignoff} />
+    {user?.role === "designer" && !designSignoffAllowed(award.designSignoff, item.projectId) ? <Link to={`/designer/design-plans${award.designSignoff?.estimateId ? `?estimate=${encodeURIComponent(award.designSignoff.estimateId)}` : ""}`}>Open project Design</Link> : null}
+    <section className="procurement-basket__decision"><h3>Your decision</h3>{alreadyDecided ? <p>This role slot already has a decision on the current revision.</p> : award.status !== "pending_approvals" ? <p>This award is {award.status.replaceAll("_", " ")} and is not awaiting your decision.</p> : <><label>Reason {item.slot === "budget_override" ? "for budget override" : "(required to reject)"}<textarea value={reason} onChange={(event) => { setReason(event.target.value); setError(""); }} /></label><div><button type="button" disabled={!designSignoffAllowed(award.designSignoff, item.projectId) || decision.isPending || detail.isFetching || item.slot === "budget_override" && reason.trim().length < 10} onClick={() => decision.mutate("approve")}>Approve revision</button><button type="button" disabled={!designSignoffAllowed(award.designSignoff, item.projectId) || decision.isPending || detail.isFetching || !reason.trim()} onClick={() => decision.mutate("reject")}>Reject revision</button></div></>}{error ? <p role="alert" className="procurement-basket__error">{error}</p> : null}{success ? <p role="status" className="procurement-basket__notice">{success}</p> : null}</section>
   </section>;
 }
 

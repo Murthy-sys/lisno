@@ -1,3 +1,4 @@
+import { readDesignSignoff } from "./design-signoff.service.js";
 import { estimateDimensionSnapshotFields } from "../domain/estimate-dimension-snapshot.js";
 import { createHash } from "node:crypto";
 import { resolveProcurementEstimateMode } from "../domain/procurement-basket-mode-groups.js";
@@ -287,7 +288,7 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
       .sort((left, right) => left.id.localeCompare(right.id)),
     commitments: { committedPaise, committedGstPaise, committedTotalPaise }
   })).digest("hex");
-  return { projectId, orderDefaults, estimateSource, ...(source.preparationSource ? { preparationSource: source.preparationSource } : {}), approvedEstimatePaise, committedPaise, committedGstPaise,
+  return { projectId, designSignoff: await readDesignSignoff(projectId, session), orderDefaults, estimateSource, ...(source.preparationSource ? { preparationSource: source.preparationSource } : {}), approvedEstimatePaise, committedPaise, committedGstPaise,
     committedTotalPaise, remainingPaise: approvedEstimatePaise - committedPaise, estimateLines, sections,
     netPaise, itemCount: actionableRows.length, readyItemCount, blockers, digest };
 }

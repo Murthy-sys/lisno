@@ -10,6 +10,8 @@ import { createAuditService } from "../src/services/audit.service.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
 import type { FileStorage, SaveFileInput } from "../src/storage/storage.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 beforeAll(async () => { replica = await startMongoReplicaSet("lifecycle-evidence"); await ProcurementLifecycleEvidenceModel.syncIndexes(); }, 120000);
@@ -22,6 +24,31 @@ function memoryFiles(onSave?: () => Promise<void>) {
   return { storage, files };
 }
 describe("private lifecycle evidence", () => {
+  it("blocks unsigned uploads before storage while retaining exact uploads and downloads", async () => {
+    const f = await seedLifecycleFixture("unsigned-evidence", { unsigned: true });
+    const { storage, files } = memoryFiles(); const service = createLifecycleEvidenceService(storage);
+    const input = { entityId: "unsigned-visit", purpose: "inspection" };
+    await expect(service.upload(f.buyer, f.projectId, input, [], proof)).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(files.size).toBe(0);
+    await seedApprovedDesignSignoff(f.projectId, new Date("2026-11-28T00:00:00Z"));
+    const first = await service.upload(f.buyer, f.projectId, input, [], proof);
+    await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId });
+    expect(await service.upload(f.buyer, f.projectId, input, [], proof)).toEqual(first);
+    expect(files.size).toBe(1);
+    const changed = { ...proof, data: Buffer.from("%PDF-1.7\nDifferent evidence") };
+    await expect(service.upload(f.buyer, f.projectId, input, [], changed)).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(files.size).toBe(1);
+    const downloaded = await service.read(f.buyer, f.projectId, first.items[0]!.id);
+    downloaded.stream.destroy();
+  });
+  it("cleans saved evidence if signoff becomes unavailable before metadata is committed", async () => {
+    const f = await seedLifecycleFixture("signoff-race");
+    const { storage, files } = memoryFiles(async () => { await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId }); });
+    await expect(createLifecycleEvidenceService(storage).upload(f.buyer, f.projectId, { entityId: "visit", purpose: "inspection" }, [], proof))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(files.size).toBe(0);
+    expect(await ProcurementLifecycleEvidenceModel.countDocuments()).toBe(0);
+  });
   it("automatically retries failed compensation without stopping the reminder sweep", async () => {
     const a = await seedLifecycleFixture("cleanup");
     const { storage, files } = memoryFiles(async () => { await ProjectWorkflowTaskModel.updateOne({ _id: `${a.projectId}-procurement` }, { $set: { assigneeUserId: "replacement" } }); });

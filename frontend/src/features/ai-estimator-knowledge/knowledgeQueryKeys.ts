@@ -16,6 +16,9 @@ import type { KnowledgeModeConfigurationScope } from "../../../../shared/knowled
 
 export const knowledgeQueryKeys = {
   all: ["ai-estimator-knowledge"] as const,
+  materialOptions: (mainLineId?: string) => mainLineId
+    ? ["ai-estimator-knowledge", "material-options", mainLineId] as const
+    : ["ai-estimator-knowledge", "material-options"] as const,
   specificationItemNames: () => ["ai-estimator-knowledge", "specification-item-names"] as const,
   specificationItemNameList: (params: KnowledgeSpecificationItemNameListParams = {}) =>
     ["ai-estimator-knowledge", "specification-item-names", {

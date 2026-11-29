@@ -10,9 +10,10 @@ import { AiEstimatorKnowledgeMainLineModel } from "../../src/models/AiEstimatorK
 import { AiEstimatorKnowledgeRevisionModel } from "../../src/models/AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "../../src/models/AiEstimatorKnowledgeSection.js";
 import type { PublicUser } from "../../src/services/auth.service.js";
+import { seedApprovedDesignSignoff } from "./design-signoff.js";
 export const lifecycleAt=new Date("2026-11-27T06:00:00Z");
 export function lifecycleActor(id:string,role:PublicUser["role"]):PublicUser{return {id,role,name:`Synthetic ${id}`,email:`${id}@example.invalid`};}
-export async function seedLifecycleFixture(suffix="a"){
+export async function seedLifecycleFixture(suffix="a",options:{unsigned?:boolean}={}){
   const projectId=`lifecycle-${suffix}`,buyer=lifecycleActor(`buyer-${suffix}`,"procurement"),finance=lifecycleActor(`finance-${suffix}`,"finance_head"),manager=lifecycleActor(`manager-${suffix}`,"site_manager"),client=lifecycleActor(`client-${suffix}`,"client");
   for(const actor of [buyer,finance,manager,client])await UserModel.collection.insertOne({_id:actor.id,...actor,active:true} as any);
   await ProjectModel.collection.insertOne({_id:projectId,name:`Synthetic project ${suffix}`,status:"active",programManagerId:manager.id,clientId:client.id,assignedDesignerIds:[],completionAuthority:"vendor_client",completionAuthorityVersion:1,completionDecisionId:null,siteCompletionFenceEpoch:0} as any);
@@ -31,5 +32,6 @@ export async function seedLifecycleFixture(suffix="a"){
     await AiEstimatorKnowledgeSectionModel.collection.insertOne({_id:`${mainLineId}-overview`,mainLineId,revisionId:`${mainLineId}-active`,sectionKey:"overview",payload:{closurePriority:`P${i+1}`}} as any);
     await VendorWorkAssignmentModel.collection.insertOne({_id:`${projectId}-assignment-${i}`,projectId,vendorId,orderId,orderRevision:1,lineId:orderLines[i]!.id,sourceLineItemKey:line.id,sourceSectionId:line.mainBasketId,status:"in_progress",progress:i*10,note:"Synthetic update",version:1} as any);
   }
+  await seedApprovedDesignSignoff(projectId,lifecycleAt,options);
   return {projectId,buyer,finance,manager,client,orderId,revisionId,vendorId,lines};
 }

@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createAuditService } from "../src/services/audit.service.js";
@@ -62,7 +63,7 @@ async function readyForReview() {
   const lineItems = [{ id: "source-a", catalogueId: "CA01", roomName: "Living", specification: "Cabinet", unit: "sheet", rate: 250, quantity: 1, included: true, amount: 250 }];
   await EstimateModel.create({ _id: "estimate-a", leadId: "lead-a", ownerId: admin.id, version: 2, status: "client_approved", propertyType: "villa", rooms: [], scopes: [],
     lineItems, subtotal: 250, gst: 0, total: 250, approvalRequired: false, projectId: "project-a", reviews: [{ actorId: admin.id, action: "client_approved", note: "Approved", occurredAt: clock }],
-    designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: clock, designPlanApprovedById: admin.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: clock });
+    designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: designer.id, designPlanApprovedAt: clock, designPlanApprovedById: admin.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: clock });
   await ProjectWorkflowTaskModel.create({ _id: "site-task", dedupeKey: "site-task", projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1,
     kind: "site_execution", title: "Site execution", assigneeRole: "site_manager", assigneeUserId: pm.id, status: "open", progress: 0, version: 1, openedAt: clock });
   await EstimateClientReviewRoundModel.create({ _id: "round-a", estimateId: "estimate-a", leadId: "lead-a", projectId: null, estimateVersion: 1, sendGeneration: 1,
@@ -71,6 +72,7 @@ async function readyForReview() {
     pdfFilename: "approved.pdf", pdfMimeType: "application/pdf", pdfByteSize: 1, pdfSha256: "b".repeat(64), pdfStorageReference: "fixture-approved",
     deliveryStatus: "sent", deliveryAttemptGeneration: 1, deliveryAttemptCount: 1, deliveryAttemptedAt: clock, deliveredAt: clock, assignedAdminId: admin.id,
     status: "approved", decision: "approve", decisionSource: "admin_proof", decisionNote: "Approved", decidedById: admin.id, decidedAt: clock, version: 2 });
+  await seedApprovedDesignSignoff("project-a", clock);
   await closure.except(admin, "project-a", { sourceLineItemKey: "source-a", kind: "externally_fulfilled", reason: "Client supplied and installed the approved cabinet", expectedAuthorityVersion: 1, idempotencyKey: key() });
   return completion.progress(pm, "project-a", { expectedVersion: 0, idempotencyKey: key(), progress: 100, note: "Physical inspection completed" });
 }

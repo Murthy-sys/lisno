@@ -1,3 +1,4 @@
+import type { DesignSignoffCommand, DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import { apiClient } from "../../api/client";
 import type { ExecutionChoiceCommand, ExecutionChoiceView } from "../../../../shared/projects/executionChoice";
 import type { DesignerHandoffView } from "../../api/types";
@@ -473,3 +474,13 @@ export const overrideSectionWorkerAssignment = (input: {
   "/execution/section-worker-assignments/override",
   input
 );
+
+/** Keep the exact command for recovery if the network result is uncertain. */
+export async function signOffDesign(projectId: string, command: DesignSignoffCommand): Promise<DesignSignoffView> {
+  const result = await apiClient.post<DesignSignoffView>(`/projects/${encodeURIComponent(projectId)}/design-plan/signoff`, command);
+  if (result.projectId !== projectId || result.state !== "signed_off" || !result.signoff ||
+    result.signoff.reviewRoundId !== command.expectedReviewRoundId || result.signoff.sourceDigest !== command.expectedSourceDigest) {
+    throw new Error("The signoff response could not be verified. Refresh the project to confirm its state.");
+  }
+  return result;
+}

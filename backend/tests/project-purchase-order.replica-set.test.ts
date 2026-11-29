@@ -33,6 +33,7 @@ import { createProjectPurchaseOrderService, type PurchaseOrderApproval } from ".
 import { createSiteCompletionService } from "../src/services/site-completion.service.js";
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
 
@@ -159,6 +160,7 @@ async function project(projectId: string, subtotal: number, additionalLines: Ext
   await ProjectWorkflowTaskModel.create({ _id: `site-task-${projectId}`, dedupeKey: `${estimateId}:site_execution`, projectId,
     estimateId, designPlanVersion: 1, kind: "site_execution", title: "Coordinate site work", assigneeRole: "site_manager",
     assigneeUserId: siteActor.id, status: "open", progress: 0, version: 1, openedAt: now });
+  await seedApprovedDesignSignoff(projectId, now);
 }
 const line = { procurementItemId: "item-project-po-a", quantityMilliUnits: 1_250, unitPricePaise: 10_000,
   gstBasisPoints: 1_800, scopeType: "execution" as const, description: "Install plywood", targetDate: "2026-10-31",

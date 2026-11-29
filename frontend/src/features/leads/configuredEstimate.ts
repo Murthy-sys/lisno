@@ -5,6 +5,7 @@ import { estimateAggregatePricingMatchesLine, readEstimateAggregatePricing, toEs
 import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentPricingMatchesLine, readEstimateComponentPricing, type EstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
 import { calculateDimensionQuantity, estimateDimensionRulesEqual, type EstimateDimensions, type EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
+import type { CustomCostApprovalReference, CustomCostingLineState } from "../../../../shared/estimation/estimateCustomCosting";
 import type { EstimationCatalogue, EstimationCatalogueBasket, EstimationCatalogueMainLine, EstimationCatalogueSubBasket, EstimationCatalogueTemporaryItem, EstimationModeBaseRatesPaise, EstimationInHouseComponent, EstimationTierPricing, EstimationBasePriceAvailability } from "./estimationCatalogueApi";
 import type { ConfiguredEstimateLine, EstimateClassification, EstimateCustomizationType, EstimatePricingMode, EstimateRateSource } from "./leadsApi";
 import { estimationLinePricingMode, isEstimationLinePriceVisible, isEstimationTierBaseAvailable, isPositiveConfiguredPrice } from "./estimationCatalogueVisibility";
@@ -31,6 +32,10 @@ export interface ConfiguredLineDraft {
   itemType: "main_line" | "temporary";
   classification?: EstimateClassification;
   customizationType?: EstimateCustomizationType;
+  customCostApproval?: CustomCostApprovalReference;
+  customCostingState?: CustomCostingLineState;
+  savedCustomAmountPaise?: number | null;
+  customCostHistorical?: boolean;
   pricingMode?: EstimatePricingMode;
   modeTier?: KnowledgeModeTier;
   applicableTiers?: KnowledgeModeTier[];
@@ -90,6 +95,12 @@ export function configuredLineKey(roomId: string, mainLineId: string): string {
   return JSON.stringify([roomId, mainLineId]);
 }
 
+export const configuredLineIsCustom = (line: Pick<ConfiguredLineDraft, "itemType" | "customizationType">) => line.itemType === "main_line" && line.customizationType === "custom";
+export const configuredCustomPriceIsCurrent = (line: ConfiguredLineDraft) => configuredLineIsCustom(line) && line.rateSource === "designer_approved" &&
+  Boolean(line.customCostApproval?.decisionId && line.customCostApproval.sourceFingerprint) &&
+  (line.customCostingState === undefined || line.customCostingState === "approved" || line.customCostingState === "not_required") &&
+  !line.configurationPricingChanged && !line.sourceMissing && !line.uomNeedsQuantityReview;
+
 export const estimatePricingModeLabels: Record<EstimatePricingMode, string> = {
   pmc: "PMC", sub_vendor: "Sub-Vendor", in_house: "In-house"
 };
@@ -135,6 +146,8 @@ export function configuredTierUnavailableReason(line: TierPricingSource, modeTie
 
 export function configuredLineCanInclude(line: ConfiguredLineDraft): boolean {
   const mode = estimationLinePricingMode(line);
+  if (configuredLineIsCustom(line)) return !line.roomMismatch && !line.sourceMissing && Boolean(mode) &&
+    configuredTierSelectionUnavailableReason(line, line.modeTier ?? "signature") === null;
   return !line.roomMismatch && !line.sourceMissing && isEstimationLinePriceVisible(line, mode) &&
     configuredTierUnavailableReason(line, line.modeTier ?? "signature", mode) === null;
 }
@@ -185,9 +198,13 @@ export function updateConfiguredLinePricing(
   change: Partial<ConfiguredLineDraft>,
   inheritedClassification: EstimateClassification = "standard"
 ): ConfiguredLineDraft {
-  // An estimate label is independent of every pricing input and saved calculation.
   if (change.customizationType !== undefined && Object.keys(change).every(key => key === "customizationType")) {
-    return { ...line, customizationType: change.customizationType };
+    if ((line.customizationType ?? "standard") === change.customizationType) return line;
+    const next = { ...line, customizationType: change.customizationType, customCostApproval: undefined,
+      savedCustomAmountPaise: undefined, savedPmcAmountPaise: undefined, componentPricing: undefined,
+      aggregatePricing: undefined, pricingBasis: undefined, customCostingState: undefined };
+    return change.customizationType === "custom" ? { ...next, rateSource: "configuration", rateInput: "" }
+      : updateConfiguredLinePricing(next, { rateSource: "configuration" }, inheritedClassification);
   }
   // Prices can only change through an explicit Configuration choice, never rate entry.
   if (configuredInHouseGoverned(line)) {
@@ -213,6 +230,11 @@ export function updateConfiguredLinePricing(
   const next = withSelectedTierPricing({ ...line, savedPmcAmountPaise: undefined, pmcVendorPayable: undefined, pmcMarginSnapshot: undefined, ...(explicitTypeOrMode ? { classification } : {}), ...change,
     ...(pricingInputsChanged && !excludesSavedLine ? { pricingBasis: undefined, componentPricing: undefined, aggregatePricing: undefined, componentPricingState: undefined, componentPricingIssue: undefined } : {}),
     ...(tierChanged ? { selectedInHouseComponentIds: [] } : {}) });
+  if (configuredLineIsCustom(next)) {
+    if (excludesSavedLine) return { ...next, customCostApproval: line.customCostApproval, savedCustomAmountPaise: line.savedCustomAmountPaise };
+    return pricingInputsChanged ? { ...next, rateInput: "", rateSource: "configuration", customCostApproval: undefined,
+      savedCustomAmountPaise: undefined, customCostingState: line.customCostApproval ? "stale" : undefined } : next;
+  }
   if (tierChanged || change.modeTier !== undefined && change.rateSource === "configuration") {
     const pricingMode = next.pricingMode ?? (classification === "standard" ? "sub_vendor" : undefined);
     const available = pricingMode && !configuredTierUnavailableReason(next, next.modeTier ?? "signature", pricingMode);
@@ -369,6 +391,7 @@ export function configuredAttributedAmountPaise(lines: readonly ConfiguredLineDr
 
 export function configuredPmcMargin(line: ConfiguredLineDraft) {
   if (line.pricingMode !== "pmc" || !line.included) return null;
+  if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) ? line.pmcMarginSnapshot ?? null : null;
   if (line.savedPmcAmountPaise !== undefined) return line.pmcMarginSnapshot ?? null;
   if (line.sourceMissing || line.roomMismatch || line.uomNeedsQuantityReview || configuredDimensionsIssue(line)) return null;
   return calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale);
@@ -380,6 +403,9 @@ export function configuredLineAmountPaise(line: ConfiguredLineDraft): number | n
 }
 
 export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): number | null {
+  if (configuredLineIsCustom(line) && line.customCostHistorical) return line.savedCustomAmountPaise ?? null;
+  if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) && !configuredDimensionsIssue(line)
+    ? line.savedCustomAmountPaise ?? null : null;
   if (line.savedPmcAmountPaise !== undefined && line.pricingMode === "pmc") return line.savedPmcAmountPaise;
   if (line.uomNeedsQuantityReview || configuredDimensionsIssue(line)) return null;
   if (line.pricingMode === "pmc") {
@@ -420,6 +446,8 @@ export function restoreConfiguredLine(line: ConfiguredEstimateLine): ConfiguredL
     itemType: line.itemType ?? "main_line",
     classification: line.classification ?? "standard",
     ...(line.itemType !== "temporary" ? { customizationType: line.customizationType ?? "standard" } : {}),
+    customCostApproval: line.customCostApproval,
+    ...(line.customizationType === "custom" ? { savedCustomAmountPaise: line.amountPaise } : {}),
     pricingMode: line.pricingMode,
     modeTier: line.modeTier ?? "signature",
     selectedInHouseComponentIds: line.selectedInHouseComponentIds,
@@ -558,17 +586,18 @@ export function buildConfiguredLines(
       return [{ ...saved, roomMismatch: true, sourceMissing: false }];
     }
     const fresh = source ? newLine(room, source.basket, source.subBasket, source.item) : null;
-    if (!fresh) return [{ ...saved, ...(preservePersisted ? {} : { savedPmcAmountPaise: undefined, pmcMarginSnapshot: undefined }), roomMismatch: undefined, sourceMissing: true, modeBaseRatesPaise: undefined, tierPricing: {}, tierDetails: undefined, tierDescriptions: undefined, inHouseComponents: undefined }];
+    if (!fresh) return [{ ...saved, ...(preservePersisted && saved.persistedId && configuredLineIsCustom(saved) ? { customCostHistorical: true } : {}), ...(preservePersisted ? {} : { savedPmcAmountPaise: undefined, pmcMarginSnapshot: undefined }), roomMismatch: undefined, sourceMissing: true, modeBaseRatesPaise: undefined, tierPricing: {}, tierDetails: undefined, tierDescriptions: undefined, inHouseComponents: undefined }];
     const sourceMissing = saved.mainBasketId !== fresh.mainBasketId ||
       saved.subBasketId !== fresh.subBasketId || saved.itemType !== fresh.itemType;
     const selectedFresh = withSelectedTierPricing({ ...fresh, modeTier: saved.modeTier ?? "signature" });
     const governed = saved.pricingMode === "in_house" && (selectedFresh.inHouseUsage !== undefined || selectedFresh.inHousePricingState !== undefined || saved.aggregatePricing !== undefined);
     const storedPricing = saved.aggregatePricing ?? saved.componentPricing;
     const refreshAccepted = saved.configurationPriceRefreshSource === configuredPricingSourceKey(selectedFresh);
-    const pricingChanged = Boolean(saved.configurationPricingChanged || governed && saved.persistedId && !refreshAccepted && (!storedPricing ||
+    const pricingChanged = Boolean(saved.configurationPricingChanged || !configuredLineIsCustom(saved) && governed && saved.persistedId && !refreshAccepted && (!storedPricing ||
       storedPricing.revisionId !== fresh.revisionId || storedPricing.sourceItemVersion !== fresh.itemVersion || storedPricing.sourceRevisionVersion !== fresh.revisionVersion));
     if (preservePersisted && saved.persistedId) return {
       ...saved,
+      ...(configuredLineIsCustom(saved) ? { customCostHistorical: true } : {}),
       roomMismatch: undefined,
       configurationPricingChanged: undefined,
       configurationPricingIssue: undefined,
@@ -609,8 +638,8 @@ export function buildConfiguredLines(
       quantity: measuredQuantity ?? saved.quantity,
       pricingMode: saved.pricingMode,
       selectedInHouseComponentIds: selectedFresh.inHouseUsage !== undefined || selectedFresh.inHousePricingState !== undefined ? undefined : saved.selectedInHouseComponentIds,
-      rateSource: saved.pricingMode === "pmc" && saved.included ? "configuration" : saved.rateSource ?? "manual",
-      rateInput: saved.pricingMode === "pmc" && (saved.included || saved.rateSource === "configuration") ? formatRateInput(configuredModeBaseRate({ ...selectedFresh, quantity: measuredQuantity ?? saved.quantity }, "pmc"))
+      rateSource: configuredLineIsCustom(saved) ? saved.rateSource ?? "configuration" : saved.pricingMode === "pmc" && saved.included ? "configuration" : saved.rateSource ?? "manual",
+      rateInput: configuredLineIsCustom(saved) ? saved.rateInput : saved.pricingMode === "pmc" && (saved.included || saved.rateSource === "configuration") ? formatRateInput(configuredModeBaseRate({ ...selectedFresh, quantity: measuredQuantity ?? saved.quantity }, "pmc"))
         : saved.rateSource === "configuration" && saved.pricingMode &&
         !configuredTierUnavailableReason(selectedFresh, saved.modeTier ?? "signature", saved.pricingMode)
         ? formatRateInput(configuredModeBaseRate({ ...selectedFresh, selectedInHouseComponentIds: saved.selectedInHouseComponentIds }, saved.pricingMode)) : saved.rateInput,
@@ -618,6 +647,10 @@ export function buildConfiguredLines(
       recommendationSourceMainLineIds: saved.recommendationSourceMainLineIds,
       classification: saved.classification,
       ...(saved.itemType === "main_line" ? { customizationType: saved.customizationType ?? "standard" } : {}),
+      customCostApproval: saved.customCostApproval,
+      savedCustomAmountPaise: saved.savedCustomAmountPaise,
+      customCostingState: saved.customCostingState,
+      customCostHistorical: undefined,
       sourceItemStatus: fresh.itemStatus,
       sourceRevisionStatus: fresh.revisionStatus,
       sourceItemVersion: fresh.itemVersion,

@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiEstimatorKnowledgeVendorModel } from "../src/models/AiEstimatorKnowledgeVendor.js";
@@ -74,6 +75,7 @@ async function createProject(projectId: string, assigneeId: string, subtotal: nu
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now,
     designPlanApprovedById: actor.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now
   });
+  await seedApprovedDesignSignoff(projectId, now);
   await EstimateClientReviewRoundModel.create({
     _id: `round-${projectId}`, estimateId, leadId: `lead-${projectId}`, projectId: null, estimateVersion: 1, sendGeneration: 1,
     dedupeKey: (projectId === "project-a" ? "a" : "b").repeat(64), recipientEmail: "client@example.test", recipientEmailNormalized: "client@example.test",
@@ -185,6 +187,7 @@ describe("project vendor suggestions", () => {
     await expect(service.create(actor, "project-a", fields)).rejects.toMatchObject({ status: 404 });
     await EstimateModel.updateOne({ _id: fields.estimateId }, { $set: { designPlanStatus: "approved", designPlanVersion: 2 } });
     await ProjectWorkflowTaskModel.collection.updateOne({ _id: "task-project-a" }, { $set: { designPlanVersion: 2 } });
+    await seedApprovedDesignSignoff("project-a", now);
     expect((await service.list(actor, "project-a", query)).items).toEqual([]);
     await expect(service.update(actor, "project-a", saved.id, { expectedVersion: 1, note: "", status: "withdrawn" })).rejects.toMatchObject({ code: "VENDOR_SUGGESTION_SOURCE_CONFLICT" });
     const current = await service.create(actor, "project-a", { ...fields, designPlanVersion: 2, idempotencyKey: "new-round-request" });

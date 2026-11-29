@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../../workflow/DesignSignoffSection";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
@@ -30,13 +31,14 @@ export function PaymentsPanel({ projectId, actorId, audience = "procurement", di
   if (denied(list.error)) return <p role="alert">Payment information is no longer available to your account.</p>;
   return <section className="payment-workspace" aria-label="Vendor payments">
     <div className="payment-section-head"><div><h2>Vendor payments</h2><p>Track confirmed obligations and completed external payments. Withholding and project expenses remain separate.</p></div><Button variant="secondary" disabled={list.isFetching} onClick={() => void list.refetch()}>Refresh payments</Button></div>
+    {list.data ? <DesignSignoffNotice projectId={projectId} view={list.data.designSignoff} /> : null}
     <div className="payment-filters"><label>Vendor<select value={vendorId} onChange={event => { setVendorId(event.target.value); setOffset(0); }}><option value="">All vendors</option>{(list.data?.availableVendors ?? []).map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label><label>Payment status<select value={status} onChange={event => { setStatus(event.target.value); setOffset(0); }}><option value="">All payment statuses</option>{["overdue", "due_today", "upcoming", "paid", "setup_required"].map(value => <option key={value} value={value}>{paymentLabel(value)}</option>)}</select></label></div>
     {list.isError ? <p role="alert">{paymentError(list.error)} Payment actions are paused until records refresh.</p> : null}
     {!list.data ? <p role="status">{list.isPending ? "Loading vendor obligations…" : "Payment records are unavailable."}</p> : <>
       {!list.data.items.length ? <p>{vendorId || status ? "No issued orders match these payment filters." : "No issued vendor orders are available. Appoint a vendor and issue its order to begin payment setup."}</p> : <nav className="payment-order-list" aria-label="Vendor payment orders">{list.data.items.map(order => <button type="button" key={order.id} aria-current={selectedId === order.id ? "true" : undefined} onClick={() => select(order.id)}><strong>{order.vendorName}</strong><span>{order.orderNumber}</span><span>Remaining: {money(order.remainingPaise)}</span>{order.milestones.some(row => row.timing === "overdue") ? <span className="payment-overdue">Overdue obligation</span> : null}{!order.openingConfirmed ? <span>Historical payments need reconciliation</span> : null}</button>)}</nav>}
       <PaymentPager offset={offset} limit={list.data.limit} total={list.data.total} onChange={setOffset} label="Vendor payment order pages" />
     </>}
-    {[...visitedOrders.current].map(orderId => <div key={`${actorId}:${projectId}:${audience}:${orderId}`} hidden={orderId !== selectedId}><PaymentOrderDetail projectId={projectId} actorId={actorId} audience={audience} orderId={orderId} disabled={disabled || list.isError} /></div>)}
+    {[...visitedOrders.current].map(orderId => <div key={`${actorId}:${projectId}:${audience}:${orderId}`} hidden={orderId !== selectedId}><PaymentOrderDetail projectId={projectId} actorId={actorId} audience={audience} orderId={orderId} disabled={disabled || list.isError || list.isFetching || !designSignoffAllowed(list.data?.designSignoff, projectId)} /></div>)}
   </section>;
 }
 
@@ -53,7 +55,7 @@ function PaymentOrderDetail({ projectId, actorId, audience, orderId, disabled }:
   if (denied(detail.error)) return <p role="alert">This vendor payment order is no longer available to your account.</p>;
   if (!order) return <p role={detail.isError ? "alert" : "status"}>{detail.isPending ? "Loading the selected order…" : detail.isError ? paymentError(detail.error) : "This order is not available."}</p>;
   const open = (next: PaymentEditorSelection) => { setSelection(next); setNotice(""); };
-  const blocked = disabled || detail.isError || detail.isFetching;
+  const blocked = disabled || detail.isError || detail.isFetching || !designSignoffAllowed(detail.data?.designSignoff, projectId);
   return <article className="payment-order" aria-label={`Payments for ${order.orderNumber}`}>
     <div className="payment-section-head"><div><p className="payment-eyebrow">{order.orderNumber}</p><h3>{order.vendorName}</h3></div><span>Payment dates use {order.timezone}</span></div>
     {detail.isError ? <p role="alert">{paymentError(detail.error)} <Button variant="secondary" onClick={() => void detail.refetch()}>Refresh order</Button></p> : null}

@@ -20,6 +20,7 @@ import { LeadModel } from "../src/models/Lead.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { createMongoRepository } from "../src/repositories/mongo.js";
 import { createAuditService } from "../src/services/audit.service.js";
+import { createEstimateCustomCostingService } from "../src/services/estimate-custom-costing.service.js";
 import { UserModel } from "../src/models/User.js";
 import { createEstimatorCatalogueRouter } from "../src/routes/estimator-catalogue.js";
 import { createEstimatesRouter } from "../src/routes/estimates.js";
@@ -157,6 +158,29 @@ async function seedHistoricalDraft(leadId: string, input: Record<string, any>[],
 }
 
 describe("Configuration-owned estimation save prices", { timeout: 30_000 }, () => {
+  it.each(["active", "draft"])("excludes a Material %s revision without borrowing retained or older Work pricing", async (status) => {
+    await configureFixturePrices([configuredLine()]);
+    const before = await resolveEstimatorCatalogueLines(["line-a", "line-b"]);
+    expect(before.has("line-a")).toBe(true);
+    expect(before.has("line-b")).toBe(true);
+    let revisionId = "revision-a";
+    if (status === "draft") {
+      revisionId = "material-current-draft";
+      const active = await AiEstimatorKnowledgeRevisionModel.collection.findOne({ _id: "revision-a" });
+      await AiEstimatorKnowledgeRevisionModel.collection.insertOne({ ...active!, _id: revisionId, status: "draft" } as never);
+      const sections = await AiEstimatorKnowledgeSectionModel.collection.find({ revisionId: "revision-a" }).toArray();
+      await AiEstimatorKnowledgeSectionModel.collection.insertMany(sections.map(section => ({ ...section,
+        _id: `material-copy-${section._id}`, revisionId })) as never[]);
+      await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "line-a" }, { $set: { draftRevisionId: revisionId } });
+      expect((await resolveEstimatorCatalogueLines(["line-a"])).get("line-a")?.line.revisionId).toBe(revisionId);
+    }
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId }, { $set: { category: "material" } });
+    const after = await resolveEstimatorCatalogueLines(["line-a", "line-b"]);
+    expect(after.has("line-a")).toBe(false);
+    expect(after.get("line-b")).toEqual(before.get("line-b"));
+    expect(await AiEstimatorKnowledgeSectionModel.countDocuments({ revisionId, sectionKey: "advanced" })).toBeGreaterThan(0);
+  });
+
   async function pricedSource() {
     await AiEstimatorKnowledgeSectionModel.collection.insertOne({ _id: "owned-price" as never, mainLineId: "line-a", revisionId: "revision-a",
       sectionKey: "advanced", applicability: "configured", payload: { pmcMarginBps: 1500, subVendorMarginBps: 0,
@@ -2429,7 +2453,68 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
 });
 
 describe("estimate Main Line customization metadata", { timeout: 30_000 }, () => {
-  it("round-trips independent room labels and preserves omitted values without changing any mode's pricing or design rules", async () => {
+  it.each(["sub_vendor", "pmc", "in_house"])("saves pending and approved Custom %s alongside unchanged Standard pricing modes", async mode => {
+    const settings = (baseRatePaise: number) => ({ baseRatePaise, lowQuantityLimit: "0", impactBps: 0, minimumMarkupBps: 1000, startingMarkupBps: 2500 });
+    await AiEstimatorKnowledgeSectionModel.collection.insertOne({ _id: "custom-roundtrip-pricing" as never, mainLineId: "line-a", revisionId: "revision-a",
+      sectionKey: "advanced", applicability: "configured", payload: { subVendorMarginBps: 2500, pmcMarginBps: 1500,
+        inHouseUsage: "estimator", inHousePresetComponentIds: ["component-electrical"],
+        inHouseComponents: [{ id: "component-electrical", basketId: "basket-a", subBasketId: "sub-a", inclusions: [], exclusions: [], labor: settings(1001), material: settings(2002) }],
+        modeCalculations: { sub_vendor: settings(600), pmc: settings(700), in_house: settings(3003) } } });
+    const { server } = app();
+    const leadId = `custom-roundtrip-${mode}`, path = `/api/v1/leads/${leadId}/estimate`;
+    const modes = [mode, "sub_vendor", "pmc", "in_house"];
+    const lines: Record<string, any>[] = [];
+    for (const [index, pricingMode] of modes.entries()) {
+      const line = configuredLine({ itemType: "main_line", classification: "special", customizationType: "standard", pricingMode,
+        roomId: `room-${index}`, roomName: `Room ${index}`, quantity: 2,
+        ratePaise: pricingMode === "sub_vendor" ? 750 : pricingMode === "pmc" ? 700 : null });
+      if (pricingMode === "in_house") {
+        const preview = (await request(server).post(`${path}/in-house-preview`).set(bearer("estimator"))
+          .send(componentPreviewInput(line)).expect(200)).body.data.lines[0];
+        lines.push({ ...line, pricingBasis: "in_house_components_v1", componentPricingFingerprint: preview.aggregatePricing.inputFingerprint });
+      } else lines.push(line);
+    }
+    const command = (rows: unknown[], version?: number) => ({ ...estimateInput(rows, ["basket-a"], version),
+      rooms: modes.map((_, index) => ({ id: `room-${index}`, label: `Room ${index}` })) });
+    const save = async (rows: unknown[], version?: number) => {
+      const result = await request(server).put(path).set(bearer("estimator")).send(command(rows, version));
+      expect(result.status, JSON.stringify(result.body)).toBe(200); return result.body.data;
+    };
+    let saved = await save(lines);
+    const ordinary = saved.lineItems.slice(1).map((line: any) => ({ id: line.id, ratePaise: line.ratePaise, amountPaise: line.amountPaise }));
+    let rows = lines.map((line, index) => ({ ...line, id: saved.lineItems[index].id }));
+    rows[0] = { ...rows[0], customizationType: "custom", ratePaise: null };
+    saved = await save(rows, saved.version);
+    expect(saved.lineItems[0]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
+    saved = await save(rows, saved.version);
+    const costing = createEstimateCustomCostingService({ audit: createAuditService(createMongoRepository()) });
+    let view = await costing.workspace(actors.estimator, saved.id);
+    const invitation = await costing.createRequest(actors.estimator, saved.id, { designerId: actors.designer.id,
+      expectedSourceRevision: view.sourceRevision, expectedAssignmentVersion: view.assignmentVersion, idempotencyKey: "request" });
+    await costing.decideRequest(actors.designer, invitation.id, { expectedVersion: invitation.version, decision: "accept", idempotencyKey: "accept" });
+    const itemCommand = (current: typeof view, key: string) => ({ expectedAssignmentVersion: current.assignmentVersion,
+      expectedSourceFingerprint: current.lines[0]!.sourceFingerprint, expectedLineVersion: current.lines[0]!.version, idempotencyKey: key });
+    view = await costing.workspace(actors.designer, saved.id);
+    view = await costing.saveDraft(actors.designer, saved.id, rows[0]!.id, { ...itemCommand(view, "draft"), costs: mode === "in_house"
+      ? { kind: "components", components: [{ componentId: "component-electrical", laborCostPaise: 2000, materialCostPaise: 4000 }] }
+      : { kind: "unit", baseCostPaise: 2345 } });
+    await costing.decideCost(actors.designer, saved.id, rows[0]!.id, { ...itemCommand(view, "approve"), decision: "approve" });
+    saved = (await request(server).get(path).set(bearer("estimator")).expect(200)).body.data;
+    const approved = saved.lineItems[0];
+    rows[0] = { ...rows[0], rateSource: "designer_approved", ratePaise: approved.ratePaise, customCostApproval: approved.customCostApproval };
+    saved = await save(rows, saved.version);
+    expect(saved.lineItems[0]).toMatchObject({ customCostApproval: approved.customCostApproval, rateSource: "designer_approved", amountPaise: approved.amountPaise });
+    expect(saved.lineItems.slice(1).map((line: any) => ({ id: line.id, ratePaise: line.ratePaise, amountPaise: line.amountPaise }))).toEqual(ordinary);
+    rows[0] = { ...rows[0], customizationType: "standard" };
+    saved = await save(rows, saved.version);
+    expect(saved.lineItems[0]).toMatchObject({ customizationType: "standard", rateSource: "configuration", amountPaise: ordinary.find((_, index) => modes[index + 1] === mode)!.amountPaise });
+    expect(saved.lineItems[0].customCostApproval).toBeUndefined();
+    const bad = rows.map((line, index) => index === 1 ? { ...line, ratePaise: 1 } : line);
+    const rejected = await request(server).put(path).set(bearer("estimator")).send(command(bad, saved.version)).expect(400);
+    expect(rejected.body.error.code).toBe("ESTIMATE_PRICE_READ_ONLY");
+  });
+
+  it("requires costing for Custom occurrences, restores Standard rates and preserves omitted choices", async () => {
     const { server } = app();
     const path = "/api/v1/leads/customization-rooms/estimate";
     const rooms = [
@@ -2449,11 +2534,12 @@ describe("estimate Main Line customization metadata", { timeout: 30_000 }, () =>
     expect(snapshot.lineItems.map(line => line.customizationType)).toEqual(["standard", "custom", "standard"]);
     const savedCommands = lines.map((line, index) => ({ ...line, id: first.lineItems[index].id }));
     const changed = (await request(server).put(path).set(bearer("estimator")).send(command(savedCommands.map((line, index) => ({ ...line, customizationType: index === 1 ? "standard" : "custom" })), first.version)).expect(200)).body.data;
-    const stripLabel = ({ customizationType: _label, ...line }: Record<string, unknown>) => line;
-    expect(changed.lineItems.map(stripLabel)).toEqual(first.lineItems.map(stripLabel));
-    for (const field of ["subtotalPaise", "gstPaise", "totalPaise", "roundOffPaise", "pmcPaymentSummary"]) expect(changed[field]).toEqual(first[field]);
-    const after = (await EstimateModel.findById(first.id).select("+lineItems.pmcMarginSnapshot").lean())!;
-    expect(after.lineItems.map(stripLabel)).toEqual(persisted.lineItems.map(stripLabel));
+    expect(first.lineItems[1]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
+    expect(changed.lineItems[0]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
+    expect(changed.lineItems[1]).toMatchObject({ customizationType: "standard", rateSource: "configuration", ratePaise: 5003 });
+    expect(changed.lineItems[2]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
+    expect(changed.isIncomplete).toBe(true);
+    expect(changed.lineItems.map((line: any) => line.designRules)).toEqual(first.lineItems.map((line: any) => line.designRules));
     const older = (await request(server).put(path).set(bearer("estimator")).send(command([...savedCommands].reverse().map(({ customizationType: _label, ...line }) => line), changed.version)).expect(200)).body.data;
     expect(older.lineItems.map((line: any) => [line.roomId, line.customizationType])).toEqual([
       ["room-three", "custom"], ["room-two", "standard"], ["room-one", "custom"]
@@ -2700,7 +2786,7 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
   const line = (overrides: Record<string, unknown> = {}) => configuredLine({ classification: "special", pricingMode: "in_house", rateSource: "configuration", ratePaise: 3003,
     selectedInHouseComponentIds: ["component-electrical"], itemVersion: 1, revisionVersion: 1, ...overrides });
 
-  it("keeps exact component pricing and selection when only the customization label changes", async () => {
+  it("requires Designer costing when an In-house line becomes Custom and preserves its selected components", async () => {
     await configure();
     await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "component-mode" }, { $set: { "payload.inHouseUsage": "estimator", "payload.inHousePresetComponentIds": ["component-electrical"] } });
     const { server } = app();
@@ -2712,10 +2798,11 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
     const stored = (await EstimateModel.findById(first.id).lean())!;
     const changed = (await request(server).put(path).set(bearer("estimator")).send(estimateInput([{ ...priced, id: first.lineItems[0].id, customizationType: "custom" }], ["basket-a"], first.version)).expect(200)).body.data;
     const after = (await EstimateModel.findById(first.id).lean())!;
-    expect(changed.lineItems[0]).toMatchObject({ customizationType: "custom", aggregatePricing: first.lineItems[0].aggregatePricing });
-    expect(after.lineItems[0].componentPricing).toEqual(stored.lineItems[0].componentPricing);
+    expect(changed.lineItems[0]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
+    expect(after.lineItems[0].componentPricing).toBeUndefined();
     expect(after.lineItems[0].selectedInHouseComponentIds).toEqual(stored.lineItems[0].selectedInHouseComponentIds);
-    expect(after.totalPaise).toBe(stored.totalPaise);
+    expect(after.totalPaise).toBe(0);
+    expect(after.isIncomplete).toBe(true);
   });
 
   it("uses the saved subset for two unequal projects and returns only combined prices across preview, save, read and catalogue", async () => {

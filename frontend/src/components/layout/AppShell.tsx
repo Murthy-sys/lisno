@@ -5,6 +5,7 @@ import { Link, matchPath, Outlet, useLocation } from "react-router-dom";
 import { useRef } from "react";
 import { KeyCollectionReminder } from "../../features/designer/KeyCollectionReminder";
 import { DesignerAssignmentInbox } from "../../features/designer/DesignerAssignmentInbox";
+import { DesignerCustomCostingInbox } from "../../features/designer/DesignerCustomCostingPage";
 
 import { useAuth } from "../../auth/AuthProvider";
 import { AskLisnoLauncher } from "../../features/estimates/AskLisnoLauncher";
@@ -53,7 +54,7 @@ export function AppShell() {
         />
       </aside>
       <WorkspaceTopbar user={auth.user} onLogout={auth.logout} compact={messaging} accountTriggerRef={accountTriggerRef}
-        dailyTasksAction={<><KeyCollectionReminder fallbackFocusRef={accountTriggerRef} /><DesignerAssignmentInbox fallbackFocusRef={accountTriggerRef} /><PMNotifications /><DailyCriticalTasksPrompt /></>}
+        dailyTasksAction={<><KeyCollectionReminder fallbackFocusRef={accountTriggerRef} /><DesignerAssignmentInbox fallbackFocusRef={accountTriggerRef} /><DesignerCustomCostingInbox /><PMNotifications /><DailyCriticalTasksPrompt /></>}
         leading={messaging ? <Link className="workspace-topbar__home" to="/project-messages" aria-label="Project messages"><BrandLogo /></Link> : <>
           <MobileHeader user={auth.user} authorization={auth.authorization} onLogout={auth.logout} />
           <span className="workspace-topbar__mobile-brand"><BrandLogo /></span>

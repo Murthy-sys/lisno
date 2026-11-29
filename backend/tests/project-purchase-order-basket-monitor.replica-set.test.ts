@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { ApiError } from "../src/middleware/errors.js";
 import { AiEstimatorKnowledgeVendorModel } from "../src/models/AiEstimatorKnowledgeVendor.js";
 import { FinanceLedgerEntryModel } from "../src/models/FinanceLedgerEntry.js";
+import { EstimateModel } from "../src/models/Estimate.js";
+import { ProjectModel } from "../src/models/Project.js";
 import { ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel,
   ProcurementBasketBoqRevisionModel } from "../src/models/ProcurementBasketTender.js";
 import { ProcurementBasketInvoiceAssessmentModel, ProcurementBasketInvoiceAssessmentRevisionModel }
@@ -16,6 +18,7 @@ import type { PublicUser } from "../src/services/auth.service.js";
 import { createProjectPurchaseOrderBasketMonitorService } from "../src/services/project-purchase-order-basket-monitor.service.js";
 import { createProjectPurchaseOrderInvoiceAssessmentService } from "../src/services/project-purchase-order-invoice-assessment.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 const at = new Date("2026-10-05T00:00:00.000Z");
 const buyer: PublicUser = { id: "buyer", name: "Buyer", email: "buyer@example.test", role: "procurement" };
@@ -49,6 +52,11 @@ beforeEach(async () => {
     emailNormalized: "buyer@example.test", passwordHash: "fixture", role: "procurement", active: true },
   { _id: "finance", name: "Finance", email: "finance@example.test",
     emailNormalized: "finance@example.test", passwordHash: "fixture", role: "finance_head", active: true }]);
+  await ProjectModel.collection.insertOne({ _id: "project-a", status: "active" } as any);
+  await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved",
+    designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: at,
+    designPlanApprovedById: "client-a", designPlanApprovalSource: "client_portal" } as any);
+  await seedApprovedDesignSignoff("project-a", at);
   await ProjectWorkflowTaskModel.collection.insertOne({ _id: "finance-task-a", dedupeKey: "finance-task-a",
     projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1, kind: "finance",
     title: "Finance review", assigneeRole: "finance_head", status: "open", progress: 0,

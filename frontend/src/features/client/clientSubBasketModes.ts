@@ -61,6 +61,9 @@ export function quotationGroupComparison(items: readonly QuotationItemDraft[], e
     subBasketId: scope.subBasketId ?? null, roomId: scope.roomId,
     lines: items.map(item => ({ mainLineId: item.line.mainLineId, ...(item.kind === "update" ? { lineItemId: item.line.id } : {}),
       ...item.line.source!, quantity: item.line.dimensionsMandatory ? calculateDimensionQuantity(item.line.dimensionRule, item.dimensions)?.quantity ?? Number(item.quantity) : Number(item.quantity), pricingMode: item.pricingMode!, modeTier: item.modeTier,
-      ...(hasGovernedInHousePrice(quotationItemChoices(item).find(choice => choice.modeTier === item.modeTier)) ? {} : { selectedInHouseComponentIds: item.components }), ...(configuredLineIds?.has(item.line.id) ? { rateSource: "configuration" as const } : {}),
+      ...(hasGovernedInHousePrice(quotationItemChoices(item).find(choice => choice.modeTier === item.modeTier)) ? {} : { selectedInHouseComponentIds: item.components }),
+      ...(item.line.customizationType === "custom" ? { customizationType: "custom" as const, rateSource: item.line.rateSource,
+        ...(item.line.customCostApproval ? { customCostApproval: item.line.customCostApproval } : {}) }
+        : configuredLineIds?.has(item.line.id) ? { rateSource: "configuration" as const } : {}),
       ...(item.line.dimensionsMandatory ? { dimensions: item.dimensions, ...(item.line.dimensionRule ? { expectedDimensionRule: item.line.dimensionRule } : {}) } : {}) })) };
 }

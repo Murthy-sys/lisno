@@ -1,3 +1,4 @@
+import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONSES, CUSTOM_COSTING_QUERIES } from "./openapi/estimate-custom-costing.js";
 import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
 import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
 import { WORKFLOW_TIMELINE_SCHEMAS } from "./openapi/workflow-timelines.js";
@@ -152,6 +153,7 @@ const genericJsonRequestBody: OpenApiRequestBody = {
 };
 
 const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
+  "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),
   ...ESTIMATE_COLLABORATION_REQUESTS,
   ...QUOTATION_REQUESTS,
   ...ESTIMATE_TIER_REQUESTS,
@@ -178,6 +180,7 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...VENDOR_SUGGESTION_REQUESTS,
   ...VENDOR_KPI_REQUESTS,
   ...VENDOR_INDUCTION_REQUESTS,
+  ...CUSTOM_COSTING_REQUESTS,
   ...DESIGNER_ASSIGNMENT_REQUESTS,
   "POST /projects/:projectId/design-requirements/actions": jsonRequest("DesignRequirementAction"),
   "POST /projects/:projectId/design-workflow/furniture-uoms": jsonRequest("FurnitureUomCreate"),
@@ -345,9 +348,11 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "GET /leads/:leadId/estimate": "NullableNumberedEstimateRecord",
   "GET /estimates": "NumberedEstimateList",
   "GET /admin/designers": "DesignerOptionList",
+  ...CUSTOM_COSTING_RESPONSES,
   ...DESIGNER_ASSIGNMENT_RESPONSES,
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
   "GET /designer/design-plan-tasks": "DesignPlanTaskList",
+  "POST /projects/:projectId/design-plan/signoff": "DesignSignoffView",
   "GET /projects/:projectId/design-requirements": "DesignRequirements",
   "POST /projects/:projectId/design-requirements/actions": "DesignRequirements",
   "GET /projects/:projectId/design-workflow": "DesignWorkflow",
@@ -490,6 +495,7 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "POST /admin/projects/:projectId/design-assignment":
     "Retired immediate assignment: returns 409 DESIGNER_ACCEPTANCE_REQUIRED",
   "GET /designer/design-plan-tasks": "List the current Designer's plan work",
+  "POST /projects/:projectId/design-plan/signoff": "Sign off the current Client-approved design as its responsible Designer",
   "GET /admin/design-plan-response-tasks":
     "List design-plan Client response tasks",
   "GET /admin/design-plan-response-tasks/:roundId/attachments/:attachmentIndex":
@@ -693,6 +699,7 @@ const queryParametersByOperation: Readonly<
   Record<string, readonly OpenApiParameter[]>
 > = {
   ...ESTIMATE_REVISION_QUERIES,
+  ...CUSTOM_COSTING_QUERIES,
   ...DESIGNER_ASSIGNMENT_QUERIES,
   ...CHAT_QUERY_PARAMETERS,
   ...EXECUTION_QUERIES,
@@ -1744,7 +1751,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   };
   return {
     ...ESTIMATE_COLLABORATION_SCHEMAS,
-    ...DESIGNER_ASSIGNMENT_SCHEMAS,
+    ...CUSTOM_COSTING_SCHEMAS,
+  ...DESIGNER_ASSIGNMENT_SCHEMAS,
     ...QUOTATION_SCHEMAS,
     ...USER_RESPONSIBILITY_SCHEMAS,
     ...ESTIMATE_REVISION_SCHEMAS,
@@ -2590,13 +2598,14 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             dimensionRule: { allOf: [{ $ref: "#/components/schemas/EstimateDimensionRule" }], nullable: true, description: "Frozen server-owned measurement rule. Inactive retained dimensions do not determine quantity." },
             clientVisible: { type: "boolean", default: true, description: "Frozen client quotation visibility, additionally restricted by current Configuration. Client screens, PDFs and email attachments omit hidden lines while approved totals and internal originals remain unchanged." },
             classification: { type: "string", enum: ["standard", "special"], description: "Frozen item classification. Standard uses Sub-Vendor when an explicit pricing mode is present. Historical missing classifications display as Standard without repricing." },
-            customizationType: { type: "string", enum: ["standard", "custom"], description: "Saved Main Line label only; has no effect on pricing or design requirements. Absent historical labels display as Standard." },
+            customizationType: { type: "string", enum: ["standard", "custom"], description: "Saved Main Line customization. New publications of Custom lines require a current Designer cost approval; historical published amounts remain frozen. Absent historical labels display as Standard." },
             pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], description: "Frozen selected pricing mode. Absent historical modes remain unknown." },
             modeTier: { ...modeTier, description: "Frozen selected Mode tier. Absent historical values mean Signature; amounts do not follow later Configuration edits." },
             selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 }, description: "Frozen component selection for this estimate line. Newly configured components are not added to this selection." },
             pmcPaymentSplit: { $ref: "#/components/schemas/EstimatePmcPaymentSplit" },
             pmcVendorPayable: { type: "boolean", enum: [true], readOnly: true, description: "Present for recorded PMC vendor payable pricing. Unmarked historical prices retain their original basis." },
-            rateSource: { type: "string", enum: ["configuration", "manual"], description: "Frozen origin of the saved selling rate. Published amounts never follow later Configuration changes." },
+            rateSource: { type: "string", enum: ["configuration", "manual", "designer_approved"], description: "Frozen origin of the saved selling rate. Published amounts never follow later Configuration changes." },
+            customCostApproval: { type: "object", additionalProperties: false, required: ["decisionId", "sourceFingerprint"], properties: { decisionId: { type: "string", minLength: 1 }, sourceFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } }, description: "Server-owned selling provenance; never contains private base cost. Echoing this reference does not grant approval authority." },
             revisionId: { type: "string" }, uomId: { type: "string" }, mainBasketName: { type: "string" },
             sourceItemStatus: { type: "string", enum: ["draft", "active", "inactive"] },
             sourceRevisionStatus: { type: "string", enum: ["draft", "active", "superseded"] },
@@ -2642,6 +2651,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       required: ["projectId", "projectName", "projectStatus", "serverNow", "state", "currentStage", "pendingActions", "issue"],
       description: "Read-only status for current project participants. Contains no commercial values, proof files, or internal notes.",
       properties: {
+        designSignoff: { $ref: "#/components/schemas/DesignSignoffView" },
         projectNumber,
         projectId: id, projectName: { type: "string" }, projectStatus: { type: "string" }, serverNow: dateTime,
         state: { type: "string", enum: ["active", "scheduled", "paused", "completed", "no_pending", "unavailable"] },
@@ -2873,17 +2883,18 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         mainBasketId: { type: "string" }, subBasketId: { type: "string", nullable: true }, mainLineId: { type: "string" },
         itemType: { type: "string", enum: ["main_line", "temporary"], default: "main_line", description: "Optional for older clients; Main Lines require a real Sub Basket. Only temporary items may have null Sub Basket." },
         classification: { type: "string", enum: ["standard", "special"], description: "Estimator-selected type. Omission preserves a saved value or defaults a new line to Standard." },
-        customizationType: { type: "string", enum: ["standard", "custom"], description: "Independent Main Line label with no pricing or design effect. Omission preserves the saved label or defaults a new Main Line to Standard." },
+        customizationType: { type: "string", enum: ["standard", "custom"], description: "Custom Main Lines require Designer base-cost approval before new Client publication. Omission preserves the saved choice or defaults a new Main Line to Standard." },
         pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], description: "Selected pricing mode. Standard with an explicit mode requires sub_vendor; Special permits all three. Omission preserves a saved mode and does not infer one for historical prices." },
         modeTier: { ...modeTier, description: "Selected tier for this Main Line in this room. Omission preserves a saved tier or defaults a new line to Signature. New selections require this tier's usable positive Configuration price for the selected method. A changed tier requires an explicit new In-house component selection." },
         selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 }, description: "Component IDs selected for this In-house estimate line. Included component-based lines require a nonempty valid selection; new selections need a positive selected base total. Missing or empty does not select all components, and a manual rate cannot replace the calculation." },
-        rateSource: { type: "string", enum: ["configuration", "manual"], description: "New or changed pricing must use the selected tier/method's current Configuration price and source versions. Estimation price entry is read-only; new or altered manual overrides produce 400 ESTIMATE_PRICE_READ_ONLY. Manual is accepted only for an unchanged genuine saved snapshot with matching identity and pricing basis. Stale Configuration values produce a refreshable conflict." },
+        rateSource: { type: "string", enum: ["configuration", "manual", "designer_approved"], description: "Standard pricing uses current Configuration. Custom pricing is resolved from the server-owned Designer approval and current policy; designer_approved never authorizes an arbitrary supplied rate. Manual is accepted only for an unchanged genuine saved snapshot. Stale sources conflict." },
+        customCostApproval: { type: "object", additionalProperties: false, required: ["decisionId", "sourceFingerprint"], properties: { decisionId: { type: "string", minLength: 1 }, sourceFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } }, description: "Server-owned selling provenance; never contains private base cost. Echoing this reference does not grant approval authority." },
         revisionId: { type: "string" }, uomId: { type: "string" },
         itemVersion: { type: "integer", minimum: 1, description: "Required with revisionVersion for explicit configuration-derived pricing and new Draft or Inactive items. Older callers preserving an unchanged configuration-derived rate may use its prior saved source version; stale versions conflict." },
         revisionVersion: { type: "integer", minimum: 1, description: "Required with itemVersion for explicit configuration-derived pricing and new Draft or Inactive items. Must identify the current saved Configuration revision for configuration-derived rates." },
         quantity: { type: "number", minimum: 0, description: "When dimensions are mandatory, the server calculates quantity from Length × Width and ignores this supplied quantity. Omitted measurements may reuse unchanged saved dimensions only when this value is unchanged." }, included: { type: "boolean" },
         ratePaise: { type: "integer", minimum: 0, nullable: true,
-          description: "Configuration-owned customer unit rate in integer paise, not an editable override. New or changed prices must match the selected tier/method's current configured selling price. Null is used for a validated In-house component calculation; unchanged genuine saved snapshots are preserved under bounded compatibility checks." }
+          description: "Customer selling unit rate in integer paise. The server resolves current Configuration or a valid custom-cost approval; this is not an editable override. Pending Custom costs remain incomplete with null rate. Historical amounts remain frozen." }
       }
     },
     EstimateLineInput: {
@@ -3071,10 +3082,25 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       type: "array",
       items: { $ref: "#/components/schemas/WorkerAssignmentOption" }
     },
+    DesignSignoffCommand: {
+      type: "object", additionalProperties: false,
+      required: ["expectedReviewRoundId", "expectedDesignPlanVersion", "expectedDesignLifecycleVersion", "expectedSourceDigest", "expectedAssignmentDigest", "confirmation", "note", "idempotencyKey"],
+      properties: { expectedReviewRoundId: id, expectedDesignPlanVersion: { type: "integer", minimum: 1 }, expectedDesignLifecycleVersion: { type: "integer", minimum: 0 },
+        expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" }, expectedAssignmentDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        confirmation: { type: "boolean", enum: [true] }, note: { type: "string", nullable: true, maxLength: 2000 }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
+    },
+    DesignSignoffView: {
+      type: "object", required: ["projectId", "estimateId", "state", "responsibleDesigner", "source", "clientApproval", "signoff", "canSignOff", "procurementAllowed", "blockers"],
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+        responsibleDesigner: { type: "object", nullable: true, additionalProperties: true }, source: { type: "object", nullable: true, additionalProperties: true }, clientApproval: { type: "object", nullable: true, additionalProperties: true },
+        signoff: { type: "object", nullable: true, additionalProperties: true }, canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
+        blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
+    },
     DesignPlanTask: {
       type: "object",
       required: ["id", "estimateId", "projectId", "projectName", "clientName", "status", "designPlanVersion", "rooms", "scopes", "lineItems"],
       properties: {
+        designSignoff: { $ref: "#/components/schemas/DesignSignoffView" },
         projectNumber,
         id,
         estimateId: id,

@@ -4,10 +4,10 @@ import { apiClient } from "../../api/client";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentPricingMatchesLine, readEstimateComponentPricing,
   type EstimateInHousePreviewLine, type EstimateInHousePreviewResult } from "../../../../shared/estimation/estimateComponentPricing";
 import { estimateAggregatePricingMatchesLine, readEstimateAggregatePricing } from "../../../../shared/estimation/estimateAggregatePricing";
-import { configuredInHouseGoverned, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredQuantityUnits, configuredUsesComponentPricing, type ConfiguredLineDraft } from "./configuredEstimate";
+import { configuredLineIsCustom, configuredInHouseGoverned, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredQuantityUnits, configuredUsesComponentPricing, type ConfiguredLineDraft } from "./configuredEstimate";
 
 export function estimateInHousePreviewInput(line: ConfiguredLineDraft): EstimateInHousePreviewLine | null {
-  if (!line.included || !configuredUsesComponentPricing(line) || line.roomMismatch || line.sourceMissing || line.uomNeedsQuantityReview || line.configurationPricingChanged ||
+  if (configuredLineIsCustom(line) || !line.included || !configuredUsesComponentPricing(line) || line.roomMismatch || line.sourceMissing || line.uomNeedsQuantityReview || line.configurationPricingChanged ||
       configuredDimensionsIssue(line) || configuredInHouseSelectionIssue(line) ||
       configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) return null;
   const itemVersion = line.itemVersion ?? line.sourceItemVersion;
@@ -41,7 +41,7 @@ export function useEstimateInHousePricing(leadId: string, lines: ConfiguredLineD
   const byKey = new Map(query.data?.map(result => [result.key, result]));
   const requested = new Set(requests.map(line => line.key));
   return lines.map<ConfiguredLineDraft>(line => {
-    if (!configuredUsesComponentPricing(line) || !line.included) return line;
+    if (configuredLineIsCustom(line) || !configuredUsesComponentPricing(line) || !line.included) return line;
     const governed = configuredInHouseGoverned(line);
     if (line.configurationPricingChanged) return { ...line, ...(governed ? { componentPricing: undefined, selectedInHouseComponentIds: undefined } : {}),
       componentPricingState: "incomplete", componentPricingIssue: line.configurationPricingIssue ?? "Configuration changed. Refresh price.",

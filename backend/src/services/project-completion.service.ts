@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
 import { currentExecutionVerification } from "./vendor-execution.service.js";
@@ -112,6 +113,7 @@ export function createProjectCompletionService(input: { audit: AuditService; now
         return await tx(actor, async session => {
           const existing = await ProjectScopeExceptionModel.findOne({ projectId, idempotencyKey: fields.idempotencyKey }).session(session).lean() as Row | null;
           if (existing) return identicalException(existing, requestDigest);
+          await assertDesignSignoffForProcurement(projectId, session);
           const project = await requireVendorManagedProject(projectId, session);
           if (project.status !== "active" || project.completionAuthorityVersion !== fields.expectedAuthorityVersion) versionConflict();
           const source = await procurementItemSourceSnapshot(projectId, session, true);
@@ -156,6 +158,7 @@ export function createProjectCompletionService(input: { audit: AuditService; now
         return await tx(actor, async session => {
           const existing = await ProjectCompletionDecisionModel.findOne({ projectId }).session(session).lean() as Row | null;
           if (existing) return identicalCompletion(existing, fields.idempotencyKey, requestDigest);
+          await assertDesignSignoffForProcurement(projectId, session);
           const project = await requireVendorManagedProject(projectId, session);
           if (project.status !== "active" || project.completionAuthorityVersion !== fields.expectedAuthorityVersion || project.completionDecisionId) versionConflict();
           const source = await procurementItemSourceSnapshot(projectId, session, true);

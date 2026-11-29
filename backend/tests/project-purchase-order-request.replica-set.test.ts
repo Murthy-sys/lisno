@@ -35,6 +35,7 @@ import { createProjectPurchaseOrderService } from "../src/services/project-purch
 import { createProjectProcurementService } from "../src/services/project-procurement.service.js";
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 vi.mock("../src/services/vendor-readiness.service.js", () => ({
   vendorActivation: vi.fn(async () => ({ effectiveStatus: "active", gates: { physicalAddressVerified: true } })),
@@ -129,6 +130,7 @@ async function seedProject(id: string, first: number, second: number) {
   await ProjectWorkflowTaskModel.create({ _id: `task-${id}`, dedupeKey: `${estimateId}:procurement`, projectId: id,
     estimateId, designPlanVersion: 1, kind: "procurement", title: "Prepare procurement", assigneeRole: "procurement",
     assigneeUserId: buyer.id, status: "open", progress: 0, version: 1, openedAt: now });
+  await seedApprovedDesignSignoff(id, now);
 }
 function item(projectId: string, suffix: string, sectionId: string, lineKey: string, vendorId: string,
   pricePaise: number, quantityMilliUnits: number, allocatedWorkPaise: number) {

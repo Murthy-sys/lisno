@@ -26,6 +26,7 @@ const destinationIcons: Readonly<Record<string, keyof typeof drawings>> = {
   "/project-messages": "messages",
   "/designer": "dashboard",
   "/designer/design-plans": "design",
+  "/designer/cost-approval-history": "estimates",
   "/manager": "people",
   "/head": "organization",
   "/estimator-sales": "estimates",

@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -15,7 +16,7 @@ vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "admin
 
 beforeEach(() => {
   vi.spyOn(statusApi, "getProjectStatus").mockImplementation(async projectId => ({
-    projectId, projectName: projectId === "project-a" ? "Jayan Villa" : "Garden home", projectStatus: "active", state: "active", serverNow: "2026-11-24T10:00:00Z", issue: null,
+    projectId, designSignoff: designSignoffFixture(projectId), projectName: projectId === "project-a" ? "Jayan Villa" : "Garden home", projectStatus: "active", state: "active", serverNow: "2026-11-24T10:00:00Z", issue: null,
     currentStage: { key: "final_completion", label: "Final project completion" },
     pendingActions: [{ id: `completion-${projectId}`, stageKey: "final_completion", stageLabel: "Final project completion", action: "Review completion", state: "pending", responsibleRole: "super_admin", people: [{ id: `owner-${projectId}`, name: projectId === "project-a" ? "First owner" : "Second owner", role: "super_admin" }], scheduledAt: null, deadlineAt: null, blocker: null }]
   } satisfies ProjectStatusSummary));
@@ -30,6 +31,26 @@ const summary = (ready: boolean) => ({
 });
 
 describe("ProjectCompletionPage", () => {
+  it("retains scope history while pending designer signoff blocks scope decisions and completion", async () => {
+    vi.mocked(statusApi.getProjectStatus).mockResolvedValue({
+      projectId: "project-a", projectName: "Jayan Villa", projectStatus: "active", state: "active", serverNow: "2026-11-28T10:00:00Z", issue: null,
+      currentStage: null, pendingActions: [],
+      designSignoff: designSignoffFixture("project-a", { state: "awaiting_designer_signoff", procurementAllowed: false, signoff: null })
+    });
+    const complete = vi.fn();
+    server.use(
+      http.get("/api/v1/admin/project-completion-tasks", () => HttpResponse.json({ data: { items: [{ ...summary(false), readyForCompletion: true }], total: 1, limit: 100, offset: 0 } })),
+      http.post("/api/v1/admin/projects/project-a/complete", complete)
+    );
+    renderWithQuery(<MemoryRouter><ProjectCompletionPage /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: /Jayan Villa/ }));
+    expect(await screen.findByText("Awaiting designer signoff")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Approved estimate scope" })).toHaveTextContent("Floor finish");
+    expect(screen.getByRole("button", { name: "Record scope decision" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Mark project completed" })).toBeDisabled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it("opens the exact linked project beyond the queue page and routes Procurement blockers", async () => {
     server.use(http.get("/api/v1/admin/project-completion-tasks", () => HttpResponse.json({ data: { items: [], total: 0, limit: 100, offset: 0 } })), http.get("/api/v1/admin/projects/project-linked/completion", () => HttpResponse.json({ data: { ...summary(false), projectId: "project-linked", projectName: "Linked courtyard", blockers: [{ code: "PROCUREMENT_READINESS_PENDING", message: "Vendor balance is outstanding.", procurementTab: "payments", entityId: "order-linked" }] } })));
     renderWithQuery(<MemoryRouter initialEntries={["/admin/project-completion?projectId=project-linked"]}><ProjectCompletionPage /></MemoryRouter>);

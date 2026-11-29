@@ -1,0 +1,259 @@
+import express from "express";
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createKnowledgeRevisionDigest } from "../src/domain/ai-estimator-knowledge-completeness.js";
+import { knowledgeMaterialSchema, knowledgeMaterialItemsSchema, knowledgeMaterialUpdateSchema, type KnowledgeMaterialConfiguration } from "../src/domain/ai-estimator-knowledge-material.js";
+import { errorHandler } from "../src/middleware/errors.js";
+import { AiEstimatorKnowledgeBasketModel } from "../src/models/AiEstimatorKnowledgeBasket.js";
+import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnowledgeMainLine.js";
+import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
+import { AiEstimatorKnowledgeSectionModel } from "../src/models/AiEstimatorKnowledgeSection.js";
+import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
+import { AuditEventModel } from "../src/models/AuditEvent.js";
+import { UserModel } from "../src/models/User.js";
+import { createMemoryRepository } from "../src/repositories/memory.js";
+import { createAiEstimatorKnowledgeAdminRouter, type AiEstimatorKnowledgeAdminRouterServices } from "../src/routes/ai-estimator-knowledge-admin.js";
+import { createAiEstimatorKnowledgeItemService } from "../src/services/ai-estimator-knowledge-item.service.js";
+import { createAiEstimatorKnowledgeContextService } from "../src/services/ai-estimator-knowledge-context.service.js";
+import { createAuditService } from "../src/services/audit.service.js";
+import { authorizationSnapshotFor, type AuthService, type PublicUser } from "../src/services/auth.service.js";
+import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+
+const admin: PublicUser = { id: "material-admin", name: "Configuration admin", email: "material-admin@example.test", role: "super_admin" };
+const estimator: PublicUser = { id: "material-estimator", name: "Estimator", email: "material-estimator@example.test", role: "estimator_sales" };
+let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
+const service = () => createAiEstimatorKnowledgeItemService({ audit: createAuditService(createMemoryRepository()) });
+
+beforeAll(async () => {
+  replica = await startMongoReplicaSet("knowledge-material");
+  await Promise.all([AiEstimatorKnowledgeMaterialOptionModel.syncIndexes(), AiEstimatorKnowledgeRevisionModel.syncIndexes(),
+    AiEstimatorKnowledgeMainLineModel.syncIndexes(), AiEstimatorKnowledgeSectionModel.syncIndexes()]);
+}, 120_000);
+beforeEach(async () => {
+  await replica.clear();
+  for (const actor of [admin, estimator]) await UserModel.create({ _id: actor.id, name: actor.name, email: actor.email,
+    emailNormalized: actor.email, passwordHash: "integration-unused", role: actor.role, active: true,
+    accountKind: "standard", version: 1, sessionVersion: 1, managerId: null, authorizedClientIds: [] });
+  await AiEstimatorKnowledgeBasketModel.create({ _id: "material-basket", name: "Materials", nameNormalized: "materials", displayOrder: 1,
+    status: "active", version: 1, createdById: admin.id, updatedById: admin.id });
+});
+afterAll(async () => { await replica?.stop(); });
+
+async function completeMaterial(item: ReturnType<typeof service>): Promise<KnowledgeMaterialConfiguration> {
+  const brand = await item.createMaterialOption(admin, { kind: "brand", name: "Acme" });
+  const type = await item.createMaterialOption(admin, { kind: "material_type", name: "Cement" });
+  return { description: "Dry material", brandId: brand.id, packSize: "Box of 12 / 20kg", minimumOrderQuantity: 3,
+    verificationBeforeDelivery: false, verificationAfterDelivery: true, leadTime: "under_3_days", stockCheckRequired: true,
+    materialTypeId: type.id, pricePaise: 50123 };
+}
+
+describe("Configuration Material revisions", { timeout: 30_000 }, () => {
+  it("adds unequal independent rows, edits and removes only the identified row, and preserves Work neighbours", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Multiple materials" });
+    const other = await api.createMainLine(admin, "material-basket", { name: "Other Main Line" });
+    const initialSections = await AiEstimatorKnowledgeSectionModel.find({ mainLineId: line.mainLineId }).sort({ _id: 1 }).lean();
+    const first = await completeMaterial(api);
+    const brand = await api.createMaterialOption(admin, { kind: "brand", name: "Different brand" });
+    const second = { ...first, brandId: brand.id, description: "Second item", packSize: "Pack of 5 XL", minimumOrderQuantity: 8, pricePaise: 99001 };
+    const save = async (itemChange: any) => { line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange }); };
+    await save({ operation: "add", id: "row-a", value: first });
+    await save({ operation: "add", id: "row-b", value: second });
+    expect((await api.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([{ ...first, id: "row-a" }, { ...second, id: "row-b" }]);
+    await save({ operation: "update", id: "row-a", value: { ...first, pricePaise: 12000 } });
+    expect(line.draftRevision?.materialItems?.[1]).toEqual({ ...second, id: "row-b" });
+    await save({ operation: "remove", id: "row-a" });
+    expect(line.draftRevision?.materialItems).toEqual([{ ...second, id: "row-b" }]);
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "work" });
+    expect(line.draftRevision?.materialItems).toEqual([{ ...second, id: "row-b" }]);
+    expect(await api.getItem(admin, other.mainLineId)).toEqual(other);
+    expect(await AiEstimatorKnowledgeSectionModel.find({ mainLineId: line.mainLineId }).sort({ _id: 1 }).lean()).toEqual(initialSections);
+    const event = await AuditEventModel.findOne({ action: "ai_estimator_knowledge_material_configuration_updated", "newValues.itemOperation": "remove" }).lean();
+    expect(event?.newValues).toMatchObject({ itemId: "row-a", materialItems: [{ id: "row-b" }] });
+  });
+
+  it("normalizes legacy rows without writes and never resurrects a removed legacy item", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Legacy" });
+    expect((await AiEstimatorKnowledgeRevisionModel.findById(line.draftRevisionId).lean())?.materialItems).toBeUndefined();
+    const material = await completeMaterial(api);
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", material });
+    const before = await AiEstimatorKnowledgeRevisionModel.findById(line.draftRevisionId).lean();
+    expect((await api.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([{ ...material, id: "legacy-material" }]);
+    expect(await AiEstimatorKnowledgeRevisionModel.findById(line.draftRevisionId).lean()).toEqual(before);
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange: { operation: "remove", id: "legacy-material" } });
+    expect(line.draftRevision).toMatchObject({ material: null, materialItems: [], completeness: { percentage: 0 } });
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", material })).rejects.toMatchObject({ code: "MATERIAL_ITEMS_CLIENT_UPDATE_REQUIRED" });
+    await expect(api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version })).rejects.toMatchObject({ code: "KNOWLEDGE_ACTIVATION_BLOCKED" });
+    expect((await api.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([]);
+  });
+
+  it("rejects row retries, stale writers, foreign IDs and denied actors without losing accepted rows", async () => {
+    const api = service();
+    const line = await api.createMainLine(admin, "material-basket", { name: "Conflicts" });
+    const value = await completeMaterial(api);
+    const input = { expectedVersion: line.version, category: "material" as const, itemChange: { operation: "add" as const, id: "stable-attempt", value } };
+    await expect(api.updateMaterialConfiguration(estimator, line.mainLineId, line.draftRevisionId!, input)).rejects.toMatchObject({ status: 403 });
+    const results = await Promise.allSettled([api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, input), api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { ...input, itemChange: { ...input.itemChange, id: "other-attempt" } })]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    const saved = await api.getItem(admin, line.mainLineId);
+    const id = saved.draftRevision!.materialItems![0]!.id;
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { ...input, expectedVersion: saved.version, itemChange: { ...input.itemChange, id } })).rejects.toMatchObject({ code: "MATERIAL_ITEM_ALREADY_EXISTS" });
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { ...input, itemChange: { operation: "remove", id } })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: saved.version, category: "material", itemChange: { operation: "remove", id: "foreign-row" } })).rejects.toMatchObject({ code: "MATERIAL_ITEM_NOT_FOUND" });
+    expect(await api.getItem(admin, line.mainLineId)).toEqual(saved);
+    expect(await AuditEventModel.countDocuments({ action: "ai_estimator_knowledge_material_configuration_updated" })).toBe(1);
+  });
+
+  it("clones all row IDs, preserves historical digests, and blocks incomplete row activation", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "History" });
+    const value = await completeMaterial(api);
+    for (const id of ["a", "b"]) line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange: { operation: "add", id, value: { ...value, pricePaise: id === "a" ? 10000 : 17000 } } });
+    const rows = line.draftRevision!.materialItems;
+    const active = await api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version });
+    const historical = await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean();
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, active.activeRevisionId!, { expectedVersion: active.version, category: "material", itemChange: { operation: "remove", id: "a" } })).rejects.toMatchObject({ code: "KNOWLEDGE_REVISION_IMMUTABLE" });
+    line = await api.createRevision(admin, line.mainLineId, { expectedVersion: active.version });
+    expect(line.draftRevision?.materialItems).toEqual(rows);
+    const duplicate = await api.duplicate(admin, line.mainLineId, { expectedVersion: line.version, name: "Multiple copy" });
+    expect(duplicate.draftRevision?.materialItems).toEqual(rows);
+    const { pricePaise, ...incomplete } = value;
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange: { operation: "update", id: "b", value: incomplete } });
+    expect(line.blockers).toContainEqual(expect.objectContaining({ message: expect.stringContaining("item b") }));
+    await expect(api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version })).rejects.toMatchObject({ code: "KNOWLEDGE_ACTIVATION_BLOCKED" });
+    expect(await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean()).toEqual(historical);
+  });
+
+  it("validates item commands, collection IDs and row-owned references without partial writes", async () => {
+    const api = service();
+    const line = await api.createMainLine(admin, "material-basket", { name: "Validation" });
+    const value = await completeMaterial(api);
+    const base = { expectedVersion: line.version, category: "material", itemChange: { operation: "add", id: "row-a", value } };
+    for (const key of ["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"]) {
+      const incomplete = { ...value }; delete incomplete[key as keyof typeof incomplete];
+      expect(knowledgeMaterialUpdateSchema.safeParse({ ...base, itemChange: { ...base.itemChange, value: incomplete } }).success).toBe(false);
+    }
+    expect(knowledgeMaterialUpdateSchema.safeParse({ ...base, material: value }).success).toBe(false);
+    expect(knowledgeMaterialItemsSchema.safeParse([{ id: "same" }, { id: "same" }]).success).toBe(false);
+    expect(knowledgeMaterialItemsSchema.safeParse(Array.from({ length: 101 }, (_, index) => ({ id: `row-${index}` }))).success).toBe(false);
+    const before = await api.getItem(admin, line.mainLineId);
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { ...base, category: "material", itemChange: { operation: "add", id: "row-a", value: { ...value, brandId: "foreign-brand", packSize: "Do not persist this pack" } } })).rejects.toMatchObject({ code: "INVALID_MATERIAL_REFERENCE", fields: { "items.row-a.brandId": "Option is unavailable." } });
+    expect(await api.getItem(admin, line.mainLineId)).toEqual(before);
+    expect(await AiEstimatorKnowledgeMaterialOptionModel.countDocuments({ name: "Do not persist this pack" })).toBe(0);
+  });
+
+  it("round-trips all fields, preserves Work sections and isolates another line", async () => {
+    const item = service();
+    const first = await item.createMainLine(admin, "material-basket", { name: "First" });
+    const second = await item.createMainLine(admin, "material-basket", { name: "Second" });
+    expect(first.draftRevision).toMatchObject({ category: "work", material: null });
+    const before = await AiEstimatorKnowledgeSectionModel.find({ mainLineId: first.mainLineId }).sort({ _id: 1 }).lean();
+    const material = await completeMaterial(item);
+    const saved = await item.updateMaterialConfiguration(admin, first.mainLineId, first.draftRevisionId!, { expectedVersion: first.version, category: "material", material });
+    expect(saved.draftRevision).toMatchObject({ category: "material", material, completeness: { percentage: 100, blockers: [] } });
+    expect(saved.completeness.percentage).toBe(100);
+    expect((await item.getItem(admin, first.mainLineId)).draftRevision?.material).toEqual(material);
+    expect(await AiEstimatorKnowledgeSectionModel.find({ mainLineId: first.mainLineId }).sort({ _id: 1 }).lean()).toEqual(before);
+    expect(await item.getItem(admin, second.mainLineId)).toEqual(second);
+    expect((await item.listMaterialOptions(admin, "pack_size")).items).toMatchObject([{ name: material.packSize }]);
+    const work = await item.updateMaterialConfiguration(admin, first.mainLineId, first.draftRevisionId!, { expectedVersion: saved.version, category: "work" });
+    expect(work.draftRevision).toMatchObject({ category: "work", material });
+    expect(work.blockers.some(blocker => blocker.code === "MISSING_UOM")).toBe(true);
+  });
+
+  it("enforces CAS, authorization, reference ownership and immutable history", async () => {
+    const item = service();
+    const first = await item.createMainLine(admin, "material-basket", { name: "First" });
+    const material = await completeMaterial(item);
+    await expect(item.updateMaterialConfiguration(estimator, first.mainLineId, first.draftRevisionId!, { expectedVersion: first.version, category: "material", material })).rejects.toMatchObject({ status: 403 });
+    await expect(item.updateMaterialConfiguration(admin, first.mainLineId, first.draftRevisionId!, { expectedVersion: first.version, category: "material", material: { ...material, brandId: "foreign-brand" } })).rejects.toMatchObject({ code: "INVALID_MATERIAL_REFERENCE" });
+    const saved = await item.updateMaterialConfiguration(admin, first.mainLineId, first.draftRevisionId!, { expectedVersion: first.version, category: "material", material });
+    await expect(item.updateMaterialConfiguration(admin, first.mainLineId, first.draftRevisionId!, { expectedVersion: first.version, category: "work" })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    const active = await item.activate(admin, saved.mainLineId, saved.draftRevisionId!, { expectedVersion: saved.version });
+    await expect(item.updateMaterialConfiguration(admin, active.mainLineId, active.activeRevisionId!, { expectedVersion: active.version, category: "work" })).rejects.toMatchObject({ code: "KNOWLEDGE_REVISION_IMMUTABLE" });
+    expect(await AuditEventModel.countDocuments({ action: "ai_estimator_knowledge_material_configuration_updated" })).toBe(1);
+  });
+
+  it("blocks incomplete activation, copies Material without Work requirements, and keeps active snapshots", async () => {
+    const item = service();
+    let line = await item.createMainLine(admin, "material-basket", { name: "Material" });
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", material: { packSize: "Loose", pricePaise: 0 } });
+    await expect(item.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version })).rejects.toMatchObject({ code: "KNOWLEDGE_ACTIVATION_BLOCKED" });
+    const material = await completeMaterial(item);
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", material });
+    const active = await item.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version });
+    const historical = await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean();
+    const draft = await item.createRevision(admin, active.mainLineId, { expectedVersion: active.version });
+    expect(draft.draftRevision).toMatchObject({ category: "material", material });
+    const duplicate = await item.duplicate(admin, draft.mainLineId, { expectedVersion: draft.version, name: "Copy" });
+    expect(duplicate.draftRevision).toMatchObject({ category: "material", material });
+    await item.updateMaterialConfiguration(admin, draft.mainLineId, draft.draftRevisionId!, { expectedVersion: draft.version, category: "material", material: { ...material, pricePaise: 90100 } });
+    expect(await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean()).toEqual(historical);
+  });
+
+  it("reuses equivalent concurrent options and restricts existing Work brands to their current item", async () => {
+    const item = service();
+    const options = await Promise.all(["  Cement  ", "cement", "CEMENT"].map(name => item.createMaterialOption(admin, { kind: "material_type", name })));
+    expect(new Set(options.map(option => option.id)).size).toBe(1);
+    expect(await AiEstimatorKnowledgeMaterialOptionModel.countDocuments({ kind: "material_type" })).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "ai_estimator_knowledge_material_option_created" })).toBe(1);
+    const line = await item.createMainLine(admin, "material-basket", { name: "Source" });
+    const other = await item.createMainLine(admin, "material-basket", { name: "Other" });
+    const pricing = await item.getSection(admin, line.mainLineId, line.draftRevisionId!, "pricing");
+    await item.updateSection(admin, line.mainLineId, line.draftRevisionId!, "pricing", { expectedVersion: pricing.version, expectedAggregateVersion: line.version, payload: { brands: [{ id: "saved-brand", name: "Saved brand" }] } });
+    expect((await item.listMaterialOptions(admin, "brand", line.mainLineId)).items).toContainEqual({ id: "saved-brand", kind: "brand", name: "Saved brand" });
+    const refreshed = await item.getItem(admin, line.mainLineId);
+    const saved = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: refreshed.version, category: "material", material: { brandId: "saved-brand" } });
+    const duplicate = await item.duplicate(admin, line.mainLineId, { expectedVersion: saved.version, name: "Brand copy" });
+    expect(duplicate.draftRevision?.material?.brandId).toBe("saved-brand");
+    await expect(item.updateMaterialConfiguration(admin, duplicate.mainLineId, duplicate.draftRevisionId!, { expectedVersion: duplicate.version, category: "material", material: { brandId: "saved-brand" } })).resolves.toMatchObject({ draftRevision: { material: { brandId: "saved-brand" } } });
+    await expect(item.updateMaterialConfiguration(admin, other.mainLineId, other.draftRevisionId!, { expectedVersion: other.version, category: "material", material: { brandId: "saved-brand" } })).rejects.toMatchObject({ code: "INVALID_MATERIAL_REFERENCE" });
+  });
+
+  it("saves two different items concurrently with one reusable pack-size suggestion", async () => {
+    const item = service();
+    const first = await item.createMainLine(admin, "material-basket", { name: "Concurrent first" });
+    const second = await item.createMainLine(admin, "material-basket", { name: "Concurrent second" });
+    const results = await Promise.all([first, second].map((line, index) => item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", material: { packSize: "Shared 20 kg pack", pricePaise: index ? 90100 : 50123 }
+    })));
+    expect(results.map(line => line.draftRevision?.material?.pricePaise)).toEqual([50123, 90100]);
+    expect(await AiEstimatorKnowledgeMaterialOptionModel.countDocuments({ kind: "pack_size" })).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "ai_estimator_knowledge_material_configuration_updated" })).toBe(2);
+  });
+
+  it("refuses Material Work pricing without falling back to the saved Work payload", async () => {
+    const item = service();
+    let line = await item.createMainLine(admin, "material-basket", { name: "Material" });
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material" });
+    const context = createAiEstimatorKnowledgeContextService();
+    await expect(context.resolve(admin, { mainBasketId: "material-basket", mainLineId: line.mainLineId })).rejects.toMatchObject({ code: "MATERIAL_CONFIGURATION_NOT_PRICEABLE" });
+  });
+
+  it("validates route bodies and protects Material endpoints", async () => {
+    const item = service();
+    const line = await item.createMainLine(admin, "material-basket", { name: "HTTP" });
+    function appFor(actor: PublicUser) {
+      const app = express(); app.use(express.json());
+      const auth = { authenticate: async () => actor, authorization: () => authorizationSnapshotFor(actor.role) } as unknown as AuthService;
+      app.use("/api/v1", createAiEstimatorKnowledgeAdminRouter(auth, { item } as AiEstimatorKnowledgeAdminRouterServices));
+      app.use(errorHandler); return app;
+    }
+    const path = `/api/v1/admin/ai-estimator-knowledge/main-lines/${line.mainLineId}/revisions/${line.draftRevisionId}/material-configuration`;
+    for (const material of [{ minimumOrderQuantity: 0 }, { minimumOrderQuantity: 1.2 }, { pricePaise: -1 }, { pricePaise: 1.5 }, { packSize: " " }, { leadTime: "tomorrow" }, { stockCheckRequired: "yes" }, { unexpected: true }]) {
+      expect((await request(appFor(admin)).put(path).set("Authorization", "Bearer test").send({ expectedVersion: line.version, category: "material", material })).status).toBe(400);
+    }
+    expect((await request(appFor(estimator)).get("/api/v1/admin/ai-estimator-knowledge/material-options?kind=brand").set("Authorization", "Bearer test")).status).toBe(403);
+    const created = await request(appFor(admin)).post("/api/v1/admin/ai-estimator-knowledge/material-options").set("Authorization", "Bearer test").send({ kind: "brand", name: "HTTP brand" });
+    expect(created.status).toBe(201);
+    expect((await request(appFor(admin)).put(path).set("Authorization", "Bearer test").send({ expectedVersion: line.version, category: "material", material: { packSize: "123abc", brandId: created.body.data.id } })).status).toBe(200);
+  });
+
+  it("preserves legacy Work digests and includes retained Material changes", () => {
+    const base = { mainLineId: "line", revisionNumber: 1, sections: [] };
+    expect(createKnowledgeRevisionDigest(base)).toBe(createKnowledgeRevisionDigest({ ...base, category: "work", material: null }));
+    expect(createKnowledgeRevisionDigest({ ...base, category: "work", material: { pricePaise: 100 } })).not.toBe(createKnowledgeRevisionDigest({ ...base, category: "work", material: { pricePaise: 200 } }));
+    expect(knowledgeMaterialSchema.parse({ pricePaise: 0, stockCheckRequired: false, packSize: "100" })).toEqual({ pricePaise: 0, stockCheckRequired: false, packSize: "100" });
+  });
+});

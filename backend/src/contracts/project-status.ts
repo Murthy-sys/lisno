@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "./design-signoff.js";
 import type { Role } from "../domain/roles.js";
 
 export interface ProjectStatusPerson {
@@ -21,6 +22,7 @@ export interface ProjectPendingAction {
 
 /** A participant-safe projection; never include source records or commercial values. */
 export interface ProjectStatusSummary {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   projectId: string;

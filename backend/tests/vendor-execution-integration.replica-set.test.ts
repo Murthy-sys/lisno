@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import mongoose from "mongoose";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +94,7 @@ beforeEach(async () => {
   await EstimateModel.create({ _id: "estimate-a", leadId: "lead-a", ownerId: admin.id, version: 2, status: "client_approved", propertyType: "villa", rooms: [], scopes: [],
     lineItems, subtotal: 250, gst: 0, total: 250, approvalRequired: false, projectId: "project-a", reviews: [{ actorId: admin.id, action: "client_approved", note: "Approved", occurredAt: now }],
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now, designPlanApprovedById: admin.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now });
+  await seedApprovedDesignSignoff("project-a", now);
   await EstimateClientReviewRoundModel.create({ _id: "round-a", estimateId: "estimate-a", leadId: "lead-a", projectId: null, estimateVersion: 1, sendGeneration: 1,
     dedupeKey: "a".repeat(64), recipientEmail: client.email, recipientEmailNormalized: client.email,
     estimateSnapshot: { clientName: client.name, projectName: "Project", location: "Bengaluru", propertyType: "villa", lineItems, subtotal: 250, gst: 0, total: 250 },

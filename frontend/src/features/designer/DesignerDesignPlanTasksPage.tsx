@@ -1,3 +1,4 @@
+import { DesignSignoffSection } from "../workflow/DesignSignoffSection";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -148,7 +149,7 @@ export function DesignerDesignPlanTasksPage() {
   const canEditDesign = Boolean(canWorkOnUploadStage && task && ["assigned", "in_progress", "changes_requested"].includes(task.status));
   const workflowNextAction = !task ? "" : workflow.isError ? "Refresh the project workflow" : !savedWorkflow ? "Loading project workflow…" :
     workflow.isFetching || tasks.isFetching ? "Checking the latest project workflow…" : stageAction(savedWorkflow, currentStage, task.status, task.estimateId);
-  const nextAction = task?.estimationWorkflowVersion !== 3 || currentQuotationApproved
+  const commercialNextAction = task?.estimationWorkflowVersion !== 3 || currentQuotationApproved
     ? workflowNextAction
     : quotationApprovalState === "revision_draft"
       ? task.canEditQuotation ? "Submit the revised quotation for Client approval" : "Await the primary Designer's revised quotation"
@@ -157,6 +158,10 @@ export function DesignerDesignPlanTasksPage() {
         : quotationApprovalState === "revision_changes_requested"
           ? task.canEditQuotation ? "Revise the quotation and resubmit it" : "Await the primary Designer's quotation revision"
           : "Refresh the quotation approval status";
+
+  const nextAction = task?.status === "approved" && task.designSignoff?.state !== "signed_off"
+    ? task.designSignoff?.canSignOff ? "Complete designer signoff" : task.designSignoff?.blockers[0]?.message ?? (task.designSignoff ? "Await designer signoff" : "Refresh designer signoff status")
+    : commercialNextAction;
 
   return (
     <section
@@ -225,6 +230,8 @@ export function DesignerDesignPlanTasksPage() {
             {task.estimationWorkflowVersion === 3 ? <DesignTeamPicker key={`team-${task.projectId}`} projectId={task.projectId} /> : null}
 
             <ProjectWorkflowPanel showAppointmentTimer={false} key={`workflow-${task.projectId}`} projectId={task.projectId} timelineContainer={timelineContainer} presentation="designer" />
+
+            {task.status === "approved" || task.designSignoff?.signoff ? <DesignSignoffSection actorId={user?.id ?? ""} projectId={task.projectId} view={task.designSignoff} disabled={tasks.isFetching || tasks.isError} onRefresh={() => tasks.refetch({ throwOnError: true })} /> : null}
 
             {showDesignSection && task.status === "changes_requested" ? (
               <EstimatePlanChangeRequests key={`requests-${task.estimateId}`} estimateId={task.estimateId} />

@@ -224,6 +224,8 @@ export const PROCUREMENT_AUDIT_ACTIONS = [
 ] as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_AUDIT_ACTIONS = [
+  "ai_estimator_knowledge_material_configuration_updated",
+  "ai_estimator_knowledge_material_option_created",
   "vendor_basket_request_created",
   "vendor_basket_proposal_created",
   "vendor_basket_proposal_saved",
@@ -297,6 +299,13 @@ export const AUDIT_ACTIONS = [
   "project_purchase_order_request_reconciled",
   "procurement_basket_source_reconciled",
   "design_plan_scope_reconciled",
+  "design_plan_signed_off",
+  "estimate_custom_cost_request_created",
+  "estimate_custom_cost_request_cancelled",
+  "estimate_custom_cost_request_decided",
+  "estimate_custom_cost_draft_saved",
+  "estimate_custom_cost_approved",
+  "estimate_custom_cost_changes_requested",
   ...PROJECT_CHAT_AUDIT_ACTIONS,
   ...EXISTING_AUDIT_ACTIONS,
   ...PROMPT_1_AUDIT_ACTIONS,

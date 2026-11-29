@@ -90,6 +90,7 @@ export interface EstimateClientReviewSnapshot {
     pmcVendorPayable?: true;
     pmcPaymentSplit?: EstimatePmcPaymentSplit;
     rateSource?: EstimateRateSource;
+    customCostApproval?: import("../contracts/estimate-custom-costing.js").CustomCostApprovalReference;
     selectedInHouseComponentIds?: string[];
     pricingBasis?: typeof ESTIMATE_COMPONENT_PRICING_BASIS;
     componentPricing?: EstimateComponentPricing;

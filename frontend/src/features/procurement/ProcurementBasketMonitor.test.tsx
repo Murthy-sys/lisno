@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -13,7 +14,7 @@ const enquiry: BasketEnquiry = { id: "enquiry-one", projectId: "project-one", ma
   status: "issued", estimateSource: { estimateId: "estimate-one", estimateVersion: 2, estimateReviewRoundId: null },
   preparationDigest: "a".repeat(64), vendorScopeCurrent: true, boqRevisionId: "boq-one", boqRevision: 1, boqDigest: "b".repeat(64),
   lines: [], invitations: [], bidCount: 1, awardId: "award-one" };
-const monitor: BasketPackageMonitor = {
+const monitor: BasketPackageMonitor = { designSignoff: designSignoffFixture("project-one"),
   award: { id: "award-one", status: "issued", vendorId: "vendor-one" },
   order: { id: "order-one", orderNumber: "WO-24", status: "approved", revision: 1, terms: "Use the approved primer system.",
     vendor: { name: "Sharma Interiors" }, lines: [{ id: "line-one", description: "Primer coat", quantityMilliUnits: 2000,

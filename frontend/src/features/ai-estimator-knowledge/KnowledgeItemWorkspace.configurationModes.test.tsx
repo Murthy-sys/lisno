@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KNOWLEDGE_MODE_CONFIGURATION_SCOPES, type KnowledgeModeConfigurationScope } from "../../../../shared/knowledge/knowledgeModeTiers";
+import { normalizeKnowledgeMaterialItems } from "../../../../shared/knowledge/knowledgeMaterial";
 import { ApiError } from "../../api/client";
 import { KnowledgeItemWorkspacePage } from "./KnowledgeItemWorkspacePage";
 import * as api from "./knowledgeApi";
@@ -17,7 +18,7 @@ vi.mock("./knowledgeApi", async original => ({ ...await original<typeof import("
   getKnowledgeItem: vi.fn(), getKnowledgeHistory: vi.fn(), getKnowledgeSection: vi.fn(), updateKnowledgeSection: vi.fn(), initializeKnowledgeTierDescriptions: vi.fn(),
   listKnowledgeItems: vi.fn(), listKnowledgeBaskets: vi.fn(), listKnowledgeMasters: vi.fn(), listKnowledgeSubBaskets: vi.fn(),
   getKnowledgeBasketQuality: vi.fn(), listKnowledgeQualityControlOptions: vi.fn(), getKnowledgeSubBasketMargins: vi.fn(),
-  listKnowledgeSpecificationItemNames: vi.fn()
+  listKnowledgeSpecificationItemNames: vi.fn(), updateKnowledgeMaterialConfiguration: vi.fn(), listKnowledgeMaterialOptions: vi.fn(), createKnowledgeMaterialOption: vi.fn()
 }));
 
 const metadata = { createdById: "configuration-admin", updatedById: "configuration-admin", createdAt: "2026-11-09T00:00:00Z", updatedAt: "2026-11-09T00:00:00Z" };
@@ -96,6 +97,19 @@ beforeEach(() => {
     pricing: Object.fromEntries(KNOWLEDGE_MODE_CONFIGURATION_SCOPES.map(scope => [scope, {}])) as StoredLine["pricing"], versions: { overview: 3, advanced: 4, pricing: 5 }
   }]));
   vi.mocked(api.getKnowledgeItem).mockImplementation(async id => structuredClone(store.get(id)!.item));
+  vi.mocked(api.listKnowledgeMaterialOptions).mockImplementation(async ({ kind }) => ({ items: kind === "brand" ? [{ id: "brand-a", kind, name: "Sample brand" }] : kind === "material_type" ? [{ id: "type-a", kind, name: "Board" }] : [] }));
+  vi.mocked(api.updateKnowledgeMaterialConfiguration).mockImplementation(async (id, revisionId, input) => {
+    const row = store.get(id)!;
+    if (input.expectedVersion !== row.item.version || revisionId !== row.item.draftRevision?.id) throw new ApiError(409, "VERSION_CONFLICT", "Configuration changed.");
+    const change = input.itemChange;
+    const oldItems = normalizeKnowledgeMaterialItems(row.item.draftRevision);
+    const materialItems = change?.operation === "add" ? [...oldItems, { id: change.id, ...change.value }]
+      : change?.operation === "update" ? oldItems.map(item => item.id === change.id ? { id: change.id, ...change.value } : item)
+      : change?.operation === "remove" ? oldItems.filter(item => item.id !== change.id) : undefined;
+    row.item = { ...row.item, version: row.item.version + 1, draftRevision: { ...row.item.draftRevision!, category: input.category,
+      ...(input.material === undefined ? {} : { material: input.material }), ...(materialItems === undefined ? {} : { material: null, materialItems }) } };
+    return structuredClone(row.item);
+  });
   vi.mocked(api.getKnowledgeHistory).mockResolvedValue({ items: [], pagination });
   vi.mocked(api.getKnowledgeSection).mockImplementation(async (id, revisionId, key, options) => section(id, revisionId, key, options?.modeTier));
   vi.mocked(api.initializeKnowledgeTierDescriptions).mockImplementation(async (id, revisionId) => ({
@@ -123,6 +137,47 @@ beforeEach(() => {
 });
 
 describe("independent Configuration modes", () => {
+  it("defaults legacy items to Work and saves the Material category while preserving Work configuration", async () => {
+    const user = userEvent.setup();
+    const work = structuredClone(store.get("line-a")!.advanced);
+    const view = renderWorkspace();
+    expect(await screen.findByRole("radio", { name: "Work" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Material" }));
+    await screen.findByRole("region", { name: "Material Mode" });
+    expect(modeTabs()).toEqual(["Mode"]);
+    expect(store.get("line-a")!.item.draftRevision?.category).toBe("material");
+    expect(store.get("line-a")!.advanced).toEqual(work);
+    view.unmount(); renderWorkspace();
+    expect(await screen.findByRole("radio", { name: "Material" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Work" }));
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(store.get("line-a")!.advanced).toEqual(work);
+  });
+  it("saves dirty Material changes before switching to Work and restores them when reopened", async () => {
+    const user = userEvent.setup(); renderWorkspace();
+    await user.click(await screen.findByRole("radio", { name: "Material" }));
+    const panel = await screen.findByRole("region", { name: "Material Mode" });
+    await user.type(within(panel).getByRole("textbox", { name: "Description" }), "Delivery board");
+    await user.type(within(panel).getByRole("combobox", { name: "Pack size" }), "Box of 12 XL");
+    await user.selectOptions(within(panel).getByRole("combobox", { name: "Brand" }), "brand-a");
+    await user.selectOptions(within(panel).getByRole("combobox", { name: "Type of material" }), "type-a");
+    await user.type(within(panel).getByRole("textbox", { name: "MOQ (minimum order quantity)" }), "3");
+    await user.click(screen.getByRole("radio", { name: "Work" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Save changes" }));
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(store.get("line-a")!.item.draftRevision?.materialItems?.[0]).toMatchObject({ description: "Delivery board", packSize: "Box of 12 XL", minimumOrderQuantity: 3 });
+    await user.click(screen.getByRole("radio", { name: "Material" }));
+    expect(await screen.findByRole("textbox", { name: "Description" })).toHaveValue("");
+    expect(within(screen.getByRole("table", { name: "Saved material items" })).getByRole("row", { name: /Delivery board/ })).toHaveTextContent("Box of 12 XL");
+  });
+  it("keeps the current category when a category save fails", async () => {
+    const user = userEvent.setup(); renderWorkspace();
+    vi.mocked(api.updateKnowledgeMaterialConfiguration).mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT", "Stale item"));
+    await user.click(await screen.findByRole("radio", { name: "Material" }));
+    await screen.findByText("This configuration changed elsewhere. Refresh the saved item before changing its type.");
+    expect(screen.getByRole("radio", { name: "Work" })).toBeChecked();
+    expect(screen.queryByRole("region", { name: "Material Mode" })).not.toBeInTheDocument();
+  });
   it.each(["main_line", "temporary"] as const)("saves and reopens both selection-needed choices for a %s without changing other Main Lines or modes", async itemType => {
     const row = store.get("line-a")!;
     row.item = { ...row.item, itemType };

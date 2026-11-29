@@ -10,6 +10,7 @@ import { lcRunCommand, lcTransaction, type LifecycleDependencies } from "./procu
 import { readOrderPayments, paymentActions } from "./procurement-payments/projection.js";
 import { paymentHistory } from "./procurement-payments/history.js";
 import { applyPaymentCommand } from "./procurement-payments/transactions.js";
+import { readDesignSignoff } from "./design-signoff.service.js";
 export { readOrderPayments, readPaymentReadiness, listPaymentAlertSources } from "./procurement-payments/projection.js";
 export type { ProcurementPaymentCommand } from "../domain/procurement-payments.js";
 
@@ -25,6 +26,7 @@ export function createProcurementPaymentsService(deps: LifecycleDependencies) {
       const page = lcParse(paymentListSchema, query);
       return lcTransaction(async session => {
         const project = await requireLifecycleProject(actor, projectId, session);
+        const designSignoff = await readDesignSignoff(projectId, session, actor);
         const filter = { projectId, approvedRevisionId: { $type: "string" }, ...(page.vendorId ? { vendorId: page.vendorId } : {}), ...(page.orderId ? { _id: page.orderId } : {}) };
         const at = now(), items = [];
         let total = 0;
@@ -39,7 +41,7 @@ export function createProcurementPaymentsService(deps: LifecycleDependencies) {
               const dto = await readOrderPayments(projectId, String(row._id), session, at);
               const matches = page.status === "setup_required" ? dto.blockers.length > 0 : page.status === "paid" ? dto.remainingPaise === 0 : dto.milestones.some(milestone => milestone.timing === page.status);
               if (!matches) continue;
-              if (total >= page.offset && items.length < page.limit) { dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
+              if (total >= page.offset && items.length < page.limit) { dto.designSignoff = designSignoff; dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
               total++;
             }
             after = String(rows.at(-1)!._id);
@@ -48,10 +50,10 @@ export function createProcurementPaymentsService(deps: LifecycleDependencies) {
         } else {
           const rows = await ProjectPurchaseOrderModel.find(filter).select({ _id: 1 }).sort({ _id: 1 }).skip(page.offset).limit(page.limit).session(session).lean();
           total = await ProjectPurchaseOrderModel.countDocuments(filter).session(session);
-          for (const row of rows) { const dto = await readOrderPayments(projectId, String(row._id), session, at); dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
+          for (const row of rows) { const dto = await readOrderPayments(projectId, String(row._id), session, at); dto.designSignoff = designSignoff; dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
         }
         const vendorRows = await ProjectPurchaseOrderModel.aggregate([{ $match: { projectId, approvedRevisionId: { $type: "string" } } }, { $sort: { approvedAt: -1, _id: 1 } }, { $group: { _id: "$vendorId", name: { $first: "$vendorName" } } }, { $sort: { name: 1, _id: 1 } }]).session(session);
-        return { projectId, serverNow: at.toISOString(), items, total, limit: page.limit, offset: page.offset, availableVendors: vendorRows.map(row => ({ id: String(row._id), name: String(row.name) })) };
+        return { projectId, designSignoff, serverNow: at.toISOString(), items, total, limit: page.limit, offset: page.offset, availableVendors: vendorRows.map(row => ({ id: String(row._id), name: String(row.name) })) };
       });
     },
     async history(actor: PublicUser, projectId: string, query: unknown = {}): Promise<PaymentHistoryPage> {
@@ -68,6 +70,7 @@ export function createProcurementPaymentsService(deps: LifecycleDependencies) {
       const input: ProcurementPaymentCommand = lcParse(paymentCommandSchema, value);
       return lcRunCommand(deps, actor, projectId, input, `payment.${input.action}`, roles[input.action], async (session, project) => {
         const result = await applyPaymentCommand(actor, projectId, input, session, project, now());
+        result.designSignoff = await readDesignSignoff(projectId, session, actor);
         result.allowedActions = paymentActions(actor.role, project.status === "completed", result); return result;
       }, { entityId: input.orderId, reason: "reason" in input ? input.reason : input.note ?? null, allowCompleted: ["record", "reverse", "resolve_correction"].includes(input.action) || input.action === "reconcile" && Boolean(input.supersedesReconciliationId) });
     }

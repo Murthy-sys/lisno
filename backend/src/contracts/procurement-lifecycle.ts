@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "./design-signoff.js";
+
 /** Public lifecycle data. Amounts are integer paise; dates are ISO strings. */
 export type LifecycleTab = "vendors" | "payments" | "progress" | "handover" | "signoff";
 export interface LifecycleBlocker { code: string; message: string; tab: LifecycleTab; entityId?: string; }
@@ -27,6 +29,7 @@ export interface LifecycleState {
   policy: LifecyclePolicy; adoption: "new" | "existing"; sourceDigest: string;
 }
 export interface LifecycleSummary {
+  designSignoff?: DesignSignoffView;
   projectId: string; projectName: string; projectStatus: string; serverNow: string;
   version: number; sourceDigest: string; availability: "available" | "setup_required" | "source_unavailable" | "legacy_completed";
   state: LifecycleState | null; source: LifecycleSource; blockers: LifecycleBlocker[]; allowedActions: string[];

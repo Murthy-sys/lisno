@@ -785,7 +785,7 @@ describe("accessibility smoke coverage", () => {
     // The hero carries no actions now; uploading starts from the project row.
     expect(within(hero).queryAllByRole("link")).toHaveLength(0);
     expect(screen.queryByText("Estimate approvals")).not.toBeInTheDocument();
-    const project = screen.getByRole("article", { name: "Accessible residence" });
+    const project = await screen.findByRole("article", { name: "Accessible residence" });
     const upload = within(project).getByRole("link", {
       name: "Upload design for Accessible residence"
     });

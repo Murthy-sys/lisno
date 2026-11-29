@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "../fixtures/design-signoff.js";
 import { UserModel } from "../../src/models/User.js";
 import { ProjectModel } from "../../src/models/Project.js";
 import { EstimateModel } from "../../src/models/Estimate.js";
@@ -90,6 +91,7 @@ export async function seedPMEstimateHandoffFixture(options: { temporaryMainLineI
       reviews: [{ actorId: admin.id, action: "client_approved", occurredAt: handoffAt }], clientDecisionAt: handoffAt,
       designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: handoffAt,
       designPlanApprovedById: admin.id, designPlanApprovalSource: "admin_proof" } as never);
+    await seedApprovedDesignSignoff(project, handoffAt);
     await EstimateClientReviewRoundModel.collection.insertOne({ _id: roundId, projectId: project, estimateId,
       estimateVersion: 1, sendGeneration: 1, dedupeKey: (suffix ? "b" : "a").repeat(64),
       status: "approved", decision: "approve", decisionSource: "admin_proof",

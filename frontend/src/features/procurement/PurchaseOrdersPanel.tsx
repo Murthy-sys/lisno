@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 
@@ -130,7 +131,7 @@ export function PurchaseOrdersPanel({ projectId, projectName, projectSourceStale
     queryFn: ({ signal }) => getPurchaseOrderPreparation(projectId, signal), enabled: canRead });
   const sourceMismatch = Boolean(currentEstimate && preparation.data &&
     (currentEstimate.estimateId !== preparation.data.estimateSource.estimateId || currentEstimate.estimateVersion !== preparation.data.estimateSource.estimateVersion));
-  const vendorWritesPaused = projectSourceStale || sourceMismatch || preparation.isFetching || preparation.isError;
+  const vendorWritesPaused = !designSignoffAllowed(preparation.data?.designSignoff, projectId) || projectSourceStale || sourceMismatch || preparation.isFetching || preparation.isError;
   const hideLegacyWorkspace = projectSourceStale || sourceMismatch || preparation.isError;
   const items = useQuery({ queryKey: projectProcurementKeys.lists(projectId), queryFn: () => allProcurementItems(projectId), enabled: canRead && canManage });
   const vendors = useQuery({ queryKey: projectProcurementKeys.vendors, queryFn: allVendors, enabled: canRead && canManage });
@@ -180,6 +181,7 @@ export function PurchaseOrdersPanel({ projectId, projectName, projectSourceStale
   if (!canRead) return null;
   return <section className="purchase-orders" aria-labelledby="purchase-orders-title">
     <header className="purchase-orders__header"><div><p className="eyebrow">Ordering</p><h2 id="purchase-orders-title">Purchase orders</h2><p>Review the total across estimate sections, then send one project request for approval.</p></div></header>
+    <DesignSignoffNotice projectId={projectId} view={preparation.data?.designSignoff} />
     <ProjectPurchaseOrderRequestPanel projectId={projectId} projectName={projectName} canManage={canManage}
       canReadItems={canReadItems} canManageItems={canManageItems} projectSourceStale={projectSourceStale} currentEstimate={currentEstimate} />
     {!hideLegacyWorkspace ? <>

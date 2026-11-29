@@ -25,6 +25,7 @@ import { createProcurementBasketBaseRateService } from "../src/services/procurem
 import { buildBasketBoqLines, currentBasket } from "../src/services/procurement-basket-tender-support.service.js";
 import { createProjectPurchaseOrderModeDecisionService, resolvePurchaseOrderModes } from "../src/services/project-purchase-order-mode.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 const at = new Date("2026-10-04T10:00:00.000Z");
 const buyer: PublicUser = { id: "mode-buyer", name: "Buyer", email: "mode-buyer@example.test", role: "procurement" };
@@ -126,6 +127,7 @@ async function seedProject() {
     deliveryAttemptCount: 1, deliveryAttemptedAt: at, deliveredAt: at, assignedAdminId: buyer.id,
     status: "approved", decision: "approve", decisionSource: "admin_proof", decisionNote: "Approved",
     decidedById: buyer.id, decidedAt: at, version: 2 });
+  await seedApprovedDesignSignoff("mode-project", at);
 }
 
 async function seedSecondApprovedProject(saveExecution = false): Promise<void> {
@@ -155,6 +157,7 @@ async function seedSecondApprovedProject(saveExecution = false): Promise<void> {
     deliveryAttemptGeneration: 1, deliveryAttemptCount: 1, deliveryAttemptedAt: at, deliveredAt: at,
     assignedAdminId: buyer.id, status: "approved", decision: "approve", decisionSource: "admin_proof",
     decisionNote: "Approved", decidedById: buyer.id, decidedAt: at, version: 2 });
+  await seedApprovedDesignSignoff("mode-project-b", at);
   if (saveExecution) await saveSubVendorDecision("mode-project-b");
 }
 
@@ -605,6 +608,44 @@ describe("current saved Configuration for Standard Main Baskets", () => {
 });
 
 describe("pinned mode resolution and price references", () => {
+  it.each(["single", "items", "empty_items"])("verifies a Work revision digest with its saved Material %s branch", async representation => {
+    const branch = representation === "single" ? { material: { packSize: "Box of 12", pricePaise: 98765 } }
+      : { material: null, materialItems: representation === "empty_items" ? [] : [
+        { id: "material-a", packSize: "Box of 12", pricePaise: 98765 },
+        { id: "material-b", packSize: "20 sheets", pricePaise: 54321 }
+      ] };
+    const contentDigest = createKnowledgeRevisionDigest({ mainLineId: "line-a", revisionNumber: 1,
+      category: "work", ...branch, sections: sectionsFor("revision-a").map(row => ({
+        sectionKey: row.sectionKey, applicability: row.applicability as "configured" | "not_configured", payload: row.payload
+      })) });
+    expect(contentDigest).not.toBe(approvedRevisionDigest);
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: "revision-a" }, {
+      $set: { category: "work", ...branch, contentDigest }
+    });
+    const result = await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", source, session, {
+      at, proposals: new Map([["approved-line", { mode: "pmc" as const, quantity: "2", discountBps: 0,
+        markupBasis: "starting" as const, exceptionReason: null }]])
+    }));
+    expect(result.get("approved-line")).toMatchObject({ state: "ready", revision: { contentDigest },
+      preview: { adjustedCostPaise: 22_000 } });
+  });
+
+  it.each(["active", "draft"])("blocks Work pricing for a Material %s revision and preserves the approved source", async (status) => {
+    const beforeSource = structuredClone(source);
+    const proposals = new Map([["approved-line", { mode: "pmc" as const, quantity: "2", discountBps: 0,
+      markupBasis: "starting" as const, exceptionReason: null }]]);
+    let revisionId = "revision-a";
+    if (status === "draft") { await saveCurrentDraft(advanced); revisionId = "revision-b"; }
+    const before = await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", source, session, { at, proposals }));
+    expect(before.get("approved-line")).toMatchObject({ state: "ready", preview: { adjustedCostPaise: 22_000 } });
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId }, { $set: { category: "material" } });
+    const after = await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", source, session, { at, proposals }));
+    expect(after.get("approved-line")).toMatchObject({ state: "unavailable", options: [], preview: null,
+      revision: { id: revisionId }, issues: [{ code: "CONFIGURATION_MATERIAL_NOT_SUPPORTED" }] });
+    expect(source).toEqual(beforeSource);
+    expect(await AiEstimatorKnowledgeSectionModel.countDocuments({ revisionId, sectionKey: "advanced" })).toBe(1);
+  });
+
   it.each(["pmc", "sub_vendor"] as const)("matches the activated digest for Mongoose-minimized empty sections in %s and detects later content changes", async mode => {
     const contentDigest = mode === "sub_vendor" ? await enableSavedSubVendorScope() : approvedRevisionDigest;
     if (mode === "sub_vendor") await useExecutionSource();

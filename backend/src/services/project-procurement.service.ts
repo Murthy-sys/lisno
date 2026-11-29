@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession, type Model } from "mongoose";
 import type { ZodType } from "zod";
@@ -110,6 +111,7 @@ export function createProjectProcurementService(input: { audit: AuditService; no
     },
     async create(actor, projectId, value) {
       return itemTransaction(actor, projectId, async (session) => {
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertActiveProject(projectId, session);
         const fields = validate(projectProcurementItemSchema, value);
         const snapshot = await procurementItemSourceSnapshot(projectId, session, true);
@@ -142,6 +144,7 @@ export function createProjectProcurementService(input: { audit: AuditService; no
     },
     async update(actor, projectId, itemId, value) {
       return itemTransaction(actor, projectId, async (session) => {
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertActiveProject(projectId, session);
         const fields = validate(projectProcurementUpdateSchema, value);
         const current = await requireItem(projectId, itemId, session);
@@ -206,6 +209,7 @@ export function createProjectProcurementService(input: { audit: AuditService; no
     },
     async remove(actor, projectId, itemId, value) {
       return itemTransaction(actor, projectId, async (session) => {
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertActiveProject(projectId, session);
         const fields = validate(projectProcurementRemovalSchema, value);
         const current = await requireItem(projectId, itemId, session);

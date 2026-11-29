@@ -1,4 +1,5 @@
 import type { EstimateAggregatePricing } from "../../../../shared/estimation/estimateAggregatePricing";
+import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
 export type LeadStage = "new_lead" | "contacted" | "site_visit" | "design_meeting" | "estimate_in_progress" | "estimate_sent" | "negotiation" | "won" | "lost";
@@ -18,12 +19,14 @@ export interface LegacyEstimateLineInput {
 export type EstimateClassification = "standard" | "special";
 export type EstimateModeTier = "signature" | "premium" | "functional";
 export type EstimatePricingMode = "pmc" | "sub_vendor" | "in_house";
-export type EstimateRateSource = "configuration" | "manual";
+export type EstimateRateSource = "configuration" | "manual" | "designer_approved";
 
 export interface ConfiguredEstimateLineInput {
   source: "configuration";
   itemType?: "main_line" | "temporary" | undefined;
   classification?: EstimateClassification | undefined;
+  customizationType?: "standard" | "custom" | undefined;
+  customCostApproval?: CustomCostApprovalReference | undefined;
   pricingMode?: EstimatePricingMode | undefined;
   modeTier?: EstimateModeTier | undefined;
   dimensionsMandatory?: boolean | undefined;
@@ -106,13 +109,15 @@ export interface EstimateDraftInput {
 }
 export type EstimateStatus = "draft" | "pending_manager_assignment" | "pending_designer_approval" | "designer_changes_requested" | "ready_for_client" | "sent_to_client" | "client_changes_requested" | "client_approved";
 export interface EstimationLifecycle {
-  workflowVersion: 2;
+  workflowVersion: 2 | 3;
+  pricedRevision?: number;
+  designStartedAt?: string | null;
   phase: "pre" | "post";
   status: EstimateStatus;
   requirementsVersion: number;
   editClosedAt: string | null;
   preApproval: { reviewRoundId: string; estimateVersion: number; approvedAt: string } | null;
-  finalApproval: { reviewRoundId: string; estimateVersion: number; approvedAt: string; requirementsVersion: number; designReviewRoundId: string; designPlanVersion: number; designScopeRevision: number } | null;
+  finalApproval: { reviewRoundId: string; estimateVersion: number; approvedAt: string; requirementsVersion: number; designReviewRoundId: string | null; designPlanVersion: number | null; designScopeRevision: number } | null;
   designScopeRevision: number;
   approvedDesignScopeRevision: number | null;
   pendingReviewRoundId: string | null;

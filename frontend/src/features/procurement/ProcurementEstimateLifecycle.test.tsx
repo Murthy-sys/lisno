@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -11,7 +12,7 @@ import { PreparedOrderActions } from "./PreparedOrderActions";
 import { ProcurementEstimateSource } from "./ProcurementEstimateSource";
 import type { BasketEnquiry } from "./procurementBasketApi";
 
-const source = { id: "order-one", projectId: "project-one", version: 4, status: "ready_to_issue", issueReadiness: { required: true, canIssue: false, blockers: ["Final client approval is required.", "Initial payment must be confirmed."], finalSource: null } };
+const source = { designSignoff: designSignoffFixture("project-one"), id: "order-one", projectId: "project-one", version: 4, status: "ready_to_issue", issueReadiness: { required: true, canIssue: false, blockers: ["Final client approval is required.", "Initial payment must be confirmed."], finalSource: null } };
 const target: EstimationPreparationSource = { workflowVersion: 2, phase: "post", kind: "approved_final", estimateId: "estimate-one", estimateVersion: 12, estimateReviewRoundId: "final-review", sourceSnapshotId: "final-snapshot", sourceDigest: "digest" };
 const enquiry: BasketEnquiry = { id: "enquiry-one", projectId: "project-one", mainBasketId: "basket-one", version: 7, status: "award_pending", estimateSource: { estimateId: "estimate-one", estimateVersion: 3, estimateReviewRoundId: "pre-review" }, preparationDigest: "old-digest", vendorScopeCurrent: true, boqRevisionId: "boq-one", boqRevision: 1, boqDigest: "boq-digest", lines: [], invitations: [], bidCount: 2, awardId: "award-one" };
 

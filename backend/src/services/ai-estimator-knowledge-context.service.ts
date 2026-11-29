@@ -200,6 +200,7 @@ async function resolveContext(
   const basket = asRow(basketDocument);
   const revision = asRow(revisionDocument);
   if (!basket || !revision) unresolvedCore();
+  if (revision.category === "material") throw new ApiError(409, "MATERIAL_CONFIGURATION_NOT_PRICEABLE", "Material configuration is not available for Work pricing.");
   const basketQuality = await readBasketQualityRevision(basket, session);
 
   const sections = new Map<KnowledgeSectionKey, Row>();
@@ -339,6 +340,9 @@ async function resolveContext(
     ? createKnowledgeRevisionDigest({
         mainLineId: input.mainLineId,
         revisionNumber: requiredInteger(revision.revisionNumber),
+        category: "work",
+        material: revision.material as import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialConfiguration | null | undefined,
+        materialItems: revision.materialItems as import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialItem[] | undefined,
         sections: [...sections.values()].map((section) => ({
           sectionKey: requiredString(section.sectionKey) as KnowledgeSectionKey,
           applicability: requiredString(section.applicability) as KnowledgeSectionApplicability,

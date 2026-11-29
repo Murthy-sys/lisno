@@ -11,20 +11,22 @@ import { ensureReviewRoundInSession } from "./procurement-progress.service.js";
 import { readProjectSnagOwners } from "./project-manager/client.js";
 import { readProcurementReadiness } from "./procurement-readiness.service.js";
 import { listPaymentAlertSources } from "./procurement-payments.service.js";
+import { readDesignSignoff } from "./design-signoff.service.js";
 export function lifecycleStateDto(row:LifecycleRow):LifecycleState{return {projectId:row.projectId,version:row.version,activatedAt:new Date(row.activatedAt).toISOString(),activatedById:row.activatedById,policy:row.policy,adoption:row.adoption,sourceDigest:row.sourceDigest};}
 export async function requireLifecycleState(projectId:string,session:ClientSession):Promise<LifecycleRow>{const state=await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();if(!state)lcConflict("Set up the procurement lifecycle before recording project activity.");return state;}
 export function createProcurementLifecycleService(deps:LifecycleDependencies){
   const now=deps.now??(()=>new Date());
   async function summary(actor:PublicUser,projectId:string,session:ClientSession):Promise<LifecycleSummary>{
     const project=await requireLifecycleProject(actor,projectId,session,false,["procurement","super_admin"]);
+    const designSignoff=await readDesignSignoff(projectId,session,actor);
     const state=await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();
     const source=await readLifecycleSource(projectId,session);
     const legacy=project.status==="completed"&&!state;
     const readiness=state&&project.status!=="completed"?await readProcurementReadiness(projectId,session,now()):null;
     const payments=state?await listPaymentAlertSources(projectId,session,now()):null;
     const attention={overduePayments:payments?payments.filter(row=>row.kind==="payment"&&row.dueDate&&row.dueDate<lcLocalDate(now(),row.timezone)).length:null,progressActions:readiness?readiness.blockers.filter(row=>row.tab==="progress").length:null,handoverActions:readiness?readiness.blockers.filter(row=>row.tab==="handover").length:null,signoffBlockers:readiness?.blockers.length??null};
-    const blockers=[...source.blockers,...(!state&&!legacy?[{code:"LIFECYCLE_SETUP_REQUIRED",message:"Set up progress checks and the project inspection policy.",tab:"progress" as const}]:[])];
-    return {projectId,projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
+    const blockers=[...designSignoff.blockers.map(blocker=>({...blocker,tab:"vendors" as const})),...source.blockers,...(!state&&!legacy?[{code:"LIFECYCLE_SETUP_REQUIRED",message:"Set up progress checks and the project inspection policy.",tab:"progress" as const}]:[])];
+    return {projectId,designSignoff,projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:designSignoff.procurementAllowed&&actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
   }
   return {
     get:(actor:PublicUser,projectId:string)=>lcTransaction(session=>summary(actor,projectId,session)),

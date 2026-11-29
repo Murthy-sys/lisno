@@ -30,6 +30,10 @@ import { assertBasketVendorEligible, eligibleBasketVendors } from "../src/servic
 import type { AuditService } from "../src/services/audit.service.js";
 import type { PublicUser } from "../src/services/auth.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
+import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 
 const digest = "a".repeat(64);
 const at = new Date("2026-10-05T00:00:00.000Z");
@@ -144,7 +148,7 @@ beforeEach(async () => {
     clientMobile: "9000000000", clientAddress: "Bengaluru",
     plannedStartAt: at, plannedEndAt: new Date("2026-12-01T00:00:00.000Z"),
     assignedDesignerIds: ["designer"], programManagerId: "site-manager" });
-  await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1 } as any);
+  await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: "designer" } as any);
   await UserModel.create([{ _id: buyer.id, name: buyer.name, email: buyer.email,
     emailNormalized: buyer.email, passwordHash: "fixture", role: buyer.role, active: true },
   { _id: "buyer-two", name: "Buyer Two", email: "buyer-two@example.test", emailNormalized: "buyer-two@example.test",
@@ -187,6 +191,7 @@ beforeEach(async () => {
     _id: `assessment-${vendorId}`, vendorId, source: "procurement", vendorType: "execution",
     rubricVersion: 1, rubricGeneration: 0, scores: [], averageScoreBps: index ? 9_000 : 8_000,
     revision: 1, submittedAt: at, actorId: buyer.id, idempotencyKey: `kpi-${vendorId}`, payloadHash: digest })));
+  await seedApprovedDesignSignoff("project-a", at);
 });
 afterAll(async () => { await replica?.stop(); });
 
@@ -226,8 +231,38 @@ async function assignedAwardDraft() {
 }
 
 describe("procurement basket tender transaction flow", () => {
+  it("preserves vendor bid history and exact retries while unsigned projects reject new tender work", async () => {
+    const enquiry = await sentEnquiry();
+    const firstToken = sent[0]!.rawToken;
+    const otherToken = sent[1]!.rawToken;
+    const boq = await enquiries.inspectVendorBoq(firstToken);
+    const input = { token: firstToken, idempotencyKey: "signed-vendor-bid",
+      lines: [{ boqLineId: boq.lines[0]!.id, unitPricePaise: 600_000, gstBasisPoints: 0 }] };
+    const receipt = await enquiries.submitVendorBid(input);
+    await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
+
+    expect((await enquiries.get(buyer, "project-a", "basket-a", enquiry.id)).id).toBe(enquiry.id);
+    expect((await enquiries.inspectVendorBoq(otherToken)).lines).toHaveLength(1);
+    expect(await enquiries.submitVendorBid(input)).toEqual(receipt);
+    await expect(enquiries.submitVendorBid({ ...input, token: otherToken, idempotencyKey: "unsigned-vendor-bid" }))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    await expect(enquiries.create(buyer, "project-a", "basket-a", { ...boqInput, idempotencyKey: "unsigned-enquiry" }))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(await ProcurementBasketBidModel.countDocuments()).toBe(1);
+    expect(await ProcurementBasketBoqRevisionModel.countDocuments()).toBe(1);
+    expect(await ProcurementBasketInvitationModel.countDocuments({ status: "sent" })).toBe(1);
+  });
+
   it("permits vendor preparation and assigned approvals in a planning collaboration project", async () => {
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { status: "planning", estimationWorkflowVersion: 2 } });
+    await EstimateModel.updateOne({ _id: "estimate-a" }, { $set: { estimation: {
+      ...newEstimationLifecycle(), phase: "post", approvedDesignScopeRevision: 1,
+      preApproval: { reviewRoundId: "round-a", estimateVersion: 1, approvedAt: at.toISOString() }
+    } } });
+    // This case seeds a preparation task instead of the default released Site task.
+    await ProjectWorkflowTaskModel.collection.updateOne({ _id: "site-task-a" }, { $set: { preparationOnly: true, designPlanVersion: 0 } });
+    await DesignPlanReviewRoundModel.collection.updateOne({ projectId: "project-a" }, { $set: { designScopeRevision: 1 } });
+    await seedApprovedDesignSignoff("project-a", at);
     const { enquiry, award } = await assignedAwardDraft();
     const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
       { expectedVersion: award.version, idempotencyKey: "planning-project-submit" });
@@ -365,6 +400,7 @@ describe("procurement basket tender transaction flow", () => {
     await UserModel.create({ _id: "new-designer", name: "New Designer", email: "new-designer@example.test",
       emailNormalized: "new-designer@example.test", passwordHash: "fixture", role: "designer", active: true });
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { assignedDesignerIds: ["new-designer"] } });
+    await EstimateModel.updateOne({ _id: "estimate-a" }, { $set: { designPlanDesignerId: "new-designer" } });
     await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
       { expectedVersion: award.version, idempotencyKey: "stale-design-submit" })).rejects.toMatchObject({ code: "PROCUREMENT_BASKET_PROPOSAL_STALE" });
     await expect(awards.update(buyer, "project-a", "basket-a", enquiry.id, award.id, {

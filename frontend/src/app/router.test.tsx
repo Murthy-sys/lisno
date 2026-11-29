@@ -301,6 +301,9 @@ function installAuthorizationSession(
     if (path === "/api/v1/auth/authorization") {
       return Response.json({ data: authorizationFor(role, permissions) });
     }
+    if (path.startsWith("/api/v1/designer/custom-costing-history?") || path.startsWith("/api/v1/designer/custom-costing-requests?")) {
+      return Response.json({ data: { items: [], pagination: { limit: 20, offset: 0, total: 0, hasMore: false } } });
+    }
     if (path === "/api/v1/admin/workflow-timelines") return Response.json({ data: defaultWorkflowTimelines() });
     if (path.startsWith("/api/v1/project-manager/projects")) return Response.json({data:{items:[],total:0,counts:{active:0,atRisk:0,critical:0,setup:0,onTrack:0,incomplete:0},alerts:[],alertTotal:0,calculatedAt:"2026-10-27T08:00:00Z"}});
     if (path.startsWith("/api/v1/projects/project-one/pm/overview")) return Response.json({data:{project:{id:"project-one",name:"Oak residence",clientName:"Client",location:"City",status:"active",health:"incomplete",plannedEndAt:null,approvedNetPaise:null,issues:[],activeAlerts:0,progress:{basis:"approved_execution_scope_v1",actual:null,planned:null,availability:"no_data",sourceRevision:null,issues:[],requiredLines:0,coveredLines:0,zeroValueLines:0,reportedComplete:0,siteVerified:0,clientAccepted:0}},capabilities:[],calculatedAt:"2026-10-27T08:00:00Z"}});
@@ -619,7 +622,7 @@ describe("role landing staging contract", () => {
 
 describe("public invitation route", () => {
   it("mounts directly while staying outside the protected registry", async () => {
-    expect(ROUTE_REGISTRY).toHaveLength(52);
+    expect(ROUTE_REGISTRY).toHaveLength(55);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).not.toContain(
       "/accept-invitation"
     );
@@ -786,17 +789,38 @@ describe("registered permission routes", () => {
     expect(document.querySelector(".project-chat-layout")).not.toBeInTheDocument();
     expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/v1/project-messages"))).toBe(false);
   });
+  it("opens the registered Cost approval history page for a permitted Designer", async () => {
+    installAuthorizationSession("designer", ["design.custom_costing.read"]);
+    renderApp(["/designer/cost-approval-history"]);
+    expect(await screen.findByRole("heading", { name: "Cost approval history", level: 1 })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Cost approval history" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/v1/designer/custom-costing-history?"))).toBe(true));
+  });
+
+  it.each([
+    ["designer", []],
+    ["estimator_sales", ["design.custom_costing.read"]],
+    ["super_admin", ["design.custom_costing.read"]]
+  ] as const)("denies Cost approval history to %s without personal access", async (role, permissions) => {
+    installAuthorizationSession(role, permissions);
+    renderApp(["/designer/cost-approval-history"]);
+    expect(await screen.findByRole("heading", { name: /access denied/i })).toBeVisible();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/v1/designer/custom-costing-history"))).toBe(false);
+  });
+
   it("adds workflow, finance, and isolated knowledge configuration routes while preserving both Client route contracts", () => {
     const paths = ROUTE_REGISTRY.map(({ path }) => path);
     const additions = paths.filter(
       (path) => !(historicalProtectedPaths as readonly string[]).includes(path)
     );
 
-    expect(paths).toHaveLength(historicalProtectedPaths.length + 31);
+    expect(paths).toHaveLength(historicalProtectedPaths.length + 34);
     expect(additions).toEqual([
       "/execution", "/projects/:projectId/estimations", "/projects/:projectId/execution",
       "/project-messages", "/project-manager/leaderboard", "/project-manager/bonus", "/projects/:projectId/messages",
       "/designer/design-plans",
+      "/designer/cost-approval-history",
+      "/designer/custom-costing", "/designer/custom-costing/:estimateId",
       "/projects/:projectId/quotation",
       "/vendor",
       knowledgeConfigurationPaths[0],
@@ -813,6 +837,8 @@ describe("registered permission routes", () => {
         "/project-manager/leaderboard", "/project-manager/bonus",
         "/project-messages", "/projects/:projectId/messages",
         "/designer/design-plans",
+        "/designer/cost-approval-history",
+        "/designer/custom-costing", "/designer/custom-costing/:estimateId",
         "/projects/:projectId/quotation",
         "/vendor",
         ...knowledgeConfigurationPaths,

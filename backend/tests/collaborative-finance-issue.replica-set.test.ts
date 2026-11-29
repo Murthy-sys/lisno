@@ -23,6 +23,7 @@ import { assertProjectWorkOrderIssueEligible, projectWorkOrderIssueReadiness } f
 import { mongoSuperAdminDashboardOverview, mongoSuperAdminDashboardProjects } from "../src/repositories/super-admin-dashboard.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 const at = new Date("2026-10-13T10:00:00Z");
 const actor = { id: "collab-finance-super", name: "Synthetic Admin", role: "super_admin", email: "finance-super@example.test" } as const;
@@ -66,8 +67,7 @@ async function fixture(id: string, pre: number, final: number, preOnly = false, 
       ...(phase === "pre" ? { salesApproval: { actorId: "sales", estimateVersion: version, pricedRevision: 1, sourceDigest, approvedAt: at.toISOString() } } : {}),
       decisionSource: "client_portal", estimateSnapshot: snapshot } as never);
   }
-  if (!preOnly) await DesignPlanReviewRoundModel.collection.insertOne({ _id: `${id}-design`, estimateId: `${id}-estimate`, projectId: id,
-    designPlanVersion: 3, designScopeRevision: 1, status: "approved", decision: "approve", decidedAt: at } as never);
+  if (!preOnly) await seedApprovedDesignSignoff(id, at);
   await mongoose.connection.transaction(async session => {
     await ensurePendingProjectFinanceBucket({ workflowVersion, projectId: id, estimateId: `${id}-estimate`, estimateVersion: 1,
       estimateReviewRoundId: `${id}-pre`, approvedSubtotalRupees: pre, approvedGstRupees: 0, approvedContractTotalRupees: pre,
@@ -127,10 +127,11 @@ describe("final finance source and work-order gate", () => {
     let paused = false;
     let release!: () => void;
     const resumed = new Promise<void>(resolve => { release = resolve; });
-    const originalUpdate = ProjectModel.updateOne.bind(ProjectModel);
-    const fenceSpy = vi.spyOn(ProjectModel, "updateOne").mockImplementation((filter: any, update: any, options: any) => {
+    // Pause before the first source-fence write so the competing unlock can commit.
+    const originalUpdate = EstimateModel.updateOne.bind(EstimateModel);
+    const fenceSpy = vi.spyOn(EstimateModel, "updateOne").mockImplementation((filter: any, update: any, options: any) => {
       const query = originalUpdate(filter, update, options);
-      if (filter._id === id && update.$inc?.estimationFenceEpoch === 1 && !paused) {
+      if (filter._id === `${id}-estimate` && update.$inc?.procurementSourceEpoch === 1 && !paused) {
         const execute = query.exec.bind(query);
         query.exec = async () => { paused = true; await resumed; return execute(); };
       }
@@ -214,7 +215,7 @@ describe("final finance source and work-order gate", () => {
     await payment("quote-only");
     expect(await projectWorkOrderIssueReadiness("quote-only")).toMatchObject({ required: true, canIssue: false });
     await expect(mongoose.connection.transaction(session => assertProjectWorkOrderIssueEligible("quote-only", session)))
-      .rejects.toMatchObject({ code: "WORK_ORDER_NOT_READY" });
+      .rejects.toMatchObject({ code: "DESIGN_CLIENT_APPROVAL_REQUIRED" });
   });
 
   it("filters by the effective final approval decision instead of the original or materialization date", async () => {

@@ -1,3 +1,4 @@
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { readEstimateAggregatePricing } from "../domain/estimate-aggregate-pricing.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -69,6 +70,7 @@ export async function quotationTierChoices(line: Row, source?: Source, session?:
   const choices = await estimateTierChoices(line, source, session);
   const mode = line.pricingMode as "pmc" | "sub_vendor" | "in_house";
   const positive = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  if (isCustomCostLine(line)) return choices;
   return choices.map(choice => {
     const components = choice.inHouseComponents?.map(component => ({ ...component,
       available: component.available && positive(component.ratePaise) }));

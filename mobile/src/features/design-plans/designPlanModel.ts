@@ -3,6 +3,7 @@ import { DESIGN_LAYOUT_TYPES, isDesignLayoutRequirements, type DesignLayoutRequi
 import { ApiProtocolError } from "../../core/http/apiClient";
 import { legacyDesignCatalogue } from "./legacyDesignCatalogue";
 import { annotationDocumentSchema } from "../../platform/annotations/document";
+import { designSignoffSchema } from "./designSignoffModel";
 
 export const layoutTypeSchema = z.enum(DESIGN_LAYOUT_TYPES);
 const id = z.string().min(1);
@@ -55,9 +56,15 @@ export function cropWithinPage(crop: DesignCrop, page: Pick<DesignPage, "width" 
   return cropSchema.safeParse(crop).success && crop.x + crop.width <= page.width && crop.y + crop.height <= page.height;
 }
 export const taskSchema = z.object({ id, estimateId: id, projectId: id, projectName: z.string(), clientName: z.string(), leadId: id.optional(), estimationWorkflowVersion: z.union([z.literal(2), z.literal(3)]).optional(), status: planStatusSchema, designPlanVersion: natural,
+  designSignoff: designSignoffSchema.optional(),
   scopeReconciliation: z.object({ required: z.boolean(), designScopeRevision: positive, approvedDesignScopeRevision: natural.nullable() }).optional(),
   rooms: z.array(z.object({ id, label: z.string(), aliases: z.array(z.string()).optional() }).passthrough()), scopes: z.array(id), selectedMainBasketIds: z.array(id).optional(),
   lineItems: z.array(z.object({ source: z.enum(["legacy", "configuration"]).optional(), catalogueId: id, roomId: id.optional(), roomName: z.string(), specification: z.string().nullable(), included: z.boolean(), mainBasketId: id.optional(), mainBasketName: z.string().optional(), mainLineId: id.optional(), mainLineName: z.string().optional(), itemType: z.enum(["main_line", "temporary"]).optional() }))
+}).superRefine((task, context) => {
+  if (task.designSignoff && (task.designSignoff.projectId !== task.projectId || task.designSignoff.estimateId !== task.estimateId ||
+    task.designSignoff.source && task.designSignoff.source.designPlanVersion !== task.designPlanVersion)) {
+    context.addIssue({ code: "custom", message: "Design signoff belongs to a different task source" });
+  }
 });
 export type DesignPlanTask = z.infer<typeof taskSchema>;
 export interface DesignPlacement { readonly id: string; readonly label: string }

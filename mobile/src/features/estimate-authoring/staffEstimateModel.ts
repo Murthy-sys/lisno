@@ -44,15 +44,15 @@ export function validateStaffForm(form: StaffEstimateForm, submitting = false): 
     if (Boolean(room.length.trim()) !== Boolean(room.width.trim())) return `Enter both length and width for ${room.label}, or leave both empty.`;
   }
   for (const line of form.lines.filter((item) => item.included || item.persistedId)) {
-    if (line.included && line.pricingBasis !== undefined && !(line.aggregatePricing ? estimateAggregatePricingMatchesLine({ ...line, source: "configuration" }) : estimateComponentPricingMatchesLine({ ...line, source: "configuration" }))) return `${line.mainLineName}: review component pricing in the web estimate workspace before saving.`;
+    if (line.customizationType !== "custom" && line.included && line.pricingBasis !== undefined && !(line.aggregatePricing ? estimateAggregatePricingMatchesLine({ ...line, source: "configuration" }) : estimateComponentPricingMatchesLine({ ...line, source: "configuration" }))) return `${line.mainLineName}: review component pricing in the web estimate workspace before saving.`;
     if (line.nativeDimensionsNeedReview) return `${line.mainLineName}: review Length, Width and Height in the web estimate workspace before saving.`;
     if (line.nativeTierNeedsReview) return `${line.mainLineName}: review the selected configuration tier in the web estimate workspace before saving.`;
-    if ((line.modeTier ?? "signature") === "signature" && hasNativeReadOnlyInHousePricing(line) && (line.inHouseComponentsNeedReview || !line.aggregatePricing && !line.selectedInHouseComponentIds?.length)) return `${line.mainLineName}: review In-house components in the web estimate workspace before saving.`;
+    if (line.customizationType !== "custom" && (line.modeTier ?? "signature") === "signature" && hasNativeReadOnlyInHousePricing(line) && (line.inHouseComponentsNeedReview || !line.aggregatePricing && !line.selectedInHouseComponentIds?.length)) return `${line.mainLineName}: review In-house components in the web estimate workspace before saving.`;
     if (line.sourceMissing) return `${line.mainLineName}: the current Configuration source is unavailable. Refresh or remove this saved item.`;
     if (line.uomNeedsQuantityReview) return `${line.mainLineName}: confirm the quantity for its updated unit.`;
-    if (line.included && line.pricingMode === "pmc" && !line.savedPmc && (configuredLineAmountPaise(line) === null || !(line.pmcPricing && line.pmcPricing.baseRatePaise > 0) && !line.persistedId)) return `${line.mainLineName}: review PMC vendor pricing in Configuration before saving.`;
+    if (line.customizationType !== "custom" && line.included && line.pricingMode === "pmc" && !line.savedPmc && (configuredLineAmountPaise(line) === null || !(line.pmcPricing && line.pmcPricing.baseRatePaise > 0) && !line.persistedId)) return `${line.mainLineName}: review PMC vendor pricing in Configuration before saving.`;
     if (parseSellingRate(line.rateInput).kind === "invalid" || configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null) return `${line.mainLineName}: enter a valid quantity and selling rate (up to 2 decimals).`;
-    if (submitting && line.included && configuredLineAmountPaise(line) === null) return `${line.mainLineName}: enter a selling rate before submission.`;
+    if (submitting && line.included && configuredLineAmountPaise(line) === null) return line.customizationType === "custom" ? `${line.mainLineName}: obtain current Designer cost approval before submission.` : `${line.mainLineName}: enter a selling rate before submission.`;
   }
   if (form.legacyLines.some((line) => !line.specification.trim() || !Number.isFinite(line.rate) || line.rate < 0 || !Number.isFinite(line.quantity) || line.quantity < 0 || (line.included && line.quantity === 0))) return "Correct the historical item specification, quantity or rate.";
   if (submitting && !form.lines.some((line) => line.included) && !form.legacyLines.some((line) => line.included)) return "Include at least one estimate item before submission.";
@@ -71,6 +71,7 @@ export function staffFormInput(form: StaffEstimateForm, expectedVersion?: number
       ...form.legacyLines.map(({ id, catalogueId, roomName, specification, unit, rate, quantity, included }) => ({ source: "legacy" as const, ...(id ? { id } : {}), catalogueId, roomName, specification, unit, rate, quantity, included })),
       ...form.lines.filter((line) => line.included || line.persistedId).map((line) => ({ source: "configuration" as const, itemType: line.itemType,
         classification: line.classification ?? form.classifications[line.mainBasketId] ?? "standard", pricingMode: line.pricingMode, rateSource: line.rateSource,
+        ...(line.customizationType === undefined ? {} : { customizationType: line.customizationType }),
         ...(line.modeTier === undefined ? {} : { modeTier: line.modeTier }),
         ...(line.dimensions === undefined ? {} : { dimensions: { ...line.dimensions },
           ...(line.dimensionsMandatory && line.dimensionRule ? { expectedDimensionRule: { ...line.dimensionRule } } : {}) }),

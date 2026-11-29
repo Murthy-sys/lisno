@@ -23,6 +23,8 @@ const selectedComponentIds = z.array(componentId).max(50).refine(ids => new Set(
 const status = z.enum(["draft", "pending_manager_assignment", "pending_designer_approval", "designer_changes_requested", "ready_for_client", "sent_to_client", "client_changes_requested", "client_approved"]);
 const reviewSchema = z.object({ id, version: z.number().int().positive(), status: z.enum(["pending", "approved", "changes_requested", "superseded"]), deliveryStatus: z.enum(["queued", "sending", "sent", "failed", "disabled"]), deliveryAttemptCount: z.number().int().nonnegative(), deliveredAt: z.string().nullable() }).passthrough();
 const configuredMetadata = {
+  customizationType: z.enum(["standard", "custom"]).optional(),
+  customCostApproval: z.object({ decisionId: id, sourceFingerprint: id }).optional(),
   pmcVendorPayable: z.literal(true).optional(),
   pmcMarginSnapshot: z.object({ pmcMarginBps: paise, pmcMarginAmountPaise: paise }).optional(),
   dimensionsMandatory: z.boolean().optional(),
@@ -38,7 +40,7 @@ const configuredMetadata = {
   inHouseUsage: z.enum(["estimator", "execution"]).nullable().optional(),
   inHousePricingState: z.enum(["ready", "incomplete", "invalid"]).optional(),
   configurationPricingChanged: z.boolean().optional(),
-  itemType: z.enum(["main_line", "temporary"]).optional(), classification: z.enum(["standard", "special"]).optional(), pricingMode: z.enum(["pmc", "sub_vendor", "in_house"]).optional(), rateSource: z.enum(["manual", "configuration"]).optional(),
+  itemType: z.enum(["main_line", "temporary"]).optional(), classification: z.enum(["standard", "special"]).optional(), pricingMode: z.enum(["pmc", "sub_vendor", "in_house"]).optional(), rateSource: z.enum(["manual", "configuration", "designer_approved"]).optional(),
   itemVersion: z.number().int().positive().optional(), revisionVersion: z.number().int().positive().optional(), recommendationSourceMainLineIds: z.array(id).optional(), estimateNotes: z.array(z.string()).optional(),
   configurationUomChanged: z.boolean().optional(), configurationSourceUnavailable: z.boolean().optional(), previousUomName: z.string().optional()
 };
@@ -46,17 +48,18 @@ const commonLine = { catalogueId: id, roomName: id, quantity: money, included: z
 // Editable responses may overlay current source versions. Retain the stored amount for review;
 // the authoring model separately blocks it until its source evidence is current again.
 function validStoredComponentAmount(line: EstimateComponentPricingLine & { aggregatePricing?: unknown; included?: boolean }): boolean {
+  const validSource = line.rateSource === "configuration" || line.rateSource === "designer_approved" && line.customizationType === "custom" && Boolean(line.customCostApproval);
   if (line.aggregatePricing !== undefined) {
     const pricing = readEstimateAggregatePricing(line.aggregatePricing);
     return !!pricing && line.componentPricing === undefined && line.selectedInHouseComponentIds === undefined &&
-      line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.source === "configuration" && line.pricingMode === "in_house" && line.rateSource === "configuration" &&
+      line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.source === "configuration" && line.pricingMode === "in_house" && validSource &&
       line.mainLineId === pricing.mainLineId && (line.modeTier ?? "signature") === pricing.modeTier && line.quantity === Number(pricing.quantity) &&
       line.ratePaise === null && line.rate === null && line.amountPaise === (line.included === false ? 0 : pricing.totalPaise) &&
       line.amount === (line.included === false ? 0 : pricing.totalPaise / 100);
   }
   const pricing = readEstimateComponentPricing(line.componentPricing);
   const ids = line.selectedInHouseComponentIds;
-  return !!pricing && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.source === "configuration" && line.pricingMode === "in_house" && line.rateSource === "configuration" &&
+  return !!pricing && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.source === "configuration" && line.pricingMode === "in_house" && validSource &&
     line.mainLineId === pricing.mainLineId && (line.modeTier ?? "signature") === pricing.modeTier && line.quantity === Number(pricing.quantity) &&
     line.ratePaise === null && line.rate === null && line.amountPaise === pricing.totalPaise && line.amount === pricing.totalPaise / 100 &&
     Array.isArray(ids) && ids.length === pricing.selectedComponentIds.length && new Set(ids).size === ids.length && ids.every(id => pricing.selectedComponentIds.includes(id));
@@ -66,6 +69,7 @@ const lineSchema = z.union([
     mainBasketName: z.string(), subBasketName: z.string().nullable(), mainLineName: z.string(), uomName: z.string(), uomCode: z.string(), uomDecimalScale: z.number().int().min(0).max(6),
     ratePaise: paise.nullable(), rate: money.nullable(), amount: money.nullable(), amountPaise: paise.nullable(), unit: z.string(), specification: z.null()
   }).passthrough().refine((line) => line.catalogueId === line.mainLineId &&
+    (line.rateSource !== "designer_approved" || line.customizationType === "custom" && line.customCostApproval !== undefined) &&
     (line.pricingBasis === undefined && line.componentPricing === undefined && line.aggregatePricing === undefined || validStoredComponentAmount(line))),
   z.object({ ...commonLine, source: z.literal("legacy").optional(), id: id.optional(), specification: z.string(), unit: z.string(), rate: money, amount: money.optional() }).passthrough()
 ]);
@@ -75,11 +79,12 @@ const estimateSchema = z.object({ id, leadId: id.optional(), version: z.number()
   projectId: id.nullish(), clientReview: reviewSchema.nullish(),
   selectedMainBasketIds: z.array(id).optional(), selectedMainBasketClassifications: z.array(z.object({ mainBasketId: id, classification: z.enum(["standard", "special"]) })).optional(), assignedDesignerId: id.nullish(),
   clientFeedback: z.object({ note: z.string(), occurredAt: z.string(), reviewRoundId: id.nullable() }).nullish(), designPlanStatus: z.string().nullish(), designPlanVersion: z.number().int().nonnegative().optional(),
-  estimation: z.object({ workflowVersion: z.literal(2), phase: z.enum(["pre", "post"]), status,
+  estimation: z.object({ workflowVersion: z.union([z.literal(2), z.literal(3)]), phase: z.enum(["pre", "post"]), status,
+    pricedRevision: z.number().int().positive().optional(), designStartedAt: z.string().nullable().optional(),
     requirementsVersion: z.number().int().nonnegative(), editClosedAt: z.string().nullable(), preApproval: z.object({ reviewRoundId: id, estimateVersion: z.number().int().positive(), approvedAt: z.string() }).nullable(),
-    finalApproval: z.object({ reviewRoundId: id, estimateVersion: z.number().int().positive(), approvedAt: z.string(), requirementsVersion: z.number().int().nonnegative(), designReviewRoundId: id, designPlanVersion: z.number().int().positive(), designScopeRevision: z.number().int().nonnegative() }).nullable(),
+    finalApproval: z.object({ reviewRoundId: id, estimateVersion: z.number().int().positive(), approvedAt: z.string(), requirementsVersion: z.number().int().nonnegative(), designReviewRoundId: id.nullable(), designPlanVersion: z.number().int().positive().nullable(), designScopeRevision: z.number().int().nonnegative() }).nullable(),
     designScopeRevision: z.number().int().nonnegative(), approvedDesignScopeRevision: z.number().int().nonnegative().nullable(), pendingReviewRoundId: id.nullable(), preparationSnapshotId: id.nullable()
-  }).nullish()
+  }).passthrough().refine(value => value.workflowVersion === 3 ? value.pricedRevision !== undefined && value.designStartedAt !== undefined : !value.finalApproval || value.finalApproval.designReviewRoundId !== null && value.finalApproval.designPlanVersion !== null).nullish()
 }).passthrough();
 export function parseStaffEstimate(value: unknown, expectedLeadId?: string): EstimateDraft {
   const result = estimateSchema.safeParse(value);
@@ -103,8 +108,8 @@ export async function saveStaffEstimate(runtime: MobileRuntime, leadId: string, 
   if (input.expectedVersion !== undefined && estimate.version! <= input.expectedVersion) throw new ApiProtocolError();
   return estimate;
 }
-export async function submitStaffEstimate(runtime: MobileRuntime, leadId: string, expectedVersion: number): Promise<EstimateDraft> {
-  return parseStaffEstimate(await runtime.api.authenticated.post(`/leads/${enc(leadId)}/estimate/submit`, { expectedVersion }), leadId);
+export async function submitStaffEstimate(runtime: MobileRuntime, leadId: string, expectedVersion: number, approveSales = false): Promise<EstimateDraft> {
+  return parseStaffEstimate(await runtime.api.authenticated.post(`/leads/${enc(leadId)}/estimate/submit`, { expectedVersion, ...(approveSales ? { approveSales: true } : {}) }), leadId);
 }
 export async function estimateCommand(runtime: MobileRuntime, estimateId: string, action: "send-client" | "assign" | "designer-decision" | "enable-collaboration" | "withdraw-review", input: object): Promise<EstimateDraft> {
   const estimate = parseStaffEstimate(await runtime.api.authenticated.post(`/estimates/${enc(estimateId)}/${action}`, input));

@@ -1,3 +1,4 @@
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import type { ClientSession } from "mongoose";
 import { ApiError } from "../middleware/errors.js";
 import { ProjectModel } from "../models/Project.js";
@@ -16,8 +17,9 @@ export async function projectWorkOrderIssueReadiness(projectId: string, session?
   if (session) projectQuery.session(session);
   const project = await projectQuery.lean();
   if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
-  if (![2, 3].includes(project.estimationWorkflowVersion)) return { required: false, canIssue: true, blockers: [], finalSource: null };
-  const blockers: string[] = [];
+  const signoff = await readDesignSignoff(projectId, session);
+  const blockers = signoff.blockers.map(blocker => blocker.message);
+  if (![2, 3].includes(project.estimationWorkflowVersion)) return { required: false, canIssue: signoff.procurementAllowed, blockers, finalSource: null };
   const estimateQuery = EstimateModel.find({ projectId }).limit(2);
   if (session) estimateQuery.session(session);
   const estimates = await estimateQuery.lean();
@@ -61,12 +63,13 @@ export async function projectWorkOrderIssueReadiness(projectId: string, session?
 
 /** Every effective issue path calls this within its transaction, after an already-issued replay. */
 export async function assertProjectWorkOrderIssueEligible(projectId: string, session: ClientSession, source?: FinalWorkOrderSource): Promise<void> {
+  await assertDesignSignoffForProcurement(projectId, session);
   const readiness = await projectWorkOrderIssueReadiness(projectId, session);
   if (!readiness.required) return;
   if (!readiness.canIssue) throw new ApiError(409, "WORK_ORDER_NOT_READY", readiness.blockers.join(" "));
   if (source && (!readiness.finalSource || source.estimateId !== readiness.finalSource.estimateId ||
     source.estimateVersion !== readiness.finalSource.estimateVersion || source.estimateReviewRoundId !== readiness.finalSource.estimateReviewRoundId))
     throw new ApiError(409, "WORK_ORDER_SOURCE_RECONCILIATION_REQUIRED", "Reconcile and approve this order against the final estimate before issuing it.");
-  const result = await ProjectModel.updateOne({ _id: projectId, estimationWorkflowVersion: { $in: [2, 3] } }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
+  const result = await ProjectModel.updateOne({ _id: projectId }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
   if (result.matchedCount !== 1) throw new ApiError(409, "WORK_ORDER_SOURCE_CONFLICT", "The project changed before work-order issuance.");
 }

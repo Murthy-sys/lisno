@@ -6,6 +6,7 @@ import { ProcurementLifecycleCommandModel } from "../../models/ProcurementLifecy
 import type { AuditService } from "../audit.service.js";
 import type { PublicUser } from "../auth.service.js";
 import { requireLifecycleProject, type LifecycleRow } from "./access.js";
+import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 export interface LifecycleDependencies { audit: AuditService; now?:()=>Date; }
 export const lcTransaction=<T>(work:(session:ClientSession)=>Promise<T>):Promise<T>=>mongoose.connection.transaction(work,{readConcern:{level:"snapshot"},writeConcern:{w:"majority"},readPreference:"primary"});
 export async function lcRunCommand<T>(deps:LifecycleDependencies,actor:PublicUser,projectId:string,input:LifecycleCommand,action:string,roles:readonly Role[],work:(session:ClientSession,project:LifecycleRow)=>Promise<T>,options:{allowCompleted?:boolean;entityId?:string;reason?:string|null}={}):Promise<T>{
@@ -14,6 +15,7 @@ export async function lcRunCommand<T>(deps:LifecycleDependencies,actor:PublicUse
     const project=await requireLifecycleProject(actor,projectId,session,true,roles,options.allowCompleted);
     const prior=await ProcurementLifecycleCommandModel.findOne({projectId,actorId:actor.id,idempotencyKey:input.idempotencyKey}).session(session).lean();
     if(prior){if(prior.digest!==digest)lcConflict("This command key was already used for different data.");return prior.result as T;}
+    await assertDesignSignoffForProcurement(projectId, session);
     const result=await work(session,project); const at=(deps.now??(()=>new Date()))(); const entityId=options.entityId??projectId;
     await ProcurementLifecycleCommandModel.create([{_id:lcNewId("command"),projectId,actorId:actor.id,actorName:actor.name,action,entityId,idempotencyKey:input.idempotencyKey,digest,result,reason:options.reason??null,occurredAt:at}],{session});
     await deps.audit.appendInMongoTransaction({actorId:actor.id,action:"procurement_lifecycle_action_recorded",entityType:"procurement_lifecycle",entityId,occurredAt:at.toISOString(),newValues:{projectId,action},reason:options.reason??null},session);

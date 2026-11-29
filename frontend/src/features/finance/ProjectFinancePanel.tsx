@@ -1,3 +1,5 @@
+import { DesignSignoffNotice } from "../workflow/DesignSignoffSection";
+import { useProjectDesignSignoff } from "../workflow/useProjectDesignSignoff";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -340,6 +342,7 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
   const openerRef = useRef<HTMLButtonElement>(null);
   const requestRef = useRef<CompletionRequest | null>(null);
   const [open, setOpen] = useState(false);
+  const signoff = useProjectDesignSignoff(projectId, open);
   const readiness = useQuery({
     queryKey: completionSummaryKey(projectId),
     queryFn: () => apiClient.get<CompletionReadiness>(`/admin/projects/${encodeURIComponent(projectId)}/completion`, { showGlobalLoader: false }),
@@ -350,6 +353,7 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
   });
   const completion = useMutation({
     mutationFn: async (request: CompletionRequest) => {
+      if (signoff.blocked) throw new Error("Designer signoff is required before completing the project.");
       const result = await apiClient.post<CompletionDecision>(`/admin/projects/${encodeURIComponent(projectId)}/complete`, request, { showGlobalLoader: false });
       if (result.projectId !== projectId) throw new Error("The completion response belongs to another project. Refresh before continuing.");
       return result;
@@ -380,7 +384,7 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
   const validAuthority = Boolean(summary && summary.completionAuthority === "vendor_client" &&
     Number.isSafeInteger(summary.completionAuthorityVersion) && summary.completionAuthorityVersion > 0);
   const blockers = Array.isArray(summary?.blockers) ? summary.blockers : null;
-  const canConfirm = Boolean(sameActiveProject && validAuthority && blockers?.length === 0 && summary?.readyForCompletion === true &&
+  const canConfirm = Boolean(!signoff.blocked && sameActiveProject && validAuthority && blockers?.length === 0 && summary?.readyForCompletion === true &&
     !completion.isPending && !(completion.error instanceof ApiError && [401, 403].includes(completion.error.status)));
 
   function close() {
@@ -403,6 +407,8 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
       description="This marks the project completed and records its completion date. No project cost will be added."
       busy={completion.isPending} onClose={close} returnFocusRef={openerRef}>
       <div className="ui-dialog__body">
+        <DesignSignoffNotice projectId={projectId} view={signoff.view} />
+        {signoff.blocked ? <Button variant="secondary" onClick={() => void signoff.refresh()}>Refresh designer signoff</Button> : null}
         {readiness.isPending || readiness.isFetching ? <p role="status">Checking project completion readiness…</p> :
           readiness.isError ? <InlineMessage tone="error" action={<Button variant="secondary" onClick={() => void readiness.refetch()}>Retry readiness</Button>}>
             {readiness.error instanceof ApiError && readiness.error.code === "PROJECT_COMPLETION_LINEAGE_CONFLICT"
@@ -414,7 +420,7 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
           !validAuthority || !blockers ? <InlineMessage tone="error">Completion authority is unavailable. Refresh the project before continuing.</InlineMessage> :
           blockers.length ? <section aria-label="Completion blockers"><p>Resolve these items before closing the project:</p><ul>{blockers.map((blocker, index) => <li key={`${blocker.code}-${index}`}>{blocker.message}</li>)}</ul></section> :
           !summary.readyForCompletion ? <InlineMessage tone="warning">The project is not ready for completion. Refresh the current review state.</InlineMessage> :
-          <p>All completion requirements are satisfied. Closing records the final project decision.</p>}
+          <p>{signoff.blocked ? "Designer signoff must be verified before closing." : "All completion requirements are satisfied. Closing records the final project decision."}</p>}
         {completion.isError ? <InlineMessage tone="error">{completion.error instanceof ApiError && completion.error.status === 409
           ? "Completion changed before the decision was recorded. Review the refreshed requirements and try again."
           : completion.error instanceof ApiError ? completion.error.message

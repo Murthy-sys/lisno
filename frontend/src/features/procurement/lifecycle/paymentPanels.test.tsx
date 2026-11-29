@@ -9,6 +9,7 @@ import { server } from "../../../test/server";
 import { apiClient } from "../../../api/client";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { paymentOrderFixture, paymentPageFixture } from "./paymentFixtures";
+import { designSignoffFixture } from "../../../test/fixtures/designSignoff";
 import type { LifecycleAudience, PaymentOrder, PaymentTransactionHistory } from "./lifecycleApi";
 
 function mount(order: PaymentOrder, audience: LifecycleAudience = "procurement", path = "/?tab=payments", loader?: (url: URL) => PaymentOrder | null) {
@@ -23,6 +24,18 @@ async function form(label: string) {
 }
 
 describe("Vendor payment workspace", () => {
+  it("keeps obligations and history readable while designer signoff blocks payment writes", async () => {
+    const order = paymentOrderFixture();
+    order.designSignoff = designSignoffFixture("project-a", { state: "awaiting_designer_signoff", signoff: null, procurementAllowed: false });
+    mount(order);
+    expect(await screen.findByText("Awaiting designer signoff")).toBeVisible();
+    expect(await screen.findByRole("table", { name: "Milestone obligations" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Record payment" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Propose payment dates" })).toBeDisabled();
+    expect(screen.getByRole("region", { name: "Payment transaction history" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh payments" })).toBeEnabled();
+  });
+
   it("keeps unknown cash history explicit and filters by vendor identity", async () => {
     const order = paymentOrderFixture(); Object.assign(order, { openingConfirmed: false, openingReconciliation: null, paidPaise: null, remainingPaise: null, allowedActions: ["propose_dates"] });
     order.milestones[0]!.readiness = "awaiting_certification";

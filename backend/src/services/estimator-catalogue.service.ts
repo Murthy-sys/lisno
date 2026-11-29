@@ -576,7 +576,7 @@ async function projectLines(
   if (candidates.length === 0) return new Map();
   const revisionIds = [...new Set(candidates.map((line) => selectCurrentMainLineRevision(line)!.id))];
   const revisionQuery = AiEstimatorKnowledgeRevisionModel.find({ _id: { $in: revisionIds } })
-    .select({ _id: 1, mainLineId: 1, status: 1, version: 1, completeness: 1 });
+    .select({ _id: 1, mainLineId: 1, status: 1, version: 1, completeness: 1, category: 1 });
   const overviewQuery = AiEstimatorKnowledgeSectionModel.find({
     revisionId: { $in: revisionIds }, sectionKey: "overview"
   }).select({ revisionId: 1, mainLineId: 1, payload: 1 });
@@ -649,7 +649,7 @@ async function projectLines(
       String(section.mainLineId) === id && projectKnowledgeModeTierSection(section, tier).applicability === "configured");
     const additionalModeReady = applicableTiers.some(tier => tier !== "signature" &&
       (sectionConfigured(advanced, tier) || sectionConfigured(pricing, tier)));
-    if (String(revision?.mainLineId) !== id || revision?.status !== source.status ||
+    if (String(revision?.mainLineId) !== id || revision?.status !== source.status || revision.category === "material" ||
       !Number.isSafeInteger(revision.version) || Number(revision.version) < 1 ||
       (raw.status !== "active" && !hasReadyOverviewAndMode(revision.completeness, additionalModeReady)) || !uom ||
       typeof uom.code !== "string" || !uom.code ||

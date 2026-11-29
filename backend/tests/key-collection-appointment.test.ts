@@ -12,6 +12,7 @@ import { projectDesignerHandoff, readDesignerHandoffSource } from "../src/servic
 import { createProjectService } from "../src/services/project.service.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { spacePlanningFixture } from "./fixtures/space-planning.js";
+import { signedDesignSignoffView } from "./helpers/design-signoff-view.js";
 
 const BASE = Date.parse("2026-11-25T10:00:00.000Z");
 const ISO = new Date(BASE).toISOString();
@@ -74,11 +75,12 @@ describe("Client key collection appointments", () => {
     expect((await readDesignerHandoffSource(f.repository, f.project)).approval).toMatchObject({ reviewRoundId: null, approvedAt: null });
   });
 
-  it("preserves execution availability for an approved legacy design without commercial review rounds", async () => {
+  it.each([false, true])("preserves completed key collection with legacy execution governed by designer signoff: %s", async signed => {
     const f = spacePlanningFixture();
+    if (signed) f.seed.projectDesignSignoffs = [signedDesignSignoffView(f.project.id, "space-estimate", "space-round", 2)];
     const repository = createMemoryRepository(f.seed);
     const view = await createProjectService(repository, createAuditService(repository), () => new Date(BASE)).designWorkflow(f.users.client!, f.project.id);
-    expect(view.designerHandoff).toMatchObject({ initialEstimateApproved: true, executionAvailable: true, state: "completed" });
+    expect(view.designerHandoff).toMatchObject({ initialEstimateApproved: true, executionAvailable: signed, state: "completed" });
     expect((await readDesignerHandoffSource(repository, f.project)).approval?.reviewRoundId).toBeNull();
   });
 

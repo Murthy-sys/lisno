@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 import { readOrderPayments } from "../procurement-payments.service.js";
 import type { ClientSession } from "mongoose";
 import type { PMItem, PMPanel } from "../../contracts/project-manager.js";
@@ -189,6 +190,7 @@ export function createProjectManagerVendorsService(deps: PMDependencies & { exec
     async createCertification(actor: PublicUser, projectId: string, value: unknown): Promise<PMItem> { const parsed = pmCertificationSchema.safeParse(value); if (!parsed.success) invalid("Enter a valid issued milestone and reason."); const input = parsed.data; return pmTransaction(async session => {
       await requirePMProject(actor, projectId, session, true, ["procurement"]); const payload = { action: "request_certification", ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
+      await assertDesignSignoffForProcurement(projectId, session);
       if (input.expectedVersion !== 0) pmConflict(); const source = await certificationSource(projectId, input.orderId, input.milestoneId, session, true); if (source.token !== input.sourceToken) pmConflict("The issued milestone or reviewers changed.");
       if (await ProjectPaymentCertificationModel.exists({ $or: [{ _id: input.recordId }, { projectId, orderRevisionId: source.order.approvedRevisionId, milestoneId: input.milestoneId }] }).session(session)) pmConflict("A certification request already exists for this issued milestone.");
       await assertPMEvidence(projectId, input.recordId, input.evidenceIds, session);
@@ -200,6 +202,7 @@ export function createProjectManagerVendorsService(deps: PMDependencies & { exec
     async actCertification(actor: PublicUser, projectId: string, certificationId: string, value: unknown): Promise<PMItem> { const parsed = pmCertificationActionSchema.safeParse(value); if (!parsed.success) invalid("Enter a valid certification decision and reason."); const input = parsed.data; return pmTransaction(async session => {
       await requirePMProject(actor, projectId, session, true, ["site_manager", "designer", "procurement", "finance_head"]); const payload = { certificationId, ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
+      await assertDesignSignoffForProcurement(projectId, session);
       const row = await ProjectPaymentCertificationModel.findOne({ _id: certificationId, projectId }).session(session).lean(); if (!row) pmMissing();
       const source = await certificationSource(projectId, row.orderId, row.milestoneId, session, true);
       if (source.token !== input.sourceToken || source.token !== row.sourceToken || row.version !== input.expectedVersion || ["certified", "rejected"].includes(row.status)) pmConflict();

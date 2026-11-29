@@ -1,3 +1,5 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
@@ -56,6 +58,7 @@ beforeEach(async () => {
   await ProjectPurchaseOrderModel.collection.insertOne({ _id: "order-a", projectId: "project-a", vendorId: "vendor-a", vendorName: "Fixture contractor", orderNumber: "PO-A", estimateId: "estimate-a", status: "approved", approvedRevision: 1, approvedRevisionId: "order-revision-a", cancelledAt: null, tenderAwardId: "award-a" } as any);
   await ProjectPurchaseOrderRevisionModel.collection.insertOne({ _id: "order-revision-a", orderId: "order-a", projectId: "project-a", vendorId: "vendor-a", tenderAwardId: "award-a", revision: 1, lines } as any);
   await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: designer.id } as any);
+  await seedApprovedDesignSignoff("project-a", now);
   await EstimateClientReviewRoundModel.collection.insertOne({ _id: "approved-round", estimateId: "estimate-a", projectId: "project-a", status: "approved", decision: "approve", estimateVersion: 2, estimateSnapshot: { lineItems: lines.map(line => ({ id: line.sourceLineItemKey, mainBasketId: "basket-a", mainLineId: "main-a" })) } } as any);
   for (const line of lines) {
     const assignmentId = `work-${line.id}`;
@@ -103,6 +106,22 @@ describe("PM vendor and quality persistence", () => {
     expect(first.id).toBe(repeated.id); expect(await ProjectVendorNoticeModel.countDocuments()).toBe(1);
     await ProjectPurchaseOrderModel.updateOne({ _id: "order-a" }, { $set: { cancelledAt: now, status: "cancelled" } });
     const panel = await vendors.vendors(pm, "project-a"); expect(panel.items[0]?.status).toBe("historical"); expect(panel.items.find(row => row.id === first.id)?.ownerName).toBe("Fixture contractor"); expect(panel.sources).toHaveLength(0);
+  });
+  it("blocks new payment certifications without signoff while preserving successful replay and issued work reads", async () => {
+    const panel = await vendors.vendors(procurement, "project-a");
+    const source = panel.sources.find(row => row.id === "order-a:progress_50")!;
+    const input = { expectedVersion: 0, idempotencyKey: key(), recordId: "cert-signoff", orderId: "order-a",
+      milestoneId: "progress_50", sourceToken: source.sourceToken, reason: "Ready for inspection" };
+    const saved = await vendors.createCertification(procurement, "project-a", input);
+    await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
+    await expect(vendors.createCertification(procurement, "project-a", input)).resolves.toEqual(saved);
+    await expect(vendors.createCertification(procurement, "project-a", { ...input, recordId: "cert-new", idempotencyKey: key() }))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    await expect(vendors.actCertification(site, "project-a", saved.id, { expectedVersion: saved.version,
+      idempotencyKey: key(), action: "certify", sourceToken: saved.sourceToken, reason: "Inspection complete" }))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(await ProjectPaymentCertificationModel.countDocuments()).toBe(1);
+    expect(await vendors.vendors(procurement, "project-a")).toHaveProperty("items");
   });
   it("allows only the consolidated issued reviewer to certify and never labels recorded costs Paid", async () => {
     await FinanceLedgerEntryModel.collection.insertOne({ _id: "cost-a", projectId: "project-a", purchaseOrderId: "order-a", type: "direct_spend", expenseClass: "procurement", status: "posted", amountPaise: 6000 } as any);

@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { LifecycleWorkspace } from "./lifecycle/LifecycleWorkspace";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
@@ -90,12 +91,13 @@ export function ProcurementProjectPage() {
           message={details.project ? "Procurement preparation is not available yet. You can review project details and progress while estimation and approval continue." : "This project is not available for procurement preparation."}
         />
       ) : null}
-      {canRead && !accessRevoked && (visibleProject || details.project) ? <LifecycleWorkspace key={`${actor}:${projectId}`} projectId={projectId} actorId={auth.user?.id ?? ""} disabled={projectSourceStale}>
+      {visibleProject ? <DesignSignoffNotice projectId={projectId} view={visibleProject.designSignoff} /> : null}
+      {canRead && !accessRevoked && (visibleProject || details.project) ? <LifecycleWorkspace key={`${actor}:${projectId}`} projectId={projectId} actorId={auth.user?.id ?? ""} disabled={projectSourceStale || !designSignoffAllowed(visibleProject?.designSignoff, projectId)}>
       {canRead && !accessRevoked && visibleProject && hasFrontendPermission(auth.authorization, "execution.tracker.read") ? <p><Link to={`/projects/${encodeURIComponent(projectId)}/execution`}>View Main Line execution</Link></p> : null}
       {canRead && !accessRevoked && visibleProject ? <ProcurementEstimateSource source={visibleProject.preparationSource} readiness={visibleProject.issueReadiness} stale={projectSourceStale} /> : null}
       {canRead && !accessRevoked && visibleProject ? <VendorAccessPanel projectId={projectId} /> : null}
       {canRead && !accessRevoked && visibleProject ? <ProcurementBasketWorkspace key={`basket-workspace-${projectId}`}
-        projectId={projectId} projectName={visibleProject.projectName} projectSourceStale={projectSourceStale} issueReadiness={visibleProject.issueReadiness}
+        projectId={projectId} projectName={visibleProject.projectName} projectSourceStale={projectSourceStale || !designSignoffAllowed(visibleProject.designSignoff, projectId)} issueReadiness={visibleProject.issueReadiness}
         currentEstimate={project && query.isSuccess && !integrityError ? { estimateId: project.estimateId, estimateVersion: project.estimateVersion } : undefined} /> : null}
       </LifecycleWorkspace> : null}
     </section>

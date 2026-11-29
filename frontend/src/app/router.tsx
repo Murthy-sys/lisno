@@ -37,6 +37,8 @@ import { RouteFocusManager } from "../components/layout/RouteFocusManager";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { DesignerDashboard } from "../features/designer/DesignerDashboard";
 import { DesignerDesignPlanTasksPage } from "../features/designer/DesignerDesignPlanTasksPage";
+import { DesignerCustomCostingPage, DesignerCustomCostingQueue } from "../features/designer/DesignerCustomCostingPage";
+import { DesignerCostApprovalHistoryPage } from "../features/designer/DesignerCostApprovalHistoryPage";
 import { ProjectWorkspace } from "../features/designer/ProjectWorkspace";
 import { ManagerDashboard } from "../features/manager/ManagerDashboard";
 import { DesignerDetail } from "../features/manager/DesignerDetail";
@@ -458,6 +460,9 @@ export function AppRoutes() {
             <DesignerDesignPlanTasksPage />
           )}
         />
+        <Route path="/designer/cost-approval-history" element={registeredElement("/designer/cost-approval-history", <DesignerCostApprovalHistoryPage />)} />
+        <Route path="/designer/custom-costing" element={registeredElement("/designer/custom-costing", <DesignerCustomCostingQueue />)} />
+        <Route path="/designer/custom-costing/:estimateId" element={registeredElement("/designer/custom-costing/:estimateId", <DesignerCustomCostingPage />)} />
         <Route
           path="/designer/projects/:projectId"
           element={registeredElement(

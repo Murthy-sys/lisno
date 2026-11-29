@@ -52,11 +52,11 @@ describe("mobile contract provenance", () => {
     expect(PERMISSION_CODES).toEqual(canonicalPermissions);
     expect(quotedArray(frontendAuthorization, "ROLE_CODES")).toEqual(canonicalRoles);
     expect(quotedArray(frontendAuthorization, "PERMISSION_CODES")).toEqual(canonicalPermissions);
-    expect(PERMISSION_CODES).toHaveLength(248);
+    expect(PERMISSION_CODES).toHaveLength(253);
     expect(PERMISSION_CODES).toEqual(expect.arrayContaining([
       "projects.initiation_defaults.read", "projects.initiation_defaults.manage"
     ]));
-    expect(canonicalPolicyVersion).toBe("2026-11-27.procurement-lifecycle.v1");
+    expect(canonicalPolicyVersion).toBe("2026-11-28.custom-costing.v1");
     expect(AUTHORIZATION_POLICY_VERSION).toBe(canonicalPolicyVersion);
     expect(frontendPolicyVersion).toBe(canonicalPolicyVersion);
   });
@@ -71,7 +71,7 @@ describe("mobile contract provenance", () => {
       permission: entry[2]!,
       superAdminBehavior: entry[3]!
     }));
-    expect(canonical).toHaveLength(579);
+    expect(canonical).toHaveLength(589);
     expect(PROTECTED_OPERATIONS).toEqual(canonical);
   });
 

@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { useQuery } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,7 +26,7 @@ beforeEach(() => {
   } satisfies ProjectStatusSummary));
 });
 
-const award: BasketAward = {
+const award: BasketAward = { designSignoff: designSignoffFixture("project-one"),
   id: "award-one", enquiryId: "enquiry-one", projectId: "project-one", mainBasketId: "basket-one",
   version: 4, status: "pending_approvals", requiresRevision: false, withdrawal: null, proposalRevisionId: "proposal-four", vendorId: "vendor-one",
   bidId: "bid-one", issuedPurchaseOrderId: null, approvals: [],

@@ -1,3 +1,5 @@
+import type { CustomCostApprovalReference } from "../../../shared/estimation/estimateCustomCosting";
+import type { DesignSignoffView } from "../../../shared/projects/designSignoff";
 import type { EstimatePmcPaymentSplit, EstimatePmcPaymentSummary } from "../../../shared/estimation/estimatePmcPaymentSplit";
 import type { DesignLayoutRequirements, DesignLayoutType } from "../../../shared/projects/designLayoutRequirements";
 import type { ProjectInitiationMetadata, ProjectLanguage } from "../../../shared/projects/projectInitiation";
@@ -327,7 +329,8 @@ export interface EstimateClientReviewSnapshot {
     dimensionsMandatory?: boolean;
     dimensionRule?: EstimateDimensionRule | null;
     dimensions?: EstimateDimensions;
-    rateSource?: "configuration" | "manual";
+    rateSource?: "configuration" | "manual" | "designer_approved";
+    customCostApproval?: CustomCostApprovalReference;
     pricingBasis?: typeof ESTIMATE_COMPONENT_PRICING_BASIS;
     componentPricing?: EstimateComponentPricing;
     aggregatePricing?: EstimateAggregatePricing;
@@ -519,6 +522,7 @@ export type DesignPlanStatus =
   | "approved";
 
 export interface DesignPlanTask {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   leadId?: string;
@@ -837,6 +841,7 @@ export interface WorkOrderIssueReadiness {
 }
 
 export interface ProcurementProject {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   preparationSource?: EstimationPreparationSource;
@@ -1844,6 +1849,7 @@ export interface ProjectPendingAction {
 }
 
 export interface ProjectStatusSummary {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   projectId: string;

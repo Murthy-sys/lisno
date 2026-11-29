@@ -34,6 +34,7 @@ const configuredLine = z.object({
   estimateNotes: z.array(z.string().max(4000)).max(4).optional(),
   itemType: z.enum(["main_line", "temporary"]).optional(),
   classification: z.enum(["standard", "special"]).optional(),
+  customCostApproval: z.object({ decisionId: z.string().min(1), sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
   customizationType: z.enum(["standard", "custom"]).optional(),
   modeTier: z.enum(KNOWLEDGE_MODE_TIERS).optional(),
   dimensionsMandatory: z.boolean().optional(),
@@ -60,7 +61,7 @@ const configuredLine = z.object({
   mainLineName: z.string().min(1), uomName: z.string().min(1),
   ratePaise: paise.nullable(), amountPaise: paise.nullable()
 }).refine((line) => estimateDimensionSnapshotValid(line) && configuredEstimateParentIsValid(line) && estimatePricingMetadataIsValid(line) && line.catalogueId === line.mainLineId &&
-  (line.pmcVendorPayable === undefined || line.pricingMode === "pmc" && line.rateSource === "configuration") &&
+  (line.pmcVendorPayable === undefined || line.pricingMode === "pmc" && (line.rateSource === "configuration" || line.rateSource === "designer_approved")) &&
   (line.pricingBasis === undefined || estimateComponentLineAmountIsValid(line)) &&
   (!line.included || line.ratePaise !== null && line.amountPaise !== null || estimateComponentLineAmountIsValid(line))).transform(line => {
     if (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS || line.pmcPaymentSplit !== undefined) return line;

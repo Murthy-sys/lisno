@@ -102,12 +102,12 @@ describe("Mongo execution-choice immutability and transactions", () => {
     await expect(f.service.act(f.actor, f.projectId, f.command, null)).resolves.toEqual({ version: 5, replayed: true });
   });
 
-  it("does not touch stage completion, design tasks, quotation data, or project fences on a version-3 choice", async () => {
+  it("fences the project without changing stage completion, design tasks or quotation data on a version-3 choice", async () => {
     const f = await setup(true), before = (await f.state())!, project = await ProjectModel.findById(f.projectId).lean();
     await f.service.act(f.actor, f.projectId, f.command, null);
     const saved = (await f.state())!;
     expect(saved.stages).toEqual(before.stages); expect(saved.initialPaymentAt).toBe(before.initialPaymentAt);
-    expect(await ProjectModel.findById(f.projectId).lean()).toEqual(project);
+    expect(await ProjectModel.findById(f.projectId).lean()).toEqual({ ...project, estimationFenceEpoch: Number(project!.estimationFenceEpoch ?? 0) + 1 });
     expect(await ProjectWorkflowTaskModel.countDocuments({})).toBe(0); expect(await EstimateModel.countDocuments({})).toBe(0);
     expect(projectExecutionChoice((await f.repository.findProjectById(f.projectId))!, saved, f.actor, CHOICE_NOW).status).toBe("locked");
   });

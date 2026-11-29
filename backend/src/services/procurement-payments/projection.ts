@@ -44,6 +44,7 @@ export function authorizationCurrent(source: PaymentSource, rows: PaymentRows): 
 }
 export function paymentActions(role: string | undefined, closed: boolean, source: PaymentOrder): ProcurementPaymentAction[] {
   if (!role) return [];
+  if (source.designSignoff && !source.designSignoff.procurementAllowed) return [];
   if (role === "procurement") return closed ? source.milestones.some(row => row.readiness === "ready" && row.retention?.acknowledgedAt && row.retention.remainingPaise > 0 && (row.remainingPaise ?? 0) > 0) ? ["record"] : [] : ["propose_dates", ...(source.openingConfirmed && source.sourceAvailable ? ["record" as const] : []), "request_correction"];
   const openingCorrection: ProcurementPaymentAction[] = closed && source.openingReconciliation ? ["reconcile"] : [];
   if (role === "finance_head") return [...(!closed ? ["confirm_dates", "authorize", "reconcile", "approve_retention"] as const : openingCorrection), "record", "reverse", "resolve_correction"];

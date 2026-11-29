@@ -1,3 +1,4 @@
+import { DesignerCustomCostingTasks } from "./DesignerCustomCostingPage";
 import { ProjectId } from "../../components/projects/ProjectId";
 import {
   AlertTriangle,
@@ -92,7 +93,9 @@ export function DesignerDashboard() {
     designTasksQuery.isPending ||
     kpiQuery.isPending
   ) {
-    return <AsyncState state="loading" message="Loading your design operations…" />;
+    return <DesignerDashboardFrame name={user.name}>
+      <AsyncState state="loading" message="Loading your design operations…" />
+    </DesignerDashboardFrame>;
   }
   if (
     projectsQuery.isError ||
@@ -100,7 +103,7 @@ export function DesignerDashboard() {
     kpiQuery.isError
   ) {
     return (
-      <AsyncState
+      <DesignerDashboardFrame name={user.name}><AsyncState
         state="error"
         message="We couldn't load your designer workspace."
         actionLabel="Try again"
@@ -109,7 +112,7 @@ export function DesignerDashboard() {
           void designTasksQuery.refetch();
           void kpiQuery.refetch();
         }}
-      />
+      /></DesignerDashboardFrame>
     );
   }
 
@@ -138,17 +141,7 @@ export function DesignerDashboard() {
   const selected = rankedTasks.find(({ task }) => task.id === selectedTaskId);
 
   return (
-    <section className="designer-page designer-dashboard" aria-labelledby="designer-title">
-      <PageHeader
-        id="designer-title"
-        eyebrow="My design operations"
-        title="Design workspace"
-        description={`Good morning, ${user.name.split(" ")[0]}. Here’s what needs your eye across active client work.`}
-        metadata={(
-          <StatusBadge tone="info" label={`${assignedCount} assigned`} />
-        )}
-      />
-
+    <DesignerDashboardFrame name={user.name} assignedCount={assignedCount}>
       <KpiPanel userId={user.id} />
 
       <div className="designer-metrics">
@@ -230,8 +223,22 @@ export function DesignerDashboard() {
           </dl>
         </ContextPanel>
       ) : null}
-    </section>
+    </DesignerDashboardFrame>
   );
+}
+
+function DesignerDashboardFrame({ name, assignedCount, children }: { name: string; assignedCount?: number; children: ReactNode }) {
+  return <section className="designer-page designer-dashboard" aria-labelledby="designer-title">
+    <PageHeader
+      id="designer-title"
+      eyebrow="My design operations"
+      title="Design workspace"
+      description={`Good morning, ${name.split(" ")[0]}. Here’s what needs your eye across active client work.`}
+      metadata={assignedCount === undefined ? undefined : <StatusBadge tone="info" label={`${assignedCount} assigned`} />}
+    />
+    <DesignerCustomCostingTasks />
+    {children}
+  </section>;
 }
 
 function MetricChip({

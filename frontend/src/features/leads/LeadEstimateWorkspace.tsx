@@ -36,6 +36,9 @@ import { calculateEstimateTotals, resolveRate } from "./estimateEngine";
 import { estimateBuilderSections } from "./estimateBuilderCatalogue";
 import { EstimateBuilder, type BuilderLine, type BuilderRoom, type BuilderSection } from "./EstimateBuilder";
 import { ConfiguredEstimateBuilder } from "./ConfiguredEstimateBuilder";
+import { CustomCostingDialog, customCostingStateLabels } from "./CustomCostingPanel";
+import { costingDenied, customCostingKeys, useCustomCostingWorkspace } from "./customCostingApi";
+import { configuredCustomPriceIsCurrent, configuredLineIsCustom, formatRateInput } from "./configuredEstimate";
 import { isEstimationLinePriceVisible } from "./estimationCatalogueVisibility";
 import { createConfiguredEstimateViewState } from "./useConfiguredEstimateViewState";
 import { emptyAutomaticBasketIds, inferEmptySavedBasketIds, inferRecommendationOnlyBasketIds, salesCatalogueBrowseBasketIds } from "./salesRecommendationScope";
@@ -138,6 +141,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   const revisionDownloadController = useRef<AbortController | null>(null);
   const revisionFocusPending = useRef(false);
   const workspaceRef = useRef<HTMLElement>(null);
+  const [costingLineKey, setCostingLineKey] = useState<string | null>(null);
+  const costingTriggerRef = useRef<HTMLElement | null>(null);
   const footerRef = useRef<HTMLElement>(null);
   // Keep dismissal across view mounts; accepted manual scope changes start a new room choice context.
   const [recommendationPopupByRoom, setRecommendationPopupByRoom] = useState<Record<string, boolean>>({});
@@ -220,6 +225,9 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   });
   const [tab, setTab] = useState<EstimateTab>("configure");
   const estimateId = saved.data?.id ?? "";
+  const hasSavedCustomItems = saved.data?.lineItems.some(line => line.source === "configuration" && line.customizationType === "custom" && line.included) === true;
+  const canReadCustomCosting = hasFrontendPermission(auth.authorization ?? null, "estimation.custom_costing.read");
+  const customCosting = useCustomCostingWorkspace(estimateId, hasSavedCustomItems && canReadCustomCosting && !historical);
   const historyAccessScope = JSON.stringify([actorId, estimateId]);
   const historyAccessDenied = deniedHistoryScope === historyAccessScope;
   const revisions = useInfiniteQuery({
@@ -289,7 +297,11 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       .map(([roomId, ids]) => [roomId, new Set([...ids].filter(id => !emptyAddedBasketIds.has(id)))])));
     setMainBasketClassifications(current => new Map([...current].filter(([id]) => !emptyAddedBasketIds.has(id))));
   }, [configuredDraftLines]);
-  const configuredLines = useEstimateInHousePricing(leadId, configuredDraftLines, draftEditable && !saved.isError, key => { void refreshInHousePrice(key); });
+  const ordinaryPricedLines = useEstimateInHousePricing(leadId, configuredDraftLines, draftEditable && !saved.isError, key => { void refreshInHousePrice(key); });
+  const configuredLines = useMemo(() => ordinaryPricedLines.map(line => {
+    const costing = canReadCustomCosting && !historical && !costingDenied(customCosting.error) && customCosting.data?.lines.find(item => item.lineId === line.persistedId);
+    return costing && configuredLineIsCustom(line) ? { ...line, customCostingState: costing.state } : line;
+  }), [ordinaryPricedLines, customCosting.data, customCosting.error, historical, canReadCustomCosting]);
   const [activeRoomId, setActiveRoomId] = useState("");
   const [notice, setNotice] = useState("");
   const [retryError, setRetryError] = useState("");
@@ -467,16 +479,16 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   const hasIncompleteConfiguredTotal = incompleteSelectedConfiguredLines.length > 0 || roundedTotal === null;
   const invalidSelectedAmountCount = incompleteSelectedConfiguredLines.filter((line) => !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind !== "blank").length;
   const invalidDimensionLines = configuredLines.filter(line => line.included && configuredDimensionsIssue(line));
-  const invalidComponentLines = configuredLines.filter((line) => line.included && configuredInHouseSelectionIssue(line));
+  const invalidComponentLines = configuredLines.filter((line) => line.included && !configuredLineIsCustom(line) && configuredInHouseSelectionIssue(line));
   const invalidConfiguredLines = configuredLines.filter((line) => line.included || line.persistedId).filter((line) => {
     const rate = parseSellingRate(line.rateInput);
     const quantityUnits = configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included);
-    if (configuredUsesComponentPricing(line)) return quantityUnits === null;
+    if (configuredUsesComponentPricing(line) || configuredLineIsCustom(line)) return quantityUnits === null;
     return rate.kind === "invalid" || quantityUnits === null ||
       (rate.kind === "value" && quantityUnits > 0 && configuredLinePreviewAmountPaise(line) === null);
   });
   const incompleteConfiguredLines = selectedConfiguredLines.filter((line) => !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind === "blank");
-  const unpricedConfiguredTierLines = incompleteConfiguredLines.filter(line => line.rateSource === "configuration");
+  const unpricedConfiguredTierLines = incompleteConfiguredLines.filter(line => line.rateSource === "configuration" && !configuredLineIsCustom(line));
   const unavailableConfiguredLines = configuredLines.filter((line) =>
     (line.included || line.persistedId) && selectedMainBasketIds.has(line.mainBasketId) && line.sourceMissing);
   const changedUomConfiguredLines = configuredLines.filter((line) => (line.included || line.persistedId) && line.uomNeedsQuantityReview);
@@ -524,6 +536,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
         ...(line.pricingMode !== undefined ? { pricingMode: line.pricingMode } : {}),
         ...(!configuredInHouseGoverned(line) && line.selectedInHouseComponentIds !== undefined ? { selectedInHouseComponentIds: line.selectedInHouseComponentIds } : {}),
         ...(line.rateSource !== undefined ? { rateSource: line.rateSource } : {}),
+        ...(line.customCostApproval ? { customCostApproval: line.customCostApproval } : {}),
         id: line.persistedId, catalogueId: line.mainLineId,
         roomId: line.roomId, roomName: line.roomName, mainBasketId: line.mainBasketId,
         subBasketId: line.subBasketId, mainLineId: line.mainLineId, revisionId: line.revisionId,
@@ -534,8 +547,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
         ...(line.dimensions && (line.included || canonicalEstimateDimensions(line.dimensions)) ? { dimensions: canonicalEstimateDimensions(line.dimensions) ?? line.dimensions,
           ...(line.dimensionsMandatory && line.dimensionRule ? { expectedDimensionRule: line.dimensionRule } : {}) } : {}),
         uomId: line.uomId, quantity: line.quantity, included: line.included,
-        ...(serializedComponentPricing(line) ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricingFingerprint: serializedComponentPricing(line)!.inputFingerprint } : {}),
-        ratePaise: configuredUsesComponentPricing(line) ? null : parseSellingRate(line.rateInput).paise
+        ...(!configuredLineIsCustom(line) && serializedComponentPricing(line) ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricingFingerprint: serializedComponentPricing(line)!.inputFingerprint } : {}),
+        ratePaise: configuredLineIsCustom(line) ? configuredCustomPriceIsCurrent(line) ? parseSellingRate(line.rateInput).paise : null : configuredUsesComponentPricing(line) ? null : parseSellingRate(line.rateInput).paise
       }))
     ]
   });
@@ -547,6 +560,13 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   const hasUnsavedChanges = hasHydratedSavedEstimate.current && (hasRawConfiguredEdits ||
     (hydratedFingerprint.current !== null ? hydratedFingerprint.current !== localFingerprint :
       rooms.length > 0 || selectedMainBasketIds.size > 0 || configuredLines.some(line => line.included) || lines.length > 0));
+  const hasCustomItems = configuredLines.some(line => line.included && configuredLineIsCustom(line));
+  const customCostingBlocker = !hasCustomItems ? null : hasUnsavedChanges || !estimateId
+    ? "Save Custom item changes, then request Designer costing."
+    : !canReadCustomCosting || costingDenied(customCosting.error) ? "Your access to custom costing could not be verified."
+    : customCosting.isPending || customCosting.isFetching ? "Checking Designer custom-cost approvals…"
+    : customCosting.isError || !customCosting.data || customCosting.data.estimateVersion !== saved.data?.version ? "Refresh custom costing before sending the estimate."
+    : !customCosting.data.readyToSend ? customCosting.data.blockers[0] ?? "Every included Custom item needs current Designer cost approval before sending." : null;
   const useSavedTotals = Boolean(saved.data && (!draftEditable || !hasUnsavedChanges && saved.data.status !== "draft"));
   const totals = useSavedTotals && saved.data ? {
     subtotal: saved.data.subtotalPaise === undefined ? saved.data.subtotal : saved.data.subtotalPaise / 100,
@@ -620,6 +640,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     ]);
   };
   const rememberDraftSave = (estimate: EstimateDraft, submittedLeadId: string, submittedInput: EstimateDraftInput, submittedLineState: readonly ConfiguredLineDraft[]) => {
+    void queryClient.invalidateQueries({ queryKey: customCostingKeys.all });
     const previousNumber = queryClient.getQueryData<EstimateDraft>(leadKeys.estimate(submittedLeadId))?.projectNumber;
     const cached = queryClient.setQueryData<EstimateDraft>(leadKeys.estimate(submittedLeadId), (current) => ({
       ...retainProjectNumber(estimate, current), clientFeedback: estimate.clientFeedback === undefined ? current?.clientFeedback : estimate.clientFeedback
@@ -686,6 +707,11 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
         persistedId: stored.id,
         ...(customizationUnchanged && line.itemType === "main_line"
           ? { customizationType: stored.customizationType ?? "standard" } : {}),
+        ...(customizationUnchanged && sourceUnchanged && dimensionsUnchanged && pricingUnchanged ? {
+          customCostApproval: stored.customCostApproval,
+          savedCustomAmountPaise: stored.customizationType === "custom" ? stored.amountPaise : undefined,
+          ...(stored.customizationType === "custom" ? { rateInput: formatRateInput(stored.ratePaise) } : {})
+        } : {}),
         ...(sourceUnchanged ? {
           mainBasketId: stored.mainBasketId,
           mainBasketName: stored.mainBasketName,
@@ -727,7 +753,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       if (requiredRecommendationIssue) throw new Error(requiredRecommendationIssue);
       if (bedroomSetupRequired) throw new Error("Configure the number of bedrooms before saving.");
       if (unpricedConfiguredTierLines.length) throw new Error("Configure a price for every selected tier and pricing method before saving.");
-      if (configuredLines.some(line => line.included && configuredUsesComponentPricing(line) && !configuredSellingPricing(line))) throw new Error("Complete the In-house component calculation before saving.");
+      if (configuredLines.some(line => line.included && !configuredLineIsCustom(line) && configuredUsesComponentPricing(line) && !configuredSellingPricing(line))) throw new Error("Complete the In-house component calculation before saving.");
       const input = draftInput();
       const lineState = configuredLines;
       unconfirmedSave.current = input;
@@ -765,7 +791,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       };
       if (requiredRecommendationIssue) throw new Error(requiredRecommendationIssue);
       if (bedroomSetupRequired) throw new Error("Configure the number of bedrooms before saving.");
-      if (configuredLines.some(line => line.included && configuredUsesComponentPricing(line) && !configuredSellingPricing(line))) throw new Error("Complete the In-house component calculation before saving.");
+      if (customCostingBlocker) throw new Error(customCostingBlocker);
+      if (configuredLines.some(line => line.included && !configuredLineIsCustom(line) && configuredUsesComponentPricing(line) && !configuredSellingPricing(line))) throw new Error("Complete the In-house component calculation before saving.");
       const input = draftInput();
       const lineState = configuredLines;
       unconfirmedSave.current = input;
@@ -916,7 +943,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   };
 
   const includedItemCount = selectedLines.length + selectedConfiguredLines.length;
-  const componentPricingPending = selectedConfiguredLines.some(line => configuredUsesComponentPricing(line) && configuredSellingPricing(line) === null);
+  const componentPricingPending = selectedConfiguredLines.some(line => !configuredLineIsCustom(line) && configuredUsesComponentPricing(line) && configuredSellingPricing(line) === null);
   const hasInvalidInput = roundedTotal === null || invalidDimensionLines.length > 0 || invalidComponentLines.length > 0 || invalidConfiguredLines.length > 0 || changedUomConfiguredLines.length > 0;
   const hasMissingRate = incompleteConfiguredLines.length > 0;
   const totalLabel = (value: number | null) => value === null || !useSavedTotals && hasIncompleteConfiguredTotal ? "Incomplete" : money(value);
@@ -938,14 +965,14 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     !save.isPending && !submit.isPending && !sendToClient.isPending &&
     (!configuredMode || catalogue.isSuccess && !catalogue.isFetching);
   const submitAllowed = !historical && tab !== "configure" && draftEditable && canStartSubmission && editable &&
-    !publicationBlocked && !requiredRecommendationIssue && !bedroomSetupRequired && includedItemCount > 0 && !hasInvalidInput &&
+    !publicationBlocked && !customCostingBlocker && !requiredRecommendationIssue && !bedroomSetupRequired && includedItemCount > 0 && !hasInvalidInput &&
     !componentPricingPending && !hasMissingRate && unavailableConfiguredLines.length === 0 &&
     legacyIncompatibleConfiguredLines.length === 0 && !save.isPending && !submit.isPending && !estimateVersionConflict &&
     (!(checklistRequired || designer) || checklistContextReady &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.save") &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.submit"));
   const sendAllowed = !historical && tab !== "configure" && saved.data?.status === "ready_for_client" &&
-    canPublish && !requiredRecommendationIssue && !sendToClient.isPending && !publicationBlocked && !saved.isError &&
+    canPublish && !customCostingBlocker && !requiredRecommendationIssue && !sendToClient.isPending && !publicationBlocked && !saved.isError &&
     (!checklistRequired || checklistContextReady &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.send_client"));
   const publicationBusy = save.isPending || submit.isPending || sendToClient.isPending || navigationSaving;
@@ -968,7 +995,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     : saveOutcomeUnknown ? "Verify the saved estimate before submitting."
     : estimateVersionConflict || revisionMismatch ? "Reload the latest saved estimate before submitting. Your local edits are preserved."
     : saved.isError || revisionError ? "Refresh the estimate updates before submitting. Your local edits are preserved."
-    : requiredRecommendationIssue ?? null;
+    : customCostingBlocker ?? requiredRecommendationIssue ?? null;
   const submitBlockingReason = submitAllowed ? null : commonPublicationBlocker
     ?? (bedroomSetupRequired ? "Enter the number of bedrooms in Setup before submitting."
     : includedItemCount === 0 ? "Select and complete at least one item before submitting."
@@ -1290,6 +1317,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
         revisionId: line.revisionId, itemVersion: (line.itemVersion ?? line.sourceItemVersion)!, revisionVersion: (line.revisionVersion ?? line.sourceRevisionVersion)!,
         uomId: line.uomId, quantity: line.quantity, pricingMode: line.pricingMode ?? "sub_vendor", modeTier: line.modeTier ?? "signature",
         ...(!configuredInHouseGoverned(line) ? { selectedInHouseComponentIds: line.selectedInHouseComponentIds } : {}), rateSource: line.rateSource,
+        ...(line.itemType === "main_line" ? { customizationType: line.customizationType ?? "standard" } : {}),
+        ...(line.customCostApproval ? { customCostApproval: line.customCostApproval } : {}),
         ...(line.dimensions ? { dimensions: line.dimensions } : {}),
         ...(line.dimensionsMandatory && line.dimensionRule ? { expectedDimensionRule: line.dimensionRule } : {}),
         ...(line.rateSource === "manual" || line.rateSource === undefined ? { manualRateChanged: !line.persistedId ||
@@ -1519,6 +1548,32 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   const projectStatus = statusProjectId ? <ProjectStatusButton projectId={statusProjectId} presentation="chip" /> : null;
 
   const boundedBuilder = !historical && tab === "builder" && configuredMode && Boolean(catalogue.data || hasConfiguredSaved);
+  const costingLocked = save.isPending || submit.isPending || sendToClient.isPending || saved.isFetching || saved.isError || estimateVersionConflict;
+  const costingLine = costingLineKey ? configuredLines.find(line => line.key === costingLineKey) : undefined;
+  const visibleCosting = canReadCustomCosting && !costingDenied(customCosting.error) && customCosting.data?.estimateVersion === saved.data?.version ? customCosting.data : undefined;
+  const canManageCosting = hasFrontendPermission(auth.authorization ?? null, "estimation.custom_costing.manage");
+  const renderCustomCostingAction = (line: ConfiguredLineDraft) => {
+    if (!line.included || !configuredLineIsCustom(line) || historical) return null;
+    const needsSave = hasUnsavedChanges || !estimateId || !line.persistedId;
+    const pending = visibleCosting?.requests.filter(request => request.status === "pending") ?? [];
+    const assignment = visibleCosting?.assignment;
+    const label = assignment ? "View Designer" : pending.length ? "View request" : "Assign Designer";
+    const status = needsSave ? "Save draft to request Designer costing."
+      : !canReadCustomCosting || costingDenied(customCosting.error) ? "Designer assignment is unavailable with your current access."
+      : customCosting.isPending || customCosting.isFetching ? "Checking Designer assignment…"
+      : customCosting.isError || !visibleCosting ? "Designer assignment could not be verified. Open to retry."
+      : assignment ? `${line.customCostingState ? customCostingStateLabels[line.customCostingState] : "Awaiting costing"} · ${assignment.designer.name}`
+      : pending.length ? `Request sent to ${pending.map(request => request.designer.name).join(", ")}`
+      : !canManageCosting || !visibleCosting.canRequestDesigner ? visibleCosting.blockers[0] ?? "Designer assignment is unavailable."
+      : "Designer approval required";
+    return <div className="custom-costing-inline" aria-label={`Designer costing for ${line.mainLineName} in ${line.roomName}`}>
+      <span role="status">{status}</span>
+      <button type="button" className="button button--secondary" aria-label={`${label} for ${line.mainLineName} in ${line.roomName}`}
+        disabled={needsSave || costingLocked || !canReadCustomCosting || costingDenied(customCosting.error) ||
+          (!canManageCosting || Boolean(visibleCosting && !visibleCosting.canRequestDesigner)) && !assignment && !pending.length}
+        onClick={event => { costingTriggerRef.current = event.currentTarget; setCostingLineKey(line.key); }}>{label}</button>
+    </div>;
+  };
   const currentTools = <>
     {saved.data ? <StaffEstimateCollaboration compact hasUnsavedQuotationChanges={designer && quotationWorkflow && draftEditable && hasUnsavedChanges} estimate={saved.data} disabled={saved.isFetching || saved.isError || save.isPending || submit.isPending || estimateVersionConflict} onVersionAdvance={advanceWorkingVersion} /> : null}
     {collaborative && leadItem.projectId ? <StaffEstimateRequirements compact projectId={leadItem.projectId} estimate={saved.data ?? null} disabled={save.isPending || submit.isPending || saved.isFetching || saved.isError || estimateVersionConflict} onVersionAdvance={advanceWorkingVersion} /> : null}
@@ -1663,6 +1718,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       mainBasketClassifications={mainBasketClassifications}
       lines={configuredLines}
       onUpdateLine={updateConfiguredLine}
+      renderCustomCostingAction={renderCustomCostingAction}
       getTierComparison={getTierComparison}
       tierSuggestionContext={JSON.stringify([actorId, auth.reviewSession?.id, auth.user?.role, leadId])}
       onAddLine={addConfiguredLine}
@@ -1734,6 +1790,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     </footer> : null}
     {historical && tab !== "configure" ? <footer className="estimate-workspace__footer"><div><strong aria-label={`Estimate amount including GST: ${displayedAmount}`}>{displayedAmount}<small className="estimate-workspace__amount-label" aria-hidden="true">incl. GST</small></strong><span>{selectedSnapshot ? `${estimateRevisionLabel(selectedSnapshot)} · Read-only` : "Saved revision · Read-only"}</span></div><div className="estimate-actions">{salesPdfAction}<button type="button" className="button button--secondary" onClick={returnToCurrent}>Return to current estimate</button><button type="button" className="button button--primary" disabled={!selectedSnapshot || downloadingRevisionId !== null} onClick={() => void downloadSelectedRevision()}>{downloadingRevisionId === selectedRevisionId ? "Downloading…" : "Download revision"}</button></div></footer> : null}
     {historical && revisionDownloadError ? <p role="alert" className="estimate-notice estimate-notice--error">{revisionDownloadError}</p> : null}
+    {costingLine ? <CustomCostingDialog lineName={costingLine.mainLineName} roomName={costingLine.roomName}
+      estimateId={estimateId || undefined} workspaceQuery={customCosting} hasUnsavedChanges={hasUnsavedChanges}
+      disabled={costingLocked || !costingLine.included || !configuredLineIsCustom(costingLine)}
+      onClose={() => setCostingLineKey(null)} returnFocusRef={costingTriggerRef} fallbackFocusRef={workspaceRef} /> : null}
     <EstimateNavigationGuard dirty={hasUnsavedChanges} busy={save.isPending || submit.isPending || navigationSaving} saveDisabled={saveDisabled} onSave={saveBeforeNavigation} />
     {!historical ? <>
     {pendingPublication ? <EstimateSubmissionChecklist action={pendingPublication.action} submissionEffect={submissionEffect}

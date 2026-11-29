@@ -16,7 +16,7 @@ const catalogue: EstimationCatalogue = {
 };
 
 describe("configured estimate line state", () => {
-  it("changes only customization metadata across Sub-vendor, PMC, and In-house pricing", () => {
+  it("requires Designer costing after selecting Custom across every pricing mode", () => {
     const inHouse = componentDraftFixture();
     const lines = [
       { ...inHouse, pricingMode: "sub_vendor" as const, classification: "standard" as const, rateInput: "72.15", pricingBasis: undefined, componentPricing: undefined },
@@ -25,13 +25,12 @@ describe("configured estimate line state", () => {
       inHouse
     ];
     for (const line of lines) {
-      const beforeAmount = configuredLineAmountPaise(line);
       const custom = updateConfiguredLinePricing(line, { customizationType: "custom" });
-      expect(custom).toEqual({ ...line, customizationType: "custom" });
-      expect(configuredLineAmountPaise(custom)).toBe(beforeAmount);
-      expect(custom.componentPricing).toBe(line.componentPricing);
-      expect(custom.pmcMarginSnapshot).toBe(line.pmcMarginSnapshot);
-      expect(updateConfiguredLinePricing(custom, { customizationType: "standard" })).toEqual({ ...line, customizationType: "standard" });
+      expect(custom).toMatchObject({ customizationType: "custom", rateInput: "", rateSource: "configuration" });
+      expect(configuredLineAmountPaise(custom)).toBeNull();
+      expect(custom.componentPricing).toBeUndefined();
+      expect(custom.savedPmcAmountPaise).toBeUndefined();
+      expect(updateConfiguredLinePricing(custom, { customizationType: "standard" })).toMatchObject({ customizationType: "standard", rateSource: "configuration", customCostApproval: undefined });
     }
   });
 

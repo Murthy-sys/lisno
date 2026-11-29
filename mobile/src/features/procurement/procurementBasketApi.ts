@@ -390,6 +390,7 @@ export interface BasketAwardLineTerms {
 }
 
 export interface BasketAward {
+  designSignoff?: import("../../../../shared/projects/designSignoff").DesignSignoffView;
   id: string;
   enquiryId: string;
   projectId: string;

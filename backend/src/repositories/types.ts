@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { WorkflowTimelineConfigurationRecord } from "../contracts/workflow-timelines.js";
 import type { ProjectLanguage } from "../contracts/project-initiation.js";
 import type { DesignerAssignmentEvidence } from "../contracts/designer-assignment.js";
@@ -1025,6 +1026,7 @@ export interface SeedData {
   procurementVendorInvitationSources?: import("../domain/user-invitations.js").ProcurementVendorInvitationSource[];
   vendorWorkInvitationSources?: import("../domain/user-invitations.js").VendorWorkInvitationSource[];
   projectStatusEstimateEvidence?: ProjectStatusEstimateEvidence[];
+  projectDesignSignoffs?: DesignSignoffView[];
   designWorkflowStates?: DesignWorkflowState[];
   users: UserRecord[];
   vendorInvitationTargets?: { id: string; status: "active" | "inactive" | "archived" }[];
@@ -1099,6 +1101,7 @@ export interface AppRepository {
   createProjectInitiationReceipt(receipt: ProjectInitiationReceipt): Promise<void>;
   findVendorInvitationTarget(vendorId: string): Promise<{ id: string; status: "active" | "inactive" | "archived" } | null>;
   findProjectStatusEstimateEvidence(projectId: string): Promise<ProjectStatusEstimateEvidence>;
+  findProjectDesignSignoff(projectId: string): Promise<DesignSignoffView>;
   findDesignerAssignmentEvidence(projectId: string, lock?: boolean): Promise<DesignerAssignmentEvidence>;
   findDesignWorkflowSpacePlanningSource(projectId: string, lock?: boolean): Promise<WorkflowSpacePlanningSource | null>;
   findProjectEstimationContext(projectId: string, lock?: boolean): Promise<{

@@ -139,7 +139,8 @@ export function estimateQuotationContent(value: Row): Record<string, unknown> {
   return { propertyType: value.propertyType, bedroomCount: value.bedroomCount ?? null,
     rooms: value.rooms ?? [], scopes: value.scopes ?? [], selectedMainBasketIds: value.selectedMainBasketIds ?? [],
     selectedMainBasketClassifications: value.selectedMainBasketClassifications ?? [],
-    lineItems: (value.lineItems ?? []).map(({ customizationType: _customizationType, ...commercialLine }: Row) => commercialLine),
+    lineItems: (value.lineItems ?? []).map((line: Row) => ({ ...line,
+      ...(line.itemType === "main_line" ? { customizationType: line.customizationType ?? "standard" } : {}) })),
     subtotalPaise: value.subtotalPaise, gstPaise: value.gstPaise, totalPaise: value.totalPaise,
     ...(value.roundOffPaise === undefined ? {} : { roundOffPaise: value.roundOffPaise }) };
 }

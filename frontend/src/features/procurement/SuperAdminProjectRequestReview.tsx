@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { WorkOrderReadiness } from "./ProcurementEstimateSource";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -168,6 +169,7 @@ export function SuperAdminProjectRequestReview() {
   });
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!selected || !designSignoffAllowed(selected.designSignoff, selected.projectId)) return setError("Designer signoff is required before this decision.");
     if (selected?.status === "ready_to_issue" && decision === "approve") return setError("This preparation is already internally approved. Procurement must issue it after release conditions are met.");
     if (!selected || !revision) return setError("The submitted revision is unavailable. Refresh this queue.");
     if (decision === "approve" && exceedsBudget && !overrideReason.trim()) return setError("Explain the budget override before approving.");
@@ -253,7 +255,7 @@ export function SuperAdminProjectRequestReview() {
           </details>)}
         </div>
       </>}
-      <WorkOrderReadiness readiness={selected.issueReadiness} />
+      <DesignSignoffNotice projectId={selected.projectId} view={selected.designSignoff} /><WorkOrderReadiness readiness={selected.issueReadiness} />
       <fieldset className="purchase-orders__choice"><legend>Decision for the entire project request</legend>
         <label><input type="radio" name="project-purchase-order-decision" disabled={selected.status === "ready_to_issue"} checked={decision === "approve"} onChange={() => setDecision("approve")} /> Approve all vendor orders</label>
         <label><input type="radio" name="project-purchase-order-decision" checked={decision === "request_changes"} onChange={() => setDecision("request_changes")} /> Request changes</label>
@@ -271,7 +273,7 @@ export function SuperAdminProjectRequestReview() {
           <Textarea {...props} rows={2} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>}
       {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
       {act.isError ? <InlineMessage tone="error">{procurementError(act.error, "The request changed or failed validation. Refresh the queue and review the latest version.")}</InlineMessage> : null}
-      <div className="purchase-orders__actions"><Button type="submit" busy={act.isPending} disabled={!revision}>
+      <div className="purchase-orders__actions"><Button type="submit" busy={act.isPending} disabled={!designSignoffAllowed(selected.designSignoff, selected.projectId) || requests.isFetching || requests.isError || !revision}>
         {decision === "approve" ? "Approve all vendor orders" : decision === "reject" ? "Reject project request" : "Return project request for changes"}</Button></div>
     </form> : null}
   </section>;

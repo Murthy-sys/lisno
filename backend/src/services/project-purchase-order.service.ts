@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { ProjectPurchaseOrderModeDecisionModel } from "../models/ProjectPurchaseOrderModeDecision.js";
@@ -47,6 +49,7 @@ type PurchaseOrderLineTermsDto = { scopeType: PurchaseOrderLineInput["scopeType"
 type ApprovedPurchaseOrderLineDto = Omit<ApprovedPurchaseOrderLine, keyof PurchaseOrderLineTermsDto> & PurchaseOrderLineTermsDto;
 
 export interface PurchaseOrderDto {
+  designSignoff?: DesignSignoffView;
   id: string;
   orderNumber: string;
   projectId: string;
@@ -133,6 +136,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
     const order = await requireOrder(projectId, orderId, session);
     const dto = orderDto(order, await ProjectPurchaseOrderRevisionModel.find({ orderId }).sort({ revision: 1 }).session(session).lean());
     const readiness = await projectWorkOrderIssueReadiness(projectId, session);
+    dto.designSignoff = await readDesignSignoff(projectId, session);
     if (readiness.required) dto.issueReadiness = orderIssueReadiness(order, readiness);
     return dto;
   }
@@ -210,7 +214,8 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
             if (existing.createRequestDigest === requestDigest) return detail(projectId, String(existing._id), session);
             idempotencyConflict();
           }
-          await assertCompletionReviewAllowsOrderChanges(projectId, session);
+          await assertDesignSignoffForProcurement(projectId, session);
+        await assertCompletionReviewAllowsOrderChanges(projectId, session);
           const source = await procurementItemSourceSnapshot(projectId, session, true);
           await assertNoProjectRequestOverlap(projectId, fields.lines.map(line => line.procurementItemId), session);
           const vendor = await requireActiveVendor(fields.vendorId, session);
@@ -248,6 +253,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (order.tenderAwardId) throw new ApiError(409, "PURCHASE_ORDER_TENDER_MANAGED", "This order is managed by its basket award.");
         const requestDigest = digest(fields);
         if (hasReceipt(order, "update", fields.idempotencyKey, requestDigest)) return detail(projectId, orderId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         assertVersion(order, fields.expectedVersion);
         if (!["draft", "changes_requested", "rejected"].includes(order.status)) stateConflict();
@@ -274,6 +280,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (order.tenderAwardId) throw new ApiError(409, "PURCHASE_ORDER_TENDER_MANAGED", "This order is managed by its basket award.");
         const requestDigest = digest(fields);
         if (hasReceipt(order, "submit", fields.idempotencyKey, requestDigest)) return detail(projectId, orderId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         assertVersion(order, fields.expectedVersion);
         if (order.status !== "draft") stateConflict();
@@ -313,6 +320,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
           if (previous.requestDigest !== requestDigest) idempotencyConflict();
           return detail(projectId, orderId, session);
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         assertVersion(order, fields.expectedVersion);
         if (!(order.status === "pending_approval" || order.status === "ready_to_issue" && fields.decision !== "approve") || order.submittedRevisionId !== fields.submittedRevisionId) stateConflict();
@@ -349,6 +357,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (hasReceipt(order, "issue", fields.idempotencyKey, requestDigest) || order.status === "approved" && order.approvedRevisionId === order.submittedRevisionId) return detail(projectId, orderId, session);
         assertVersion(order, fields.expectedVersion);
         if (order.status !== "ready_to_issue" || order.approvedRevisionId) stateConflict();
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         await assertPreparedOrderIssueEligible(order, session);
         const revision = await requireRevision(order, order.submittedRevisionId, session);
@@ -376,6 +385,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (order.projectRequestId || order.tenderAwardId || order.approvedRevisionId || order.status === "cancelled") stateConflict();
         const source = await procurementItemSourceSnapshot(projectId, session, true);
         if (!source.preparationSource) stateConflict();
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         const prior = order.submittedRevisionId ? await requireRevision(order, order.submittedRevisionId, session) : null;
         const scopeReviewRequired = await reconcilePurchaseOrderItems(projectId, order.draftLines.map((line: Row) => String(line.procurementItemId)), source, actor.id, now(), session, fields.acknowledgeScopeChanges);
@@ -398,6 +408,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (order.projectRequestId) throw new ApiError(409, "PURCHASE_ORDER_REQUEST_AMENDMENT_BLOCKED", "This order belongs to an approved project request and cannot be amended as an individual order.");
         const requestDigest = digest(fields);
         if (hasReceipt(order, "amend", fields.idempotencyKey, requestDigest)) return detail(projectId, orderId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         assertVersion(order, fields.expectedVersion);
         if (order.status !== "approved" || !order.approvedRevisionId) stateConflict();
@@ -419,6 +430,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         if (order.tenderAwardId) throw new ApiError(409, "PURCHASE_ORDER_TENDER_MANAGED", "A basket work order requires vendor-work reconciliation before cancellation.");
         const requestDigest = digest(fields);
         if (hasReceipt(order, "cancel", fields.idempotencyKey, requestDigest)) return detail(projectId, orderId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
         assertVersion(order, fields.expectedVersion);
         // Approved work must be reversed through an explicit vendor-work reconciliation, never hidden by this header.

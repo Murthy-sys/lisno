@@ -1,4 +1,5 @@
 import type { LifecycleBlocker, LifecycleCommand, LifecyclePage } from "./procurement-lifecycle.js";
+import type { DesignSignoffView } from "./design-signoff.js";
 
 export type ProcurementPaymentAction = "propose_dates" | "confirm_dates" | "authorize" | "record" | "reverse" | "request_correction" | "resolve_correction" | "reconcile" | "approve_retention" | "acknowledge_retention";
 export interface PaymentAllocation { milestoneId: string; amountPaise: number; }
@@ -13,6 +14,7 @@ export interface PaymentMilestone {
   blockers: LifecycleBlocker[];
 }
 export interface PaymentOrder {
+  designSignoff?: DesignSignoffView;
   id: string; projectId: string; vendorId: string; vendorName: string; orderNumber: string; orderRevisionId: string | null;
   version: number; sourceDigest: string; sourceAvailable: boolean; openingConfirmed: boolean; timezone: string;
   openingReconciliation: { id: string; balances: PaymentAllocation[] } | null;
@@ -22,7 +24,7 @@ export interface PaymentOrder {
   milestones: PaymentMilestone[]; blockers: LifecycleBlocker[]; allowedActions: ProcurementPaymentAction[];
   corrections: Array<{ id: string; transactionId: string; reason: string; requestedAt: string; requestedById: string; status: "pending" | "resolved" | "rejected"; resolution: { reason: string; actorId: string; at: string } | null }>;
 }
-export interface PaymentOrdersPage extends LifecyclePage<PaymentOrder> { projectId: string; serverNow: string; availableVendors: Array<{ id: string; name: string }>; }
+export interface PaymentOrdersPage extends LifecyclePage<PaymentOrder> { designSignoff?: DesignSignoffView; projectId: string; serverNow: string; availableVendors: Array<{ id: string; name: string }>; }
 export interface PaymentTransactionHistory {
   id: string; orderId: string; vendorId: string; kind: "payment" | "reversal" | "opening_reconciliation";
   amountPaise: number; allocations: PaymentAllocation[]; paidAt: string | null; recordedAt: string; actorId: string; actorName?: string | null;

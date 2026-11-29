@@ -1,6 +1,7 @@
 import { KNOWLEDGE_MODE_CONFIGURATION_SCOPES } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
+import { knowledgeMaterialUpdateSchema, knowledgeMaterialOptionCreateSchema, knowledgeMaterialOptionListSchema } from "../domain/ai-estimator-knowledge-material.js";
 import { inHouseScopeSchema, marginPreviewSchema, marginDefaultsSchema, marginApprovalSchema, marginEditsSchema } from "./knowledge-margin-decision-schemas.js";
 
 import { KNOWLEDGE_CUSTOM_DISCOUNT_MESSAGE, type CalculateKnowledgePreviewInput } from "../domain/ai-estimator-knowledge-calculation.js";
@@ -455,6 +456,20 @@ export function createAiEstimatorKnowledgeAdminRouter(
   const router = Router();
   const protectedRoute = authenticate(auth);
   const prefix = "/admin/ai-estimator-knowledge";
+  router.get(`${prefix}/material-options`, protectedRoute,
+    requireOperation("GET /admin/ai-estimator-knowledge/material-options"), validateQuery(knowledgeMaterialOptionListSchema),
+    handler(async (request, response) => {
+      response.set("Cache-Control", "private, no-store");
+      const { kind, mainLineId } = response.locals.validatedQuery;
+      return services.item.listMaterialOptions(request.authenticatedUser!, kind, mainLineId);
+    }));
+  router.post(`${prefix}/material-options`, protectedRoute,
+    requireOperation("POST /admin/ai-estimator-knowledge/material-options"), validateBody(knowledgeMaterialOptionCreateSchema),
+    handler(async request => services.item.createMaterialOption(request.authenticatedUser!, request.body), 201));
+  router.put(`${prefix}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`, protectedRoute,
+    requireOperation("PUT /admin/ai-estimator-knowledge/main-lines/:mainLineId/revisions/:revisionId/material-configuration"),
+    validateBody(knowledgeMaterialUpdateSchema),
+    handler(async request => services.item.updateMaterialConfiguration(request.authenticatedUser!, String(request.params.mainLineId), String(request.params.revisionId), request.body)));
 
   router.patch(`${prefix}/vendors/:id/classification`, protectedRoute,
     requireOperation("PATCH /admin/ai-estimator-knowledge/vendors/:id/classification"),

@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -42,6 +44,7 @@ type Page<T> = { items: T[]; total: number; limit: number; offset: number };
 type Scope = "procurement" | "super_admin";
 
 export interface PurchaseOrderRequestDto {
+  designSignoff?: DesignSignoffView;
   id: string;
   projectId: string;
   projectName: string;
@@ -118,6 +121,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
       throw new ApiError(409, "PURCHASE_ORDER_REQUEST_REVISION_CONFLICT", "The submitted purchase-order request revision is missing.");
     }
     const dto = requestDto(request, revisions);
+    dto.designSignoff = await readDesignSignoff(String(request.projectId), session);
     for (const revision of dto.revisions) {
       const stored = revisions.find(row => String(row._id) === revision.id)!;
       revision.modeSnapshots = await projectCurrentProcurementSnapshots(revision.modeSnapshots, {
@@ -284,6 +288,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
           if (existing.status !== "changes_requested" || fields.expectedRequestVersion !== existing.version) stateConflict();
         } else if (fields.expectedRequestVersion !== undefined) stateConflict();
 
+        await assertDesignSignoffForProcurement(projectId, session);
         const source = await procurementItemSourceSnapshot(projectId, session, true);
         if (existing && !sameRequestSource(existing, source)) throw new ApiError(409, "PURCHASE_ORDER_REQUEST_SOURCE_CHANGED",
           "The approved estimate changed after this request was returned. Start a new project request for the new estimate source.");
@@ -438,6 +443,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
         if (prior) { if (prior.requestDigest !== requestDigest) idempotencyConflict(); return detail(request, session); }
         if (request.version !== fields.expectedVersion || !["pending_approval", "changes_requested", "ready_to_issue"].includes(request.status) || request.approvedOrderIds.length) stateConflict();
         await assertCompletionReviewAllowsOrderChanges(projectId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         const source = await procurementItemSourceSnapshot(projectId, session, true);
         if (!source.preparationSource) stateConflict();
         const revision = await ProjectPurchaseOrderRequestRevisionModel.findOne({ _id: request.submittedRevisionId, requestId, projectId, revision: request.revision }).session(session).lean() as Row | null;
@@ -464,6 +470,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
           if (prior.requestDigest !== requestDigest) idempotencyConflict();
           return detail(request, session);
         }
+        await assertDesignSignoffForProcurement(String(request.projectId), session);
         await assertCompletionReviewAllowsOrderChanges(String(request.projectId), session);
         if (request.version !== fields.expectedVersion || !(request.status === "pending_approval" || request.status === "ready_to_issue" && fields.decision !== "approve") || request.submittedRevisionId !== fields.submittedRevisionId) stateConflict();
         const revision = await ProjectPurchaseOrderRequestRevisionModel.findOne({ _id: fields.submittedRevisionId, requestId,

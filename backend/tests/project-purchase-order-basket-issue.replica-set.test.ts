@@ -1,3 +1,5 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
 import mongoose from "mongoose";
 import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
@@ -206,6 +208,9 @@ beforeEach(async () => {
     passwordHash: "fixture", role: "procurement", active: true },
   { _id: "designer", name: "Designer", email: "designer@example.test", emailNormalized: "designer@example.test",
     passwordHash: "fixture", role: "designer", active: true }]);
+  await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved",
+    designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: "designer" } as never);
+  await seedApprovedDesignSignoff("project-a", at);
   await AiEstimatorKnowledgeBasketModel.collection.insertOne({ _id: "basket-a", name: "Painting",
     nameNormalized: "painting", displayOrder: 0, status: "active", version: 1, dependencyEpoch: 0,
     createdById: "buyer", updatedById: "buyer" });
@@ -340,7 +345,7 @@ async function largeReviewers(): Promise<Array<{ id: "advance" | "mobilisation" 
   { _id: "super-admin", name: "Super Admin", email: "admin@example.test",
     emailNormalized: "admin@example.test", passwordHash: "fixture", role: "super_admin", active: true }]);
   await ProjectModel.updateOne({ _id: "project-a" }, { $set: { programManagerId: "site-manager" } });
-  await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1, designPlanDesignerId: "designer" } as any);
+
   await ProjectWorkflowTaskModel.create({ _id: "site-task-a", dedupeKey: "estimate-a:site",
     projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1,
     kind: "site_execution", title: "Site execution", assigneeRole: "site_manager", assigneeUserId: "site-manager", openedAt: at });
@@ -353,8 +358,23 @@ async function largeReviewers(): Promise<Array<{ id: "advance" | "mobilisation" 
 }
 
 describe("approved basket award issuance", () => {
+  it("blocks new basket issue without signoff and preserves an issued replay and monitor history", async () => {
+    const ready = await approvedAward();
+    const command = { expectedVersion: ready.awardVersion, idempotencyKey: "issue-design-signoff" };
+    await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
+    await expect(issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId, command))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
+    await seedApprovedDesignSignoff("project-a", at);
+    const issued = await issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId, command);
+    await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
+    await expect(issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId, command)).resolves.toEqual(issued);
+    expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
+  });
+
   it.each(["planning", "active"] as const)("requires explicit issue for a %s collaborative project despite the caller's automatic flag", async status => {
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { estimationWorkflowVersion: 2, status } });
+    await signedCollaborativeDesign();
     const onReadyToIssue = vi.fn(async () => undefined);
     const service = createProcurementBasketAwardService({ audit, now: () => at, onReadyToIssue });
     const { submitted, awardId, enquiryId } = await autoAward({ service });
@@ -384,6 +404,7 @@ describe("approved basket award issuance", () => {
       onReadyToIssue.mockClear();
     }
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { estimationWorkflowVersion: 2 } });
+    await signedCollaborativeDesign();
     expect(await service.get(buyer, "project-a", "basket-a", enquiryId, awardId)).toMatchObject({ autoIssueOnApproval: false });
     const ready = await service.decide(buyer, awardId, input);
     expect(ready).toMatchObject({ status: "ready_to_issue", autoIssueOnApproval: false, issuedPurchaseOrderId: null });
@@ -395,6 +416,7 @@ describe("approved basket award issuance", () => {
   it.each(["manual", "automatic"] as const)("blocks %s basket issue until collaborative final quotation and design approval", async trigger => {
     const ready = await approvedAward();
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { estimationWorkflowVersion: 2 } });
+    await signedCollaborativeDesign();
     if (trigger === "manual") {
       await expect(issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
         { expectedVersion: ready.awardVersion, idempotencyKey: "before-final-payment" }))
@@ -420,15 +442,19 @@ describe("approved basket award issuance", () => {
       estimationWorkflowVersion: 2, estimateRequirementsVersion: 0 } });
     const finalApproval = { reviewRoundId: "round-a", estimateVersion: 3, approvedAt: at.toISOString(), requirementsVersion: 0,
       designReviewRoundId: "design-a", designPlanVersion: 1, designScopeRevision: 1 };
-    await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", leadId: "lead-a", version: 4,
+    await EstimateModel.collection.updateOne({ _id: "estimate-a" }, { $set: { projectId: "project-a", leadId: "lead-a", version: 4,
       status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1, estimation: {
         ...newEstimationLifecycle(), phase: "post", status: "client_approved", editClosedAt: at.toISOString(), approvedDesignScopeRevision: 1,
-        preApproval: { reviewRoundId: "pre-a", estimateVersion: 1, approvedAt: at.toISOString() }, finalApproval } } as never);
+        preApproval: { reviewRoundId: "pre-a", estimateVersion: 1, approvedAt: at.toISOString() }, finalApproval } } } as never);
     await EstimateClientReviewRoundModel.collection.insertOne({ _id: "round-a", projectId: "project-a", estimateId: "estimate-a",
       estimateVersion: 3, phase: "post", status: "approved", decision: "approve", decidedAt: at, decidedById: "client-a",
       estimateSnapshot: { lineItems: [] } } as never);
+    await DesignPlanReviewRoundModel.deleteMany({ projectId: "project-a" });
     await DesignPlanReviewRoundModel.collection.insertOne({ _id: "design-a", projectId: "project-a", estimateId: "estimate-a",
-      designPlanVersion: 1, status: "approved", decision: "approve" } as never);
+      designPlanVersion: 1, designScopeRevision: 1, status: "approved", decision: "approve", decidedAt: at,
+      decidedById: "client-a", decisionSource: "client_portal", submittedRevisionIds: ["revision-design-a"],
+      attachments: [{ uploadId: "upload-design-a", sha256: "a".repeat(64) }] } as never);
+    await seedApprovedDesignSignoff("project-a", at);
     await mongoose.connection.transaction(session => ensurePendingProjectFinanceBucket({ workflowVersion: 2, projectId: "project-a",
       estimateId: "estimate-a", estimateVersion: 3, estimateReviewRoundId: "round-a", approvedSubtotalRupees: 100_000,
       approvedGstRupees: 0, approvedContractTotalRupees: 100_000, createdById: "client-a", occurredAt: at }, session));
@@ -1002,3 +1028,11 @@ it("rechecks Designer readiness at basket issue and preserves the original issue
     expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
   } finally { guard.mockRestore(); }
 });
+
+async function signedCollaborativeDesign() {
+  await EstimateModel.collection.updateOne({ _id: "estimate-a" }, { $set: {
+    estimation: { ...newEstimationLifecycle(), approvedDesignScopeRevision: 1 }
+  } });
+  await DesignPlanReviewRoundModel.collection.updateMany({ projectId: "project-a" }, { $set: { designScopeRevision: 1 } });
+  await seedApprovedDesignSignoff("project-a", at);
+}
