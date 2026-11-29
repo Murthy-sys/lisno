@@ -18,9 +18,12 @@ import { ProjectClientPersona } from "./ProjectClientPersona";
 import { ProjectPeopleAssignments, type ProjectAssignmentArea } from "./ProjectPeopleAssignments";
 import { WorkerAssignmentPanel } from "./WorkerAssignmentPanel";
 import { getProcurementProjectIdentity, procurementProjectIdentityKeys } from "./procurementProjectIdentityApi";
+import { useAuth } from "../../auth/AuthProvider";
+import { hasFrontendPermission } from "../../auth/authorization";
+import { CustomCostingPanel } from "../leads/CustomCostingPanel";
 
 type View = "details" | "persona" | "assignments";
-type Tool = "finance" | "design" | "vendors" | "workflow" | "response" | "trades";
+type Tool = "finance" | "design" | "vendors" | "workflow" | "response" | "trades" | "costing";
 const views: Array<{ id: View; label: string }> = [
   { id: "details", label: "Project details" }, { id: "persona", label: "Client persona" }, { id: "assignments", label: "Assignments" }
 ];
@@ -44,6 +47,7 @@ interface Props {
 
 /** Project-keyed by its parent: visited editors survive navigation, never a project switch. */
 export function SuperAdminProjectDetails({ project, summary, permissions, currentEstimateApproved, approvedFinanceSource, onCompleted }: Props) {
+  const auth = useAuth();
   const { hash, key: locationKey } = useLocation();
   const [view, setView] = useState<View>(assignmentAnchors.has(hash) ? "assignments" : "details");
   const [assignmentsVisited, setAssignmentsVisited] = useState(assignmentAnchors.has(hash));
@@ -85,6 +89,7 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
   }, [hash, locationKey, permissions.canReadWorkflow]);
 
   const toolOptions: Array<{ id: Tool; label: string; allowed: boolean }> = [
+    { id: "costing", label: "Custom item costing", allowed: Boolean(project.estimate) && hasFrontendPermission(auth.authorization ?? null, "estimation.custom_costing.read") },
     { id: "finance", label: "Finance", allowed: permissions.canReadFinance },
     { id: "design", label: "Design workflow", allowed: permissions.canReadWorkflow },
     { id: "vendors", label: "Vendor work", allowed: permissions.canReadVendorWork },
@@ -172,6 +177,7 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
           : tool.id === "vendors" ? <VendorWorkProgressPanel projectId={project.id} projectName={project.name} />
           : tool.id === "workflow" ? <ProjectWorkflowSnapshot project={project} />
           : tool.id === "trades" ? <WorkerAssignmentPanel project={project} assignmentArea="trades" defaultExpanded />
+          : tool.id === "costing" && project.estimate ? <CustomCostingPanel estimateId={project.estimate.id} hasUnsavedChanges={false} />
           : <ClientResponse project={project} canRead={permissions.canReadClientResponses} /> : null}
       </div>)}
     </details> : null}

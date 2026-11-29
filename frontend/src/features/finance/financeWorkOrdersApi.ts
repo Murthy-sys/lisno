@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import { apiClient } from "../../api/client";
 
 export interface FinanceWorkOrderSummary {
@@ -15,6 +16,7 @@ export interface FinanceInvoiceAssessment {
 }
 
 export interface FinanceWorkOrderAssessmentRead {
+  designSignoff?: DesignSignoffView;
   order: { id: string; orderNumber: string; projectId: string; vendorName: string;
     netPaise: number; gstPaise: number; totalPaise: number };
   assessment: FinanceInvoiceAssessment | null;

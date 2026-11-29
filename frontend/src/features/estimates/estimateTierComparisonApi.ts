@@ -1,7 +1,8 @@
 import { apiClient } from "../../api/client";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
-import type { EstimatePricingMode } from "../leads/leadsApi";
+import type { EstimatePricingMode, EstimateRateSource } from "../leads/leadsApi";
+import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 
 export type EstimateTierComparisonTarget = { kind: "lead" | "project"; id: string };
 export interface EstimateTierComparisonLineInput {
@@ -17,7 +18,9 @@ export interface EstimateTierComparisonLineInput {
   selectedInHouseComponentIds?: string[];
   dimensions?: EstimateDimensions;
   expectedDimensionRule?: EstimateDimensionRule;
-  rateSource?: "configuration" | "manual";
+  rateSource?: EstimateRateSource;
+  customizationType?: "standard" | "custom";
+  customCostApproval?: CustomCostApprovalReference;
   manualRateChanged?: boolean;
 }
 export interface EstimateTierComparisonInput {

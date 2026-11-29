@@ -1,3 +1,5 @@
+import { DesignSignoffNotice } from "../workflow/DesignSignoffSection";
+import { useProjectDesignSignoff } from "../workflow/useProjectDesignSignoff";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
@@ -32,14 +34,18 @@ export function PMVendorPanel({ projectId }: { projectId: string }) {
   const [offset, setOffset] = usePMTabOffset();
   const query = usePMQuery<PMPanel>(pmPath(projectId, `vendors?limit=25&offset=${offset}`)); const [selected, setSelected] = useState<Selection | null>(null);
   useEffect(() => { if (pmDenied(query.error)) setSelected(null); }, [query.error]);
+  const hasCertificationActions = query.data?.items.flatMap(item => [item, ...(item.children ?? [])]).some(item => item.kind === "certification" || item.actions.some(action => action.id === "request_certification")) ?? false;
+  const signoff = useProjectDesignSignoff(projectId, hasCertificationActions);
+  const certificationBlocked = (item: PMItem, action: string) => signoff.blocked && (item.kind === "certification" || action === "request_certification");
   const disabled = query.isError || query.isFetching;
-  function actions(item: PMItem) { return item.actions.map(action => <Button key={action.id} size="compact" variant="secondary" disabled={disabled} onClick={() => setSelected({ item, action: action.id, label: action.label })}>{action.label}</Button>); }
+  function actions(item: PMItem) { return item.actions.map(action => <Button key={action.id} size="compact" variant="secondary" disabled={disabled || certificationBlocked(item, action.id)} onClick={() => setSelected({ item, action: action.id, label: action.label })}>{action.label}</Button>); }
   return <section aria-label="Vendor control"><PMPanelHeader title="Vendor control" description="Notices, issued payment milestones and certification evidence." />
+    {hasCertificationActions ? <DesignSignoffNotice projectId={projectId} view={signoff.view} /> : null}
     <PMQueryState query={query}>{panel => <><PMPanelRecords panel={panel} render={vendor => <PMItemCard key={vendor.id} item={vendor} actions={actions(vendor)}>
       {vendor.amountPaise != null ? <p className="pm-milestone-value">Milestone amount <strong>{pmMoney(vendor.amountPaise)}</strong></p> : null}<PMEvidenceLinks projectId={projectId} ids={vendor.evidenceIds} />
       {vendor.children?.length ? <div className="pm-subrecords">{vendor.children.map(item => <PMItemCard key={item.id} item={item} actions={actions(item)}>{item.amountPaise != null ? <p className="pm-milestone-value">Milestone amount <strong>{pmMoney(item.amountPaise)}</strong></p> : null}<PMEvidenceLinks projectId={projectId} ids={item.evidenceIds} /></PMItemCard>)}</div> : null}
     </PMItemCard>} /><div className="pm-pagination"><span>{panel.total ? `${offset + 1}–${Math.min(offset + panel.items.length, panel.total)} of ${panel.total}` : "0 records"}</span><div className="pm-actions"><Button size="compact" variant="secondary" disabled={!offset || disabled} onClick={() => setOffset(old => Math.max(0, old - 25))}>Previous</Button><Button size="compact" variant="secondary" disabled={offset + panel.items.length >= panel.total || disabled} onClick={() => setOffset(old => old + 25)}>Next</Button></div></div></>}</PMQueryState>
-    {selected && !pmDenied(query.error) ? <VendorAction key={`${selected.item.id}:${selected.action}`} projectId={projectId} selection={selected} disabled={disabled} onClose={() => setSelected(null)} onRefresh={async () => { const fresh = await query.refetch(); const item = fresh.data?.items.flatMap(row => [row, ...(row.children ?? [])]).find(row => row.id === selected.item.id); if (item) setSelected({ ...selected, item }); }} /> : null}
+    {selected && !pmDenied(query.error) ? <VendorAction key={`${selected.item.id}:${selected.action}`} projectId={projectId} selection={selected} disabled={disabled || certificationBlocked(selected.item, selected.action)} onClose={() => setSelected(null)} onRefresh={async () => { const fresh = await query.refetch(); const item = fresh.data?.items.flatMap(row => [row, ...(row.children ?? [])]).find(row => row.id === selected.item.id); if (item) setSelected({ ...selected, item }); }} /> : null}
   </section>;
 }
 const noticeNames = { quality: "Quality warning", absenteeism: "Absenteeism", misbehaviour: "Conduct notice", ppe: "PPE violation", cleaning: "Cleaning issue", stop_work: "Stop work" } as const;

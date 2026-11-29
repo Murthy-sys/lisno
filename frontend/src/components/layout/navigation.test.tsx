@@ -59,6 +59,27 @@ function navigationAuthorization(role: Role) {
 }
 
 describe("role navigation", () => {
+  it.each(ROLE_CODES)("limits Cost approval history navigation to a permitted Designer: %s", role => {
+    const permitted = navigationForAuthorization(role, authorizationFor(role, ["design.custom_costing.read"]));
+    expect(permitted.some(item => item.label === "Cost approval history")).toBe(role === "designer");
+    expect(navigationForAuthorization(role, authorizationFor(role, [])).some(item => item.label === "Cost approval history")).toBe(false);
+  });
+
+  it("highlights Cost approval history and supports keyboard drawer navigation", async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    render(<MemoryRouter initialEntries={["/designer/cost-approval-history"]}>
+      <Sidebar user={{ id: "designer-history", name: "Cost Designer", email: "cost-designer@lisno.example", role: "designer" }}
+        authorization={authorizationFor("designer", ["design.custom_costing.read"])} onNavigate={onNavigate} />
+    </MemoryRouter>);
+    const history = screen.getByRole("link", { name: "Cost approval history" });
+    expect(history).toHaveAttribute("href", "/designer/cost-approval-history");
+    expect(history).toHaveAttribute("aria-current", "page");
+    history.focus();
+    await user.keyboard("{Enter}");
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+
   it("shows exactly the four Project Manager workspace destinations", () => {
     const authorization = authorizationFor("site_manager", ["execution.tracker.read", "chat.read", "pm.leaderboard.read", "pm.bonus.read"]);
     expect(navigationForAuthorization("site_manager", authorization).map(item => item.label)).toEqual(["Dashboard", "Project messages", "Leaderboard", "My Bonus"]);

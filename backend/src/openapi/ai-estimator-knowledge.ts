@@ -44,6 +44,8 @@ const admin = "/admin/ai-estimator-knowledge";
 const masterFamilies = ["uoms", "vendors", "taxes", "priorities", "surfaces", "modes"] as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, OpenApiObject>> = {
+  [`POST ${admin}/material-options`]: jsonRequest("KnowledgeMaterialOptionCreateRequest"),
+  [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: jsonRequest("KnowledgeMaterialUpdateRequest"),
   [`POST ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins/apply`]: jsonRequest("KnowledgeApplySubBasketMarginsRequest"),
   [`POST ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins/preview`]: jsonRequest("KnowledgeMarginPreviewInput"),
   [`POST ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins/defaults`]: jsonRequest("KnowledgeMarginDefaultsInput"),
@@ -91,6 +93,9 @@ export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, Open
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, string>> = {
+  [`GET ${admin}/material-options`]: "KnowledgeMaterialOptionList",
+  [`POST ${admin}/material-options`]: "KnowledgeMaterialOption",
+  [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "KnowledgeItemDetail",
   [`GET ${admin}/specification-item-names`]: "KnowledgeSpecificationItemNameList",
   [`GET ${admin}/quality-control-options`]: "KnowledgeQualityControlOptionList",
   [`POST ${admin}/quality-control-options`]: "KnowledgeQualityControlOption",
@@ -149,6 +154,9 @@ export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, st
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_OPERATION_SUMMARIES: Readonly<Record<string, string>> = {
+  [`GET ${admin}/material-options`]: "List reusable Material options and the current item's saved Work brands",
+  [`POST ${admin}/material-options`]: "Create or reuse a Material option",
+  [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "Save draft configuration category and Material fields",
   [`GET ${admin}/quality-control-options`]: "List reusable Quality Control values by kind",
   [`GET ${admin}/specification-item-names`]: "Find reusable specification names from current saved Configuration",
   [`POST ${admin}/quality-control-options`]: "Create an append-only reusable Quality Control value",
@@ -230,6 +238,10 @@ const inHouseScopeParameter = { name: "inHouseScope", in: "query", required: fal
 export const AI_ESTIMATOR_KNOWLEDGE_QUERY_PARAMETERS: Readonly<
   Record<string, readonly OpenApiObject[]>
 > = {
+  [`GET ${admin}/material-options`]: [
+    { name: "kind", in: "query", required: true, schema: { type: "string", enum: ["brand", "material_type", "pack_size"] } },
+    { name: "mainLineId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 160 }, description: "Include saved Work brands from this current Configuration item." }
+  ],
   [`GET ${admin}/main-lines/:mainLineId/revisions/:revisionId/sections/:sectionKey`]: [{ name: "modeTier", in: "query", required: false, schema: { type: "string", enum: [...KNOWLEDGE_MODE_CONFIGURATION_SCOPES], default: "signature" }, description: "Configuration scope for advanced and pricing. Explicit default has separate settings; omitted scope remains Signature. Other sections support Signature only." }],
   [`GET ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins`]: [{ name: "modeTier", in: "query", required: false, schema: { type: "string", enum: [...KNOWLEDGE_MODE_CONFIGURATION_SCOPES], default: "signature" } }, inHouseScopeParameter],
   [`GET ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins/matrix`]: [inHouseScopeParameter],
@@ -388,7 +400,37 @@ const amountComponent = {
   }
 } as const;
 
+const materialConfigurationProperties = {
+    description: { type: "string", minLength: 1, maxLength: 4000 },
+    brandId: { type: "string", minLength: 1, maxLength: 160 },
+    packSize: { type: "string", minLength: 1, maxLength: 200 },
+    minimumOrderQuantity: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    verificationBeforeDelivery: { type: "boolean" }, verificationAfterDelivery: { type: "boolean" },
+    leadTime: { type: "string", enum: ["under_1_day", "under_3_days", "under_7_days", "15_days"] },
+    stockCheckRequired: { type: "boolean" }, materialTypeId: { type: "string", minLength: 1, maxLength: 160 },
+    pricePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+  } as const;
+
 export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, OpenApiObject>> = {
+  KnowledgeMaterialConfiguration: strictObject([], materialConfigurationProperties),
+  KnowledgeMaterialItem: strictObject(["id"], { id, ...materialConfigurationProperties }),
+  KnowledgeMaterialItemValue: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], materialConfigurationProperties),
+  KnowledgeMaterialItemChange: { oneOf: [
+    strictObject(["operation", "id", "value"], { operation: { type: "string", enum: ["add", "update"] }, id, value: ref("KnowledgeMaterialItemValue") }),
+    strictObject(["operation", "id"], { operation: { type: "string", enum: ["remove"] }, id })
+  ] },
+  KnowledgeMaterialUpdateRequest: { ...strictObject(["expectedVersion", "category"], {
+    expectedVersion: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    category: { type: "string", enum: ["work", "material"] }, material: ref("KnowledgeMaterialConfiguration"),
+    itemChange: ref("KnowledgeMaterialItemChange")
+  }), not: { required: ["material", "itemChange"] } },
+  KnowledgeMaterialOptionCreateRequest: strictObject(["kind", "name"], {
+    kind: { type: "string", enum: ["brand", "material_type", "pack_size"] }, name: { type: "string", minLength: 1, maxLength: 200 }
+  }),
+  KnowledgeMaterialOption: strictObject(["id", "kind", "name"], {
+    id: { type: "string" }, kind: { type: "string", enum: ["brand", "material_type", "pack_size"] }, name: { type: "string" }
+  }),
+  KnowledgeMaterialOptionList: strictObject(["items"], { items: { type: "array", items: ref("KnowledgeMaterialOption") } }),
   ...marginDecisionSchemas(),
   KnowledgeSectionKey: {
     type: "string",
@@ -1649,6 +1691,9 @@ export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, O
       sourceRevisionId: { ...id, nullable: true },
       contentDigest: { type: "string", pattern: "^[a-f0-9]{64}$", nullable: true },
       completeness: { allOf: [ref("KnowledgeCompleteness")], description: "Stored historical item revision completeness. Shared Basket edits never rewrite this snapshot." },
+      category: { type: "string", enum: ["work", "material"] },
+      material: nullableRef("KnowledgeMaterialConfiguration"),
+      materialItems: { type: "array", maxItems: 100, items: ref("KnowledgeMaterialItem") },
       activatedAt: nullableDateTime,
       activatedById: { ...id, nullable: true },
       supersededAt: nullableDateTime,
@@ -1907,7 +1952,7 @@ function nullableRef(name: string): OpenApiObject {
 function sectionPayloadKeys(sectionKey: string): readonly string[] {
   const keys: Readonly<Record<string, readonly string[]>> = {
     design: ["itemNature", "answers", "details", "discussedVendorId", "poApprovalChecklist"],
-    overview: ["description", "uomId", "priorityId", "closurePriority", "applicableRoomCategories", "surfaceIds", "modeIds", "sectionApplicability", "clientVisible", "showByDefault", "applicableTiers", "dimensionsMandatory"],
+    overview: ["description", "uomId", "priorityId", "closurePriority", "applicableRoomCategories", "surfaceIds", "modeIds", "sectionApplicability", "clientVisible", "showByDefault", "selectionNeeded", "applicableTiers", "dimensionsMandatory"],
     pricing: ["specifications", "brands", "technicalDescription", "qualityLevel", "internalVendorNotes", "priceEntries"],
     "quantity-margin": ["quantitySlabs", "slabRates", "gapBehavior", "startMarginBps", "bottomMarginBps", "pmcMarkupBps", "wastageBps", "previewInputs"],
     scope: ["modeIds", "surfaceIds", "exclusions"],
@@ -1927,6 +1972,7 @@ function sectionPayloadProperties(sectionKey: string): Readonly<Record<string, u
     properties.applicableRoomCategories = { type: "array", uniqueItems: true, maxItems: ROOM_CATEGORIES.length, items: { type: "string", enum: ROOM_CATEGORIES.map(category => category.id) }, description: "Room and place categories in which this Main Line can be newly assigned. Missing or empty means all rooms." };
     properties.closurePriority = { type: "string", enum: ["P1", "P2", "P3"], description: "Optional closure priority for this Main Line revision. Omit when unselected." };
     properties.showByDefault = { type: "boolean", default: false, description: "Show an eligible Main Line in default estimation browsing. Missing values mean No. Explicit additions, recommendations and existing estimate rows remain available." };
+    properties.selectionNeeded = { type: "boolean", description: "Optional selection-needed setting for this Main Line revision. Missing values display as No without persisting a default. Configuration metadata only; does not filter Client selections or enforce workflow steps." };
     properties.dimensionsMandatory = { type: "boolean", default: false, description: "Require positive Length, Width and Height at estimation. Quantity is Length × Width in the configured supported area UOM; Height is recorded only." };
     properties.applicableTiers = { type: "array", maxItems: 3, uniqueItems: true, items: { type: "string", enum: [...KNOWLEDGE_MODE_TIERS] }, description: "Absent means Signature. An empty array hides all Mode tier tabs while retaining their saved configuration." };
     properties.clientVisible = { type: "boolean", default: true,

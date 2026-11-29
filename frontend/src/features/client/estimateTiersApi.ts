@@ -4,7 +4,8 @@ import type { EstimateAggregatePricing } from "../../../../shared/estimation/est
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import { apiClient } from "../../api/client";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
-import type { EstimatePricingMode } from "../leads/leadsApi";
+import type { EstimatePricingMode, EstimateRateSource } from "../leads/leadsApi";
+import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 
 export interface EstimateTierSource {
   revisionId: string;
@@ -32,6 +33,9 @@ export interface EstimateTierChoice {
 }
 
 export interface EstimateTierLine {
+  customizationType?: "standard" | "custom";
+  rateSource?: EstimateRateSource;
+  customCostApproval?: CustomCostApprovalReference;
   pmcPaymentSplit?: EstimatePmcPaymentSplit;
   taxInclusiveAmountPaise?: number | null;
   aggregatePricing?: EstimateAggregatePricing;

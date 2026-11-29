@@ -120,6 +120,9 @@ export function deriveKnowledgeCompleteness(input: {
 }
 
 export function createKnowledgeRevisionDigest(input: {
+  category?: "work" | "material";
+  material?: import("./ai-estimator-knowledge-material.js").KnowledgeMaterialConfiguration | null;
+  materialItems?: readonly import("./ai-estimator-knowledge-material.js").KnowledgeMaterialItem[];
   mainLineId: string;
   revisionNumber: number;
   sections: readonly KnowledgeCompletenessSectionInput[];
@@ -139,6 +142,8 @@ export function createKnowledgeRevisionDigest(input: {
     digestVersion: "ai-estimator-knowledge-content-v1",
     mainLineId: input.mainLineId,
     revisionNumber: input.revisionNumber,
+    ...(input.category === "material" || input.material != null ? { category: input.category ?? "work", material: input.material ?? null } : {}),
+    ...(input.materialItems !== undefined ? { materialItems: input.materialItems } : {}),
     sections
   });
 }

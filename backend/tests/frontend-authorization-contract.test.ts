@@ -42,6 +42,7 @@ const ESTIMATE_CLIENT_RESPONSE_PERMISSIONS = [
 const PROJECT_WORKFLOW_PERMISSIONS = [
   "design.plan_assignment.manage",
   "design.plan_task.read",
+  "design.plan.signoff",
   "design.plan_response_tasks.read",
   "design.plan_response_tasks.decide",
   "workflow.tasks.read",
@@ -86,12 +87,12 @@ describe("frontend authorization contract parity", () => {
   });
 
   it("publishes the Project Manager policy on both sides", () => {
-    expect(AUTHORIZATION_POLICY_VERSION).toBe("2026-11-25.designer-handoff.v1");
-    expect(FRONTEND_POLICY_VERSION).toBe("2026-11-25.designer-handoff.v1");
-    expect(PERMISSION_CODES).toHaveLength(233);
-    expect(FRONTEND_PERMISSION_CODES).toHaveLength(233);
-    expect(new Set(PERMISSION_CODES).size).toBe(233);
-    expect(new Set(FRONTEND_PERMISSION_CODES).size).toBe(233);
+    expect(AUTHORIZATION_POLICY_VERSION).toBe("2026-11-28.custom-costing.v1");
+    expect(FRONTEND_POLICY_VERSION).toBe("2026-11-28.custom-costing.v1");
+    expect(PERMISSION_CODES).toHaveLength(253);
+    expect(FRONTEND_PERMISSION_CODES).toHaveLength(253);
+    expect(new Set(PERMISSION_CODES).size).toBe(253);
+    expect(new Set(FRONTEND_PERMISSION_CODES).size).toBe(253);
     expect(PERMISSION_CODES.at(-1)).toBe("procurement.vendor_induction.review");
     expect(FRONTEND_PERMISSION_CODES.at(-1)).toBe("procurement.vendor_induction.review");
     for (const permission of STAFF_INVITATION_PERMISSIONS) {

@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
+import { designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError } from "../../api/client";
@@ -9,10 +11,11 @@ import { issuePreparedOrder, reconcilePreparedOrder } from "./purchaseOrderApi";
 import { WorkOrderReadiness } from "./ProcurementEstimateSource";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 
-type Source = { id: string; projectId: string; version: number; status: string; issueReadiness?: WorkOrderIssueReadiness };
+type Source = { designSignoff?: DesignSignoffView; id: string; projectId: string; version: number; status: string; issueReadiness?: WorkOrderIssueReadiness };
 export function PreparedOrderActions({ source, kind, canManage, disabled = false, reconcileAllowed = true }: {
   source: Source; kind: "order" | "request"; canManage: boolean; disabled?: boolean; reconcileAllowed?: boolean;
 }) {
+  disabled = disabled || !designSignoffAllowed(source.designSignoff, source.projectId);
   const client = useQueryClient();
   const [dialog, setDialog] = useState<{ action: "issue" | "reconcile"; source: Source } | null>(null);
   const [reason, setReason] = useState("");
@@ -65,7 +68,7 @@ export function PreparedOrderActions({ source, kind, canManage, disabled = false
         if (scopeChanged && !acknowledge) return;
         inFlight.current = true; command.mutate({ ...dialog, reason: reason.trim(), acknowledge });
       }}>
-        <div className="ui-dialog__body"><p>{dialog.action === "issue" ? "This releases the approved vendor work. The server rechecks final estimate approval, initial payment and the current source before issuing." : "This moves unissued preparation to the current estimate source and reopens it for review. Earlier approval decisions stay in history. Fresh Super Admin approval is required."}</p>
+        <div className="ui-dialog__body"><p>{dialog.action === "issue" ? "This releases the approved vendor work. The server rechecks current Client and design approvals, the estimate source and release conditions before issuing. Initial payment confirmation is optional for release." : "This moves unissued preparation to the current estimate source and reopens it for review. Earlier approval decisions stay in history. Fresh Super Admin approval is required."}</p>
           {dialog.action === "reconcile" ? <Field id={`reconcile-${source.id}`} label="Reconciliation reason" required error={validation}>{(props) => <Textarea {...props} ref={reasonRef} maxLength={2000} value={reason} disabled={command.isPending} onChange={(event) => { setReason(event.target.value); setValidation(""); }} />}</Field> : null}
           {scopeChanged ? <label className="procurement-source__check"><input type="checkbox" checked={acknowledge} disabled={command.isPending} onChange={(event) => setAcknowledge(event.target.checked)} /><span>Physical scope changed. I will review quantities and terms, then save and resubmit the preparation.</span></label> : null}
           {command.isError ? <p role="alert">{command.error instanceof Error ? command.error.message : "The action could not be completed."}{conflict ? " Current data has been refreshed. Close this dialog and review it before retrying." : ""}</p> : null}

@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import type { EstimationPreparationSource, WorkOrderIssueReadiness } from "../../api/types";
 import { apiClient } from "../../api/client";
@@ -45,6 +46,7 @@ export interface PurchaseOrderRevision {
 }
 
 export interface PurchaseOrder {
+  designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
   scopeReviewRequired?: boolean;
   id: string;
@@ -274,6 +276,7 @@ export interface PurchaseOrderPreparationSection {
   items: PurchaseOrderPreparationItem[];
 }
 export interface PurchaseOrderPreparation {
+  designSignoff?: DesignSignoffView;
   preparationSource?: EstimationPreparationSource;
   projectId: string;
   orderDefaults?: { targetDate: string | null; deliveryLocation: string | null };
@@ -348,6 +351,7 @@ export interface PurchaseOrderRequestModeSnapshot {
   actualNetMinusConfiguredCostPaise: number | null;
 }
 export interface ProjectPurchaseOrderRequest extends PurchaseOrderCommitments {
+  designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
   id: string;
   projectId: string;

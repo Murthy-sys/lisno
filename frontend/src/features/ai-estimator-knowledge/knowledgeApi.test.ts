@@ -25,12 +25,38 @@ import {
   updateKnowledgeMainLine,
   updateKnowledgeSubBasket,
   updateKnowledgeSection,
-  initializeKnowledgeTierDescriptions
+  initializeKnowledgeTierDescriptions,
+  updateKnowledgeMaterialConfiguration,
+  listKnowledgeMaterialOptions,
+  createKnowledgeMaterialOption
 } from "./knowledgeApi";
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("knowledge API", () => {
+  it("sends Material revision identity, exact paise and version guards without rewriting the payload", async () => {
+    const put = vi.spyOn(apiClient, "put").mockResolvedValue({});
+    const input = { expectedVersion: 19, category: "material" as const, material: { packSize: "Box of 12", pricePaise: 10235, stockCheckRequired: false } };
+    await updateKnowledgeMaterialConfiguration("line/a", "draft/b", input);
+    expect(put).toHaveBeenCalledExactlyOnceWith("/admin/ai-estimator-knowledge/main-lines/line%2Fa/revisions/draft%2Fb/material-configuration", input);
+  });
+  it("requests scoped Material choices and creates an option with its stable kind", async () => {
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ items: [] });
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ id: "type-a", kind: "material_type", name: "Board & panel" });
+    await listKnowledgeMaterialOptions({ kind: "brand", mainLineId: "line/a" });
+    expect(get).toHaveBeenCalledExactlyOnceWith("/admin/ai-estimator-knowledge/material-options?kind=brand&mainLineId=line%2Fa");
+    await createKnowledgeMaterialOption({ kind: "material_type", name: "Board & panel" });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/admin/ai-estimator-knowledge/material-options", { kind: "material_type", name: "Board & panel" });
+  });
+  it.each(["add", "update", "remove"] as const)("sends the Material %s command with stable row identity and CAS", async operation => {
+    const put = vi.spyOn(apiClient, "put").mockResolvedValue({});
+    const itemChange = operation === "remove" ? { operation, id: "entry-a" } : { operation, id: "entry-a", value: {
+      description: "Laminate", brandId: "brand-a", materialTypeId: "type-a", packSize: "20 sheets", minimumOrderQuantity: 3, pricePaise: 12345
+    } };
+    const input = { expectedVersion: 20, category: "material" as const, itemChange };
+    await updateKnowledgeMaterialConfiguration("line/a", "draft/b", input);
+    expect(put).toHaveBeenCalledExactlyOnceWith("/admin/ai-estimator-knowledge/main-lines/line%2Fa/revisions/draft%2Fb/material-configuration", input);
+  });
   it("initializes saved descriptions using only encoded identity and version guards", async () => {
     const result = { mainLineId: "line/one", revisionId: "draft/one", version: 7, aggregateVersion: 12,
       sourceTier: "signature" as const, copiedTiers: ["premium", "functional"] as const };

@@ -8,6 +8,9 @@ const boolean = { type: "boolean" };
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const object = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)) => ({ type: "object", additionalProperties: false, properties, required });
 const source = object({ revisionId: id, itemVersion: version, revisionVersion: version, uomId: id });
+const customCostApproval = object({ decisionId: id, sourceFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } });
+const customizationType = { type: "string", enum: ["standard", "custom"] };
+const rateSource = { type: "string", enum: ["configuration", "manual", "designer_approved"] };
 
 export const ESTIMATE_TIER_SCHEMAS = {
   EstimateDimensionsUpdate: { ...object({ expectedVersion: version, ...source.properties, dimensions: ref("EstimateDimensions"), expectedDimensionRule: ref("EstimateDimensionRule") }),
@@ -21,12 +24,12 @@ export const ESTIMATE_TIER_SCHEMAS = {
     lines: { type: "array", minItems: 1, maxItems: 1000, items: object({ mainLineId: id, lineItemId: id, ...source.properties,
       quantity: { type: "number", minimum: 0, exclusiveMinimum: true, maximum: Number.MAX_SAFE_INTEGER },
       pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], nullable: true }, modeTier: tier,
-      rateSource: { type: "string", enum: ["configuration", "manual"] }, manualRateChanged: boolean,
+      rateSource, customizationType, customCostApproval, manualRateChanged: boolean,
       selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: id },
       dimensions: ref("EstimateDimensions"), expectedDimensionRule: ref("EstimateDimensionRule") },
       ["mainLineId", "revisionId", "itemVersion", "revisionVersion", "uomId", "quantity", "modeTier"]) } },
       ["mainBasketId", "subBasketId", "roomId", "lines"]),
-    description: "Read-only current Configuration comparison. expectedVersion is required for saved estimates. No submitted prices or totals. null subBasketId means direct items only. Unsaved manual rates require saving; destination In-house tiers require explicit component choices." },
+    description: "Read-only current pricing comparison. expectedVersion is required for saved estimates. No submitted prices or totals. null subBasketId means direct items only. Custom prices require current server-verified Designer approval; other tiers remain unpriced until approved. Unsaved manual rates require saving; destination In-house tiers require explicit component choices." },
   EstimateTierComparisonLine: object({ mainLineId: id, name: string, quantity: { type: "number", minimum: 0 }, uomName: string,
     ratePaise: money, amountPaise: money, unavailableReason: { ...string, nullable: true } }),
   EstimateTierComparison: object({ mainBasketId: id, subBasketId: { ...id, nullable: true }, roomId: id, roomName: string,
@@ -49,6 +52,7 @@ export const ESTIMATE_TIER_SCHEMAS = {
     pricingBasis: { type: "string", enum: ["in_house_components_v1"] }, componentPricing: ref("EstimateComponentPricing"),
     dimensionsMandatory: boolean, dimensionRule: { ...ref("EstimateDimensionRule"), nullable: true },
     dimensions: ref("EstimateDimensions"), dimensionsNeedReview: boolean,
+    customizationType, rateSource, customCostApproval,
     uomName: string, pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], nullable: true }, modeTier: tier,
     ratePaise: money, amountPaise: money, taxInclusiveAmountPaise: { ...money, description: "Saved line payable including its share of recorded estimate tax, before final estimate round-off." }, selectedInHouseComponentIds: { type: "array", items: id },
     choices: { type: "array", maxItems: 3, items: ref("EstimateTierChoice") } },

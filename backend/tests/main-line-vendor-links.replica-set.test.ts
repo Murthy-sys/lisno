@@ -28,6 +28,27 @@ beforeEach(async () => { await replica.clear(); fixture = await seedPMEstimateHa
 afterAll(async () => replica?.stop());
 
 describe("current Main Line vendor membership", () => {
+  it.each(["active", "draft"])("does not expose retained Work vendors for a Material %s revision", async (status) => {
+    const before = await links(["main-line-1", "main-line-2"]);
+    expect(before.get("main-line-1")).toMatchObject({ available: true, vendorIds: [...fixture.vendorIds] });
+    const selected = before.get("main-line-1")!;
+    if (!selected.available) throw new Error("Fixture requires a Work revision");
+    let revisionId = selected.revisionId;
+    if (status === "draft") {
+      revisionId = "material-draft-links";
+      await AiEstimatorKnowledgeRevisionModel.collection.insertOne({ _id: revisionId, mainLineId: "main-line-1",
+        status: "draft", version: 1, revisionNumber: 2 } as never);
+      await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-line-1" }, { $set: { draftRevisionId: revisionId } });
+      await setPMFixtureVendorLinks("main-line-1", [fixture.vendorIds[1]], revisionId);
+      expect((await links()).get("main-line-1")).toMatchObject({ available: true, revisionId });
+    }
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId }, { $set: { category: "material" } });
+    const after = await links(["main-line-1", "main-line-2"]);
+    expect(after.get("main-line-1")).toMatchObject({ available: false });
+    expect(after.get("main-line-2")).toEqual(before.get("main-line-2"));
+    expect(await AiEstimatorKnowledgePriceVersionModel.countDocuments({ mainLineId: "main-line-1" })).toBeGreaterThan(0);
+  });
+
   it("resolves distinct linked sets and never treats shared basket classification as membership", async () => {
     const resolved = await links(["main-line-1", "main-line-2", "main-line-3"]);
     expect(resolved.get("main-line-1")).toMatchObject({ available: true, vendorIds: [...fixture.vendorIds] });

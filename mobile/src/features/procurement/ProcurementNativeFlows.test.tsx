@@ -1,3 +1,4 @@
+import { signedDesignSignoff } from "../design-plans/designSignoff.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
@@ -27,7 +28,7 @@ const get = jest.fn(); const post = jest.fn(); const put = jest.fn(); const patc
 const session = { user: { id: "procurement-a", role: "procurement" }, authorization: { role: "procurement", policyVersion: AUTHORIZATION_POLICY_VERSION, permissions: PERMISSION_CODES } } as unknown as AuthenticatedSession;
 const source = { estimateId: "estimate-a", estimateVersion: 7, estimateReviewRoundId: "round-a" };
 const basket = { id: "basket-a", projectId: "project-a", name: "Carpentry", readyLineCount: 1, includedLineCount: 1, workingTotalPaise: 120000, workingTotalComplete: true, approvedEstimatePaise: 160000, committedNetPaise: 20000, estimateSource: source, preparationDigest: "digest-a", lines: [{ sourceLineItemKey: "stable-line/one", mainLineName: "Wardrobe", roomName: "Bedroom 1", approvedQuantity: "2", approvedUnit: "sqft", approvedAmountPaise: 160000, included: true, source: "configuration", mode: null, baseUnitRatePaise: 40000, projectRate: { version: 0, overridePaise: null }, standardCost: null }] };
-const preparation = { projectId: "project-a", estimateSource: source, approvedEstimatePaise: 160000, committedPaise: 20000, remainingPaise: 140000, committedGstPaise: 0, committedTotalPaise: 20000, itemCount: 1, readyItemCount: 1, digest: "preparation-a", blockers: [], orderDefaults: { targetDate: "2026-11-02", deliveryLocation: "Project site" }, estimateLines: [{ key: "stable-line/one", included: true, roomName: "Bedroom 1", mainLineName: "Wardrobe" }], sections: [{ id: "section-a", label: "Carpentry", roomName: "Bedroom 1", estimatedPaise: 160000, netPaise: 100000, items: [{ id: "item-a", version: 4, sourceSectionId: "section-a", sourceLineItemKey: "stable-line/one", itemName: "Wardrobe material", brand: "Maker", uom: { id: "uom-a", name: "Square feet", code: "sqft", status: "active", decimalScale: 3 }, vendor: { id: "vendor-a", name: "Vendor A", code: "VA", status: "active" }, plannedOrderQuantityMilliUnits: 2000, pricePaise: 50000, allocatedWorkPaise: 100000, plannedLineNetPaise: 100000, blockers: [] }] }] };
+const preparation = { designSignoff: signedDesignSignoff, projectId: "project-a", estimateSource: source, approvedEstimatePaise: 160000, committedPaise: 20000, remainingPaise: 140000, committedGstPaise: 0, committedTotalPaise: 20000, itemCount: 1, readyItemCount: 1, digest: "preparation-a", blockers: [], orderDefaults: { targetDate: "2026-11-02", deliveryLocation: "Project site" }, estimateLines: [{ key: "stable-line/one", included: true, roomName: "Bedroom 1", mainLineName: "Wardrobe" }], sections: [{ id: "section-a", label: "Carpentry", roomName: "Bedroom 1", estimatedPaise: 160000, netPaise: 100000, items: [{ id: "item-a", version: 4, sourceSectionId: "section-a", sourceLineItemKey: "stable-line/one", itemName: "Wardrobe material", brand: "Maker", uom: { id: "uom-a", name: "Square feet", code: "sqft", status: "active", decimalScale: 3 }, vendor: { id: "vendor-a", name: "Vendor A", code: "VA", status: "active" }, plannedOrderQuantityMilliUnits: 2000, pricePaise: 50000, allocatedWorkPaise: 100000, plannedLineNetPaise: 100000, blockers: [] }] }] };
 function Context({ children }: { children: (c: ProcurementContext) => ReactNode }) { const c = useProcurementContext(session); return <>{children(c)}</>; }
 async function mount(node: ReactNode) { const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } }); return { ...await render(<QueryClientProvider client={client}>{node}</QueryClientProvider>), client }; }
 beforeEach(() => {
@@ -61,7 +62,7 @@ it("hides vendor access details on permission loss", async () => {
 });
 it("approves only the queued award slot and frozen proposal, with reasoned budget override", async () => {
  const item = { awardId: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", projectName: "Project A", basketName: "Carpentry", vendorName: "Vendor A", grossPaise: 120000, slot: "budget_override", status: "pending_approvals" };
- const award = { id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 6, proposalRevisionId: "proposal-2", status: "pending_approvals", lines: [], approvals: [], proposal: { revision: 2, totals: { netPaise: 100000, gstPaise: 20000, totalPaise: 120000 }, approvedEstimatePaise: 90000, committedNetPaise: 0, milestones: [], requiredSlots: ["budget_override"] } };
+ const award = { designSignoff: signedDesignSignoff, id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 6, proposalRevisionId: "proposal-2", status: "pending_approvals", lines: [], approvals: [], proposal: { revision: 2, totals: { netPaise: 100000, gstPaise: 20000, totalPaise: 120000 }, approvedEstimatePaise: 90000, committedNetPaise: 0, milestones: [], requiredSlots: ["budget_override"] } };
  get.mockImplementation(async (path: string) => path === "/work-order-approvals" ? [item] : award); post.mockResolvedValue(award);
  const view = await mount(<ProcurementApprovalScreen session={session} />);
  await fireEvent.press(await view.findByRole("radio", { name: /Project A/ }));
@@ -85,7 +86,7 @@ it("quotes a project request with saved item versions and uses date-only order t
  expect(await view.findByText("Server quotation: ₹1,180.00")).toBeTruthy();
 });
 it("blocks repeated stale order submission until current data is reloaded", async () => {
- const order = { id: "po-a", projectId: "project-a", orderNumber: "PO-A", vendor: { name: "Vendor A" }, status: "draft", version: 3, revision: 0, submittedRevisionId: null, approvedRevisionId: null, draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
+ const order = { designSignoff: signedDesignSignoff, id: "po-a", projectId: "project-a", orderNumber: "PO-A", vendor: { name: "Vendor A" }, status: "draft", version: 3, revision: 0, submittedRevisionId: null, approvedRevisionId: null, draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
  get.mockImplementation(async (path: string) => path.includes("purchase-order-preparation") ? preparation : path.includes("purchase-order-requests") ? { items: [], total: 0 } : { items: [order], total: 1 });
  post.mockRejectedValue(new ApiError(409, "STALE_VERSION", "The order changed."));
  const view = await mount(<Context>{c => <ProcurementOrdersPanel context={c} projectId="project-a" />}</Context>);
@@ -123,7 +124,7 @@ it("creates an item from native fields with positive paise and exact approved so
 it("uses the server award schedule and preserves reviewer slots when saving the draft", async () => {
  const enquiry = { id: "enquiry-a", projectId: "project-a", mainBasketId: "basket-a", version: 4, status: "sent" } as BasketEnquiry;
  const bid = { bidId: "bid-a", vendorId: "vendor-a", vendorName: "Vendor A", quoteGrossPaise: 118000, eligible: true, lines: [{ boqLineId: "boq-a", description: "Wardrobe", quantityMilliUnits: 2000, uomCode: "sqft", totalPaise: 118000 }] } as BasketBidComparisonRow;
- const award = { id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 1, status: "draft", bidId: "bid-a", approvals: [], lines: bid.lines, proposal: { revision: 1, advanceBasisPoints: 2000, totals: { netPaise: 100000, gstPaise: 18000, totalPaise: 118000 }, vendorName: "Vendor A", milestones: [{ id: "advance", name: "Advance", basisPoints: 2000, amountPaise: 23600, reviewerSlots: ["procurement"] }], requiredSlots: ["procurement"] } };
+ const award = { designSignoff: signedDesignSignoff, id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 1, status: "draft", bidId: "bid-a", approvals: [], lines: bid.lines, proposal: { revision: 1, advanceBasisPoints: 2000, totals: { netPaise: 100000, gstPaise: 18000, totalPaise: 118000 }, vendorName: "Vendor A", milestones: [{ id: "advance", name: "Advance", basisPoints: 2000, amountPaise: 23600, reviewerSlots: ["procurement"] }], requiredSlots: ["procurement"] } };
  get.mockResolvedValue(award);
  post.mockImplementation(async (path: string) => path.endsWith("award-preview") ? { bidId: "bid-a", vendorId: "vendor-a", vendorName: "Vendor A", totals: { netPaise: 100000, gstPaise: 18000, totalPaise: 118000 }, milestones: [{ id: "advance", name: "Advance", basisPoints: 2000, amountPaise: 23600 }], designerOptions: [], approverBlockers: [], requiredSlots: ["procurement"] } : award);
  const view = await mount(<Context>{c => <ProcurementAwardPanel context={c} basket={basket as unknown as ProcurementBasketDetail} enquiry={enquiry} bid={bid} awardId={null} refresh={refresh} />}</Context>);
@@ -136,7 +137,9 @@ it("locks an uncertain receipt upload and retries the exact source, paise and re
  jest.mocked(pickDocument).mockResolvedValue({ status: "selected", asset: { uri: "file:///tmp/synthetic-receipt.png", name: "receipt.png", mimeType: "image/png", size: 120 } } as Awaited<ReturnType<typeof pickDocument>>);
  upload.mockImplementationOnce(() => ({ result: Promise.reject(new ApiNetworkError(new Error("offline"))) })).mockImplementationOnce(() => ({ result: Promise.resolve({}) }));
  const onRefresh = jest.fn();
+ get.mockResolvedValue(preparation);
  const view = await mount(<ProcurementProject projectId="project-a" session={session} data={[{ id: "source-a", name: "Wardrobe", sourceLineItemKey: "stable-line/one" }]} onRefresh={onRefresh} />);
+ await waitFor(() => expect(view.getByRole("radio", { name: "Wardrobe" })).toBeEnabled());
  await fireEvent.press(view.getByRole("radio", { name: "Wardrobe" }));
  await fireEvent.changeText(view.getByLabelText("Amount (INR)"), "129.35");
  await fireEvent.changeText(view.getByLabelText("Description"), "Materials received");
@@ -186,7 +189,7 @@ it("preserves a quoted preparation and requires reopening after changed prices o
 });
 
 it("retains the original pending order after a background queue refresh removes it", async () => {
- const order = { id: "po-a", projectId: "project-a", orderNumber: "PO-A", vendor: { name: "Vendor A" }, status: "pending_approval", version: 3, revision: 1, submittedRevisionId: "revision-a", approvedRevisionId: null, draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
+ const order = { designSignoff: signedDesignSignoff, id: "po-a", projectId: "project-a", orderNumber: "PO-A", vendor: { name: "Vendor A" }, status: "pending_approval", version: 3, revision: 1, submittedRevisionId: "revision-a", approvedRevisionId: null, draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
  let queue: unknown[] = [order];
  get.mockImplementation(async (path: string) => path.startsWith("/admin/purchase-orders/pending") ? { items: queue, total: queue.length } : { items: [], total: 0 });
  post.mockRejectedValueOnce(new ApiNetworkError(new Error("lost response"))).mockResolvedValueOnce({ ...order, version: 4, status: "ready_to_issue" });
@@ -204,7 +207,7 @@ it("retains the original pending order after a background queue refresh removes 
 it("blocks replacing an unresolved award approval and keeps recovery if its queue changes", async () => {
  const item = { awardId: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", projectName: "Project A", basketName: "Carpentry", vendorName: "Vendor A", grossPaise: 120000, slot: "procurement", status: "pending_approvals" };
  const other = { ...item, awardId: "award-b", projectId: "project-b", projectName: "Project B" };
- const award = { id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 6, proposalRevisionId: "proposal-2", status: "pending_approvals", lines: [], approvals: [], proposal: { revision: 2, totals: { netPaise: 100000, gstPaise: 20000, totalPaise: 120000 }, approvedEstimatePaise: 130000, committedNetPaise: 0, milestones: [], requiredSlots: ["procurement"] } };
+ const award = { designSignoff: signedDesignSignoff, id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 6, proposalRevisionId: "proposal-2", status: "pending_approvals", lines: [], approvals: [], proposal: { revision: 2, totals: { netPaise: 100000, gstPaise: 20000, totalPaise: 120000 }, approvedEstimatePaise: 130000, committedNetPaise: 0, milestones: [], requiredSlots: ["procurement"] } };
  let queue = [item, other];
  get.mockImplementation(async (path: string) => path === "/work-order-approvals" ? queue : award);
  post.mockRejectedValueOnce(new ApiNetworkError(new Error("lost response"))).mockResolvedValueOnce(award);
@@ -223,7 +226,7 @@ it("blocks replacing an unresolved award approval and keeps recovery if its queu
 });
 
 it("does not retain protected approval rows when refresh denies access during recovery", async () => {
- const order = { id: "po-private", projectId: "project-a", orderNumber: "PRIVATE-ORDER", vendor: { name: "Private Vendor" }, status: "pending_approval", version: 3, revision: 1, submittedRevisionId: "revision-a", draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
+ const order = { designSignoff: signedDesignSignoff, id: "po-private", projectId: "project-a", orderNumber: "PRIVATE-ORDER", vendor: { name: "Private Vendor" }, status: "pending_approval", version: 3, revision: 1, submittedRevisionId: "revision-a", draftLines: [], draftTotals: { netPaise: 10000, gstPaise: 0, totalPaise: 10000 }, revisions: [], decisions: [] };
  let deny = false;
  get.mockImplementation(async (path: string) => { if (deny) throw new ApiError(403, "FORBIDDEN", "Access removed"); return path.startsWith("/admin/purchase-orders/pending") ? { items: [order], total: 1 } : { items: [], total: 0 }; });
  post.mockRejectedValue(new ApiNetworkError(new Error("lost response")));

@@ -1,4 +1,7 @@
+import type { CustomCostApprovalReference } from "../../../shared/estimation/estimateCustomCosting";
+import type { DesignSignoffView } from "../../../shared/projects/designSignoff";
 import type { EstimatePmcPaymentSplit, EstimatePmcPaymentSummary } from "../../../shared/estimation/estimatePmcPaymentSplit";
+import type { DesignLayoutRequirements, DesignLayoutType } from "../../../shared/projects/designLayoutRequirements";
 import type { ProjectInitiationMetadata, ProjectLanguage } from "../../../shared/projects/projectInitiation";
 import type { EstimateProposalMetadata } from "../../../shared/estimation/estimateProposal";
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../shared/estimation/estimateComponentPricing";
@@ -326,7 +329,8 @@ export interface EstimateClientReviewSnapshot {
     dimensionsMandatory?: boolean;
     dimensionRule?: EstimateDimensionRule | null;
     dimensions?: EstimateDimensions;
-    rateSource?: "configuration" | "manual";
+    rateSource?: "configuration" | "manual" | "designer_approved";
+    customCostApproval?: CustomCostApprovalReference;
     pricingBasis?: typeof ESTIMATE_COMPONENT_PRICING_BASIS;
     componentPricing?: EstimateComponentPricing;
     aggregatePricing?: EstimateAggregatePricing;
@@ -518,6 +522,7 @@ export type DesignPlanStatus =
   | "approved";
 
 export interface DesignPlanTask {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   leadId?: string;
@@ -836,6 +841,7 @@ export interface WorkOrderIssueReadiness {
 }
 
 export interface ProcurementProject {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   preparationSource?: EstimationPreparationSource;
@@ -1613,6 +1619,9 @@ export interface EstimateDesignUpload {
   deleteBlockedReason?: string;
   purpose: "ordinary" | "drawing_replacement" | "plan_request_replacement";
   requestReplacement: EstimateDesignRequestReplacementSummary | null;
+  layoutType?: DesignLayoutType | null;
+  canClassifyLayoutType?: boolean;
+  classificationBlockedReason?: string | null;
 }
 
 export interface EstimateDesignRequestReplacementSummary {
@@ -1711,6 +1720,7 @@ export interface EstimateDesignWorkspace {
   pages: EstimateDesignSourcePage[];
   drawings: EstimateDesignDrawing[];
   revisions: EstimateDesignRevision[];
+  layoutRequirements?: DesignLayoutRequirements;
 }
 
 export interface EstimateDesignClientWorkspace
@@ -1753,6 +1763,7 @@ export interface PlanDocument {
   pdfUrl: string | null;
   failureCode: string | null;
   failureMessage: string | null;
+  layoutType?: DesignLayoutType | null;
 }
 
 export interface PlanDocumentWorkspace {
@@ -1780,6 +1791,7 @@ export interface EstimatePlanClientWorkspace {
     mimeType: string;
     pageCount: number;
     pages: EstimatePlanPage[];
+    layoutType?: DesignLayoutType | null;
   }>;
   pages: EstimatePlanPage[];
   openRequests: EstimatePlanChangeRequest[];
@@ -1837,6 +1849,7 @@ export interface ProjectPendingAction {
 }
 
 export interface ProjectStatusSummary {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
   projectId: string;

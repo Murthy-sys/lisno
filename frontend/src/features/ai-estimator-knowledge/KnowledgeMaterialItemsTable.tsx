@@ -1,0 +1,55 @@
+import { Fragment, useState } from "react";
+import { Button } from "../../components/ui/Button";
+import type { KnowledgeMaterialItem, KnowledgeMaterialOption } from "./knowledgeTypes";
+
+interface Props {
+  readonly items: readonly KnowledgeMaterialItem[];
+  readonly brands: readonly KnowledgeMaterialOption[];
+  readonly types: readonly KnowledgeMaterialOption[];
+  readonly editable: boolean;
+  readonly busy: boolean;
+  readonly onEdit: (id: string) => void;
+  readonly onRemove: (id: string) => void;
+}
+
+const leadTimes = { under_1_day: "<1 day", under_3_days: "<3 days", under_7_days: "<7 days", "15_days": "15 days" };
+const yesNo = (value: boolean | undefined) => value === undefined ? "Not set" : value ? "Yes" : "No";
+const price = (paise: number | undefined) => paise === undefined ? "Not set" : `₹${Math.floor(paise / 100).toLocaleString("en-IN")}.${String(paise % 100).padStart(2, "0")}`;
+const requiredFields = ["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId", "pricePaise", "leadTime", "verificationBeforeDelivery", "verificationAfterDelivery", "stockCheckRequired"] as const;
+
+export function KnowledgeMaterialItemsTable({ items, brands, types, editable, busy, onEdit, onRemove }: Props) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const label = (options: readonly KnowledgeMaterialOption[], id: string | undefined, name: string) => id === undefined ? "Not set" : options.find(option => option.id === id)?.name ?? `${name} unavailable`;
+  return <section className="knowledge-material-saved" aria-label="Saved material items">
+    <div className="knowledge-section-heading"><div><h3>Saved items</h3><p>{items.length} {items.length === 1 ? "item" : "items"}</p></div></div>
+    {!items.length ? <p>No material items added yet.</p> : <div className="knowledge-material-table-scroll" role="region" aria-label="Saved material items table" tabIndex={0}>
+      <table className="knowledge-table knowledge-material-table" aria-label="Saved material items">
+        <thead><tr><th scope="col">Description</th><th scope="col">Brand</th><th scope="col">Material type</th><th scope="col">Pack size</th><th scope="col">MOQ</th><th scope="col">Price per pack before GST</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{items.map((item, index) => {
+          const name = item.description || `Item ${index + 1}`;
+          const actionName = `${name} (${index + 1})`;
+          const open = expanded.has(item.id);
+          const detailsId = `material-details-${encodeURIComponent(item.id)}`;
+          const incomplete = requiredFields.some(field => item[field] === undefined);
+          return <Fragment key={item.id}><tr>
+            <th scope="row"><span>{name}</span>{incomplete ? <span className="knowledge-material-incomplete">Incomplete</span> : null}</th>
+            <td>{label(brands, item.brandId, "Brand")}</td><td>{label(types, item.materialTypeId, "Material type")}</td>
+            <td>{item.packSize ?? "Not set"}</td><td>{item.minimumOrderQuantity ?? "Not set"}</td><td className="knowledge-material-money">{price(item.pricePaise)}</td>
+            <td><div className="knowledge-material-actions">
+              <Button variant="quiet" size="compact" aria-expanded={open} aria-controls={detailsId} aria-label={`Details for ${actionName}`} onClick={() => setExpanded(current => {
+                const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
+              })}>Details</Button>
+              {editable ? <><Button variant="quiet" size="compact" disabled={busy} aria-label={`Edit ${actionName}`} onClick={() => onEdit(item.id)}>Edit</Button>
+                <Button variant="quiet" size="compact" disabled={busy} aria-label={`Remove ${actionName}`} onClick={() => onRemove(item.id)}>Remove</Button></> : null}
+            </div></td>
+          </tr><tr id={detailsId} hidden={!open}><td colSpan={7}><dl className="knowledge-material-row-details">
+            <div><dt>Lead time</dt><dd>{item.leadTime ? leadTimes[item.leadTime] : "Not set"}</dd></div>
+            <div><dt>Physical verification before delivery</dt><dd>{yesNo(item.verificationBeforeDelivery)}</dd></div>
+            <div><dt>Physical verification after delivery</dt><dd>{yesNo(item.verificationAfterDelivery)}</dd></div>
+            <div><dt>Check stock before ordering</dt><dd>{yesNo(item.stockCheckRequired)}</dd></div>
+          </dl></td></tr></Fragment>;
+        })}</tbody>
+      </table>
+    </div>}
+  </section>;
+}

@@ -9,6 +9,7 @@ const schema = new Schema({
   designReviewRoundId: { type: String, required: true, immutable: true },
   designPlanVersion: { type: Number, required: true, immutable: true, min: 1, validate: Number.isSafeInteger },
   designScopeRevision: { type: Number, required: true, immutable: true, min: 1, validate: Number.isSafeInteger },
+  signoffId: { type: String, default: undefined, immutable: true },
   actorId: { type: String, required: true, immutable: true },
   occurredAt: { type: Date, required: true, immutable: true }
 }, { versionKey: false, strict: "throw" });

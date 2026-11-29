@@ -55,7 +55,7 @@ export async function readMainLineVendorLinks(mainLineIds: readonly string[], se
   const revisionIds = [...new Set(selected.map(row => row.id))];
   if (!revisionIds.length) return result;
   const revisions = await AiEstimatorKnowledgeRevisionModel.find({ _id: { $in: revisionIds } })
-    .select({ mainLineId: 1, status: 1, version: 1 }).session(session).lean();
+    .select({ mainLineId: 1, status: 1, version: 1, category: 1 }).session(session).lean();
   // Fetch by revision first: filtering by owner would hide a foreign section as absent.
   const sections = await AiEstimatorKnowledgeSectionModel.find({ revisionId: { $in: revisionIds }, sectionKey: "pricing" })
     .select({ mainLineId: 1, revisionId: 1, applicability: 1, payload: 1, version: 1 }).session(session).lean();
@@ -68,7 +68,8 @@ export async function readMainLineVendorLinks(mainLineIds: readonly string[], se
   const candidates: Array<{ mainLineId: string; revisionId: string; revisionVersion: number; refs: PriceReference[] }> = [];
   for (const line of selected) {
     const revision = revisionById.get(line.id);
-    if (!revision || revision.mainLineId !== line.mainLineId || revision.status !== line.status || !positiveVersion(revision.version)) continue;
+    if (!revision || revision.mainLineId !== line.mainLineId || revision.status !== line.status ||
+      revision.category === "material" || !positiveVersion(revision.version)) continue;
     const pricing = sectionsByRevision.get(line.id) ?? [];
     if (pricing.length > 1 || (pricing[0] && pricing[0].mainLineId !== line.mainLineId)) continue;
     const refs = pricing[0] ? references(pricing[0]) : [];

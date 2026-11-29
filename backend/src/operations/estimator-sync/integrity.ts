@@ -5,6 +5,7 @@ import { isKnowledgeQualityControlOptionReference, normalizeKnowledgeQualityCont
 import { AI_ESTIMATOR_KNOWLEDGE_PRIORITY_SEMANTIC_TIERS } from "../../domain/ai-estimator-knowledge-priority.js";
 import { AI_ESTIMATOR_KNOWLEDGE_FIXED_GST_SYSTEM_ACTOR_ID, isExactFixedGstRule, isExactFixedGstVersion } from "../../domain/ai-estimator-knowledge-fixed-gst.js";
 import { createKnowledgeRevisionDigest } from "../../domain/ai-estimator-knowledge-completeness.js";
+import { knowledgeMaterialSchema, knowledgeMaterialItemsSchema } from "../../domain/ai-estimator-knowledge-material.js";
 import { canonical, hash, opaqueReference, safeInteger } from "./canonical.js";
 import type { BaselineEntry, PlannedWrite, SyncConflict, SyncDocument, SyncSnapshot } from "./contracts.js";
 import { IMMUTABLE_COLLECTIONS, SEQUENCE_COLLECTION, SYNC_COLLECTIONS, type SyncCollection } from "./manifest.js";
@@ -28,7 +29,7 @@ const fields: Record<SyncCollection, string[]> = {
   [C.prices]: [...common, "mainLineId", "revisionId", "priceEntryId", "scopeKey", "versionNumber", "vendorId", "uomId", "specificationId", "modeId", "taxRuleId", "taxVersionId", "currency", "treatment", "inputAmountPaise", "baseAmountPaise", "taxAmountPaise", "totalAmountPaise", "effectiveFrom", "effectiveTo", "status", "reviewRequired"],
   [C.priorities]: [...common, ...named, ...archive, "code", "codeNormalized", "semanticTier"],
   [C.options]: [...common, "kind", "name", "normalizedName"],
-  [C.revisions]: [...common, "mainLineId", "revisionNumber", "status", "sourceRevisionId", "contentDigest", "completeness", "activatedAt", "activatedById", "supersededAt", "supersededById"],
+  [C.revisions]: [...common, "mainLineId", "revisionNumber", "status", "sourceRevisionId", "contentDigest", "completeness", "activatedAt", "activatedById", "supersededAt", "supersededById", "category", "material", "materialItems"],
   [C.sections]: [...common, "mainLineId", "revisionId", "sectionKey", "applicability", "payload"],
   [C.subBaskets]: [...common, "basketId", "name", "nameNormalized", "displayOrder", "dependencyEpoch"],
   [C.surfaces]: [...common, ...named, ...archive, "code", "codeNormalized"],
@@ -137,6 +138,14 @@ function schemaIssues(collection: SyncCollection, document: SyncDocument): Issue
     if (!isKnowledgeQualityControlOptionReference(document._id) || !enumeration(document.kind, ["frequency", "performer"]) || !text(document.name, 80) || safeInteger(document.version) !== 1 || document.normalizedName !== normalizeKnowledgeQualityControlOptionName(String(document.name)).normalizedName) fail("quality-option");
   }
   if (collection === C.revisions) {
+    if (document.category !== undefined && !enumeration(document.category, ["work", "material"])) fail("category");
+    if (!optional(document.material) && !knowledgeMaterialSchema.safeParse(domainValue(document.material)).success) fail("material");
+    if (document.materialItems !== undefined && !knowledgeMaterialItemsSchema.safeParse(domainValue(document.materialItems)).success) fail("materialItems");
+    // The sync manifest does not carry Material options. Fail before writes rather than import dangling references.
+    if (document.category === "material" || !optional(document.material) || document.materialItems !== undefined) {
+      issues.push(makeIssue("MATERIAL_SYNC_UNSUPPORTED", collection, document._id,
+        "Material configuration requires option-lineage support before it can be synchronized."));
+    }
     const activated = date(document.activatedAt) && text(document.activatedById, 512);
     const superseded = date(document.supersededAt) && text(document.supersededById, 512);
     if (!integer(document.revisionNumber, 1) || !enumeration(document.status, AI_ESTIMATOR_KNOWLEDGE_REVISION_STATUSES) || (document.status === "draft" && (activated || superseded)) || (document.status === "active" && (!activated || superseded)) || (document.status === "superseded" && (!activated || !superseded)) || (document.status !== "draft" && (typeof document.contentDigest !== "string" || !/^[a-f0-9]{64}$/u.test(document.contentDigest)))) fail("revision-lifecycle");
@@ -221,7 +230,9 @@ function graphIssues(data: Dataset, dependencies?: SyncSnapshot["dependencies"])
       if ((row.status === "draft" && line && line.draftRevisionId !== row._id) || (row.status === "active" && line && line.activeRevisionId !== row._id)) issue("REVISION_POINTER_INVALID", "unpointed-current-revision");
       if (row.status !== "draft" && integer(row.revisionNumber, 1)) {
         const sections = (sectionsByRevision.get(row._id) ?? []).map(section => ({ sectionKey: section.sectionKey, applicability: section.applicability, payload: domainValue(section.payload) }));
-        const expected = createKnowledgeRevisionDigest({ mainLineId: row.mainLineId, revisionNumber: safeInteger(row.revisionNumber)!, sections });
+        const expected = createKnowledgeRevisionDigest({ mainLineId: row.mainLineId, revisionNumber: safeInteger(row.revisionNumber)!, sections,
+          category: row.category, material: domainValue(row.material) as Parameters<typeof createKnowledgeRevisionDigest>[0]["material"],
+          materialItems: domainValue(row.materialItems) as Parameters<typeof createKnowledgeRevisionDigest>[0]["materialItems"] });
         if (row.contentDigest !== expected) issue("REVISION_CONTENT_DIGEST_INVALID", "sections");
       }
     }

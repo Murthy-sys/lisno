@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProcurementVendorBaselineService } from "../src/services/procurement-vendor-baseline.service.js";
@@ -71,6 +72,7 @@ async function createProject(projectId: string, assigneeId: string, subtotal: nu
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now,
     designPlanApprovedById: actor.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now
   });
+  await seedApprovedDesignSignoff(projectId, now);
   await EstimateClientReviewRoundModel.create({
     _id: `round-${projectId}`, estimateId, leadId: `lead-${projectId}`, projectId: null, estimateVersion: 1, sendGeneration: 1,
     dedupeKey: (projectId === "project-a" ? "a" : "b").repeat(64), recipientEmail: "client@example.test", recipientEmailNormalized: "client@example.test",

@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 import type { ClientSession } from "mongoose";
 import { ApiError } from "../../middleware/errors.js";
 import type { PMAction, PMItem, PMPanel, PMPerson, PMSource } from "../../contracts/project-manager.js";
@@ -180,6 +181,7 @@ export function createProjectManagerRequestsSupplyService(deps: PMDependencies) 
       const project = await requirePMProject(actor, projectId, session, true); editableProject(project);
       const payload = { family: `${kind}_request`, projectId, ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
+      if (kind === "procurement") await assertDesignSignoffForProcurement(projectId, session);
       if (input.expectedVersion !== 0) pmConflict();
       let sourceId = input.sourceId; let sourceLineItemKey: string; let sourceSectionId: string | null = null;
       let estimateId: string | null; let estimateVersion: number | null; let title: string; let ownerId: string;
@@ -220,6 +222,7 @@ export function createProjectManagerRequestsSupplyService(deps: PMDependencies) 
       const project = await requirePMProject(actor, projectId, session, true, kind === "procurement" ? ["site_manager", "procurement"] : ["site_manager"]); editableProject(project);
       const payload = { family: `${kind}_request`, projectId, requestId, ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
+      if (kind === "procurement") await assertDesignSignoffForProcurement(projectId, session);
       const id = kind === "selection" ? selectionRecordId(projectId, requestId, input.sourceToken) : requestId;
       let row = await ProjectManagerRequestModel.findOne({ _id: id, projectId, kind }).session(session).lean();
       let recipientIds: string[];

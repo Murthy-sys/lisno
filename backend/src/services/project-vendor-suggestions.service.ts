@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
@@ -91,7 +92,7 @@ export function createProjectVendorSuggestionService(input: { audit: AuditServic
         try {
           return await transaction(async (session) => {
             const currentActor = await authorize(actor, session, projectId, true);
-            const source = await procurementItemSourceSnapshot(projectId, session, true);
+            const source = await procurementItemSourceSnapshot(projectId, session);
             requireSource(source, fields);
             const prior = await ProjectVendorSuggestionModel.findOne({ createdById: actor.id, idempotencyKey: fields.idempotencyKey }).session(session).lean();
             if (prior) {
@@ -99,6 +100,7 @@ export function createProjectVendorSuggestionService(input: { audit: AuditServic
               requireStoredSource(source, prior);
               return { suggestion: (await dtos([prior], session, actor))[0]!, created: false };
             }
+            await assertDesignSignoffForProcurement(projectId, session);
             if (await ProjectVendorSuggestionModel.exists({ ...sourceFilter(projectId, source), vendorId: fields.vendorId }).session(session)) duplicate();
             const vendor = await activeVendor(fields.vendorId, session);
             const timestamp = now();

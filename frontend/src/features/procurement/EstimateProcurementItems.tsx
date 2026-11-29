@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { BadgeCheck, Layers3, PackageOpen, Search } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
@@ -22,7 +23,7 @@ function estimateItemLabel(item: ProcurementProject["sections"][number]["items"]
 export function EstimateProcurementItems({ project }: { project: ProcurementProject | null }) {
   const id = useId();
   const auth = useAuth();
-  const canEdit = hasFrontendPermission(auth.authorization, "procurement.items.read") && hasFrontendPermission(auth.authorization, "procurement.items.manage");
+  const canEdit = Boolean(project && designSignoffAllowed(project.designSignoff, project.projectId)) && hasFrontendPermission(auth.authorization, "procurement.items.read") && hasFrontendPermission(auth.authorization, "procurement.items.manage");
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<{ item: ProjectProcurementItem | null; projectId: string; projectName: string; source?: ProcurementParentSource; parentLabel?: string } | null>(null);
@@ -49,6 +50,7 @@ export function EstimateProcurementItems({ project }: { project: ProcurementProj
       <div className="estimate-procurement__title"><span className="estimate-procurement__mark" aria-hidden="true"><PackageOpen /></span><div><h2 id={`${id}-title`} ref={headingRef} tabIndex={-1}>Procurement items</h2><p>Add and manage materials under each estimate item.</p></div></div>
       <span className="estimate-procurement__approved"><BadgeCheck aria-hidden="true" />Approved estimate v{project.estimateVersion}</span>
     </div>
+    <DesignSignoffNotice projectId={project.projectId} view={project.designSignoff} />
     <form className="project-procurement-items__search" role="search" aria-label="Search estimate items" onSubmit={submit}>
       <label className="sr-only" htmlFor={`${id}-search`}>Search estimate item, room or section</label>
       <Input id={`${id}-search`} type="search" placeholder="Search estimate item, room or section" maxLength={100} value={draft} onChange={(event) => setDraft(event.target.value)} />
@@ -59,7 +61,7 @@ export function EstimateProcurementItems({ project }: { project: ProcurementProj
     {notice ? <p role="status" className="estimate-procurement__notice">{notice}</p> : null}
     {sections.length ? sections.map((section) => <div key={section.id} className="estimate-procurement__section">
       <div className="estimate-procurement__section-heading"><h3><Layers3 aria-hidden="true" />{section.label}</h3><span>{section.items.length} {section.items.length === 1 ? "item" : "items"}</span></div>
-      {section.items.map((item) => <ProjectProcurementItems key={item.key} projectId={project.projectId} projectName={project.projectName}
+      {section.items.map((item) => <ProjectProcurementItems designSignoff={project.designSignoff} key={item.key} projectId={project.projectId} projectName={project.projectName}
         source={{ estimateId: project.estimateId, estimateVersion: project.estimateVersion, sourceLineItemKey: item.key }} estimateItem={item.source === "configuration" ? { ...item, specification: estimateItemLabel(item, section.label) } : item}
         onEditorRequested={(child, opener) => {
           returnFocusRef.current = opener;
@@ -67,7 +69,7 @@ export function EstimateProcurementItems({ project }: { project: ProcurementProj
           setEditor({ item: child, projectId: project.projectId, projectName: project.projectName, source: { estimateId: project.estimateId, estimateVersion: project.estimateVersion, sourceLineItemKey: item.key }, parentLabel: `${estimateItemLabel(item, section.label)} — ${item.roomName}` });
         }} />)}
     </div>) : <PageState state="empty" message={search ? "No eligible estimate items match your search." : "This approved estimate has no items with a positive value."} />}
-    <ProjectProcurementItems projectId={project.projectId} projectName={project.projectName} unassigned assignmentOptions={options}
+    <ProjectProcurementItems designSignoff={project.designSignoff} projectId={project.projectId} projectName={project.projectName} unassigned assignmentOptions={options}
       onEditorRequested={(item, opener) => { returnFocusRef.current = opener; setNotice(""); setEditor({ item, projectId: project.projectId, projectName: project.projectName }); }} />
   </Surface> : null}
     {editor && canEdit ? <ProjectProcurementItemEditor key={editor.item?.id ?? JSON.stringify(editor.source)} projectId={editor.projectId} projectName={editor.projectName}

@@ -32,7 +32,9 @@ const lineItemSchema = z.object({
   pmcVendorPayable: z.literal(true).optional(),
   pmcPaymentSplit: z.custom<EstimatePmcPaymentSplit>(value => readEstimatePmcPaymentSplit(value) !== null).transform(value => readEstimatePmcPaymentSplit(value)!).optional(),
   pricingMode: z.enum(["pmc", "sub_vendor", "in_house"]).optional(),
-  rateSource: z.enum(["configuration", "manual"]).optional(),
+  rateSource: z.enum(["configuration", "manual", "designer_approved"]).optional(),
+  customizationType: z.enum(["standard", "custom"]).optional(),
+  customCostApproval: z.object({ decisionId: id, sourceFingerprint: id }).optional(),
   pricingBasis: z.literal(ESTIMATE_COMPONENT_PRICING_BASIS).optional(),
   componentPricing: z.custom<EstimateComponentPricing>(value => readEstimateComponentPricing(value) !== null).optional(),
   mainLineId: z.string().optional(),
@@ -51,7 +53,8 @@ const lineItemSchema = z.object({
   amount: nullableMoney,
   amountPaise: paise.nullable().optional(),
   included: z.boolean()
-}).refine(line => (line.included === false && line.dimensions === undefined || estimateLineDimensionsValid(line)) &&
+}).refine(line => (line.rateSource !== "designer_approved" || line.customizationType === "custom" && line.customCostApproval !== undefined) &&
+  (line.included === false && line.dimensions === undefined || estimateLineDimensionsValid(line)) &&
   (line.pricingBasis === undefined && line.componentPricing === undefined || estimateComponentLineAmountIsValid(line)));
 const snapshotSchema = z.object({
   pmcPaymentSummary: z.custom<EstimatePmcPaymentSummary>(value => readEstimatePmcPaymentSummary(value) !== null).transform(value => readEstimatePmcPaymentSummary(value)!).optional(),
@@ -152,6 +155,7 @@ const planRequestSchema = z.object({
 
 const planUploadSchema = z.object({
   id,
+  layoutType: z.enum(["layout_2d", "layout_3d"]).nullable().optional(),
   originalFilename: z.string().min(1),
   mimeType: z.string().min(1),
   pageCount: z.number().int().nonnegative(),

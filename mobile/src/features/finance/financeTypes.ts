@@ -118,6 +118,7 @@ export interface FinanceInvoiceAssessment {
 }
 
 export interface FinanceWorkOrderAssessmentRead {
+  designSignoff?: import("../../../../shared/projects/designSignoff").DesignSignoffView;
   order: { id: string; orderNumber: string; projectId: string; vendorName: string;
     netPaise: number; gstPaise: number; totalPaise: number };
   assessment: FinanceInvoiceAssessment | null;

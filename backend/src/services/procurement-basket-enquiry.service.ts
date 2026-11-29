@@ -1,3 +1,4 @@
+import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { reconcileProcurementBasketSource, type ProcurementBasketReconciliationInput } from "./procurement-basket-reconciliation.service.js";
 import type { EstimationPreparationSource } from "../domain/estimation-lifecycle.js";
 import { procurementPreparationProjectFilter, procurementPreparationProjectAllowed } from "./procurement.service.js";
@@ -390,6 +391,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
           if (existing.createRequestDigest !== requestDigest) tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This request key was used for a different enquiry.");
           return String(existing._id);
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         const active = await ProcurementBasketEnquiryModel.findOne({ projectId, mainBasketId: basketId,
           status: { $in: ["draft", "sent", "award_pending"] } }).select({ _id: 1 }).session(session).lean();
         if (active) throw new ApiError(409, "PROCUREMENT_BASKET_ACTIVE_ENQUIRY_EXISTS",
@@ -419,6 +421,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
           if (enquiry.lastMutationDigest !== requestDigest) tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This request key was reused with different details.");
           return;
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         if (!["draft", "sent"].includes(enquiry.status) || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before editing it.");
         const basket = await currentBasket(projectId, basketId, session, input.expectedPreparationDigest);
@@ -449,6 +452,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
             tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This dispatch key was already used for another BOQ.");
           return [] as Delivery[];
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         await preflightInvitationDelivery(mailer);
         if (enquiry.status !== "draft" || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before sending it.");
@@ -542,6 +546,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
             tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This invitation batch key was used for different details.");
           return { items: replay.items as TenderRow[], deliveries: [] as Delivery[] };
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         const timestamp = now();
         const { revision, basket, planned } = await planInvitationBatch(projectId, basketId, enquiry, input, session, timestamp);
         if (planned.some(item => item.action === "updated_bid_request") &&
@@ -669,6 +674,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
             tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This resend key was used for different details.");
           return null;
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         await preflightInvitationDelivery(mailer);
         if (!["draft", "sent"].includes(enquiry.status) || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before resending the invitation.");
@@ -743,6 +749,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
     whatsAppShareIntent(actor, projectId, basketId, enquiryId, vendorId) {
       return tenderTransaction(async session => {
         await requireBasketBuyer(actor, projectId, session);
+        await assertDesignSignoffForProcurement(projectId, session);
         const enquiry = await getBasketEnquiry(projectId, basketId, enquiryId, session);
         if (enquiry.status !== "sent")
           tenderConflict("PROCUREMENT_BASKET_BOQ_NOT_SENT", "Send the BOQ email before preparing WhatsApp sharing.");
@@ -823,6 +830,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
           return { bidId: String(replay._id), submittedAt: tenderIso(replay.submittedAt), totals: replay.totals as { netPaise: number; gstPaise: number; totalPaise: number } };
         }
         const live = await liveVendorLink(input.token, session, now());
+        await assertDesignSignoffForProcurement(String(live.enquiry.projectId), session);
         let calculated: ReturnType<typeof calculateProcurementBasketBid>;
         try { calculated = calculateProcurementBasketBid(live.revision.lines as ProcurementBasketBoqLine[], input.lines); }
         catch { throw new ApiError(400, "PROCUREMENT_BASKET_BID_INVALID", "Quote every BOQ line with a valid positive unit rate and GST rate."); }
@@ -867,6 +875,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
             tenderConflict("PROCUREMENT_BASKET_BOQ_SUPERSEDED", "This counteroffer was for an older BOQ revision.");
           return null;
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         await preflightInvitationDelivery(mailer);
         if (enquiry.status !== "sent" || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before requesting a counteroffer.");

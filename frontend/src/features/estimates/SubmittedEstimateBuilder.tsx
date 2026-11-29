@@ -101,7 +101,7 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
     const governed = hasGovernedInHousePrice(line);
     const evidence = readEstimateComponentPricing(line.componentPricing);
     const components = !governed && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.pricingMode === "in_house" &&
-      line.rateSource === "configuration" && evidence?.totalPaise === line.amountPaise ? evidence : null;
+      (line.rateSource === "configuration" || line.rateSource === "designer_approved" && line.customCostApproval) && evidence?.totalPaise === line.amountPaise ? evidence : null;
     return <article className="submitted-estimate-line" aria-label={`${name} in ${line.roomName}`}>
       <div className="submitted-estimate-line__heading"><h4>{name}</h4><strong>{money(submittedLineAmount(line))}</strong></div>
       <p className="submitted-estimate-line__context">{line.roomName}{line.itemType === "temporary" ? " · Temporary item" : ""}</p>

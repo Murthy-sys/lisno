@@ -4,6 +4,7 @@ import {
   AI_ESTIMATOR_KNOWLEDGE_SECTION_KEYS
 } from "../domain/ai-estimator-knowledge.js";
 import { model, models, Schema } from "./mongoose.js";
+import { knowledgeMaterialSchema, knowledgeMaterialItemsSchema } from "../domain/ai-estimator-knowledge-material.js";
 
 const findingSchema = new Schema(
   {
@@ -40,6 +41,9 @@ const revisionSchema = new Schema(
     mainLineId: { type: String, ref: "AiEstimatorKnowledgeMainLine", required: true, immutable: true },
     revisionNumber: { type: Number, required: true, min: 1, immutable: true, validate: Number.isSafeInteger },
     status: { type: String, enum: AI_ESTIMATOR_KNOWLEDGE_REVISION_STATUSES, required: true, default: "draft" },
+    category: { type: String, enum: ["work", "material"], default: "work" },
+    material: { type: Schema.Types.Mixed, default: null, validate: (value: unknown) => value == null || knowledgeMaterialSchema.safeParse(value).success },
+    materialItems: { type: Schema.Types.Mixed, default: undefined, validate: (value: unknown) => value === undefined || knowledgeMaterialItemsSchema.safeParse(value).success },
     sourceRevisionId: { type: String, ref: "AiEstimatorKnowledgeRevision", default: null, immutable: true },
     contentDigest: { type: String, default: null, match: /^[a-f0-9]{64}$/u },
     completeness: { type: completenessSchema, required: true },

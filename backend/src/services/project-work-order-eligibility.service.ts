@@ -1,10 +1,10 @@
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import type { ClientSession } from "mongoose";
 import { ApiError } from "../middleware/errors.js";
 import { ProjectModel } from "../models/Project.js";
 import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { DesignPlanReviewRoundModel } from "../models/DesignPlanReviewRound.js";
-import { DesignWorkflowStateModel } from "../models/DesignWorkflowState.js";
 import { resolveCurrentQuotationApproval } from "./quotation-approval-state.service.js";
 
 export interface FinalWorkOrderSource { estimateId: string; estimateVersion: number; estimateReviewRoundId: string }
@@ -17,8 +17,9 @@ export async function projectWorkOrderIssueReadiness(projectId: string, session?
   if (session) projectQuery.session(session);
   const project = await projectQuery.lean();
   if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
-  if (![2, 3].includes(project.estimationWorkflowVersion)) return { required: false, canIssue: true, blockers: [], finalSource: null };
-  const blockers: string[] = [];
+  const signoff = await readDesignSignoff(projectId, session);
+  const blockers = signoff.blockers.map(blocker => blocker.message);
+  if (![2, 3].includes(project.estimationWorkflowVersion)) return { required: false, canIssue: signoff.procurementAllowed, blockers, finalSource: null };
   const estimateQuery = EstimateModel.find({ projectId }).limit(2);
   if (session) estimateQuery.session(session);
   const estimates = await estimateQuery.lean();
@@ -57,24 +58,18 @@ export async function projectWorkOrderIssueReadiness(projectId: string, session?
   if (estimate.designPlanStatus !== "approved" || estimate.designPlanVersion !== designBinding?.designPlanVersion ||
     lifecycle.designScopeRevision !== approvalReference.designScopeRevision || lifecycle.approvedDesignScopeRevision !== approvalReference.designScopeRevision || !await designQuery)
     blockers.push("Design must be complete and approved for the current quotation scope.");
-  const paymentQuery = DesignWorkflowStateModel.findById(projectId);
-  if (session) paymentQuery.session(session);
-  const payment = await paymentQuery.lean();
-  if (!payment?.initialPaymentAt || payment.initialPaymentEstimateId !== String(estimate._id) ||
-    payment.initialPaymentEstimateVersion !== approvalReference.estimateVersion || payment.initialPaymentReviewRoundId !== approvalReference.reviewRoundId ||
-    payment.initialPaymentDesignReviewRoundId !== designBinding?.reviewRoundId)
-    blockers.push("Super Admin must confirm the initial payment against the current quotation.");
   return { required: true, canIssue: blockers.length === 0, blockers, finalSource };
 }
 
 /** Every effective issue path calls this within its transaction, after an already-issued replay. */
 export async function assertProjectWorkOrderIssueEligible(projectId: string, session: ClientSession, source?: FinalWorkOrderSource): Promise<void> {
+  await assertDesignSignoffForProcurement(projectId, session);
   const readiness = await projectWorkOrderIssueReadiness(projectId, session);
   if (!readiness.required) return;
   if (!readiness.canIssue) throw new ApiError(409, "WORK_ORDER_NOT_READY", readiness.blockers.join(" "));
   if (source && (!readiness.finalSource || source.estimateId !== readiness.finalSource.estimateId ||
     source.estimateVersion !== readiness.finalSource.estimateVersion || source.estimateReviewRoundId !== readiness.finalSource.estimateReviewRoundId))
     throw new ApiError(409, "WORK_ORDER_SOURCE_RECONCILIATION_REQUIRED", "Reconcile and approve this order against the final estimate before issuing it.");
-  const result = await ProjectModel.updateOne({ _id: projectId, estimationWorkflowVersion: { $in: [2, 3] } }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
+  const result = await ProjectModel.updateOne({ _id: projectId }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
   if (result.matchedCount !== 1) throw new ApiError(409, "WORK_ORDER_SOURCE_CONFLICT", "The project changed before work-order issuance.");
 }

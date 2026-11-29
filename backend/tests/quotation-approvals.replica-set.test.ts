@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
@@ -557,6 +558,7 @@ describe("version 3 two-phase quotation approvals", () => {
     await ProjectModel.updateOne({ _id: "collab-project" }, { $set: { status: "active" } });
     await mongoose.connection.transaction(session => openProjectFinanceBucket({ projectId: "collab-project",
       designPlanVersion: 1, openedById: superAdmin.id, occurredAt: now }, session));
+    await seedApprovedDesignSignoff("collab-project", now);
     const bucketBefore = await ProjectFinanceBucketModel.findOne({ projectId: "collab-project" }).lean();
     expect(bucketBefore).toMatchObject({ status: "open", designPlanVersion: 1,
       estimateReviewRoundId: initial.clientReview.id, approvedSubtotalPaise: 100_000 });

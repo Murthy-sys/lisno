@@ -62,6 +62,7 @@ const ESTIMATE_CLIENT_RESPONSE_ADDITIONS = {
 const PROJECT_WORKFLOW_PERMISSIONS = [
   "design.plan_assignment.manage",
   "design.plan_task.read",
+  "design.plan.signoff",
   "design.plan_response_tasks.read",
   "design.plan_response_tasks.decide",
   "workflow.tasks.read",
@@ -75,7 +76,7 @@ const PROJECT_WORKFLOW_ADDITIONS = {
     "design.plan_response_tasks.read",
     "design.plan_response_tasks.decide"
   ],
-  designer: ["design.plan_task.read", "design.plan_response_tasks.read"],
+  designer: ["design.plan_task.read", "design.plan.signoff", "design.plan_response_tasks.read"],
   client: ["design.plan_response_tasks.read"],
   procurement: ["workflow.tasks.read", "workflow.tasks.update"],
   finance_head: ["workflow.tasks.read", "workflow.tasks.update"],
@@ -244,12 +245,14 @@ describe("authorization policy", () => {
           permission !== "ask_lisno.request" && !permission.startsWith("chat.") && !permission.startsWith("execution.") && !permission.startsWith("procurement.vendor_access.") &&
           permission !== "projects.design_requirements.act" &&
           permission !== "projects.status.read" &&
+          !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") &&
           !permission.startsWith("design.assignment_requests.") &&
           permission !== "design.key_collection_reminders.read" &&
           !permission.startsWith("procurement.items.") && !permission.startsWith("procurement.vendors.") && !permission.startsWith("procurement.vendor_suggestions.") &&
           !VENDOR_DIRECTORY_PERMISSIONS.includes(permission as never) &&
           !VENDOR_KPI_PERMISSIONS.includes(permission as never) &&
           !VENDOR_INDUCTION_PERMISSIONS.includes(permission as never) &&
+          !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage" &&
           !permission.startsWith("pm.") &&
           !permission.startsWith("estimation.quotation.") && !permission.startsWith("projects.design_team.") &&
           !PROCUREMENT_FULFILLMENT_PERMISSIONS.includes(permission as never) &&
@@ -285,9 +288,23 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(233);
-    expect(new Set(PERMISSION_CODES).size).toBe(233);
+    expect(PERMISSION_CODES).toHaveLength(253);
+    expect(new Set(PERMISSION_CODES).size).toBe(253);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
+  });
+
+  it("restricts custom costing requests and personal decisions to their participating roles", () => {
+    for (const role of ROLE_CODES) {
+      for (const permission of ["estimation.custom_costing.read", "estimation.custom_costing.manage"] as const) {
+        expect(hasPermission(role, permission), `${role}: ${permission}`).toBe(
+          role === "estimator_sales" || role === "designer" || role === "super_admin"
+        );
+      }
+      for (const permission of ["design.custom_costing.read", "design.custom_costing.decide"] as const) {
+        // Personal-operation middleware still denies Super Admin impersonation.
+        expect(hasPermission(role, permission), `${role}: ${permission}`).toBe(role === "designer" || role === "super_admin");
+      }
+    }
   });
 
   it("restricts estimate collaboration and project invitations to their participating roles", () => {

@@ -13,6 +13,7 @@ export type FeatureId =
   | "projects"
   | "estimates"
   | "staff-estimates"
+  | "custom-costing"
   | "performance"
   | "work"
   | "design-plans"
@@ -79,6 +80,7 @@ export const FEATURE_DESTINATIONS = Object.freeze([
   destination("my-requests", "All my requests", "procurement.vendor_directory.read", ["procurement"]),
   destination("payment-confirmations", "Payment confirmations", "projects.design_workflow.payments.read", ["super_admin"]),
   destination("design-plans", "Design plans", "design.plan_task.read", ["designer"]),
+  destination("custom-costing", "Custom item costing", "design.custom_costing.read", ["designer"]),
   destination("leads", "Leads & estimates", "estimation.lead.list", ["estimator_sales"]),
   destination("team", "Team", "organization.team.read", ["design_manager"]),
   destination("organization", "Organization", "organization.tree.read", ["design_head"]),

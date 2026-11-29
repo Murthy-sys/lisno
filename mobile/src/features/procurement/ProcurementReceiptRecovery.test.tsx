@@ -1,3 +1,4 @@
+import { signedDesignSignoff } from "../design-plans/designSignoff.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import { Alert } from "react-native";
@@ -22,11 +23,12 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(releaseSelectedAsset).mockResolvedValue(undefined);
   jest.mocked(useInvalidateEvent).mockReturnValue(refresh);
-  jest.mocked(useConfiguredRuntime).mockReturnValue({ environment: { environment: { id: "test" }, status: "ready", generation: 1 }, session: { generation: 1 }, runtime: { api: { authenticated: { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() } }, transfers: { upload } } } as unknown as ReturnType<typeof useConfiguredRuntime>);
+  jest.mocked(useConfiguredRuntime).mockReturnValue({ environment: { environment: { id: "test" }, status: "ready", generation: 1 }, session: { generation: 1 }, runtime: { api: { authenticated: { get: jest.fn(async () => ({ projectId: "project-a", designSignoff: signedDesignSignoff })), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() } }, transfers: { upload } } } as unknown as ReturnType<typeof useConfiguredRuntime>);
 });
 async function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const view = await render(<QueryClientProvider client={client}><ProcurementProject projectId="project-a" session={session} data={records} onRefresh={jest.fn()} /></QueryClientProvider>);
+  await waitFor(() => expect(view.getByRole("radio", { name: "Wardrobe" })).toBeEnabled());
   await fireEvent.press(view.getByRole("radio", { name: "Wardrobe" }));
   return view;
 }
@@ -82,6 +84,7 @@ it("releases replaced and discarded receipts once, and clears fields before anot
   const alert = jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => buttons?.find(button => button.style === "destructive")?.onPress?.());
   await fireEvent.press(view.getByRole("button", { name: "Cancel cost entry" }));
   expect(releaseSelectedAsset).toHaveBeenCalledWith(second);
+  await waitFor(() => expect(view.getByRole("radio", { name: "Wardrobe" })).toBeEnabled());
   await fireEvent.press(view.getByRole("radio", { name: "Wardrobe" }));
   expect(view.getByLabelText("Amount (INR)").props.value).toBe(""); expect(view.getByRole("button", { name: "Choose receipt" })).toBeTruthy();
   await view.unmount(); expect(releaseSelectedAsset).toHaveBeenCalledTimes(2); alert.mockRestore();

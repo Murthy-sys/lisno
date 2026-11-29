@@ -1,3 +1,4 @@
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,12 +128,13 @@ describe("project purchase order preparation", () => {
     await EstimateClientReviewRoundModel.collection.insertOne({ ...original!, _id: "round-final-a", projectId: "project-a",
       estimateVersion: 3, sendGeneration: 2, phase: "post", dedupeKey: "f".repeat(64) });
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { estimationWorkflowVersion: 2, status: "planning" } });
-    await EstimateModel.updateOne({ _id: "estimate-project-a" }, { $set: { version: 4, estimation: {
-      ...newEstimationLifecycle(), phase: "post", status: "client_approved", editClosedAt: now.toISOString(),
+    await EstimateModel.updateOne({ _id: "estimate-project-a" }, { $set: { version: 4, designPlanVersion: 2, estimation: {
+      ...newEstimationLifecycle(), approvedDesignScopeRevision: 1, phase: "post", status: "client_approved", editClosedAt: now.toISOString(),
       preApproval: { reviewRoundId: "round-project-a", estimateVersion: 1, approvedAt: now.toISOString() },
       finalApproval: { reviewRoundId: "round-final-a", estimateVersion: 3, approvedAt: now.toISOString(), requirementsVersion: 0,
-        designReviewRoundId: "design-a", designPlanVersion: 1, designScopeRevision: 1 }
+        designReviewRoundId: "design-a", designPlanVersion: 2, designScopeRevision: 1 }
     } } });
+    await seedApprovedDesignSignoff("project-a", now);
     await ProjectPurchaseOrderRequestModel.collection.insertOne({ _id: "stale-request", projectId: "project-a",
       status: "ready_to_issue", submittedRevisionId: "stale-revision" } as never);
     const frozen = { _id: "stale-revision", requestId: "stale-request", projectId: "project-a",
@@ -186,6 +188,7 @@ async function createProject(projectId: string, assigneeId: string, subtotal: nu
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now,
     designPlanApprovedById: actor.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now
   });
+  await seedApprovedDesignSignoff(projectId, now);
   await EstimateClientReviewRoundModel.create({
     _id: `round-${projectId}`, estimateId, leadId: `lead-${projectId}`, projectId: null, estimateVersion: 1, sendGeneration: 1,
     dedupeKey: (projectId === "project-a" ? "a" : "b").repeat(64), recipientEmail: "client@example.test", recipientEmailNormalized: "client@example.test",

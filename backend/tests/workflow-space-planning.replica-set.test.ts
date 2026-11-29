@@ -1,3 +1,4 @@
+import { readDesignSignoff } from "../src/services/design-signoff.service.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
@@ -168,6 +169,8 @@ describe("transactional Client space-planning completion", () => {
   });
   it("preserves last-image auto-finalization, and acknowledgement never repeats finance/tasks/mail", async () => {
     const { act, repository, audit, users, project } = await setup();
+    await ProjectModel.updateOne({ _id: project.id }, { $set: { status: "planning", actualStartAt: null } });
+    await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: { designPlanDesignerId: users.designer!.id } });
     await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: { designPlanStatus: "ready_for_client", designFrozenAt: null, designPlanApprovedAt: null, designPlanApprovedById: null, designPlanApprovalSource: null } });
     await DesignPlanReviewRoundModel.updateOne({ _id: "space-round" }, { $set: { status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null, decidedByRole: null } });
     await EstimateDesignRevisionModel.updateOne({ _id: "revision-b" }, { $set: { reviewStatus: "submitted", reviewerId: null, reviewedAt: null } });
@@ -184,6 +187,13 @@ describe("transactional Client space-planning completion", () => {
       await workflow.recordClientDrawingDecision("space-estimate", users.client!, "approve", "", new Date(SPACE_NOW), session);
     });
     await session.endSession();
+    expect(finance.open).not.toHaveBeenCalled();
+    expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
+    const pending = await readDesignSignoff(project.id, undefined, users.designer!);
+    await workflow.signOffDesign(users.designer!, project.id, { expectedReviewRoundId: pending.source!.reviewRoundId,
+      expectedDesignPlanVersion: pending.source!.designPlanVersion, expectedDesignLifecycleVersion: pending.source!.designLifecycleVersion,
+      expectedSourceDigest: pending.source!.sourceDigest, expectedAssignmentDigest: pending.source!.assignmentDigest,
+      confirmation: true, note: null, idempotencyKey: "space-planning-designer-signoff" });
     expect(finance.open).toHaveBeenCalledTimes(1);
     expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(true);
     const tasksBefore = await ProjectWorkflowTaskModel.find({}).sort({ _id: 1 }).lean();

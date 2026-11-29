@@ -53,7 +53,7 @@ export function estimateAggregatePricingMatchesLine(value: unknown): boolean {
   const line = record(value);
   const pricing = readEstimateAggregatePricing(line?.aggregatePricing);
   return !!line && !!pricing && line.source === "configuration" && line.pricingMode === "in_house" &&
-    line.rateSource === "configuration" && line.pricingBasis === pricing.formulaVersion &&
+    (line.rateSource === "configuration" || line.rateSource === "designer_approved" && line.customizationType === "custom" && text(record(line.customCostApproval)?.decisionId) && typeof record(line.customCostApproval)?.sourceFingerprint === "string" && /^[a-f0-9]{64}$/u.test(String(record(line.customCostApproval)?.sourceFingerprint))) && line.pricingBasis === pricing.formulaVersion &&
     line.mainLineId === pricing.mainLineId && line.revisionId === pricing.revisionId &&
     (line.sourceItemVersion ?? line.itemVersion) === pricing.sourceItemVersion &&
     (line.sourceRevisionVersion ?? line.revisionVersion) === pricing.sourceRevisionVersion &&

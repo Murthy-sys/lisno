@@ -1,6 +1,7 @@
 import type { JsonApiClient } from "../../core/http/apiClient";
 import { createIdempotencyKey } from "../finance/money";
 import type { EstimationPreparationSource, WorkOrderIssueReadiness } from "./procurementTypes";
+import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 
 export type PurchaseOrderStatus = "draft" | "pending_approval" | "changes_requested" | "rejected" | "ready_to_issue" | "approved" | "cancelled";
 
@@ -46,6 +47,7 @@ export interface PurchaseOrderRevision {
 }
 
 export interface PurchaseOrder {
+  designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
   scopeReviewRequired?: boolean;
   id: string;
@@ -277,6 +279,7 @@ export interface PurchaseOrderPreparationSection {
 }
 
 export interface PurchaseOrderPreparation {
+  designSignoff?: DesignSignoffView;
   preparationSource?: EstimationPreparationSource;
   projectId: string;
   orderDefaults?: { targetDate: string | null; deliveryLocation: string | null };
@@ -353,6 +356,7 @@ export interface PurchaseOrderRequestModeSnapshot {
 }
 
 export interface ProjectPurchaseOrderRequest extends PurchaseOrderCommitments {
+  designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
   id: string;
   projectId: string;

@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { DesignSignoffCommand } from "../../../../shared/projects/designSignoff";
+import { parseDesignSignoff } from "./designSignoffModel";
+import type { ClassifyDesignLayoutCommand, DesignLayoutType } from "../../../../shared/projects/designLayoutRequirements";
 import { ApiProtocolError } from "../../core/http/apiClient";
 import { privateQueryKey } from "../../core/query/queryClient";
 import type { RequestScope } from "../../contracts/http";
@@ -23,6 +26,12 @@ export const revisionImagePath = (id: string) => `/estimate-design-revisions/${e
 export const planRequestPath = (id: string) => `/estimate-plan-change-requests/${encodeURIComponent(id)}`;
 function parsed<T>(schema: z.ZodType<T>, value: unknown): T { const result = schema.safeParse(value); if (!result.success) throw new ApiProtocolError(); return result.data; }
 export async function getDesignPlanTasks(runtime: MobileRuntime, signal?: AbortSignal) { const rows = parsed(z.array(taskSchema), await runtime.api.authenticated.get("/designer/design-plan-tasks", { signal })); if (new Set(rows.map(row => row.id)).size !== rows.length) throw new ApiProtocolError(); return rows; }
+export async function signOffDesign(runtime: MobileRuntime, projectId: string, estimateId: string, input: DesignSignoffCommand) {
+  const result = parseDesignSignoff(await runtime.api.authenticated.post(`/projects/${encodeURIComponent(projectId)}/design-plan/signoff`, input), projectId, estimateId);
+  if (result.state !== "signed_off" || result.signoff?.reviewRoundId !== input.expectedReviewRoundId ||
+    result.signoff.designPlanVersion !== input.expectedDesignPlanVersion || result.signoff.sourceDigest !== input.expectedSourceDigest) throw new ApiProtocolError();
+  return result;
+}
 export async function getDesignWorkspace(runtime: MobileRuntime, id: string, signal?: AbortSignal) { return parseDesignWorkspace(await runtime.api.authenticated.get(`${estimateDesignPath(id)}/design-uploads`, { signal }), id); }
 export async function getDesignDocuments(runtime: MobileRuntime, id: string, signal?: AbortSignal) { return parsed(documentsSchema, await runtime.api.authenticated.get(`${estimateDesignPath(id)}/design-plan-documents`, { signal })); }
 export async function prepareDesignDocuments(runtime: MobileRuntime, id: string, expectedManifestHash: string) {
@@ -47,7 +56,16 @@ export async function retryDesignUpload(runtime: MobileRuntime, estimateId: stri
 export const submissionSchema = z.object({ submittedCount: z.number().int().nonnegative(), reviewRoundId: z.string().min(1).nullable().optional(), designPlanVersion: z.number().int().nonnegative().nullable().optional(), deliveryStatus: z.enum(["queued", "sending", "sent", "failed", "disabled"]).optional() });
 export async function submitDesignDrawings(runtime: MobileRuntime, estimateId: string) { return parsed(submissionSchema, await runtime.api.authenticated.post(`${estimateDesignPath(estimateId)}/design-drawings/submit`)); }
 export function designUploadRequest(path: string, asset: SelectedAsset, parameters?: Readonly<Record<string, string>>, onProgress?: (fraction: number | null) => void) { return { path, fileUri: asset.uri, fileName: asset.name, mimeType: asset.mimeType, maxBytes: designFilePolicy.maxBytes, parameters, onProgress: (event: { fraction: number | null }) => onProgress?.(event.fraction) }; }
-export async function uploadDesign(runtime: MobileRuntime, estimateId: string, asset: SelectedAsset, onProgress?: (fraction: number | null) => void, signal?: AbortSignal) { return parseUpload(await runtime.transfers.upload<unknown>({ ...designUploadRequest(`${estimateDesignPath(estimateId)}/design-uploads`, asset, undefined, onProgress), signal }).result, estimateId); }
+export async function uploadDesign(runtime: MobileRuntime, estimateId: string, asset: SelectedAsset, onProgress?: (fraction: number | null) => void, signal?: AbortSignal, layoutType?: DesignLayoutType) {
+  const result = parseUpload(await runtime.transfers.upload<unknown>({ ...designUploadRequest(`${estimateDesignPath(estimateId)}/design-uploads`, asset, layoutType ? { layoutType } : undefined, onProgress), signal }).result, estimateId);
+  if (layoutType && result.layoutType !== layoutType) throw new ApiProtocolError();
+  return result;
+}
+export async function classifyDesignLayout(runtime: MobileRuntime, estimateId: string, uploadId: string, input: ClassifyDesignLayoutCommand) {
+  const result = parseUpload(await runtime.api.authenticated.patch(`/estimate-design-uploads/${encodeURIComponent(uploadId)}/layout-type`, input), estimateId);
+  if (result.id !== uploadId || result.layoutType !== input.layoutType || result.canClassifyLayoutType !== false) throw new ApiProtocolError();
+  return result;
+}
 export async function replaceDesignDrawing(runtime: MobileRuntime, estimateId: string, drawingId: string, version: number, asset: SelectedAsset, onProgress?: (fraction: number | null) => void, signal?: AbortSignal) {
   const result = parsed(replacementSchema, await runtime.transfers.upload<unknown>({ ...designUploadRequest(`${drawingPath(drawingId)}/replacement`, asset, { version: String(version) }, onProgress), signal }).result);
   if ("queued" in result ? result.upload.estimateId !== estimateId : result.estimateId !== estimateId || result.id !== drawingId || result.revision.drawingId !== drawingId || result.revision.revisionNumber <= version) throw new ApiProtocolError(); return result;

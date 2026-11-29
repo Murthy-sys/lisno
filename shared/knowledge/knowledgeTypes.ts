@@ -29,6 +29,43 @@ export type KnowledgeMasterType = (typeof KNOWLEDGE_MASTER_TYPES)[number];
 export type KnowledgeItemStatus = "draft" | "active" | "inactive" | "archived";
 export type KnowledgeEstimationVisibility = "internal" | "external";
 export type KnowledgeRevisionStatus = "draft" | "active" | "superseded";
+export type KnowledgeConfigurationCategory = "work" | "material";
+export type KnowledgeMaterialLeadTime = "under_1_day" | "under_3_days" | "under_7_days" | "15_days";
+export type KnowledgeMaterialOptionKind = "brand" | "material_type" | "pack_size";
+
+/** Partial fields are allowed in saved drafts; activation requires a complete Material form. */
+export interface KnowledgeMaterialConfiguration {
+  readonly description?: string;
+  readonly brandId?: string;
+  readonly packSize?: string;
+  readonly minimumOrderQuantity?: number;
+  readonly verificationBeforeDelivery?: boolean;
+  readonly verificationAfterDelivery?: boolean;
+  readonly leadTime?: KnowledgeMaterialLeadTime;
+  readonly stockCheckRequired?: boolean;
+  readonly materialTypeId?: string;
+  /** Price per selected pack, before GST, in integer paise. */
+  readonly pricePaise?: number;
+}
+
+/** Stable identity is scoped to its Main Line; display labels are never row keys. */
+export interface KnowledgeMaterialItem extends KnowledgeMaterialConfiguration {
+  readonly id: string;
+}
+
+export type KnowledgeMaterialItemChange =
+  | { readonly operation: "add" | "update"; readonly id: string; readonly value: KnowledgeMaterialConfiguration }
+  | { readonly operation: "remove"; readonly id: string };
+
+export interface KnowledgeMaterialOption {
+  readonly id: string;
+  readonly kind: KnowledgeMaterialOptionKind;
+  readonly name: string;
+}
+
+export interface KnowledgeMaterialOptionListResponse {
+  readonly items: readonly KnowledgeMaterialOption[];
+}
 export type KnowledgeMasterStatus = "active" | "inactive" | "archived";
 export type KnowledgePrioritySemanticTier =
   | "non_negotiable"
@@ -345,6 +382,9 @@ export interface KnowledgeItemListItem extends KnowledgeVersionedResource {
 }
 
 export interface KnowledgeRevision extends KnowledgeVersionedResource {
+  readonly category?: KnowledgeConfigurationCategory;
+  readonly material?: KnowledgeMaterialConfiguration | null;
+  readonly materialItems?: readonly KnowledgeMaterialItem[];
   readonly mainLineId: string;
   readonly revisionNumber: number;
   readonly status: KnowledgeRevisionStatus;

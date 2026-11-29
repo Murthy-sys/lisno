@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { ProjectPendingAction, ProjectStatusPerson, ProjectStatusSummary } from "../contracts/project-status.js";
 import type { ProjectCompletionSummary } from "./project-completion.js";
 import type { ChatEstimateSource, ChatWorkflowSource } from "../repositories/project-chat.js";
@@ -14,6 +15,7 @@ import { secondaryMeasurementAssignmentReason, secondaryMeasurementDesignerIds, 
 
 /** Approval evidence and source selection are validated by the source reader, not status labels. */
 export interface ProjectStatusInput {
+  designSignoff?: DesignSignoffView;
   project: Pick<ProjectRecord, "id" | "name" | "status" | "clientId" | "assignedEstimatorId" | "initiatingDesignerId" | "assignedDesignerIds" | "managerId" | "designWorkflowStages" | "completionAuthority" | "completionAuthorityVersion" | "completionDecisionId" | "estimationWorkflowVersion" | "primaryDesignerId" | "secondaryDesignerIds">;
   participants: readonly ProjectStatusPerson[];
   /** Current eligible team from the project source, independent of chat membership mirrors. */
@@ -63,6 +65,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   const approval = quotation ? quotationApproval?.currentQuotationApproval : lifecycle?.finalApproval ?? lifecycle?.preApproval;
   const result: ProjectStatusSummary = {
     projectId: project.id, projectName: project.name, projectStatus: project.status,
+    ...(input.designSignoff ? { designSignoff: input.designSignoff } : {}),
     serverNow: input.serverNow, state: "active", currentStage: null, pendingActions: [], issue: null
   };
   const peopleById = new Map(input.participants.map(person => [person.id, person]));
@@ -186,7 +189,6 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
       workflow.initialPaymentEstimateVersion !== undefined && workflow.initialPaymentEstimateVersion !== commercial.estimateVersion))) return unavailable("initial_payment");
   if (lifecycle) {
     if (!lifecycle.preApproval || !recordedDate(workflowDesignStartAt(workflow))) return unavailable("internal_kickoff");
-    if (workflow.initialPaymentAt && !recordedDate(workflow.initialPaymentAt)) return unavailable("initial_payment");
     const final = lifecycle.finalApproval;
     const effectiveApproval = quotation ? quotationApproval?.currentQuotationApproval : final;
     const designApproval = quotation ? quotation.designApproval : final;
@@ -194,14 +196,6 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
     if (designApproval && (quotation && quotation.designApproval?.estimateReviewRoundId !== effectiveApproval?.reviewRoundId ||
         invalidDesignSource || !input.design?.readyForCompletion || input.design.reviewRoundId !== designReviewRoundId ||
         input.design.designPlanVersion !== designApproval.designPlanVersion)) return unavailable("space_planning_tentative_look_feel");
-    const receiptCurrent = effectiveApproval && workflow.initialPaymentAt && workflow.initialPaymentEstimateId === estimate.id &&
-      workflow.initialPaymentEstimateVersion === effectiveApproval.estimateVersion && workflow.initialPaymentReviewRoundId === effectiveApproval.reviewRoundId &&
-      workflow.initialPaymentDesignReviewRoundId === designReviewRoundId;
-    if (effectiveApproval && designApproval && !receiptCurrent) {
-      add("initial_payment", "initial-payment", workflow.initialPaymentAt ? "Confirm the recorded initial payment against the current approved quotation." : "Record confirmation that the initial payment was received.",
-        "super_admin", input.participants.filter(person => person.role === "super_admin").map(person => person.id));
-      return finish();
-    }
   }
   if (!lifecycle && workflowEnabled && !workflow.initialPaymentAt) {
     const financeHeads = input.participants.filter(person => person.role === "finance_head");
@@ -346,6 +340,17 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
         if (workflowEnabled && !isPaused && workflowStagePrerequisiteBlockers(workflow, key).length === 0) add(key, `design:${design.reviewRoundId}:acknowledge`, "Acknowledge the approved Design plan and complete the design workflow stage.", "client", clientIds);
       } else return unavailable(key);
     } else if (!design?.readyForCompletion || planning.spacePlanningApproval?.estimateId !== estimate.id || planning.spacePlanningApproval.designPlanVersion !== design.designPlanVersion || planning.spacePlanningApproval.reviewRoundId !== design.reviewRoundId) return unavailable("space_planning_tentative_look_feel");
+  }
+
+  if (project.status !== "completed" && estimate.designPlanStatus === "approved" && input.design?.readyForCompletion && !input.designSignoff?.procurementAllowed) {
+    const earlierActions = result.pendingActions;
+    result.pendingActions = [];
+    result.currentStage = null;
+    add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:designer-signoff`,
+      "Sign off the Client-approved design before Procurement proceeds.", "designer", [estimate.designPlanDesignerId],
+      { blocker: input.designSignoff?.blockers.map(item => item.message).join(" ") || "Awaiting designer signoff." });
+    result.pendingActions.push(...earlierActions);
+    return finish();
   }
 
   if (lifecycle?.workflowVersion === 2 && !lifecycle.finalApproval) {

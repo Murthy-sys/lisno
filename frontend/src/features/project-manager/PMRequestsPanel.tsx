@@ -1,3 +1,5 @@
+import { DesignSignoffNotice } from "../workflow/DesignSignoffSection";
+import { useProjectDesignSignoff } from "../workflow/useProjectDesignSignoff";
 import { useSearchParams } from "react-router-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
@@ -30,7 +32,8 @@ function RequestsView({ projectId, tab }: PMRequestsPanelProps) {
   const [selected, setSelected] = useState<OpenAction | null>(null);
   const [notice, setNotice] = useState("");
   const heading = headings[tab];
-  const stale = query.isError;
+  const signoff = useProjectDesignSignoff(projectId, tab === "procurement");
+  const stale = query.isError || (tab === "procurement" && signoff.blocked);
 
   useEffect(() => {
     if (query.error instanceof ApiError && [401, 403, 404].includes(query.error.status)) {
@@ -49,9 +52,10 @@ function RequestsView({ projectId, tab }: PMRequestsPanelProps) {
 
   return <section className="pm-requests" aria-label={heading.title}>
     <PMPanelHeader title={heading.title} description={heading.description}>
-      <Button size="compact" variant="secondary" onClick={() => void query.refetch()} busy={query.isFetching}>Refresh</Button>
+      <Button size="compact" variant="secondary" onClick={() => { void query.refetch(); if (tab === "procurement") void signoff.refresh(); }} busy={query.isFetching}>Refresh</Button>
       {query.data?.actions.some(action => action.id === "create_request") ? <Button size="compact" disabled={stale} onClick={() => { setNotice(""); setCreating(true); }}>Raise request</Button> : null}
     </PMPanelHeader>
+    {tab === "procurement" ? <DesignSignoffNotice projectId={projectId} view={signoff.view} /> : null}
     {notice ? <p role="status" className="pm-message">{notice}</p> : null}
     <PMQueryState query={query}>{panel => <>
       <PMIssues issues={panel.issues} />

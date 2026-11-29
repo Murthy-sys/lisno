@@ -1,3 +1,4 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { EstimateDimensionMetadata } from "./estimate-dimension-snapshot.js";
 import type { EstimationPreparationSource } from "./estimation-lifecycle.js";
 import type { KnowledgeModeTier } from "./ai-estimator-knowledge-mode-tiers.js";
@@ -70,6 +71,7 @@ export interface PurchaseOrderPreparationEstimateLine extends EstimateDimensionM
 }
 
 export interface ProjectPurchaseOrderPreparationDto {
+  designSignoff?: DesignSignoffView;
   projectId: string;
   orderDefaults: { targetDate: string | null; deliveryLocation: string | null };
   estimateSource: { estimateId: string; estimateVersion: number; estimateReviewRoundId: string | null };

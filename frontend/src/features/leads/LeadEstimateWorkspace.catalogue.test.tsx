@@ -116,12 +116,13 @@ describe("Sales direct catalogue browsing", () => {
     expect(screen.getByRole("radio", { name: /^Custom item type.*Wall paint/ })).toBeDisabled();
     await user.click(custom());
     expect(custom()).toBeChecked();
-    expect(rate).toHaveValue(initialRate);
+    expect(initialRate).not.toBe("");
+    expect(rate).toHaveValue("");
     await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(fixture.saves).toHaveLength(1));
     expect(fixture.saves[0]!.lineItems).toEqual([expect.objectContaining({ mainLineId: "ceiling", customizationType: "custom",
-      classification: "standard", pricingMode: "sub_vendor", ratePaise: 9900, quantity: 2 })]);
+      classification: "standard", pricingMode: "sub_vendor", ratePaise: null, quantity: 2 })]);
     await screen.findByText("Estimate draft saved.");
     await user.click(screen.getByRole("button", { name: "Refresh available items" }));
     await waitFor(() => expect(custom()).toBeEnabled());

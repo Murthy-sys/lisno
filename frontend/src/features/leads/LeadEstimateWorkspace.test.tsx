@@ -1214,9 +1214,9 @@ describe("LeadEstimateWorkspace", () => {
         savedEstimate = { ...savedEstimate, ...payload, version: saves.length + 1,
           lineItems: (payload.lineItems as Array<Record<string, unknown>>).map((line) => ({
             ...configuredLine, ...line, id: `saved-${line.roomId}`, sourceItemVersion: submittedVersion,
-            sourceRevisionVersion: submittedVersion, rate: Number(line.ratePaise) / 100,
-            amountPaise: Math.round(Number(line.ratePaise) * Number(line.quantity)),
-            amount: Math.round(Number(line.ratePaise) * Number(line.quantity)) / 100
+            sourceRevisionVersion: submittedVersion, rate: line.ratePaise === null ? null : Number(line.ratePaise) / 100,
+            amountPaise: line.ratePaise === null ? null : Math.round(Number(line.ratePaise) * Number(line.quantity)),
+            amount: line.ratePaise === null ? null : Math.round(Number(line.ratePaise) * Number(line.quantity)) / 100
           })) };
         return response(savedEstimate);
       }
@@ -1231,11 +1231,12 @@ describe("LeadEstimateWorkspace", () => {
     const rate = screen.getByRole("textbox", { name: /Selling rate.*Living & Dining/ });
     expect(rate).toHaveValue("141.9");
     await user.click(screen.getByRole("radio", { name: /^Custom item type.*Living & Dining/ }));
-    expect(rate).toHaveValue("141.9");
+    // A new Custom scope must await Designer pricing, including while an earlier save is pending.
+    expect(rate).toHaveValue("");
     await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(saves).toHaveLength(1));
-    expect((saves[0]!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({ customizationType: "custom", pricingMode: "pmc", rateSource: "configuration", itemVersion: 1, revisionVersion: 1 });
+    expect((saves[0]!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({ customizationType: "custom", pricingMode: "pmc", rateSource: "configuration", ratePaise: null, itemVersion: 1, revisionVersion: 1 });
     await user.click(screen.getByRole("radio", { name: /^Standard item type.*Living & Dining/ }));
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode.*Living & Dining/ }));
     expect(rate).toHaveValue("147.97");
@@ -1254,14 +1255,14 @@ describe("LeadEstimateWorkspace", () => {
     expect(manualRate).toHaveValue("202.76");
     expect(screen.getByRole("radio", { name: /^Standard item type.*Master Bedroom/ })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: /^Custom item type.*Master Bedroom/ }));
-    expect(manualRate).toHaveValue("202.76");
+    expect(manualRate).toHaveValue("");
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Master Bedroom/ })).not.toBeChecked();
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/^Amount for.*POP false ceiling in Master Bedroom, including 18% GST$/)).toHaveTextContent("₹405.52");
+    expect(screen.getByLabelText(/^Amount for.*POP false ceiling in Master Bedroom, including 18% GST$/)).toHaveTextContent("Pending");
     failRefresh = true;
     await user.click(screen.getByRole("button", { name: "Refresh available items" }));
     await screen.findByText("Available items could not be refreshed. The last loaded catalogue is shown. Try again.");
-    expect(manualRate).toHaveValue("202.76");
+    expect(manualRate).toHaveValue("");
     failRefresh = false;
     await user.click(screen.getByRole("button", { name: "Refresh available items" }));
     await waitFor(() => expect(screen.queryByText("Available items could not be refreshed. The last loaded catalogue is shown. Try again.")).not.toBeInTheDocument());
@@ -1270,23 +1271,24 @@ describe("LeadEstimateWorkspace", () => {
     const persisted = saves[1]!.lineItems as Array<Record<string, unknown>>;
     expect(persisted[0]).toMatchObject({ customizationType: "standard", classification: "standard", pricingMode: "sub_vendor", rateSource: "configuration", ratePaise: 22540,
       revisionId: "revision-pop-2", itemVersion: 2, revisionVersion: 2 });
-    expect(persisted[1]).toMatchObject({ customizationType: "custom", classification: "special", pricingMode: "in_house", rateSource: "manual", ratePaise: 17183, revisionId: "revision-pop-2" });
+    expect(persisted[1]).toMatchObject({ customizationType: "custom", classification: "special", pricingMode: "in_house", rateSource: "configuration", ratePaise: null, revisionId: "revision-pop-2" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Summary" }));
-    expect(screen.getByText("₹738 total incl. GST")).toBeVisible();
+    expect(screen.getByText("Total incomplete")).toBeVisible();
     expect(screen.getByText("₹281.75")).toBeVisible();
-    expect(screen.getByText("₹343.66")).toBeVisible();
+    expect(screen.queryByText("₹343.66")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Proposal" }));
-    expect(screen.getByText("₹738 total incl. GST")).toBeVisible();
+    expect(screen.getByText("Total incomplete")).toBeVisible();
     expect(screen.getByText(/₹265.97 per sq ft/)).toBeVisible();
-    expect(screen.getByText(/₹202.76 per sq ft/)).toBeVisible();
+    expect(screen.getByText(/Rate required/)).toBeVisible();
+    expect(screen.queryByText(/₹202.76 per sq ft/)).not.toBeInTheDocument();
     view.unmount();
     renderWorkspace();
     expect(await screen.findByRole("textbox", { name: /Selling rate.*Living & Dining/ })).toHaveValue("265.97");
     expect(screen.getByRole("radio", { name: /^Standard item type.*Living & Dining/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Living & Dining/ })).not.toBeChecked();
-    await user.click(screen.getByRole("button", { name: /Master Bedroom.*₹343.66/ }));
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Master Bedroom/ })).toHaveValue("202.76");
+    await user.click(screen.getByRole("button", { name: /Master Bedroom.*Incomplete before GST/ }));
+    expect(screen.getByRole("textbox", { name: /Selling rate.*Master Bedroom/ })).toHaveValue("");
     expect(screen.getByRole("radio", { name: /^Custom item type.*Master Bedroom/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Master Bedroom/ })).not.toBeChecked();
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();

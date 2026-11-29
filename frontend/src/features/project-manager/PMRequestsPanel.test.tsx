@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,7 +10,7 @@ import { server } from "../../test/server";
 import { PMRequestsPanel } from "./PMRequestsPanel";
 import type { PMItem, PMPanel } from "./projectManagerTypes";
 
-vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authenticated", user: { id: "pm-one", role: "site_manager" } }) }));
+vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authenticated", user: { id: "pm-one", role: "site_manager" }, authorization: { role: "site_manager", permissions: ["projects.status.read"] } }) }));
 const sourceToken = "a".repeat(64);
 const sourceId = "selection:line-one:finish";
 const item = (overrides: Partial<PMItem> = {}): PMItem => ({ id: sourceId, kind: "selection_request", title: "Living room paint finish", status: "acknowledgement_required", severity: "neutral", version: 0, sourceId, sourceToken, facts: [{ label: "Design decision", value: "Pending client" }], actions: [{ id: "acknowledge", label: "Acknowledge" }, { id: "remind", label: "Remind owner" }], ...overrides });
@@ -22,7 +23,7 @@ function mount(tab: "procurement" | "selections" | "supply" = "selections") {
   return render(<QueryClientProvider client={client}><MemoryRouter><FeedbackProvider><PMRequestsPanel projectId="project-one" tab={tab} /></FeedbackProvider></MemoryRouter></QueryClientProvider>);
 }
 
-beforeEach(() => { window.localStorage.clear(); });
+beforeEach(() => { window.localStorage.clear(); server.use(http.get("/api/v1/projects/project-one/status", () => HttpResponse.json({ data: { projectId: "project-one", designSignoff: designSignoffFixture("project-one") } }))); });
 
 describe("Project Manager request and supply panels", () => {
   it("raises a material request with the selected quantity and source unit", async () => {

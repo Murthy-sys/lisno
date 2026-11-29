@@ -1,3 +1,4 @@
+import { signedDesignSignoff } from "../design-plans/designSignoff.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert } from "react-native";
@@ -54,20 +55,20 @@ it("shows exact ledger amounts, classes and approved source labels and releases 
 });
 
 it("keeps Super Admin invoice assessments read-only with backend net payable", async () => {
-  const t = setup("super_admin"); t.get.mockResolvedValue({ order, assessment: { orderId: "order-a", version: 3, invoiceNumber: "INV-A", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
+  const t = setup("super_admin"); t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: { orderId: "order-a", version: 3, invoiceNumber: "INV-A", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
   await t.show(<InvoiceAssessment context={t.c} projectId="project-a" orderId="order-a" onClose={jest.fn()} />);
   await screen.findByText("Saved net payable: ₹1,167.51"); expect(screen.getByLabelText("Invoice total (INR)").props.editable).toBe(false); expect(screen.queryByRole("button", { name: "Save invoice assessment" })).toBeNull(); expect(t.post).not.toHaveBeenCalled();
 });
 
 it("captures finance invoice CAS and retries the identical uncertain command", async () => {
-  const t = setup(); t.get.mockResolvedValue({ order, assessment: null }); t.post.mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "Lost response")).mockResolvedValueOnce({ orderId: "order-a", version: 1 });
+  const t = setup(); t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: null }); t.post.mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "Lost response")).mockResolvedValueOnce({ orderId: "order-a", version: 1 });
   await t.show(<InvoiceAssessment context={t.c} projectId="project-a" orderId="order-a" onClose={jest.fn()} />);
   await screen.findByLabelText("Invoice number");
   for (const [label, value] of [["Invoice number", "INV-1"], ["Invoice date (YYYY-MM-DD)", "2026-10-01"], ["Invoice evidence reference", "Receipt A"], ["Invoice total (INR)", "1180.01"], ["TDS basis (INR)", "1000.01"], ["TDS rate (%)", "1.25"], ["Withholding effective date (YYYY-MM-DD)", "2026-10-01"], ["Withholding rule reference", "Rule A"], ["Assessment reason", "Verified original invoice"]]) await fireEvent.changeText(screen.getByLabelText(label!), value!);
   await fireEvent.press(screen.getByRole("button", { name: "Save invoice assessment" })); await screen.findByRole("button", { name: "Retry same request" }); expect(screen.getByLabelText("Invoice number").props.editable).toBe(false); expect(screen.getByRole("button", { name: "Close assessment" })).toBeDisabled();
   // The original command committed, but its response was lost. A refetch must
   // neither remount the command nor replace its frozen version/idempotency key.
-  t.get.mockResolvedValue({ order, assessment: { orderId: "order-a", version: 1, invoiceNumber: "INV-1", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
+  t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: { orderId: "order-a", version: 1, invoiceNumber: "INV-1", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
   await act(async () => { await t.client.invalidateQueries(); });
   expect(await screen.findByRole("button", { name: "Load current assessment" })).toBeDisabled();
   expect(screen.getByLabelText("Assessment reason").props.value).toBe("Verified original invoice");
@@ -83,12 +84,12 @@ it("captures finance invoice CAS and retries the identical uncertain command", a
 it("keeps a stale invoice draft until explicit reload and uses the reviewed new version", async () => {
   const t = setup();
   const saved = { orderId: "order-a", version: 3, invoiceNumber: "INV-A", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" };
-  t.get.mockResolvedValue({ order, assessment: saved });
+  t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: saved });
   const alert = jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => buttons?.find(button => button.style === "destructive")?.onPress?.());
   await t.show(<InvoiceAssessment context={t.c} projectId="project-a" orderId="order-a" onClose={jest.fn()} />);
   await screen.findByLabelText("Invoice number");
   await fireEvent.changeText(screen.getByLabelText("Invoice number"), "UNSAVED-DRAFT");
-  t.get.mockResolvedValue({ order, assessment: { ...saved, version: 4, invoiceNumber: "INV-CURRENT", invoiceTotalPaise: 150001 } });
+  t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: { ...saved, version: 4, invoiceNumber: "INV-CURRENT", invoiceTotalPaise: 150001 } });
   await act(async () => { await t.client.invalidateQueries(); });
   await screen.findByRole("button", { name: "Load current assessment" });
   expect(screen.getByLabelText("Invoice number").props.value).toBe("UNSAVED-DRAFT");
@@ -107,7 +108,7 @@ it("keeps a stale invoice draft until explicit reload and uses the reviewed new 
 
 it("clears the retained assessment and retry controls when its read is denied", async () => {
   const t = setup();
-  t.get.mockResolvedValue({ order, assessment: { orderId: "order-a", version: 3, invoiceNumber: "INV-PRIVATE", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
+  t.get.mockResolvedValue({ designSignoff: signedDesignSignoff, order, assessment: { orderId: "order-a", version: 3, invoiceNumber: "INV-PRIVATE", invoiceDate: "2026-10-01", invoiceEvidenceReference: "Receipt A", invoiceTotalPaise: 118001, tdsBasisPaise: 100001, tdsRateBasisPoints: 125, tdsPaise: 1250, netPayablePaise: 116751, withholdingEffectiveDate: "2026-10-01", withholdingRuleReference: "Rule A", assessedAt: "2026-10-02T00:00:00Z" } });
   t.post.mockRejectedValue(new ApiError(503, "UNAVAILABLE", "Lost response"));
   await t.show(<InvoiceAssessment context={t.c} projectId="project-a" orderId="order-a" onClose={jest.fn()} />);
   await screen.findByLabelText("Invoice number");

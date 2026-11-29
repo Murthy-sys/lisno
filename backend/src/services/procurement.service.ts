@@ -60,6 +60,8 @@ import {
   type PostFinanceEntryResult
 } from "./project-finance.service.js";
 import { configuredEstimateParentIsValid } from "../domain/estimate-client-review.js";
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { assertDesignSignoffForProcurement, readDesignSignoff } from "./design-signoff.service.js";
 
 type Row = Record<string, any>;
 
@@ -104,6 +106,7 @@ export interface ProcurementSectionDto {
 }
 
 export interface ProcurementProjectDto {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber: string | null;
   preparationSource?: EstimationPreparationSource;
   issueReadiness?: Awaited<ReturnType<typeof projectWorkOrderIssueReadiness>>;
@@ -900,15 +903,30 @@ export function createProcurementService(input: {
     async postExpense(actor, projectId, rawInput, receipt) {
       const normalized = normalizeExpenseInput(rawInput);
       validateReceipt(receipt);
-      await procurementSnapshotRead(async (session) => {
+      const replay = await procurementSnapshotRead(async (session): Promise<PostFinanceEntryResult | null> => {
         await requireProcurementActor(actor, session);
         const resolved = await resolveProcurementProject(
           projectId,
           session
         );
-        requireSnapshotLine(resolved.snapshot, normalized.sourceLineItemKey);
+        const line = requireSnapshotLine(resolved.snapshot, normalized.sourceLineItemKey);
+        const existing = await FinanceLedgerEntryModel.findOne({ projectId, idempotencyKey: normalized.idempotencyKey }).session(session).lean();
+        if (existing) {
+          const document = await FinanceEntryDocumentModel.findOne({ entryId: String(existing._id), projectId })
+            .select("+sha256 +storageReference").session(session).lean();
+          requireMatchingProcurementReplay(existing, document, line, normalized, {
+            sha256: sha256(receipt.data), mimeType: receipt.mimeType as StoredReceiptIdentity["mimeType"], sizeBytes: receipt.sizeBytes
+          });
+          const bucket = await requireOpenMatchingBucket(resolved, session);
+          return { entry: financeEntryDto(existing, document, procurementLineLabel(line)),
+            bucket: await projectFinanceBucketDtoForTransaction(projectId, bucket, now(), session), replayed: true };
+        }
+        const signoff = await readDesignSignoff(projectId, session);
+        if (!signoff.procurementAllowed) throw new ApiError(409, signoff.blockers[0]?.code ?? "DESIGN_SIGNOFF_REQUIRED",
+          signoff.blockers.map(blocker => blocker.message).join(" ") || "Awaiting designer signoff.");
         return null;
       });
+      if (replay) return replay;
       await Promise.all([
         runProcurementReceiptCleanupJobs({
           storage: input.storage,
@@ -1094,6 +1112,7 @@ async function postProcurementExpenseInTransaction(
       };
     }
 
+    await assertDesignSignoffForProcurement(projectId, session);
     await requireExpenseOrderLineage(projectId, resolved.snapshot, line, input, session);
 
     const nextDirectSpendPaise = safeAddFinanceAmounts(
@@ -1427,6 +1446,7 @@ async function procurementProjectDto(
     clientName: typeof project.clientName === "string" ? project.clientName.trim() || null : null,
     estimateId: snapshot.estimateId,
     estimateVersion: snapshot.estimateVersion,
+    designSignoff: await readDesignSignoff(String(project._id), session),
     ...(snapshot.preparationSource ? { preparationSource: snapshot.preparationSource, issueReadiness: await projectWorkOrderIssueReadiness(String(project._id), session) } : {}),
     sections
   };
@@ -1845,7 +1865,7 @@ function requireMatchingProcurementReplay(
   document: Row | null,
   line: ApprovedProcurementLine,
   input: NormalizedProcurementExpense,
-  receipt: StoredReceiptIdentity
+  receipt: Pick<StoredReceiptIdentity, "sha256" | "mimeType" | "sizeBytes">
 ): void {
   if (
     entry.type !== "direct_spend" ||
@@ -1998,6 +2018,7 @@ export async function procurementItemSourceSnapshot(projectId: string, session: 
   if (!session.inTransaction()) throw new Error("Procurement source resolution requires an active transaction.");
   const resolved = await resolveProcurementProject(projectId, session);
   if (forWrite) {
+    await assertDesignSignoffForProcurement(projectId, session);
     if (resolved.snapshot.preparationSource) {
       const estimate = await EstimateModel.findById(resolved.snapshot.estimateId).session(session).lean();
       if (!estimate) procurementLineageConflict();

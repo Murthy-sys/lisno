@@ -83,7 +83,7 @@ function validDecisionEvidence(round: Row, expectedClientId?: string | null): bo
 }
 
 const APPROVED_LINE_FIELDS = [
-  "source", "itemType", "clientVisible", "classification", "modeTier", "dimensionsMandatory", "dimensions",
+  "source", "itemType", "clientVisible", "classification", "customizationType", "customCostApproval", "modeTier", "dimensionsMandatory", "dimensions",
   "dimensionRule", "pricingMode", "pmcVendorPayable", "pmcPaymentSplit", "rateSource", "pricingBasis", "componentPricing", "selectedInHouseComponentIds",
   "catalogueId", "roomId", "roomName", "estimateNotes", "specification", "unit", "rate", "ratePaise", "quantity",
   "included", "amount", "amountPaise", "mainBasketId", "subBasketId", "mainLineId", "revisionId", "sourceItemStatus",
@@ -93,6 +93,8 @@ const APPROVED_LINE_FIELDS = [
 
 function comparableLine(value: Row): Row {
   const comparable = Object.fromEntries(APPROVED_LINE_FIELDS.flatMap(field => value[field] === undefined ? [] : [[field, value[field]]]));
+  // Pre-costing published rounds treated Standard/Custom as metadata only. Preserve their immutable comparison.
+  if (!value.customCostApproval) delete comparable.customizationType;
   if (value.source === "configuration") comparable.classification = value.classification === "special" ? "special" : "standard";
   return comparable;
 }

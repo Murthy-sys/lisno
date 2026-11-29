@@ -175,6 +175,9 @@ export interface KnowledgeItemListItem extends KnowledgeVersionedResource {
 }
 
 export interface KnowledgeRevision extends KnowledgeVersionedResource {
+  category?: "work" | "material";
+  material?: import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialConfiguration | null;
+  materialItems?: import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialItem[];
   mainLineId: KnowledgeStableId;
   revisionNumber: number;
   status: KnowledgeRevisionStatus;

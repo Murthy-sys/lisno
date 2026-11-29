@@ -114,6 +114,25 @@ export const REQUESTABLE_MODULES_BY_ROLE = {
 } as const satisfies Record<Role, readonly RequestableProjectModule[]>;
 
 export const PERMISSION_CODES = [
+  "estimation.custom_costing.read",
+  "estimation.custom_costing.manage",
+  "design.custom_costing.read",
+  "design.custom_costing.decide",
+  "procurement.lifecycle.read",
+  "procurement.lifecycle.manage",
+  "procurement.lifecycle.review",
+  "procurement.lifecycle.inspect",
+  "procurement.lifecycle.handover",
+  "procurement.lifecycle.readiness",
+  "procurement.payments.read",
+  "procurement.payments.propose",
+  "procurement.payments.record",
+  "finance.procurement_payments.manage",
+  "procurement.lifecycle.oversight",
+  "procurement.lifecycle.admin_manage",
+  "procurement.lifecycle.evidence.read",
+  "procurement.lifecycle.evidence.manage",
+  "procurement.lifecycle.notifications.read",
   "projects.initiation_defaults.read",
   "projects.initiation_defaults.manage",
   "pm.estimates.read", "pm.vendor_suggestions.read", "pm.vendor_suggestions.manage",
@@ -197,7 +216,13 @@ export const PERMISSION_CODES = [
   "design.source_page_image.read",
   "design.section_revision_image.read",
   "design.plan_assignment.manage",
+  "workflow_timelines.read",
+  "workflow_timelines.update",
+  "design.key_collection_reminders.read",
+  "design.assignment_requests.read",
+  "design.assignment_requests.decide",
   "design.plan_task.read",
+  "design.plan.signoff",
   "design.plan_response_tasks.read",
   "design.plan_response_tasks.decide",
   "estimation.design_upload.create",
@@ -329,7 +354,7 @@ export const PERMISSION_CODES = [
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-11-15.project-initiation-defaults.v1" as const;
+  "2026-11-28.custom-costing.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

@@ -332,6 +332,11 @@ export async function resolvePurchaseOrderModes(
       id: String(revisionRow._id), version: Number(revisionRow.version), status: revisionRow.status,
       contentDigest: typeof revisionRow.contentDigest === "string" ? revisionRow.contentDigest : null
     };
+    if (revisionRow.category === "material") {
+      result.set(line.key, unavailable("CONFIGURATION_MATERIAL_NOT_SUPPORTED",
+        "This item's current Configuration is Material and does not provide Work pricing.", revision));
+      continue;
+    }
     const sectionRows = sectionsByRevision.get(selectedRevisionId) ?? [];
     const sectionMap = new Map(sectionRows.map((row) => [String(row.sectionKey), row]));
     if (sectionRows.some((row) => String(row.mainLineId) !== line.mainLineId) ||
@@ -341,7 +346,8 @@ export async function resolvePurchaseOrderModes(
       continue;
     }
     const computedDigest = createKnowledgeRevisionDigest({ mainLineId: line.mainLineId,
-      revisionNumber: Number(revisionRow.revisionNumber), sections: sectionRows.map((row) => ({
+      revisionNumber: Number(revisionRow.revisionNumber), category: revisionRow.category,
+      material: revisionRow.material, materialItems: revisionRow.materialItems, sections: sectionRows.map((row) => ({
         sectionKey: row.sectionKey as KnowledgeSectionKey, applicability: row.applicability as KnowledgeSectionApplicability,
         // Match activation's payloadFor normalization when Mongoose omits empty objects.
         payload: asRow(row.payload) ?? {}

@@ -10,6 +10,7 @@ import { sha256Hex } from "../src/domain/estimate-client-review.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
 import type { EstimatePdfInput } from "../src/services/estimate-pdf.service.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { UserModel } from "../src/models/User.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { demoSeedData } from "../src/seed/data.js";
 import type { FileStorage } from "../src/storage/storage.js";
@@ -97,6 +98,10 @@ function setup(storage?: FileStorage) {
     filename: "lisno-aurora-villa-estimate-v1.pdf"
   }));
   const repository = createMemoryRepository(seed);
+  // The PDF route rechecks the persisted actor before and after rendering.
+  // Match the memory-auth identities at this direct-Mongoose read boundary.
+  const findActiveActor = vi.spyOn(UserModel, "findOne").mockImplementation((filter: any) =>
+    lean(seed.users.find(user => user.id === filter._id && user.active && !user.deletedAt) ?? null) as never);
   const projectGrantSpies = [
     vi.spyOn(repository, "findActiveProjectAccessGrant"),
     vi.spyOn(repository, "listProjectsForUserInModule"),
@@ -109,7 +114,7 @@ function setup(storage?: FileStorage) {
     ...(storage ? { storage } : {})
   });
 
-  return { app, generate, projectGrantSpies };
+  return { app, generate, projectGrantSpies, findActiveActor, repository };
 }
 
 afterEach(() => {
@@ -211,6 +216,80 @@ describe("estimate PDF download routes", () => {
       _id: "foreign",
       ownerId: "user-estimator-sales"
     });
+  });
+
+  it("does not release a generated proposal after the actor becomes inactive", async () => {
+    const { app, generate, findActiveActor } = setup();
+    vi.spyOn(EstimateModel, "findOne").mockReturnValue(lean(estimate) as never);
+    vi.spyOn(LeadModel, "findById").mockReturnValue(lean(lead) as never);
+    generate.mockImplementationOnce(async () => {
+      findActiveActor.mockReturnValue(lean(null) as never);
+      return { bytes: pdfBytes, filename: "withdrawn.pdf" };
+    });
+    const response = await request(app).get("/api/v1/estimates/estimate-draft/pdf")
+      .set("Authorization", auth("user-estimator-sales", "estimator_sales")).expect(404);
+    expect(response.body.error.code).toBe("ESTIMATE_NOT_FOUND");
+    expect(generate).toHaveBeenCalledOnce();
+    expect(findActiveActor).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not release a generated proposal after its saved version changes", async () => {
+    const { app, generate } = setup();
+    const findEstimate = vi.spyOn(EstimateModel, "findOne")
+      .mockReturnValueOnce(lean(estimate) as never).mockReturnValueOnce(lean(null) as never);
+    vi.spyOn(LeadModel, "findById").mockReturnValue(lean(lead) as never);
+    const response = await request(app).get("/api/v1/estimates/estimate-draft/pdf")
+      .set("Authorization", auth("user-estimator-sales", "estimator_sales")).expect(409);
+    expect(response.body.error.code).toBe("ESTIMATE_VERSION_CONFLICT");
+    expect(findEstimate).toHaveBeenLastCalledWith({ _id: "estimate-draft", ownerId: "user-estimator-sales", version: 2 });
+    expect(generate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["user-estimator-sales", "estimator_sales", "default"],
+    ["user-super-admin", "super_admin", "default"],
+    ["user-designer-ananya", "designer", "revision"]
+  ])("serves the exact stored published PDF to authorized %s without repricing", async (actorId, role, downloadRoute) => {
+    const storedBytes = Buffer.from("%PDF-1.7\nimmutable-publication\n%%EOF");
+    const storage = { read: vi.fn(async () => storedBytes) } as unknown as FileStorage;
+    const { app, generate, repository } = setup(storage);
+    const saved = { ...estimate, status: "client_approved", projectId: "project-aurora-villa",
+      designPlanDesignerId: "user-designer-ananya", estimation: { workflowVersion: 2, phase: "post", status: "client_approved" },
+      lineItems: [{ ...estimate.lineItems[0], source: "configuration", itemType: "main_line", customizationType: "custom", ratePaise: null, amountPaise: null }] };
+    const findEstimate = vi.spyOn(EstimateModel, "findOne").mockReturnValue({ ...lean(saved), select: () => lean(saved) } as never);
+    vi.spyOn(UserModel, "exists").mockResolvedValue({ _id: actorId } as never);
+    vi.spyOn(repository, "findLeadById").mockResolvedValue({ ...lead, id: lead._id, ownerId: estimate.ownerId, projectId: saved.projectId } as never);
+    vi.spyOn(repository, "findProjectById").mockResolvedValue({ id: saved.projectId, assignedDesignerIds: ["user-designer-ananya"], estimationWorkflowVersion: 2 } as never);
+    vi.spyOn(repository, "findProjectEstimationContext").mockResolvedValue({ preApprovedAt: "2026-08-24T10:00:00Z" } as never);
+    const round = { _id: "round-current", estimateId: estimate._id, leadId: lead._id, projectId: saved.projectId,
+      pdfStorageReference: "published/exact.pdf", pdfFilename: "saved-publication.pdf", pdfMimeType: "application/pdf",
+      pdfByteSize: storedBytes.length, pdfSha256: sha256Hex(storedBytes) };
+    const query = { select: vi.fn(() => lean(round)), sort: vi.fn(() => query) };
+    const findRound = vi.spyOn(EstimateClientReviewRoundModel, "findOne").mockReturnValue(query as never);
+    const updateEstimate = vi.spyOn(EstimateModel, "updateOne");
+    const path = downloadRoute === "revision" ? "/api/v1/estimates/estimate-draft/revisions/round-current/pdf" : "/api/v1/estimates/estimate-draft/pdf";
+    const response = await request(app).get(path).set("Authorization", auth(actorId, role)).expect(200);
+    expect(response.body).toEqual(storedBytes);
+    expect(response.headers["content-disposition"]).toBe('attachment; filename="saved-publication.pdf"');
+    expect(storage.read).toHaveBeenCalledWith("published/exact.pdf");
+    expect(findEstimate).toHaveBeenLastCalledWith({ _id: estimate._id, ...(role === "designer"
+      ? { "estimation.workflowVersion": { $in: [2, 3] }, "estimation.phase": "post", designPlanDesignerId: actorId }
+      : role === "super_admin" ? {} : { ownerId: actorId }) });
+    expect(findRound).toHaveBeenLastCalledWith({ _id: "round-current", estimateId: estimate._id, leadId: lead._id, projectId: { $in: [null, saved.projectId] } });
+    expect(generate).not.toHaveBeenCalled();
+    expect(updateEstimate).not.toHaveBeenCalled();
+  });
+
+  it("does not grant a costing-only Designer general historical PDF access", async () => {
+    const storage = { read: vi.fn() } as unknown as FileStorage;
+    const { app, generate } = setup(storage);
+    vi.spyOn(EstimateModel, "findOne").mockReturnValue(lean({ ...estimate, status: "client_approved" }) as never);
+    const findRound = vi.spyOn(EstimateClientReviewRoundModel, "findOne");
+    await request(app).get("/api/v1/estimates/estimate-draft/pdf")
+      .set("Authorization", auth("user-designer-ananya", "designer")).expect(403);
+    expect(findRound).not.toHaveBeenCalled();
+    expect(storage.read).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it.each(["sent_to_client", "client_changes_requested", "client_approved"])(

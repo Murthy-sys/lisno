@@ -1,3 +1,5 @@
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
+import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { presentEstimateInHouseResponse } from "./estimate-in-house-presentation.js";
@@ -148,6 +150,7 @@ export function createEstimatePublicationService(input: {
       const preflightEstimate = await findEstimateForPublication(publication);
       if (!preflightEstimate) publicationConflict();
       await assertRevisedQuotationPublication(preflightEstimate);
+      await assertEstimateCustomCostingReady(preflightEstimate);
       assertPublishableConfiguredLines(preflightEstimate);
       if (publication.expectedStatus === "draft" || preflightEstimate.estimation?.workflowVersion === 3 || preflightEstimate.lineItems.some(line => line.included && line.pricingMode === "pmc")) await assertCurrentConfiguredPublication(preflightEstimate);
       if (
@@ -226,6 +229,7 @@ export function createEstimatePublicationService(input: {
           );
           if (!currentEstimate) publicationConflict();
           await assertRevisedQuotationPublication(currentEstimate, session);
+          await assertEstimateCustomCostingReady(currentEstimate, session);
           assertPublishableConfiguredLines(currentEstimate);
           if (publication.expectedStatus === "draft" || currentEstimate.estimation?.workflowVersion === 3 || currentEstimate.lineItems.some(line => line.included && line.pricingMode === "pmc")) {
             await fencePublicationConfigurationDependencies(currentEstimate, session);
@@ -574,6 +578,7 @@ export function toEstimateSnapshot(
       source: line.source,
       itemType: line.itemType,
       ...(line.customizationType === undefined ? {} : { customizationType: line.customizationType }),
+      ...(line.customCostApproval === undefined ? {} : { customCostApproval: { ...line.customCostApproval } }),
       ...(line.clientVisible === undefined ? {} : { clientVisible: line.clientVisible }),
       classification: line.source === "configuration"
         ? line.classification === "special" ? "special" : "standard"
@@ -741,7 +746,8 @@ export async function assertCurrentConfiguredPublication(
       "This Main Line has no current Configuration. Correct it before sending the estimate.");
     const stored = line as unknown as Record<string, unknown>;
     const tierPricing = estimatorCatalogueTierPricing(source.line, line.modeTier ?? "signature");
-    const currentPmc = line.included !== false && line.pricingMode === "pmc"
+    const custom = isCustomCostLine(line);
+    const currentPmc = !custom && line.included !== false && line.pricingMode === "pmc"
       ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, line.quantity, source.line.uom.decimalScale) : null;
     const expected: Record<string, unknown> = {
       itemType: source.line.itemType,
@@ -769,9 +775,9 @@ export async function assertCurrentConfiguredPublication(
       source.line.dimensionsMandatory && (!estimateDimensionRulesEqual(line.dimensionRule, source.line.dimensionRule) || !estimateDimensionSnapshotValid(line)) ||
       designRulesDigest(stored.designRules) !== source.line.designRulesDigest ||
       JSON.stringify(line.estimateNotes ?? []) !== JSON.stringify(source.line.estimateNotes) ||
-      (line.included !== false && line.pricingMode === "pmc" && (line.pmcVendorPayable !== true || !currentPmc ||
+      (!custom && line.included !== false && line.pricingMode === "pmc" && (line.pmcVendorPayable !== true || !currentPmc ||
         line.pmcPaymentSplit?.marginBps !== currentPmc.pmcMarginBps || line.pmcPaymentSplit?.lisnoAmountPaise !== currentPmc.pmcMarginAmountPaise)) ||
-      !tierPricing || (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
+      !tierPricing || !custom && (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
         ? !await currentEstimateComponentPricingMatches(line, source, session)
         : line.included !== false && !currentEstimateLineRateMatches(line, tierPricing, source.line.uom.decimalScale))) {
       throw new ApiError(409, "ESTIMATE_CONFIGURATION_CHANGED",

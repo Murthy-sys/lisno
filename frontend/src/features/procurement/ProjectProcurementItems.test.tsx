@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { QueryObserver, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -38,7 +39,7 @@ function start(projectId = "project-one", projectName = "Aurora Villa") {
     queryClient = useQueryClient();
     const [props, setProject] = useState({ projectId, projectName });
     switchProject = setProject;
-    return <ProjectProcurementItems {...props} source={sourceFor(props.projectId)} />;
+    return <ProjectProcurementItems designSignoff={designSignoffFixture(props.projectId)} {...props} source={sourceFor(props.projectId)} />;
   }
   const view = renderWithQuery(<TestProjectItems />);
   return { ...view, queryClient, showProject: (id: string, name: string) => act(() => switchProject({ projectId: id, projectName: name })) };

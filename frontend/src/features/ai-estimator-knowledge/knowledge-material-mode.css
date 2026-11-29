@@ -1,0 +1,33 @@
+.knowledge-material-mode { display: grid; gap: 20px; min-inline-size: 0; }
+.knowledge-material-form { display: grid; gap: 20px; min-inline-size: 0; }
+.knowledge-material-form > h3 { margin: 0; }
+.knowledge-material-saved { border-block-start: 1px solid var(--color-border); padding-block-start: 24px; min-inline-size: 0; }
+.knowledge-material-table-scroll { max-inline-size: 100%; overflow-x: auto; }
+.knowledge-material-table { inline-size: 100%; min-inline-size: 900px; border-collapse: collapse; }
+.knowledge-material-table th, .knowledge-material-table td { padding: 12px; text-align: start; vertical-align: top; border-block-end: 1px solid var(--color-border); }
+.knowledge-material-table thead { background: var(--color-table-header, var(--color-surface-subtle)); }
+.knowledge-material-table th[scope="row"] { min-inline-size: 160px; max-inline-size: 300px; overflow-wrap: anywhere; }
+.knowledge-material-table td { max-inline-size: 220px; overflow-wrap: anywhere; }
+.knowledge-material-table th:last-child, .knowledge-material-table td:last-child { text-align: start; }
+.knowledge-material-table td:not([colspan]):last-child { min-inline-size: 230px; }
+.knowledge-material-table td .knowledge-material-actions { flex-wrap: nowrap; align-items: center; gap: 6px; }
+.knowledge-material-table td .knowledge-material-actions .ui-button { inline-size: auto; flex: 0 0 auto; min-block-size: 44px; white-space: nowrap; padding-inline: 10px; }
+.knowledge-material-table td .knowledge-material-actions .ui-button__stack { white-space: nowrap; }
+.knowledge-material-table td[colspan] { text-align: start; }
+.knowledge-material-money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.knowledge-material-incomplete { display: block; margin-block-start: 6px; font-size: .85em; font-weight: 400; }
+.knowledge-material-row-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.knowledge-material-row-details dt { font-weight: 600; }
+.knowledge-material-row-details dd { margin: 4px 0 0; }
+.knowledge-material-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.knowledge-material-grid--price { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.knowledge-material-choice { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.knowledge-material-choice legend { margin-block-end: 10px; font-weight: 650; }
+.knowledge-material-choice > div { display: flex; gap: 18px; flex-wrap: wrap; }
+.knowledge-material-choice label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; }
+.knowledge-material-option, .knowledge-material-add { display: grid; gap: 10px; min-inline-size: 0; }
+.knowledge-material-add > div:last-child, .knowledge-material-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.knowledge-category-choice { margin-block: 0 18px; }
+.knowledge-workspace-layout.knowledge-workspace-layout--material { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) { .knowledge-material-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .knowledge-material-grid, .knowledge-material-grid--price { grid-template-columns: minmax(0, 1fr); } }

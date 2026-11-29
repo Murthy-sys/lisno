@@ -1,4 +1,5 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "procurement_lifecycle_action_recorded",
   "workflow_timelines_updated",
   "project_initiation_defaults_updated",
   "project_number_assigned",
@@ -67,6 +68,7 @@ export const EXISTING_AUDIT_ACTIONS = [
   "estimate_design_replacement_created",
   "estimate_design_replacement_queued",
   "estimate_design_upload_deleted",
+  "estimate_design_layout_classified",
   "estimate_design_upload_retried",
   "estimate_design_uploaded",
   "estimate_design_verified",
@@ -222,6 +224,8 @@ export const PROCUREMENT_AUDIT_ACTIONS = [
 ] as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_AUDIT_ACTIONS = [
+  "ai_estimator_knowledge_material_configuration_updated",
+  "ai_estimator_knowledge_material_option_created",
   "vendor_basket_request_created",
   "vendor_basket_proposal_created",
   "vendor_basket_proposal_saved",
@@ -295,6 +299,13 @@ export const AUDIT_ACTIONS = [
   "project_purchase_order_request_reconciled",
   "procurement_basket_source_reconciled",
   "design_plan_scope_reconciled",
+  "design_plan_signed_off",
+  "estimate_custom_cost_request_created",
+  "estimate_custom_cost_request_cancelled",
+  "estimate_custom_cost_request_decided",
+  "estimate_custom_cost_draft_saved",
+  "estimate_custom_cost_approved",
+  "estimate_custom_cost_changes_requested",
   ...PROJECT_CHAT_AUDIT_ACTIONS,
   ...EXISTING_AUDIT_ACTIONS,
   ...PROMPT_1_AUDIT_ACTIONS,

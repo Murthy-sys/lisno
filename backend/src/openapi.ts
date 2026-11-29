@@ -1,3 +1,6 @@
+import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONSES, CUSTOM_COSTING_QUERIES } from "./openapi/estimate-custom-costing.js";
+import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
+import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
 import { WORKFLOW_TIMELINE_SCHEMAS } from "./openapi/workflow-timelines.js";
 import { USER_LOCATION_MAX_LENGTH } from "./domain/user-location.js";
 import { DESIGNER_ASSIGNMENT_SCHEMAS, DESIGNER_ASSIGNMENT_REQUESTS, DESIGNER_ASSIGNMENT_RESPONSES, DESIGNER_ASSIGNMENT_QUERIES } from "./openapi/designer-assignment.js";
@@ -150,6 +153,7 @@ const genericJsonRequestBody: OpenApiRequestBody = {
 };
 
 const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
+  "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),
   ...ESTIMATE_COLLABORATION_REQUESTS,
   ...QUOTATION_REQUESTS,
   ...ESTIMATE_TIER_REQUESTS,
@@ -171,10 +175,12 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...PROJECT_MANAGER_REQUESTS,
   ...VENDOR_ACCESS_REQUESTS,
   ...PROJECT_COMPLETION_REQUESTS,
+  ...PROCUREMENT_LIFECYCLE_REQUESTS,
   ...SITE_COMPLETION_REQUESTS,
   ...VENDOR_SUGGESTION_REQUESTS,
   ...VENDOR_KPI_REQUESTS,
   ...VENDOR_INDUCTION_REQUESTS,
+  ...CUSTOM_COSTING_REQUESTS,
   ...DESIGNER_ASSIGNMENT_REQUESTS,
   "POST /projects/:projectId/design-requirements/actions": jsonRequest("DesignRequirementAction"),
   "POST /projects/:projectId/design-workflow/furniture-uoms": jsonRequest("FurnitureUomCreate"),
@@ -206,9 +212,8 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ),
   "PUT /leads/:leadId/estimate": jsonRequest("EstimateInput"),
   "PUT /auth/me/profile-photo": multipartRequest("ProfilePhotoUploadRequest"),
-  "POST /estimates/:estimateId/design-uploads": multipartRequest(
-    "FileUploadRequest"
-  ),
+  "POST /estimates/:estimateId/design-uploads": multipartRequest("DesignLayoutUploadRequest"),
+  "PATCH /estimate-design-uploads/:uploadId/layout-type": jsonRequest("DesignLayoutClassificationRequest"),
   "POST /tasks/:taskId/design-versions": multipartRequest(
     "FileUploadRequest"
   ),
@@ -293,6 +298,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...PROJECT_MANAGER_RESPONSES,
   ...VENDOR_ACCESS_RESPONSES,
   ...PROJECT_COMPLETION_RESPONSES,
+  ...PROCUREMENT_LIFECYCLE_RESPONSES,
   ...SITE_COMPLETION_RESPONSES,
   ...VENDOR_SUGGESTION_RESPONSES,
   ...VENDOR_KPI_RESPONSES,
@@ -310,6 +316,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "DELETE /auth/me/profile-photo": "ProfilePhotoUserResult",
   "DELETE /estimate-design-uploads/:uploadId": "EstimateDesignUploadDeleted",
   "POST /estimates/:estimateId/design-uploads": "EstimateDesignUpload",
+  "PATCH /estimate-design-uploads/:uploadId/layout-type": "EstimateDesignUpload",
   "POST /estimate-plan-change-requests/:requestId/replacement-upload": "EstimateDesignUpload",
   "POST /estimate-design-uploads/:uploadId/retry": "EstimateDesignUpload",
   "GET /estimates/:estimateId/design-uploads": "EstimateDesignWorkspace",
@@ -341,9 +348,11 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "GET /leads/:leadId/estimate": "NullableNumberedEstimateRecord",
   "GET /estimates": "NumberedEstimateList",
   "GET /admin/designers": "DesignerOptionList",
+  ...CUSTOM_COSTING_RESPONSES,
   ...DESIGNER_ASSIGNMENT_RESPONSES,
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
   "GET /designer/design-plan-tasks": "DesignPlanTaskList",
+  "POST /projects/:projectId/design-plan/signoff": "DesignSignoffView",
   "GET /projects/:projectId/design-requirements": "DesignRequirements",
   "POST /projects/:projectId/design-requirements/actions": "DesignRequirements",
   "GET /projects/:projectId/design-workflow": "DesignWorkflow",
@@ -486,6 +495,7 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "POST /admin/projects/:projectId/design-assignment":
     "Retired immediate assignment: returns 409 DESIGNER_ACCEPTANCE_REQUIRED",
   "GET /designer/design-plan-tasks": "List the current Designer's plan work",
+  "POST /projects/:projectId/design-plan/signoff": "Sign off the current Client-approved design as its responsible Designer",
   "GET /admin/design-plan-response-tasks":
     "List design-plan Client response tasks",
   "GET /admin/design-plan-response-tasks/:roundId/attachments/:attachmentIndex":
@@ -689,6 +699,7 @@ const queryParametersByOperation: Readonly<
   Record<string, readonly OpenApiParameter[]>
 > = {
   ...ESTIMATE_REVISION_QUERIES,
+  ...CUSTOM_COSTING_QUERIES,
   ...DESIGNER_ASSIGNMENT_QUERIES,
   ...CHAT_QUERY_PARAMETERS,
   ...EXECUTION_QUERIES,
@@ -786,6 +797,7 @@ const queryParametersByOperation: Readonly<
   "GET /admin/purchase-orders/pending": PROJECT_PURCHASE_ORDER_QUERY_PARAMETERS,
   "GET /admin/purchase-order-requests/pending": PROJECT_PURCHASE_ORDER_REQUEST_QUERY_PARAMETERS,
   "GET /admin/project-completion-tasks": PROJECT_COMPLETION_QUERY_PARAMETERS,
+  ...PROCUREMENT_LIFECYCLE_QUERIES,
   "GET /vendor/work": VENDOR_WORK_QUERY_PARAMETERS,
   "GET /clients/projects/:projectId/vendor-work-reviews": VENDOR_WORK_QUERY_PARAMETERS,
   "GET /admin/dashboard/overview": [dashboardPeriodParameter()],
@@ -1388,7 +1400,7 @@ function requestBodyFor(
 }
 
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
-  if (key === "GET /projects/:projectId/pm/evidence/:evidenceId") {
+  if (key === "GET /projects/:projectId/pm/evidence/:evidenceId" || key === "GET /projects/:projectId/pm/snags/:snagId/procurement-evidence/:evidenceId") {
     return binaryResponses(["application/octet-stream", "application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/tiff", "video/mp4", "video/quicktime", "video/webm"], "Validated project-record evidence with its original media type. Current authorized project/record access is required; opaque references only, private no-store, nosniff and attachment disposition.");
   }
   if (key === "POST /projects/:projectId/pm/evidence/:entityId") {
@@ -1739,7 +1751,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   };
   return {
     ...ESTIMATE_COLLABORATION_SCHEMAS,
-    ...DESIGNER_ASSIGNMENT_SCHEMAS,
+    ...CUSTOM_COSTING_SCHEMAS,
+  ...DESIGNER_ASSIGNMENT_SCHEMAS,
     ...QUOTATION_SCHEMAS,
     ...USER_RESPONSIBILITY_SCHEMAS,
     ...ESTIMATE_REVISION_SCHEMAS,
@@ -1772,6 +1785,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   ...PROJECT_MANAGER_SCHEMAS,
   ...VENDOR_ACCESS_SCHEMAS,
     ...PROJECT_COMPLETION_SCHEMAS,
+    ...PROCUREMENT_LIFECYCLE_SCHEMAS,
     ...SITE_COMPLETION_SCHEMAS,
     ...VENDOR_SUGGESTION_SCHEMAS,
     DashboardRatio: {
@@ -2584,13 +2598,14 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             dimensionRule: { allOf: [{ $ref: "#/components/schemas/EstimateDimensionRule" }], nullable: true, description: "Frozen server-owned measurement rule. Inactive retained dimensions do not determine quantity." },
             clientVisible: { type: "boolean", default: true, description: "Frozen client quotation visibility, additionally restricted by current Configuration. Client screens, PDFs and email attachments omit hidden lines while approved totals and internal originals remain unchanged." },
             classification: { type: "string", enum: ["standard", "special"], description: "Frozen item classification. Standard uses Sub-Vendor when an explicit pricing mode is present. Historical missing classifications display as Standard without repricing." },
-            customizationType: { type: "string", enum: ["standard", "custom"], description: "Saved Main Line label only; has no effect on pricing or design requirements. Absent historical labels display as Standard." },
+            customizationType: { type: "string", enum: ["standard", "custom"], description: "Saved Main Line customization. New publications of Custom lines require a current Designer cost approval; historical published amounts remain frozen. Absent historical labels display as Standard." },
             pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], description: "Frozen selected pricing mode. Absent historical modes remain unknown." },
             modeTier: { ...modeTier, description: "Frozen selected Mode tier. Absent historical values mean Signature; amounts do not follow later Configuration edits." },
             selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 }, description: "Frozen component selection for this estimate line. Newly configured components are not added to this selection." },
             pmcPaymentSplit: { $ref: "#/components/schemas/EstimatePmcPaymentSplit" },
             pmcVendorPayable: { type: "boolean", enum: [true], readOnly: true, description: "Present for recorded PMC vendor payable pricing. Unmarked historical prices retain their original basis." },
-            rateSource: { type: "string", enum: ["configuration", "manual"], description: "Frozen origin of the saved selling rate. Published amounts never follow later Configuration changes." },
+            rateSource: { type: "string", enum: ["configuration", "manual", "designer_approved"], description: "Frozen origin of the saved selling rate. Published amounts never follow later Configuration changes." },
+            customCostApproval: { type: "object", additionalProperties: false, required: ["decisionId", "sourceFingerprint"], properties: { decisionId: { type: "string", minLength: 1 }, sourceFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } }, description: "Server-owned selling provenance; never contains private base cost. Echoing this reference does not grant approval authority." },
             revisionId: { type: "string" }, uomId: { type: "string" }, mainBasketName: { type: "string" },
             sourceItemStatus: { type: "string", enum: ["draft", "active", "inactive"] },
             sourceRevisionStatus: { type: "string", enum: ["draft", "active", "superseded"] },
@@ -2636,6 +2651,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       required: ["projectId", "projectName", "projectStatus", "serverNow", "state", "currentStage", "pendingActions", "issue"],
       description: "Read-only status for current project participants. Contains no commercial values, proof files, or internal notes.",
       properties: {
+        designSignoff: { $ref: "#/components/schemas/DesignSignoffView" },
         projectNumber,
         projectId: id, projectName: { type: "string" }, projectStatus: { type: "string" }, serverNow: dateTime,
         state: { type: "string", enum: ["active", "scheduled", "paused", "completed", "no_pending", "unavailable"] },
@@ -2867,17 +2883,18 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         mainBasketId: { type: "string" }, subBasketId: { type: "string", nullable: true }, mainLineId: { type: "string" },
         itemType: { type: "string", enum: ["main_line", "temporary"], default: "main_line", description: "Optional for older clients; Main Lines require a real Sub Basket. Only temporary items may have null Sub Basket." },
         classification: { type: "string", enum: ["standard", "special"], description: "Estimator-selected type. Omission preserves a saved value or defaults a new line to Standard." },
-        customizationType: { type: "string", enum: ["standard", "custom"], description: "Independent Main Line label with no pricing or design effect. Omission preserves the saved label or defaults a new Main Line to Standard." },
+        customizationType: { type: "string", enum: ["standard", "custom"], description: "Custom Main Lines require Designer base-cost approval before new Client publication. Omission preserves the saved choice or defaults a new Main Line to Standard." },
         pricingMode: { type: "string", enum: ["pmc", "sub_vendor", "in_house"], description: "Selected pricing mode. Standard with an explicit mode requires sub_vendor; Special permits all three. Omission preserves a saved mode and does not infer one for historical prices." },
         modeTier: { ...modeTier, description: "Selected tier for this Main Line in this room. Omission preserves a saved tier or defaults a new line to Signature. New selections require this tier's usable positive Configuration price for the selected method. A changed tier requires an explicit new In-house component selection." },
         selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 }, description: "Component IDs selected for this In-house estimate line. Included component-based lines require a nonempty valid selection; new selections need a positive selected base total. Missing or empty does not select all components, and a manual rate cannot replace the calculation." },
-        rateSource: { type: "string", enum: ["configuration", "manual"], description: "New or changed pricing must use the selected tier/method's current Configuration price and source versions. Estimation price entry is read-only; new or altered manual overrides produce 400 ESTIMATE_PRICE_READ_ONLY. Manual is accepted only for an unchanged genuine saved snapshot with matching identity and pricing basis. Stale Configuration values produce a refreshable conflict." },
+        rateSource: { type: "string", enum: ["configuration", "manual", "designer_approved"], description: "Standard pricing uses current Configuration. Custom pricing is resolved from the server-owned Designer approval and current policy; designer_approved never authorizes an arbitrary supplied rate. Manual is accepted only for an unchanged genuine saved snapshot. Stale sources conflict." },
+        customCostApproval: { type: "object", additionalProperties: false, required: ["decisionId", "sourceFingerprint"], properties: { decisionId: { type: "string", minLength: 1 }, sourceFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } }, description: "Server-owned selling provenance; never contains private base cost. Echoing this reference does not grant approval authority." },
         revisionId: { type: "string" }, uomId: { type: "string" },
         itemVersion: { type: "integer", minimum: 1, description: "Required with revisionVersion for explicit configuration-derived pricing and new Draft or Inactive items. Older callers preserving an unchanged configuration-derived rate may use its prior saved source version; stale versions conflict." },
         revisionVersion: { type: "integer", minimum: 1, description: "Required with itemVersion for explicit configuration-derived pricing and new Draft or Inactive items. Must identify the current saved Configuration revision for configuration-derived rates." },
         quantity: { type: "number", minimum: 0, description: "When dimensions are mandatory, the server calculates quantity from Length × Width and ignores this supplied quantity. Omitted measurements may reuse unchanged saved dimensions only when this value is unchanged." }, included: { type: "boolean" },
         ratePaise: { type: "integer", minimum: 0, nullable: true,
-          description: "Configuration-owned customer unit rate in integer paise, not an editable override. New or changed prices must match the selected tier/method's current configured selling price. Null is used for a validated In-house component calculation; unchanged genuine saved snapshots are preserved under bounded compatibility checks." }
+          description: "Customer selling unit rate in integer paise. The server resolves current Configuration or a valid custom-cost approval; this is not an editable override. Pending Custom costs remain incomplete with null rate. Historical amounts remain frozen." }
       }
     },
     EstimateLineInput: {
@@ -3065,10 +3082,25 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       type: "array",
       items: { $ref: "#/components/schemas/WorkerAssignmentOption" }
     },
+    DesignSignoffCommand: {
+      type: "object", additionalProperties: false,
+      required: ["expectedReviewRoundId", "expectedDesignPlanVersion", "expectedDesignLifecycleVersion", "expectedSourceDigest", "expectedAssignmentDigest", "confirmation", "note", "idempotencyKey"],
+      properties: { expectedReviewRoundId: id, expectedDesignPlanVersion: { type: "integer", minimum: 1 }, expectedDesignLifecycleVersion: { type: "integer", minimum: 0 },
+        expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" }, expectedAssignmentDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        confirmation: { type: "boolean", enum: [true] }, note: { type: "string", nullable: true, maxLength: 2000 }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
+    },
+    DesignSignoffView: {
+      type: "object", required: ["projectId", "estimateId", "state", "responsibleDesigner", "source", "clientApproval", "signoff", "canSignOff", "procurementAllowed", "blockers"],
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+        responsibleDesigner: { type: "object", nullable: true, additionalProperties: true }, source: { type: "object", nullable: true, additionalProperties: true }, clientApproval: { type: "object", nullable: true, additionalProperties: true },
+        signoff: { type: "object", nullable: true, additionalProperties: true }, canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
+        blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
+    },
     DesignPlanTask: {
       type: "object",
       required: ["id", "estimateId", "projectId", "projectName", "clientName", "status", "designPlanVersion", "rooms", "scopes", "lineItems"],
       properties: {
+        designSignoff: { $ref: "#/components/schemas/DesignSignoffView" },
         projectNumber,
         id,
         estimateId: id,
@@ -3094,15 +3126,29 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       type: "object", additionalProperties: false, required: ["id", "deleted"],
       properties: { id, deleted: { type: "boolean", enum: [true] } }
     },
+    DesignLayoutUploadRequest: { type: "object", additionalProperties: false, required: ["file"], properties: {
+      file: { type: "string", format: "binary" }, layoutType: { type: "string", enum: ["layout_2d", "layout_3d"], description: "Required after commercial approval; must match the Client's permanent execution choice. Pre-approval uploads retain existing behavior." }
+    } },
+    DesignLayoutClassificationRequest: { type: "object", additionalProperties: false, required: ["layoutType", "expectedDesignPlanVersion", "idempotencyKey"], properties: {
+      layoutType: { type: "string", enum: ["layout_2d", "layout_3d"] }, expectedDesignPlanVersion: { type: "integer", minimum: 0 }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 }
+    }, description: "Assigned active Designer may label an eligible original draft once. Same authorized command replays; reassignment conflicts. Approved, frozen, deleted and currently submitted content is protected." },
+    DesignLayoutRequirements: { type: "object", additionalProperties: false, required: ["status", "choice", "designPlanVersion", "allowedTypes", "requiredTypes", "coverage", "unclassifiedUploadIds", "missingTypes", "coverageComplete", "blockingReasons", "revisionKey"], properties: {
+      status: { type: "string", enum: ["not_applicable", "waiting_for_choice", "unavailable", "selected"] }, choice: { type: "object", nullable: true, additionalProperties: true }, designPlanVersion: { type: "integer", minimum: 0 },
+      allowedTypes: { type: "array", items: { type: "string", enum: ["layout_2d", "layout_3d"] } }, requiredTypes: { type: "array", items: { type: "string", enum: ["layout_2d", "layout_3d"] } },
+      coverage: { type: "array", items: { type: "object", additionalProperties: false, required: ["layoutType", "uploadIds", "qualifyingUploadIds", "state"], properties: {
+        layoutType: { type: "string", enum: ["layout_2d", "layout_3d"] }, uploadIds: { type: "array", items: id }, qualifyingUploadIds: { type: "array", items: id }, state: { type: "string", enum: ["missing", "processing", "review_pending", "ready"] }
+      } } }, unclassifiedUploadIds: { type: "array", items: id }, missingTypes: { type: "array", items: { type: "string", enum: ["layout_2d", "layout_3d"] } }, coverageComplete: { type: "boolean", description: "Layout coverage only; drawing verification, mapping and prepared-PDF gates still apply." }, blockingReasons: { type: "array", items: { type: "string" } }, revisionKey: { type: "string" }
+    } },
     EstimateDesignUpload: {
       type: "object",
-      required: ["id", "estimateId", "leadId", "originalFilename", "mimeType", "sizeBytes", "uploaderId", "uploadedAt", "extractionStatus", "purpose", "requestReplacement", "failureCode", "failureMessage", "canRetry", "canDelete"],
+      required: ["id", "estimateId", "leadId", "originalFilename", "mimeType", "sizeBytes", "uploaderId", "uploadedAt", "extractionStatus", "purpose", "requestReplacement", "failureCode", "failureMessage", "canRetry", "canDelete", "layoutType", "canClassifyLayoutType", "classificationBlockedReason"],
       properties: {
         id, estimateId: id, leadId: id, uploaderId: id,
         originalFilename: { type: "string" }, mimeType: { type: "string" },
         sizeBytes: { type: "integer", minimum: 0 }, uploadedAt: dateTime,
         extractionStatus: { type: "string" },
         purpose: { type: "string", enum: ["ordinary", "drawing_replacement", "plan_request_replacement"] },
+        layoutType: { type: "string", enum: ["layout_2d", "layout_3d"], nullable: true }, canClassifyLayoutType: { type: "boolean" }, classificationBlockedReason: { type: "string", nullable: true },
         requestReplacement: {
           type: "object",
           nullable: true,
@@ -3143,14 +3189,15 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     PlanDocumentWorkspace: { type: "object", additionalProperties: false, required: ["manifestHash", "readyForSubmission", "documents", "reviewRoundId"], properties: {
       manifestHash: { type: "string" }, readyForSubmission: { type: "boolean" }, reviewRoundId: { type: "string", nullable: true },
       documents: { type: "array", items: { type: "object", required: ["sourceUploadId", "originalFilename", "documentId", "manifestHash", "status", "pageCount", "pdfUrl", "failureCode", "failureMessage"], properties: {
-        sourceUploadId: id, originalFilename: { type: "string" }, documentId: { type: "string", nullable: true }, manifestHash: { type: "string" },
+        layoutType: { type: "string", enum: ["layout_2d", "layout_3d"], nullable: true }, sourceUploadId: id, originalFilename: { type: "string" }, documentId: { type: "string", nullable: true }, manifestHash: { type: "string" },
         status: { type: "string", enum: ["not_prepared", "preparing", "ready", "failed", "blocked"] }, pageCount: { type: "integer", minimum: 0 },
         pdfUrl: { type: "string", nullable: true }, failureCode: { type: "string", nullable: true }, failureMessage: { type: "string", nullable: true }
       } } }
     } },
     EstimateDesignWorkspace: {
-      type: "object", required: ["uploads", "pages", "drawings", "revisions"],
+      type: "object", required: ["uploads", "pages", "drawings", "revisions", "layoutRequirements"],
       properties: {
+        layoutRequirements: { $ref: "#/components/schemas/DesignLayoutRequirements" },
         uploads: { type: "array", items: { $ref: "#/components/schemas/EstimateDesignUpload" } },
         pages: { type: "array", items: { type: "object", additionalProperties: true } },
         drawings: { type: "array", items: { type: "object", additionalProperties: true } },
@@ -3158,9 +3205,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       }
     },
     ...DESIGN_REQUIREMENTS_SCHEMAS,
+    ...EXECUTION_CHOICE_SCHEMAS,
     DesignWorkflowActionRequest: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "action", "idempotencyKey"],
-      description: "key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. A signed checklist is required. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain reviewedDocumentEventId matching Client Kick off operational.submittedDocument.eventId to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched document acknowledgements are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
+      description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, both key confirmations and completed stage, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. A signed checklist is required. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain reviewedDocumentEventId matching Client Kick off operational.submittedDocument.eventId to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched document acknowledgements are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
       properties: { expectedVersion: { type: "integer", minimum: 0 }, action: { type: "string", enum: DESIGN_WORKFLOW_ACTIONS }, stageId: id, idempotencyKey: { type: "string", minLength: 8, maxLength: 120 }, note: { type: "string", maxLength: 2000 }, data: { description: "furniture_scope accepts rooms: [{id, required}], optional notApplicable, and dimensions: [{roomId, items: [{estimateItemId, length, width, uomId}]}]. For both furniture_scope and furniture_upload, an approved estimate item with measurementType count instead requires {estimateItemId, measurementType: count, quantity, uomId}: quantity is a positive safe integer, without length/width/height. Dimensional rows may include measurementType: dimensions. The server derives the required mode solely from the frozen estimate unit (pt/pts/point/points after normalization), not the selected Configuration UOM or item name. Mixed-mode fields are rejected. Legacy pending points with dimensions must be sent back and corrected before approval; completed history remains unchanged. Combined scope submissions require every required room and its selected items plus a supporting proof; they create pending dimensions without approval. Their safe projection exposes requirementsSubmissionEventId. Combined furniture_accept and furniture_scope_return require {submissionEventId} matching that current token; Client approval atomically accepts scope and approves all its dimensions, while return retains values with a mandatory reason. Scope edits replace the token and preserve history; combined required-room submissions cannot be replaced by scope-only input. Legacy scope-only flows remain supported. furniture_upload requires rooms: [{roomId, items: [{estimateItemId, length, width, uomId}]}] and a proof file; positive finite dimensions require an active Configuration UOM ID. A Designer may instead resolve accepted, returned, zero-value-only legacy rooms with {resolveReturnedZeroValueRoomIds: [roomId]} and no file; the server validates the pinned approved source and original returned submission, retains its evidence, marks only those rooms optional, and audits the change. Its code/name are snapshotted in the submission; quantity decimalScale does not round measurements. Existing submitted unit snapshots remain valid after catalog changes. Every positive-value approved-estimate item in each submitted room is required; exact zero-value items are excluded from new submissions, while historical pending reviews retain their original item set. Names and saved IDs are canonicalized by the server. Upload creates pending revisions, never approval. Pending legacy rows without estimateItemId must be returned and resubmitted before approval. furniture_dimensions_approve and furniture_dimensions_return require submissions: [{roomId, submissionEventId}] matching current pending revisions. Legacy scope-only furniture_accept and furniture_scope_return take empty data. Both return actions require a note. Assigned Designers and Clients may upload; only Client-capable actors may review, with proof for representatives. furniture_proceed is retired and rejected. Draft design preparation is unchanged; final submissions require approved current dimensions, except valid already-completed legacy stages.", oneOf: [{ type: "object", additionalProperties: true }, { type: "string", description: "JSON encoded action fields for multipart requests." }] }, file: { type: "string", format: "binary", description: "Required checklist, dimensions evidence or Client representation proof, depending on the action. The measurement sketch is optional." }, mediaFiles: { type: "array", items: { type: "string", format: "binary" }, description: "Repeated multipart parts; one or more site photos/videos required for measurement_complete, with no application media count or size cap. The optional sketch retains the configured document upload limit (25 MiB by default). New measurement data is an empty object; folder URLs are not accepted." } }
     },
     FurnitureUomOption: { type: "object", additionalProperties: false, required: ["id", "code", "name", "decimalScale"], properties: { id, code: { type: "string", minLength: 1, maxLength: 64 }, name: { type: "string", minLength: 1, maxLength: 240 }, decimalScale: { type: "integer", minimum: 0, maximum: 3, description: "Estimate quantity precision; does not round furniture measurements." } } },
@@ -3199,6 +3247,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       "description": "Visibility status from the project-linked approved Estimate source. A source issue must not reveal the design workflow."
     },
     "designerHandoff": { "$ref": "#/components/schemas/DesignerHandoffView" },
+    "executionChoice": { "$ref": "#/components/schemas/ExecutionChoiceView" },
     "floors": {
       "type": "array",
       "items": {
@@ -3822,7 +3871,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       type: "object",
       required: ["id", "projectId", "projectName", "estimateId", "kind", "title", "description", "assigneeRole", "assignedWorker", "sourceSectionId", "roomName", "status", "progress", "version", "openedAt", "updatedAt"],
       properties: {
-        preparationOnly: { type: "boolean", default: false, description: "Site assignment preparation; excluded from execution timing until final approval and payment." },
+        preparationOnly: { type: "boolean", default: false, description: "Site assignment preparation; excluded from execution timing until current quotation and design approval activate execution." },
         id,
         projectId: id,
         projectName: { type: "string" },

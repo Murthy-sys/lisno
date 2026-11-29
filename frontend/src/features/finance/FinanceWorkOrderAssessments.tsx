@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -9,6 +10,7 @@ import { formatPaise } from "./ProjectFinancePanel";
 import { financeWorkOrderKeys, getFinanceWorkOrderAssessment, listFinanceWorkOrders,
   saveFinanceWorkOrderAssessment, type FinanceWorkOrderAssessmentRead } from "./financeWorkOrdersApi";
 import "./finance-work-orders.css";
+import { refreshProcurementLifecycle } from "../procurement/procurementLifecycleQueries";
 
 const rupees = (paise: number) => (paise / 100).toFixed(2);
 const percent = (bps: number) => (bps / 100).toFixed(2);
@@ -27,7 +29,7 @@ function basisPointsFromPercent(value: string): number | null {
   return amount > 10_000n ? null : Number(amount);
 }
 
-function AssessmentEditor({ data, projectId }: { data: FinanceWorkOrderAssessmentRead; projectId: string }) {
+function AssessmentEditor({ data, projectId, disabled }: { data: FinanceWorkOrderAssessmentRead; projectId: string; disabled: boolean }) {
   const client = useQueryClient();
   const assessment = data.assessment;
   const [editingVersion, setEditingVersion] = useState(assessment?.version ?? 0);
@@ -41,6 +43,7 @@ function AssessmentEditor({ data, projectId }: { data: FinanceWorkOrderAssessmen
   const [ruleReference, setRuleReference] = useState(assessment?.withholdingRuleReference ?? "");
   const [reason, setReason] = useState(assessment?.reason ?? "");
   const [localError, setLocalError] = useState("");
+  const designBlocked = disabled || !designSignoffAllowed(data.designSignoff, projectId);
   const staleDraft = editingVersion !== (assessment?.version ?? 0);
   function loadLatestReview() {
     setInvoiceNumber(assessment?.invoiceNumber ?? "");
@@ -56,6 +59,7 @@ function AssessmentEditor({ data, projectId }: { data: FinanceWorkOrderAssessmen
     setLocalError("");
   }
   const save = useMutation({ mutationFn: () => {
+    if (designBlocked) throw new Error("Designer signoff is required before recording this invoice review.");
     const totalPaise = paiseFromRupees(invoiceTotal);
     const basisPaise = paiseFromRupees(tdsBasis);
     const rateBasisPoints = basisPointsFromPercent(tdsRate);
@@ -79,7 +83,8 @@ function AssessmentEditor({ data, projectId }: { data: FinanceWorkOrderAssessmen
     setEditingVersion(saved.version);
     await Promise.all([
       client.invalidateQueries({ queryKey: financeWorkOrderKeys.assessment(data.order.id) }),
-      client.invalidateQueries({ queryKey: ["finance", "work-orders", projectId] })
+      client.invalidateQueries({ queryKey: ["finance", "work-orders", projectId] }),
+      refreshProcurementLifecycle(client)
     ]);
   }, onError: (error) => setLocalError(error instanceof ApiError ? error.message : error instanceof Error ? error.message : "The invoice review could not be saved.") });
 
@@ -88,21 +93,22 @@ function AssessmentEditor({ data, projectId }: { data: FinanceWorkOrderAssessmen
       <dl><div><dt>Contract net</dt><dd>{formatPaise(data.order.netPaise)}</dd></div>
         <div><dt>Quoted GST</dt><dd>{formatPaise(data.order.gstPaise)}</dd></div>
         <div><dt>Contract gross</dt><dd>{formatPaise(data.order.totalPaise)}</dd></div></dl></div>
+    <DesignSignoffNotice projectId={projectId} view={data.designSignoff} />
     {assessment ? <p role="status">Reviewed version {assessment.version}: TDS {formatPaise(assessment.tdsPaise)}; net payable {formatPaise(assessment.netPayablePaise)}.</p> :
       <p>Invoice amount and withholding are pending Finance review. The schedule is contractual and does not record payment.</p>}
     {staleDraft ? <p role="alert" className="finance-work-orders__stale">This invoice review changed while you were editing. Load the latest version before saving. <button type="button" onClick={loadLatestReview}>Load latest review</button></p> : null}
-    <form onSubmit={(event) => { event.preventDefault(); if (!staleDraft) save.mutate(); }}>
-      <Field id="finance-invoice-number" label="Invoice number" required>{control => <Input {...control} value={invoiceNumber} maxLength={120} disabled={save.isPending} onChange={event => setInvoiceNumber(event.target.value)} />}</Field>
-      <Field id="finance-invoice-date" label="Invoice date" required>{control => <Input {...control} type="date" value={invoiceDate} disabled={save.isPending} onChange={event => setInvoiceDate(event.target.value)} />}</Field>
-      <Field id="finance-invoice-evidence" label="Invoice evidence reference" required hint="Record the authenticated document reference used in your review.">{control => <Input {...control} value={evidence} maxLength={500} disabled={save.isPending} onChange={event => setEvidence(event.target.value)} />}</Field>
-      <Field id="finance-invoice-total" label="Invoice total (₹, including tax)" required>{control => <Input {...control} inputMode="decimal" value={invoiceTotal} disabled={save.isPending} onChange={event => setInvoiceTotal(event.target.value)} />}</Field>
-      <Field id="finance-tds-basis" label="TDS basis (₹)" required>{control => <Input {...control} inputMode="decimal" value={tdsBasis} disabled={save.isPending} onChange={event => setTdsBasis(event.target.value)} />}</Field>
-      <Field id="finance-tds-rate" label="TDS rate (%)" required>{control => <Input {...control} inputMode="decimal" value={tdsRate} disabled={save.isPending} onChange={event => setTdsRate(event.target.value)} />}</Field>
-      <Field id="finance-withholding-date" label="Withholding effective date" required>{control => <Input {...control} type="date" value={effectiveDate} disabled={save.isPending} onChange={event => setEffectiveDate(event.target.value)} />}</Field>
-      <Field id="finance-rule-reference" label="Withholding rule reference" required>{control => <Input {...control} value={ruleReference} maxLength={500} disabled={save.isPending} onChange={event => setRuleReference(event.target.value)} />}</Field>
-      <Field id="finance-assessment-reason" label="Review reason" required>{control => <Textarea {...control} value={reason} maxLength={2000} disabled={save.isPending} onChange={event => setReason(event.target.value)} />}</Field>
+    <form onSubmit={(event) => { event.preventDefault(); if (!staleDraft && !designBlocked) save.mutate(); }}>
+      <Field id="finance-invoice-number" label="Invoice number" required>{control => <Input {...control} value={invoiceNumber} maxLength={120} disabled={save.isPending || designBlocked} onChange={event => setInvoiceNumber(event.target.value)} />}</Field>
+      <Field id="finance-invoice-date" label="Invoice date" required>{control => <Input {...control} type="date" value={invoiceDate} disabled={save.isPending || designBlocked} onChange={event => setInvoiceDate(event.target.value)} />}</Field>
+      <Field id="finance-invoice-evidence" label="Invoice evidence reference" required hint="Record the authenticated document reference used in your review.">{control => <Input {...control} value={evidence} maxLength={500} disabled={save.isPending || designBlocked} onChange={event => setEvidence(event.target.value)} />}</Field>
+      <Field id="finance-invoice-total" label="Invoice total (₹, including tax)" required>{control => <Input {...control} inputMode="decimal" value={invoiceTotal} disabled={save.isPending || designBlocked} onChange={event => setInvoiceTotal(event.target.value)} />}</Field>
+      <Field id="finance-tds-basis" label="TDS basis (₹)" required>{control => <Input {...control} inputMode="decimal" value={tdsBasis} disabled={save.isPending || designBlocked} onChange={event => setTdsBasis(event.target.value)} />}</Field>
+      <Field id="finance-tds-rate" label="TDS rate (%)" required>{control => <Input {...control} inputMode="decimal" value={tdsRate} disabled={save.isPending || designBlocked} onChange={event => setTdsRate(event.target.value)} />}</Field>
+      <Field id="finance-withholding-date" label="Withholding effective date" required>{control => <Input {...control} type="date" value={effectiveDate} disabled={save.isPending || designBlocked} onChange={event => setEffectiveDate(event.target.value)} />}</Field>
+      <Field id="finance-rule-reference" label="Withholding rule reference" required>{control => <Input {...control} value={ruleReference} maxLength={500} disabled={save.isPending || designBlocked} onChange={event => setRuleReference(event.target.value)} />}</Field>
+      <Field id="finance-assessment-reason" label="Review reason" required>{control => <Textarea {...control} value={reason} maxLength={2000} disabled={save.isPending || designBlocked} onChange={event => setReason(event.target.value)} />}</Field>
       {localError ? <p role="alert">{localError}</p> : null}
-      <Button type="submit" disabled={staleDraft} busy={save.isPending} busyLabel="Saving review…">{assessment ? "Revise invoice review" : "Record invoice review"}</Button>
+      <Button type="submit" disabled={staleDraft || designBlocked} busy={save.isPending} busyLabel="Saving review…">{assessment ? "Revise invoice review" : "Record invoice review"}</Button>
     </form>
   </section>;
 }
@@ -133,6 +139,6 @@ export function FinanceWorkOrderAssessments({ projectId }: { projectId: string }
       </>}
     {selectedOrderId ? assessment.isPending ? <PageState state="loading" message="Loading invoice review…" /> :
       assessment.isError ? <PageState state="error" message="Invoice review could not be loaded." action={{ label: "Retry", onAction: () => void assessment.refetch() }} /> :
-        <AssessmentEditor key={selectedOrderId} data={assessment.data} projectId={projectId} /> : null}
+        <AssessmentEditor key={selectedOrderId} data={assessment.data} projectId={projectId} disabled={assessment.isFetching || assessment.isError} /> : null}
   </section>;
 }

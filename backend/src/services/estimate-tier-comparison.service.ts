@@ -1,3 +1,5 @@
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
+import { customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
 import { z } from "zod";
 import { KNOWLEDGE_MODE_TIERS, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { ESTIMATE_PRICING_MODES } from "../domain/estimate-mode-pricing.js";
@@ -26,7 +28,9 @@ export const estimateTierComparisonSchema = z.object({
     mainLineId: id, lineItemId: id.optional(), revisionId: id, itemVersion: version, revisionVersion: version, uomId: id,
     quantity: z.number().finite().positive().max(Number.MAX_SAFE_INTEGER),
     pricingMode: z.enum(ESTIMATE_PRICING_MODES).nullable().optional(), modeTier: z.enum(KNOWLEDGE_MODE_TIERS),
-    rateSource: z.enum(["configuration", "manual"]).optional(), manualRateChanged: z.boolean().optional(),
+    rateSource: z.enum(["configuration", "manual", "designer_approved"]).optional(),
+    customizationType: z.enum(["standard", "custom"]).optional(),
+    customCostApproval: z.object({ decisionId: id, sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(), manualRateChanged: z.boolean().optional(),
     selectedInHouseComponentIds: componentIds.optional(),
     dimensions: z.object({ length: z.string().max(32), width: z.string().max(32), height: z.string().max(32) }).strict().optional(),
     expectedDimensionRule: z.unknown().refine(value => readEstimateDimensionRule(value) !== null).optional()
@@ -96,7 +100,19 @@ async function compare(actor: PublicUser, estimate: Row | null, project: Row | n
       const choice = choices.find(choice => choice.modeTier === selectedTier)!;
       let ratePaise = choice.ratePaise, amountPaise = choice.amountPaise;
       let unavailableReason = dimensionIssue ?? choice.unavailableReason;
-      if (tier.modeTier === "current" && (requested.rateSource === "manual" || requested.rateSource === undefined && prior?.rateSource === "manual")) {
+      if (requested.customizationType === "custom" || prior && isCustomCostLine(prior)) {
+        ratePaise = null; amountPaise = null; unavailableReason = "Designer costing and approval are required for this Custom selection.";
+        if (estimate && prior && selectedTier === (prior.modeTier ?? "signature") && mode === prior.pricingMode && !dimensionIssue) {
+          try {
+            const scoped = { ...prior, quantity, dimensions: requested.dimensions ?? prior.dimensions,
+              selectedInHouseComponentIds: requested.selectedInHouseComponentIds ?? prior.selectedInHouseComponentIds };
+            const pricing = await customCostPricingContext(String(estimate._id), scoped, source);
+            const approved = await approvedCustomCostSelling(String(estimate._id), scoped, pricing);
+            if (approved) { ratePaise = approved.ratePaise; amountPaise = approved.amountPaise; unavailableReason = null; }
+          } catch (error) { if (!(error instanceof ApiError)) throw error; }
+        }
+      }
+      else if (tier.modeTier === "current" && (requested.rateSource === "manual" || requested.rateSource === undefined && prior?.rateSource === "manual")) {
         if (requested.manualRateChanged || !prior || prior.rateSource !== "manual" || !money(prior.ratePaise) ||
           requested.modeTier !== (prior.modeTier ?? "signature") || mode !== (prior.pricingMode ?? null)) {
           ratePaise = null; amountPaise = null;

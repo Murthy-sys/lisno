@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,7 +29,7 @@ const item: ProjectProcurementItem = {
   version: 1, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-01T00:00:00.000Z"
 };
 
-const preparation = {
+const preparation = { designSignoff: designSignoffFixture("project-one"),
   projectId: "project-one",
   estimateSource: { estimateId: "estimate-one", estimateVersion: 2, estimateReviewRoundId: "review-one" },
   approvedEstimatePaise: 1000000, committedPaise: 0, committedGstPaise: 0, committedTotalPaise: 0, remainingPaise: 1000000,
@@ -919,7 +920,7 @@ describe("purchase order drafting", () => {
     expect(within(draft).getByRole("textbox", { name: "Terms" })).toHaveValue("Stored vendor draft");
   });
 
-  it("offers reasoned removal of an older-version child when preparation fails with a source conflict", async () => {
+  it("retains older-version history but blocks removal when preparation cannot verify designer signoff", async () => {
     permissions.push("procurement.items.read", "procurement.items.manage");
     const stale = { ...item, id: "item-old", itemName: "Historical panel", version: 4,
       estimateSource: { ...item.estimateSource!, estimateVersion: 1 } };
@@ -950,13 +951,10 @@ describe("purchase order drafting", () => {
     expect(await screen.findByText("Historical panel")).toBeVisible();
     expect(screen.getByText(/Linked to older approved estimate version 1/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Review assignment" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Remove item" }));
-    await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
-    const dialog = await screen.findByRole("alertdialog", { name: "Remove Historical panel?" });
-    await user.type(within(dialog).getByRole("textbox", { name: "Reason" }), "Recreate under approved estimate version two");
-    await user.click(within(dialog).getByRole("button", { name: "Remove item" }));
-    await waitFor(() => expect(deletes).toEqual([{ expectedVersion: 4, reason: "Recreate under approved estimate version two" }]));
-    expect(await screen.findByText("Estimate items and modes")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Remove item" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Designer signoff status unavailable").length).toBeGreaterThan(0);
+    expect(reads).not.toHaveBeenCalled();
+    expect(deletes).toEqual([]);
   });
 
   it("recovers after an in-session approval advance even when the failed preparation query retains old data", async () => {

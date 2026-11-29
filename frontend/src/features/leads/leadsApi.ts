@@ -3,6 +3,7 @@ import type { EstimateAggregatePricing } from "../../../../shared/estimation/est
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
+import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 import { apiClient, type PaginatedData } from "../../api/client";
 import type {
   DesignPlanStatus,
@@ -46,7 +47,7 @@ export interface LegacyEstimateLineInput {
 export type EstimateClassification = "standard" | "special";
 export type EstimateCustomizationType = "standard" | "custom";
 export type EstimatePricingMode = "pmc" | "sub_vendor" | "in_house";
-export type EstimateRateSource = "configuration" | "manual";
+export type EstimateRateSource = "configuration" | "manual" | "designer_approved";
 
 export interface ConfiguredEstimateLineInput {
   source: "configuration";
@@ -59,6 +60,7 @@ export interface ConfiguredEstimateLineInput {
   pricingBasis?: typeof ESTIMATE_COMPONENT_PRICING_BASIS;
   componentPricingFingerprint?: string;
   rateSource?: EstimateRateSource;
+  customCostApproval?: CustomCostApprovalReference;
   id?: string;
   catalogueId: string;
   roomId: string;

@@ -1,3 +1,5 @@
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
+import { assertEstimateCustomCostingReady, normalizeCustomCostLine, customCostEstimateTotals } from "../services/estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments, estimatePmcPaymentsAreValid } from "../domain/estimate-pmc-payment-split.js";
 import { readSavedQuotationPdf } from "../services/quotation-draft-pdf.service.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
@@ -79,6 +81,7 @@ const configuredEstimateLineSchema = z.object({
   itemType: z.enum(["main_line", "temporary"]).default("main_line"),
   classification: estimateClassificationSchema.optional(),
   customizationType: z.enum(["standard", "custom"]).optional(),
+  customCostApproval: z.object({ decisionId: z.string().min(1), sourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
   pricingMode: z.enum(ESTIMATE_PRICING_MODES).optional(),
   modeTier: z.enum(KNOWLEDGE_MODE_TIERS).optional(),
   rateSource: z.enum(ESTIMATE_RATE_SOURCES).optional(),
@@ -551,8 +554,9 @@ export function createEstimatesRouter(
       const previousRooms = (estimate?.rooms ?? []) as Array<{ id: string; typeId?: string | null }>;
       const previousRoomTypes = new Map(previousRooms.map(room => [room.id, room.typeId]));
       const preservedSnapshotIds = new Set<string>();
-      const lineItems = await mapSequential(inputLines, async (line, index) => {
-        if (line.source !== "configuration") {
+      const lineItems: Record<string, any>[] = await mapSequential(inputLines, async (incoming, index) => {
+        if (incoming.source !== "configuration") {
+          const line = incoming;
           const candidates = previousLines.filter((prior) => line.id !== undefined && prior.id === line.id);
           const previous = candidates.length === 1 ? candidates[0] : undefined;
           if (!unchangedSavedEstimatePrice(line, previous)) throw estimatePriceReadOnly();
@@ -565,6 +569,7 @@ export function createEstimatesRouter(
             source: "legacy" as const, amount, amountPaise: amount * 100
           };
         }
+        let line: z.infer<typeof configuredEstimateLineSchema> = incoming;
         const prior = previousConfigured.get(`${line.roomId}\u0000${line.mainLineId}`);
         if (line.id !== undefined && (!prior || line.id !== prior.id)) throw estimatePriceReadOnly();
         const firstSave = configured.get(line.mainLineId);
@@ -619,6 +624,42 @@ export function createEstimatesRouter(
         }
         const classification = line.classification ?? (prior?.classification === "special" ? "special" : "standard");
         const pricingMode = line.pricingMode ?? prior?.pricingMode as EstimatePricingMode | undefined;
+        const customizationType = line.customizationType ?? prior?.customizationType ?? "standard";
+        if (line.itemType === "main_line" && customizationType === "custom") {
+          const modeTier = line.modeTier ?? prior?.modeTier ?? "signature";
+          const mode = pricingMode ?? "sub_vendor";
+          if (!estimatePricingMetadataIsValid({ classification, pricingMode: mode, modeTier, rateSource: "configuration" })) {
+            throw new ApiError(400, "ESTIMATE_PRICING_MODE_INVALID", "Select a valid pricing mode for this Custom item.");
+          }
+          const tier = estimatorCatalogueTierPricing(snapshot.line, modeTier);
+          const selection = mode === "in_house" ? tier?.inHousePolicy?.state === "ready"
+            ? [...tier.inHousePolicy.componentIds] : line.selectedInHouseComponentIds ?? prior?.selectedInHouseComponentIds : undefined;
+          const measurements = configuredLineMeasurements(line, prior, snapshot.line);
+          const next = { ...currentConfiguredFields(snapshot, modeTier as KnowledgeModeTier),
+            id: typeof prior?.id === "string" ? prior.id : `estimate-line-${randomUUID()}`,
+            source: "configuration", catalogueId: line.mainLineId, roomId: line.roomId, roomName: line.roomName,
+            classification, customizationType: "custom", pricingMode: mode, selectedInHouseComponentIds: selection,
+            specification: null, unit: snapshot.line.uom.name, quantity: measurements.quantity,
+            ...(measurements.dimensionRule === undefined ? {} : { dimensionRule: measurements.dimensionRule }),
+            ...(measurements.dimensions === undefined ? {} : { dimensions: measurements.dimensions }),
+            included: line.included, recommendationSourceMainLineIds: line.recommendationSourceMainLineIds ?? prior?.recommendationSourceMainLineIds };
+          return normalizeCustomCostLine(estimate ? String(estimate._id) : null, next, prior, snapshot, session);
+        }
+        // Switching back to Standard uses the current Configuration price, never the former custom override.
+        if (prior?.customizationType === "custom" && customizationType === "standard") {
+          const tier = estimatorCatalogueTierPricing(snapshot.line, line.modeTier ?? prior.modeTier ?? "signature");
+          const mode = pricingMode ?? "sub_vendor";
+          const payable = mode === "pmc" ? calculateEstimatePmcPayable(tier?.pmcPricing, line.quantity, snapshot.line.uom.decimalScale) : null;
+          line = { ...line, rateSource: "configuration", ratePaise: mode === "in_house" && tier?.inHouseComponents ? null :
+            mode === "pmc" ? payable?.revisedUnitRatePaise ?? null : tier?.modeBaseRatesPaise[mode] ?? null,
+            itemVersion: snapshot.line.itemVersion, revisionVersion: snapshot.line.revisionVersion, revisionId: snapshot.line.revisionId };
+          if (mode === "in_house" && tier?.inHouseComponents) {
+            const selection = resolveEstimateInHouseSelection(snapshot, (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier, line.selectedInHouseComponentIds);
+            const price = await resolveEstimateComponentPricing(snapshot, (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier, line.quantity, selection, session);
+            line = { ...line, pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricingFingerprint: price.inputFingerprint,
+              selectedInHouseComponentIds: selection as string[] };
+          }
+        }
         if (prior?.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.included && line.pricingMode !== "pmc" && line.pricingMode !== "sub_vendor" && line.rateSource === undefined && line.pricingBasis === undefined) {
           throw new ApiError(409, "ESTIMATE_COMPONENT_PRICING_REQUIRED", "Refresh the component-calculated line before saving it.");
         }
@@ -723,7 +764,9 @@ export function createEstimatesRouter(
       }
       const { totalPaise, roundOffPaise } = rounded;
       let pmcPayments: ReturnType<typeof buildEstimatePmcPayments>;
-      try { pmcPayments = buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
+      try { pmcPayments = lineItems.some(line => line.included && isCustomCostLine(line) && line.pricingMode === "pmc" && line.amountPaise === null)
+        ? customCostEstimateTotals(lineItems) as ReturnType<typeof buildEstimatePmcPayments>
+        : buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
       catch { throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Refresh and save the PMC pricing before continuing."); }
       const isIncomplete = lineItems.some((line) => line.source === "configuration" && line.included && line.ratePaise === null && !estimateComponentLineAmountIsValid(line));
       const leadProjectId = lead.projectId ?? null;
@@ -796,6 +839,7 @@ export function createEstimatesRouter(
     if (estimate && isCollaborativeEstimate(estimate) && req.body?.expectedVersion !== estimate.version) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "Refresh the estimate before submitting it.");
     if (estimate) assertEstimateEditable(estimate);
     if (!estimate || estimate.lineItems.every((line: { included: boolean }) => !line.included)) throw new ApiError(409, "ESTIMATE_EMPTY", "Select at least one estimate item before submitting.");
+    await assertEstimateCustomCostingReady(estimate.toObject());
     assertEstimateReadyToSubmit(estimate.lineItems);
     await assertEstimateCurrentConfiguration(estimate.toObject());
     const approvalRequired = estimate.estimation?.workflowVersion !== 3 && estimate.total > 1_500_000;
@@ -825,6 +869,7 @@ export function createEstimatesRouter(
       if (!current) throw new ApiError(409, "ESTIMATE_LOCKED", "The estimate changed before it could be submitted.");
       if (!canStaffEditEstimate(req.authenticatedUser!, current)) throw estimateNotFound();
       await requireEstimateStaffActor(req.authenticatedUser!.id, current, session, req.authenticatedUser!.role);
+      await assertEstimateCustomCostingReady(current.toObject(), session);
       assertEstimateReadyToSubmit(current.lineItems);
       await fenceEstimateConfigurationDependencies(current.toObject().lineItems, session);
       await assertEstimateCurrentConfiguration(current.toObject(), session);
@@ -851,6 +896,13 @@ export function createEstimatesRouter(
     const filter = { _id: req.params.estimateId, ...estimateStaffReadFilter(req.authenticatedUser!) };
     const estimate = await EstimateModel.findOne(filter).lean();
     if (!estimate || !canStaffEditEstimate(req.authenticatedUser!, estimate)) throw estimateNotFound();
+    await requireEstimateStaffActor(req.authenticatedUser!.id, estimate, undefined, req.authenticatedUser!.role);
+    if (["sent_to_client", "client_approved"].includes(effectiveCommercialStatus(estimate))) {
+      const historical = await EstimateClientReviewRoundModel.findOne({ estimateId: estimate._id, status: { $in: ["pending", "approved"] } })
+        .sort({ sendGeneration: -1, estimateVersion: -1 }).select({ _id: 1 }).lean();
+      if (historical) { sendDownload(res, await revisions.readPdf(req.authenticatedUser!, String(estimate._id), String(historical._id))); return; }
+    }
+    await assertEstimateCustomCostingReady(estimate);
     if (estimate.lineItems.some((line: { source?: string; included?: boolean; ratePaise?: number | null }) =>
       line.source === "configuration" && line.included && line.ratePaise == null && !estimateComponentLineAmountIsValid(line))) {
       throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Enter all selected selling rates before downloading a proposal PDF.");
@@ -866,6 +918,10 @@ export function createEstimatesRouter(
       preparedBy: req.authenticatedUser!.name
     });
     const pdf = await estimatePdf.generate(await presentEstimateInHouseResponse(toEstimatePdfInput(estimate, lead, proposal)));
+    const latest = await EstimateModel.findOne({ ...filter, version: estimate.version }).lean();
+    if (!latest) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "The estimate changed while its PDF was generated.");
+    await requireEstimateStaffActor(req.authenticatedUser!.id, latest, undefined, req.authenticatedUser!.role);
+    await assertEstimateCustomCostingReady(latest);
     res.set("Content-Type", "application/pdf").set("Content-Disposition", `attachment; filename="${pdf.filename}"`).send(pdf.bytes);
   } catch (error) { next(error); } });
 
@@ -1093,7 +1149,8 @@ async function assertEstimateCurrentConfiguration(
     }
     const modeTier = line.modeTier ?? "signature";
     const tierPricing = estimatorCatalogueTierPricing(source.line, modeTier);
-    const currentPmc = line.included !== false && line.pricingMode === "pmc" ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, Number(line.quantity), source.line.uom.decimalScale) : null;
+    const custom = isCustomCostLine(line);
+    const currentPmc = !custom && line.included !== false && line.pricingMode === "pmc" ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, Number(line.quantity), source.line.uom.decimalScale) : null;
     const fields = currentConfiguredFields(source, modeTier as KnowledgeModeTier);
     if (Object.entries(fields).some(([field, value]) => !["designRules", "designRulesDigest", "estimateNotes", "dimensionRule"].includes(field) &&
       (field === "clientVisible" ? line[field] !== false : field === "dimensionsMandatory" ? line[field] === true : field === "modeTier" ? line[field] ?? "signature" : line[field]) !== value) ||
@@ -1101,10 +1158,10 @@ async function assertEstimateCurrentConfiguration(
       line.included === true && !estimateLineDimensionsValid(line) ||
       designRulesDigest(line.designRules) !== source.line.designRulesDigest ||
       JSON.stringify(line.estimateNotes ?? []) !== JSON.stringify(source.line.estimateNotes) ||
-      line.included !== false && line.pricingMode === "pmc" && (!currentPmc ||
+      !custom && line.included !== false && line.pricingMode === "pmc" && (!currentPmc ||
         (line.pmcPaymentSplit as { marginBps?: number; lisnoAmountPaise?: number } | undefined)?.marginBps !== currentPmc.pmcMarginBps ||
         (line.pmcPaymentSplit as { lisnoAmountPaise?: number } | undefined)?.lisnoAmountPaise !== currentPmc.pmcMarginAmountPaise) ||
-      !tierPricing || (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
+      !tierPricing || !custom && (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
         ? !await currentEstimateComponentPricingMatches(line, source, session)
         : line.included !== false && !currentEstimateLineRateMatches(line, tierPricing, source.line.uom.decimalScale))) {
       throw new ApiError(409, "ESTIMATE_CONFIGURATION_CHANGED",

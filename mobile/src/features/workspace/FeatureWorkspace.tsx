@@ -30,6 +30,7 @@ import { MessagesWorkspace } from "../messages/MessagesWorkspace";
 import { SuperAdminMobileDashboard } from "../dashboard/SuperAdminMobileDashboard";
 import { LeadPipelineWorkspace } from "../estimate-authoring/LeadPipelineWorkspace";
 import { StaffEstimateQueue } from "../estimate-authoring/StaffEstimateQueue";
+import { CustomCostingInbox } from "../custom-costing/CustomCostingInbox";
 import { MyRequestsWorkspace } from "../vendor-requests";
 import { PaymentConfirmationsWorkspace } from "../workflows/PaymentConfirmationsWorkspace";
 import { ProcurementApprovalScreen } from "../procurement/ProcurementApprovalScreen";
@@ -71,6 +72,7 @@ export function FeatureWorkspace({ destination, session, initialProjectId }: { r
   if (destination.id === "team" || destination.id === "organization") return <ManagementWorkspace session={session} onOpenProject={(recordId) => router.push({ pathname: "/record/[featureId]/[recordId]", params: { featureId: "projects", recordId } })} />;
   if (destination.id === "users") return <UsersWorkspace session={session} />;
   if (destination.id === "access-review" || destination.id === "access-self") return <AccessRequestsWorkspace session={session} mode={destination.id === "access-self" ? "self" : "review"} />;
+  if (destination.id === "custom-costing") return <CustomCostingInbox session={session} />;
   if (destination.id === "staff-estimates") return <StaffEstimateQueue session={session} onOpenLead={(leadId) => router.push({ pathname: "/staff-estimate/[leadId]", params: { leadId, from: "staff-estimates" } })} />;
   if (destination.id === "my-requests") return <MyRequestsWorkspace session={session} />;
   if (destination.id === "payment-confirmations") return <PaymentConfirmationsWorkspace session={session} />;

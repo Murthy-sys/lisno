@@ -1,3 +1,4 @@
+import { canPerformOperation } from "../../core/session/operationCapabilities";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { AuthenticatedSession } from "../../contracts/session";
@@ -9,7 +10,7 @@ import { Choice, CommandFeedback, p, Panel, useProcurementCommand, useProcuremen
 const RECEIPT_POLICY = { acceptedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"], maxBytes: 25 * 1024 * 1024 } as const;
 function sourceKey(record: Record<string, unknown>): string | null { const source = record.estimateSource; return isRecord(source) && typeof source.sourceLineItemKey === "string" ? source.sourceLineItemKey : typeof record.sourceLineItemKey === "string" ? record.sourceLineItemKey : null; }
 export function ProcurementProject({ projectId, data, session, onRefresh, procurementContext }: { readonly projectId: string; readonly data: unknown; readonly session: AuthenticatedSession; readonly onRefresh: () => void; readonly procurementContext?: ProcurementContext }) {
-  const ownContext = useProcurementContext(session); const c = procurementContext ?? ownContext; const records = extractRecords(data); const canPost = c.can("POST /procurement/projects/:projectId/expenses");
+  const ownContext = useProcurementContext(session, procurementContext ? undefined : projectId); const c = procurementContext ?? ownContext; const records = extractRecords(data); const canPost = c.can("POST /procurement/projects/:projectId/expenses");
   const [selected, setSelected] = useState<string | null>(null); const [amount, setAmount] = useState(""); const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10)); const [description, setDescription] = useState(""); const [vendor, setVendor] = useState(""); const [reference, setReference] = useState(""); const [receipt, setReceipt] = useState<SelectedAsset | null>(null); const [progress, setProgress] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
   const alive = useRef(true); const pickerVersion = useRef(0); const pickerActive = useRef(false); const selectedAsset = useRef<SelectedAsset | null>(null);
@@ -30,7 +31,7 @@ export function ProcurementProject({ projectId, data, session, onRefresh, procur
   }
   useEffect(() => { alive.current = true; return () => { alive.current = false; pickerVersion.current += 1; release(selectedAsset.current); selectedAsset.current = null; }; }, []);
   const command = useProcurementCommand(async () => { await c.refresh(); onRefresh(); });
-  useEffect(() => { if (!canPost || command.accessLost) clearDraft(); }, [canPost, command.accessLost]);
+  useEffect(() => { if (!canPerformOperation(session, "POST /procurement/projects/:projectId/expenses") || command.accessLost) clearDraft(); }, [session, command.accessLost]);
   const record = records.find(value => sourceKey(value) === selected);
   useProcurementFormGuard(c, Boolean(selected && (amount || description || vendor || reference || receipt || picking)), command.pending || command.uncertain);
   const choose = async () => {

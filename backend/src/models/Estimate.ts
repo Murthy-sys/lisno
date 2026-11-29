@@ -30,7 +30,11 @@ const estimateLineSchema = new Schema({
   customizationType: { type: String, enum: ["standard", "custom"], default: undefined },
   pricingMode: { type: String, enum: ["pmc", "sub_vendor", "in_house"], default: undefined },
   modeTier: { type: String, enum: KNOWLEDGE_MODE_TIERS, default: undefined },
-  rateSource: { type: String, enum: ["configuration", "manual"], default: undefined },
+  rateSource: { type: String, enum: ["configuration", "manual", "designer_approved"], default: undefined },
+  customCostApproval: { type: new Schema({
+    decisionId: { type: String, required: true },
+    sourceFingerprint: { type: String, required: true, match: /^[a-f0-9]{64}$/u }
+  }, { _id: false, strict: "throw" }), default: undefined },
   pricingBasis: { type: String, enum: [ESTIMATE_COMPONENT_PRICING_BASIS], default: undefined },
   componentPricing: { type: Schema.Types.Mixed, default: undefined, validate: (value: unknown) => value === undefined || readEstimateComponentPricing(value) !== null },
   pmcVendorPayable: { type: Boolean, cast: false, validate: (value: unknown) => value === true, default: undefined },

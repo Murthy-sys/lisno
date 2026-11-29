@@ -1,0 +1,243 @@
+import { layoutChoiceFixture } from "./fixtures/design-layout.js";
+import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
+import mongoose from "mongoose";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DesignSignoffCommand, DesignSignoffView } from "../src/contracts/design-signoff.js";
+import { AuditEventModel } from "../src/models/AuditEvent.js";
+import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
+import { EstimateModel } from "../src/models/Estimate.js";
+import { ProjectModel } from "../src/models/Project.js";
+import { UserModel } from "../src/models/User.js";
+import { createMongoRepository } from "../src/repositories/mongo.js";
+import { createAuditService } from "../src/services/audit.service.js";
+import type { PublicUser } from "../src/services/auth.service.js";
+import { assertDesignSignoffForProcurement, readDesignSignoff, signOffDesign } from "../src/services/design-signoff.service.js";
+import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+
+const AT = new Date("2026-11-28T09:00:00.000Z");
+const designer: PublicUser = { id: "signer-a", name: "Designer A", email: "designer-a@example.test", role: "designer" };
+const other: PublicUser = { id: "signer-b", name: "Designer B", email: "designer-b@example.test", role: "designer" };
+function command(view: DesignSignoffView, key = "signoff-command-a"): DesignSignoffCommand {
+  const s = view.source!;
+  return { expectedReviewRoundId: s.reviewRoundId, expectedDesignPlanVersion: s.designPlanVersion,
+    expectedDesignLifecycleVersion: s.designLifecycleVersion, expectedSourceDigest: s.sourceDigest,
+    expectedAssignmentDigest: s.assignmentDigest, confirmation: true, note: "Ready for procurement", idempotencyKey: key };
+}
+
+describe("immutable designer signoff and Procurement fence", () => {
+  let database: Awaited<ReturnType<typeof startMongoReplicaSet>>;
+  const release = vi.fn(async () => {});
+  const audit = createAuditService(createMongoRepository());
+  const sign = async (input?: DesignSignoffCommand, actor = designer, projectId = "project-a") => signOffDesign({ actor, projectId,
+    command: input ?? command(await readDesignSignoff(projectId, undefined, actor)), audit, now: () => AT, release });
+  beforeAll(async () => { database = await startMongoReplicaSet("designer_signoff"); await DesignPlanSignoffModel.createIndexes(); }, 120_000);
+  afterAll(async () => { await database?.stop(); });
+  beforeEach(async () => {
+    await database.clear(); release.mockClear();
+    for (const [projectId, actor] of [["project-a", designer], ["project-b", other]] as const) {
+      await UserModel.collection.insertOne({ _id: actor.id, name: actor.name, role: "designer", active: true, deletedAt: null });
+      await ProjectModel.collection.insertOne({ _id: projectId, name: projectId, status: "active", primaryDesignerId: actor.id,
+        assignedDesignerIds: [actor.id], designTeamVersion: 0, estimateRequirementsVersion: 0, actualStartAt: AT });
+      await EstimateModel.collection.insertOne({ _id: `estimate-${projectId}`, projectId, status: "client_approved", designPlanStatus: "approved",
+        designPlanVersion: 1, designLifecycleVersion: 0, designPlanDesignerId: actor.id, designPlanAssignedAt: AT });
+      await DesignPlanReviewRoundModel.collection.insertOne({ _id: `round-${projectId}`, projectId, estimateId: `estimate-${projectId}`,
+        designPlanVersion: 1, status: "approved", decision: "approve", decidedAt: AT, decidedById: "client", decidedByName: "Client",
+        decisionSource: "client_portal", submittedRevisionIds: [`revision-${projectId}`], attachments: [{ uploadId: `upload-${projectId}`, sha256: "a".repeat(64) }] });
+    }
+  });
+
+  it("blocks an already-active unsigned project, signs once and preserves Client approval and start date", async () => {
+    const before = await readDesignSignoff("project-a", undefined, designer);
+    expect(before).toMatchObject({ state: "awaiting_designer_signoff", canSignOff: true, procurementAllowed: false });
+    await expect(mongoose.connection.transaction(session => assertDesignSignoffForProcurement("project-a", session))).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    const request = command(before);
+    const signed = await sign(request);
+    expect(signed).toMatchObject({ state: "signed_off", canSignOff: false, procurementAllowed: true, signoff: { signerId: designer.id } });
+    expect(await sign(request)).toEqual(signed);
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "design_plan_signed_off" })).toBe(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect((await ProjectModel.findById("project-a").lean())!.actualStartAt).toEqual(AT);
+    expect((await DesignPlanReviewRoundModel.findById("round-project-a").lean())!.decidedById).toBe("client");
+    await expect(mongoose.connection.transaction(session => assertDesignSignoffForProcurement("project-a", session))).resolves.toMatchObject({ procurementAllowed: true });
+  });
+
+  it("keeps completed projects read-only while preserving an authorized exact signoff replay", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { status: "completed" } });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ canSignOff: false, procurementAllowed: false });
+    await expect(sign(request)).rejects.toMatchObject({ code: "PROJECT_COMPLETED" });
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { status: "active" } });
+    const signed = await sign(request);
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { status: "completed" }, $inc: { estimateRequirementsVersion: 1 } });
+    expect(await sign(request)).toEqual(signed);
+    await expect(sign({ ...request, idempotencyKey: "new-completed-signoff" })).rejects.toMatchObject({ code: "PROJECT_COMPLETED" });
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "design_plan_signed_off" })).toBe(1);
+  });
+
+  it("allows only one signature when different commands race for the same approved source", async () => {
+    const source = await readDesignSignoff("project-a", undefined, designer);
+    const outcomes = await Promise.allSettled([sign(command(source, "signoff-first-command")), sign(command(source, "signoff-second-command"))]);
+    expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter(result => result.status === "rejected")).toHaveLength(1);
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "design_plan_signed_off" })).toBe(1);
+  });
+
+  it("serializes a first Client execution choice against Procurement using the approved legacy signature", async () => {
+    await sign();
+    let resume!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const paused = new Promise<void>(resolve => { reached = resolve; });
+    const original = EstimateModel.updateOne.bind(EstimateModel);
+    let first = true;
+    const spy = vi.spyOn(EstimateModel, "updateOne").mockImplementation(((...args: any[]) => {
+      if (first && args[1]?.$inc?.procurementSourceEpoch) {
+        first = false;
+        return (async () => { reached(); await gate; return original(...args as Parameters<typeof original>); })();
+      }
+      return original(...args as Parameters<typeof original>);
+    }) as typeof EstimateModel.updateOne);
+    const mutation = mongoose.connection.transaction(async session => {
+      await assertDesignSignoffForProcurement("project-a", session);
+      await ProjectModel.updateOne({ _id: "project-a" }, { $set: { name: "Should not commit" } }, { session });
+    }).catch(error => error);
+    try {
+      await paused;
+      const choice = layoutChoiceFixture("project-a", "option_1");
+      await mongoose.connection.transaction(session => createMongoRepository(session).saveDesignWorkflowState("project-a", 0,
+        choice.state, { purpose: "execution_choice" }));
+      resume();
+      expect(await mutation).toMatchObject({ code: "DESIGN_SIGNOFF_SOURCE_ISSUE" });
+      expect((await ProjectModel.findById("project-a").lean())!.name).toBe("project-a");
+      expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+    } finally { resume(); await mutation; spy.mockRestore(); }
+  });
+
+  it("rejects signing when responsible Designer reassignment wins before the source fence", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    let resume!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const paused = new Promise<void>(resolve => { reached = resolve; });
+    const original = EstimateModel.updateOne.bind(EstimateModel);
+    let first = true;
+    const spy = vi.spyOn(EstimateModel, "updateOne").mockImplementation(((...args: any[]) => {
+      if (first && args[1]?.$inc?.procurementSourceEpoch) {
+        first = false;
+        return (async () => { reached(); await gate; return original(...args as Parameters<typeof original>); })();
+      }
+      return original(...args as Parameters<typeof original>);
+    }) as typeof EstimateModel.updateOne);
+    const signing = sign(request).catch(error => error);
+    try {
+      await paused;
+      await mongoose.connection.transaction(async session => {
+        await EstimateModel.updateOne({ _id: "estimate-project-a" }, { $set: { designPlanDesignerId: other.id } }, { session });
+        await ProjectModel.updateOne({ _id: "project-a" }, { $set: { primaryDesignerId: other.id }, $inc: { designTeamVersion: 1 } }, { session });
+      });
+      resume();
+      expect(await signing).toMatchObject({ code: "DESIGN_SIGNOFF_UNAVAILABLE" });
+      expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
+    } finally { resume(); await signing; spy.mockRestore(); }
+  });
+
+  it("requires approved evidence for both layouts when the project requires 2D and 3D", async () => {
+    await DesignWorkflowStateModel.collection.insertOne({ _id: "project-a", executionChoice: {
+      optionId: "option_1", definitionVersion: 1, historyEventId: "choice-a", selectedAt: AT.toISOString(),
+      selectedById: "client", keyCollectionStageId: "keys", phaseIds: ["layout_2d", "layout_3d", "selections", "renders", "production"]
+    } } as never);
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, { $set: {
+      attachments: [{ uploadId: "two-dimensional", sha256: "a".repeat(64), layoutType: "layout_2d" }]
+    } });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "source_issue", canSignOff: false });
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, { $push: {
+      attachments: { uploadId: "three-dimensional", sha256: "b".repeat(64), layoutType: "layout_3d" }
+    } });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_designer_signoff", canSignOff: true });
+  });
+
+  it("rejects a signoff when a requirements change wins after the approved source was read", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    let releaseFence!: () => void;
+    let reachedFence!: () => void;
+    const held = new Promise<void>(resolve => { reachedFence = resolve; });
+    const releaseGate = new Promise<void>(resolve => { releaseFence = resolve; });
+    const original = EstimateModel.updateOne.bind(EstimateModel);
+    let paused = false;
+    const spy = vi.spyOn(EstimateModel, "updateOne").mockImplementation(((...args: any[]) => {
+      if (!paused && args[1]?.$inc?.procurementSourceEpoch) {
+        paused = true;
+        return (async () => { reachedFence(); await releaseGate; return original(...args as Parameters<typeof original>); })();
+      }
+      return original(...args as Parameters<typeof original>);
+    }) as typeof EstimateModel.updateOne);
+    const result = sign(request).catch(error => error);
+    try {
+      await held;
+      await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
+      releaseFence();
+      expect(await result).toMatchObject({ code: "DESIGN_SIGNOFF_SOURCE_CHANGED" });
+      expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
+      expect(release).not.toHaveBeenCalled();
+    } finally { releaseFence(); await result; spy.mockRestore(); }
+  });
+
+  it("rejects another designer and Admin impersonation without disclosing source data", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    await expect(sign(request, other)).rejects.toMatchObject({ status: 404 });
+    await expect(sign(request, { ...designer, role: "super_admin" })).rejects.toMatchObject({ status: 404 });
+    await expect(sign(request, designer, "project-b")).rejects.toMatchObject({ status: 404 });
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
+  });
+
+  it("requires current Client approval and an unchanged source/assignment token", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { designTeamVersion: 1 } });
+    await expect(sign(request)).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_SOURCE_CHANGED" });
+    await EstimateModel.updateOne({ _id: "estimate-project-a" }, { $set: { designPlanStatus: "ready_for_client" } });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_client_approval", canSignOff: false });
+    await expect(sign(request)).rejects.toMatchObject({ code: "DESIGN_CLIENT_APPROVAL_REQUIRED" });
+  });
+
+  it("retains a signature across acknowledgement/team CAS changes but not a design source change", async () => {
+    const signed = await sign();
+    await EstimateModel.updateOne({ _id: "estimate-project-a" }, { $inc: { designLifecycleVersion: 1 } });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { designTeamVersion: 1 } });
+    expect(await readDesignSignoff("project-a")).toMatchObject({ state: "signed_off", signoff: { id: signed.signoff!.id } });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "stale", canSignOff: true, procurementAllowed: false,
+      signoff: { id: signed.signoff!.id } });
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+  });
+
+  it("supports legacy records without lifecycle CAS fields and already-final-approved V2 designs", async () => {
+    await EstimateModel.collection.updateOne({ _id: "estimate-project-a" }, { $unset: { designLifecycleVersion: "" } });
+    await expect(sign()).resolves.toMatchObject({ state: "signed_off" });
+    await ProjectModel.updateOne({ _id: "project-b" }, { $set: { estimationWorkflowVersion: 2 } });
+    await EstimateModel.collection.updateOne({ _id: "estimate-project-b" }, { $set: { estimation: { workflowVersion: 2,
+      approvedDesignScopeRevision: 1, designScopeRevision: 1, editClosedAt: AT, finalApproval: { reviewRoundId: "final-approved" } } } });
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-b" }, { $set: { designScopeRevision: 1 } });
+    await expect(sign(undefined, other, "project-b")).resolves.toMatchObject({ state: "signed_off" });
+  });
+
+  it("deduplicates concurrent exact commands and rejects different payload reuse", async () => {
+    const request = command(await readDesignSignoff("project-a", undefined, designer));
+    const [a, b] = await Promise.all([sign(request), sign(request)]);
+    expect(a).toEqual(b);
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "design_plan_signed_off" })).toBe(1);
+    await expect(sign({ ...request, note: "different" })).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+  });
+
+  it("rolls back signature and audit if transactional release fails", async () => {
+    release.mockRejectedValueOnce(new Error("release failed"));
+    await expect(sign()).rejects.toThrow("release failed");
+    expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
+    expect(await AuditEventModel.countDocuments({ action: "design_plan_signed_off" })).toBe(0);
+  });
+});

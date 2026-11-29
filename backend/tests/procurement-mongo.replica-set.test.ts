@@ -6,6 +6,10 @@ import { Readable } from "node:stream";
 
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
+import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
+import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
 
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
@@ -66,6 +70,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await replica.clear();
   await createFixture();
+  await seedApprovedDesignSignoff(PROJECT_ID, NOW);
 });
 
 afterAll(async () => {
@@ -73,6 +78,20 @@ afterAll(async () => {
 });
 
 describe("Procurement approved-item workspace and receipt ledger", () => {
+  it("preserves saved expenses and exact receipt replay while signoff blocks new expense storage", async () => {
+    const storage = new MemoryStorage(); const service = procurementService(storage);
+    const first = await service.postExpense(procurementActor(), PROJECT_ID, expenseInput(), receiptUpload());
+    const before = await FinanceLedgerEntryModel.find({ projectId: PROJECT_ID }).lean();
+    await DesignPlanSignoffModel.deleteMany({ projectId: PROJECT_ID });
+    expect((await service.listProjects(procurementActor()))[0]?.designSignoff).toMatchObject({ procurementAllowed: false });
+    const replay = await service.postExpense(procurementActor(), PROJECT_ID, expenseInput(), receiptUpload());
+    expect(replay).toMatchObject({ replayed: true, entry: { id: first.entry.id } });
+    await expect(service.postExpense(procurementActor(), PROJECT_ID, expenseInput({ idempotencyKey: "unsigned-new-expense" }), receiptUpload()))
+      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    expect(storage.files.size).toBe(1);
+    expect(storage.deleted).toHaveLength(0);
+    expect(await FinanceLedgerEntryModel.find({ projectId: PROJECT_ID }).lean()).toEqual(before);
+  });
   it("adds live Project ID metadata without rewriting the approved procurement source", async () => {
     await LeadModel.collection.insertOne({ _id: "procurement-lead", projectId: PROJECT_ID, projectNumber: "Lisno000012" });
     const before = await EstimateClientReviewRoundModel.findById(ROUND_ID).lean();
@@ -91,9 +110,11 @@ describe("Procurement approved-item workspace and receipt ledger", () => {
     expect(projects).toHaveLength(1);
     expect(projects[0]).toMatchObject({ preparationSource: { kind: "approved_pre", sourceSnapshotId: ROUND_ID },
       issueReadiness: { required: true, canIssue: false } });
-    const source = await mongoose.connection.transaction(session => procurementItemSourceSnapshot(PROJECT_ID, session, true));
+    const source = await mongoose.connection.transaction(session => procurementItemSourceSnapshot(PROJECT_ID, session));
     expect(source).toMatchObject({ estimateVersion: 1, designPlanVersion: 0, designPlanApprovedAt: null,
       preparationSource: { kind: "approved_pre" } });
+    await expect(mongoose.connection.transaction(session => procurementItemSourceSnapshot(PROJECT_ID, session, true)))
+      .rejects.toMatchObject({ status: 409 });
     await expect(service.postExpense(procurementActor(), PROJECT_ID, expenseInput(), receiptUpload()))
       .rejects.toMatchObject({ status: 409 });
     expect(await FinanceLedgerEntryModel.countDocuments()).toBe(0);
@@ -159,7 +180,7 @@ describe("Procurement approved-item workspace and receipt ledger", () => {
     expect(portfolio).toMatchObject({ trackedProjects: 1, approvedAmountPaise: dashboard.approvedAmountPaise });
   });
 
-  it("reads each current client from the same project without extra queries or writes", async () => {
+  it("reads each current client and signoff from the same project with bounded reads and no writes", async () => {
     await createGalleryPeerFixture();
     const storage = new MemoryStorage();
     const service = procurementService(storage);
@@ -204,10 +225,13 @@ describe("Procurement approved-item workspace and receipt ledger", () => {
     }, {});
     expect(counts).toEqual({
       [`${LeadModel.collection.name}.find`]: 1,
-      [`${UserModel.collection.name}.findOne`]: 1,
-      [`${EstimateModel.collection.name}.find`]: 1,
+      [`${UserModel.collection.name}.findOne`]: 3,
+      [`${EstimateModel.collection.name}.find`]: 3,
       [`${ProjectWorkflowTaskModel.collection.name}.find`]: 1,
-      [`${ProjectModel.collection.name}.findOne`]: 2,
+      [`${ProjectModel.collection.name}.findOne`]: 4,
+      [`${DesignPlanReviewRoundModel.collection.name}.findOne`]: 2,
+      [`${DesignPlanSignoffModel.collection.name}.findOne`]: 2,
+      [`${DesignWorkflowStateModel.collection.name}.findOne`]: 2,
       [`${EstimateClientReviewRoundModel.collection.name}.find`]: 2,
       [`${ProjectFinanceBucketModel.collection.name}.findOne`]: 2,
       [`${FinanceLedgerEntryModel.collection.name}.find`]: 2,
@@ -1385,6 +1409,7 @@ async function createGalleryPeerFixture() {
       approvedGstPaise: 90_000, approvedContractTotalPaise: 590_000,
       targetProfitPaise: 100_000, costBudgetPaise: 400_000 })
   ]);
+  await seedApprovedDesignSignoff(projectId, NOW);
 }
 
 async function createFixture() {

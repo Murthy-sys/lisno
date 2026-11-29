@@ -31,6 +31,31 @@ function graph(): Partial<Record<SyncCollection, SyncDocument[]>> {
 }
 
 describe("estimator sync planned integrity", () => {
+  it("accepts ordinary Work revision defaults without changing legacy digests", () => {
+    const rows = graph();
+    rows[C.lines]![0] = { ...rows[C.lines]![0], status: "active", activeRevisionId: "revision", draftRevisionId: null };
+    rows[C.revisions]![0] = { ...rows[C.revisions]![0], status: "active", category: "work", material: null,
+      activatedAt: date, activatedById: "actor", contentDigest: createKnowledgeRevisionDigest({ mainLineId: "line", revisionNumber: 1,
+        sections: [{ sectionKey: "overview", applicability: "not_configured", payload: {} }] }) };
+    expect(validatePlannedIntegrity(fixture("source", rows), fixture("target", rows), [], []).conflicts).toEqual([]);
+  });
+  it.each(["work", "material"])("blocks %s revisions carrying Material data until sync supports its option lineage", category => {
+    const rows = graph();
+    rows[C.revisions]![0] = { ...rows[C.revisions]![0], category, material: { brandId: "material-brand", packSize: "20 kg" } };
+    expect(codes(validatePlannedIntegrity(fixture("source", rows), fixture("target", rows), [], [])))
+      .toContain("SOURCE_MATERIAL_SYNC_UNSUPPORTED");
+  });
+  it.each([{ materialItems: [] }, { materialItems: [{ id: "entry-a", packSize: "20 kg", pricePaise: 12345 }] }])("blocks collection-backed sync while verifying its stored digest", ({ materialItems }) => {
+    const rows = graph();
+    rows[C.lines]![0] = { ...rows[C.lines]![0], status: "active", activeRevisionId: "revision", draftRevisionId: null };
+    rows[C.revisions]![0] = { ...rows[C.revisions]![0], status: "active", category: "work", material: null, materialItems,
+      activatedAt: date, activatedById: "actor", contentDigest: createKnowledgeRevisionDigest({ mainLineId: "line", revisionNumber: 1,
+        category: "work", material: null, materialItems, sections: [{ sectionKey: "overview", applicability: "not_configured", payload: {} }] }) };
+    const result = codes(validatePlannedIntegrity(fixture("source", rows), fixture("target", rows), [], []));
+    expect(result).toContain("SOURCE_MATERIAL_SYNC_UNSUPPORTED");
+    expect(result).not.toContain("SOURCE_REVISION_CONTENT_DIGEST_INVALID");
+    expect(result).not.toContain("SOURCE_SCHEMA_INVALID");
+  });
   it("validates complete synthetic graph without creating Mongoose models", () => {
     const rows = graph();
     const source = fixture("source", rows);

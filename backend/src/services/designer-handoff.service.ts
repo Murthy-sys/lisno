@@ -82,6 +82,7 @@ export async function readDesignerHandoffSource(repository: AppRepository, proje
     result.designer = { id: designer.id, name: designer.name };
     result.assignmentRevision = createHash("sha256").update(JSON.stringify({ projectId: project.id, clientId: project.clientId,
       teamVersion: project.designTeamVersion ?? 0, designerId, approval: result.approval, acceptedRequest: result.evidence.acceptedRequest })).digest("hex");
+    if (result.executionAvailable) result.executionAvailable = (await repository.findProjectDesignSignoff(project.id)).procurementAllowed;
     return result;
   } catch (error) {
     if (!(error instanceof RepositoryConflictError)) throw error;

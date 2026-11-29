@@ -1,3 +1,6 @@
+import type { DesignSignoffCommand, DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, signOffDesign, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
+import { assertDesignLayoutSubmission } from "./design-layout-requirements.service.js";
 import { readProjectNumber, projectNumberStateConflict } from "../domain/project-number.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { assignmentConflict, projectManagerProjectIds, resolveProjectManagerAssignment, setProjectManagerAssignment } from "./project-manager-assignment.service.js";
@@ -5,7 +8,6 @@ import { isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { fenceCollaborativeEstimate } from "./estimate-collaboration-policy.service.js";
 import { QuotationDesignHandoffModel } from "../models/QuotationDesignHandoff.js";
 import { assertProjectWorkOrderIssueEligible } from "./project-work-order-eligibility.service.js";
-import { DesignWorkflowStateModel } from "../models/DesignWorkflowState.js";
 import type { PreparedPlanDocuments } from "../contracts/estimate-plan-document.js";
 import { createEstimatePlanDocumentService } from "./estimate-plan-document.service.js";
 import { randomUUID } from "node:crypto";
@@ -48,6 +50,7 @@ import { EstimatePlanChangeRequestModel } from "../models/EstimatePlanChangeRequ
 import { LeadModel } from "../models/Lead.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
 import { ProjectModel } from "../models/Project.js";
+import { ProjectPurchaseOrderModel } from "../models/ProjectPurchaseOrder.js";
 import { ProjectWorkflowTaskModel } from "../models/ProjectWorkflowTask.js";
 import { UserModel } from "../models/User.js";
 import { createMongoRepository } from "../repositories/mongo.js";
@@ -57,7 +60,7 @@ import type { PublicUser } from "./auth.service.js";
 import type { DesignPlanMailer } from "./design-plan-mailer.js";
 import { synchronizeEstimateDesignReviewState } from "./estimate-design-review-state.js";
 import { approvePlanTargetsForDrawingRevision } from "./estimate-plan-review.service.js";
-import type { OpenFinanceBucketInput } from "./project-finance.service.js";
+import { openProjectFinanceBucket, type OpenFinanceBucketInput } from "./project-finance.service.js";
 import { assertDesignWorkflowSubmissionAllowed, reconcileWorkflowRoomScope } from "./design-workflow-state.service.js";
 import { quotationApprovalPublicFields, resolveCurrentQuotationApproval, type QuotationApprovalResolution } from "./quotation-approval-state.service.js";
 
@@ -72,6 +75,7 @@ const DOWNSTREAM_EXECUTION_TASK_KINDS = [
 ] as const;
 
 export interface DesignPlanTaskDto {
+  designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
   leadId?: string;
   estimationWorkflowVersion?: 2 | 3;
@@ -182,6 +186,7 @@ export interface ProjectWorkflowSectionAssignmentDto {
 }
 
 export interface ProjectWorkflowService {
+  signOffDesign(actor: PublicUser, projectId: string, command: DesignSignoffCommand): Promise<DesignSignoffView>;
   reconcileDesignScope(actor: PublicUser, projectId: string, expectedDesignPlanVersion: number, expectedScopeRevision: number): Promise<{ designPlanVersion: number; designScopeRevision: number }>;
   listAssignableDesigners(
     actor: PublicUser
@@ -289,6 +294,52 @@ export function createProjectWorkflowService(input: {
   const planDocuments = createEstimatePlanDocumentService({ storage: input.storage, now });
 
   const service: ProjectWorkflowService = {
+    async signOffDesign(actor, projectId, command) {
+      return signOffDesign({ actor, projectId, command, audit: input.audit, now, release: async (estimate, at, session) => {
+        if (estimate.estimation?.workflowVersion === 3) {
+          await recordQuotationDesignHandoff(estimate, actor.id, at, session);
+          return;
+        }
+        if (estimate.estimation?.workflowVersion === 2) {
+          if (estimate.estimation.finalApproval) await activateCollaborativeProjectWorkflow(projectId, actor.id, at, session);
+          return;
+        }
+        const project = await ProjectModel.findById(projectId).session(session).lean();
+        if (project?.status !== "planning") return;
+        await generateDownstreamTasks(
+          estimate,
+          Number(estimate.designPlanVersion),
+          at,
+          session
+        );
+        if (input.finance) {
+          await input.finance.open({
+            projectId: String(estimate.projectId),
+            designPlanVersion: Number(estimate.designPlanVersion),
+            openedById: actor.id,
+            occurredAt: at,
+            fallbackBaseline: {
+              estimateId: String(estimate._id),
+              estimateVersion: Number(estimate.version),
+              estimateReviewRoundId: null,
+              approvedSubtotalRupees: Number(estimate.subtotal),
+              approvedGstRupees: Number(estimate.gst),
+              approvedContractTotalRupees: Number(estimate.total),
+              ...(estimate.subtotalPaise == null ? {} : { approvedSubtotalPaise: Number(estimate.subtotalPaise) }),
+              ...(estimate.gstPaise == null ? {} : { approvedGstPaise: Number(estimate.gstPaise) }),
+              ...(estimate.totalPaise == null ? {} : { approvedContractTotalPaise: Number(estimate.totalPaise) }),
+              ...(estimate.roundOffPaise === undefined ? {} : { approvedRoundOffPaise: estimate.roundOffPaise })
+            }
+          }, session);
+        }
+        await ProjectModel.updateOne(
+          { _id: estimate.projectId, status: "planning" },
+          { $set: { status: "active", actualStartAt: at, updatedAt: at } },
+          { session: session }
+        );
+        await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: at } }, { session });
+      } });
+    },
     async reconcileDesignScope(actor, projectId, expectedDesignPlanVersion, expectedScopeRevision) {
       return withMongoTransaction(async session => {
         const user = await UserModel.findOne({ _id: actor.id, role: actor.role, active: true }).session(session).lean();
@@ -349,7 +400,7 @@ export function createProjectWorkflowService(input: {
         const project = projectById.get(String(estimate.projectId));
         if (!lead || !project) return null;
         const approval = estimate.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate) : undefined;
-        return { ...taskDto(estimate, project, lead, actor.id, approval), projectNumber: numbers.get(String(project._id)) ?? null };
+        return { ...taskDto(estimate, project, lead, actor.id, approval), designSignoff: await readDesignSignoff(String(project._id), undefined, actor), projectNumber: numbers.get(String(project._id)) ?? null };
       }));
       return tasks.filter((task): task is NonNullable<typeof task> => task !== null);
     },
@@ -421,8 +472,10 @@ export function createProjectWorkflowService(input: {
         throw new ApiError(409, "DESIGN_PLAN_DOCUMENT_NOT_READY", "Prepare the updated full PDF before submitting for Client review.");
       }
       await planDocuments.validateForSubmission(estimateId, preparedDocuments, submittedRevisionIds, session);
+      const designLayoutSnapshot = await assertDesignLayoutSubmission(estimate, session, preparedDocuments);
       const attachmentSnapshots = preparedDocuments.documents.map((document) => ({
         uploadId: document.sourceUploadId,
+        ...(document.manifest.layoutType ? { layoutType: document.manifest.layoutType } : {}),
         filename: document.filename,
         mimeType: document.mimeType,
         byteSize: document.byteSize,
@@ -436,6 +489,7 @@ export function createProjectWorkflowService(input: {
       await DesignPlanReviewRoundModel.create([{
         _id: roundId,
         designRequirementsReadiness,
+        ...(designLayoutSnapshot ? { designLayoutSnapshot } : {}),
         estimateId,
         projectId: String(project._id),
         leadId: String(lead._id),
@@ -1384,8 +1438,9 @@ export function createProjectWorkflowService(input: {
           if (assignment.state !== "assigned" || assignment.ownerId !== actor.id || assignment.task?.id !== String(task._id)) notFound();
         }
 
+        if (task.kind === "procurement") await assertDesignSignoffForProcurement(String(task.projectId), session);
         if (task.preparationOnly === true) {
-          throw new ApiError(409, "WORK_ORDER_NOT_READY", "Site execution starts after final approval and initial payment.");
+          throw new ApiError(409, "WORK_ORDER_NOT_READY", "Site execution starts after current quotation and design approval.");
         }
 
         const currentVersion = Number(task.version ?? 1);
@@ -1513,6 +1568,8 @@ export function createProjectWorkflowService(input: {
             status: { $ne: "completed" }
           }).session(session);
           if (!remainingExecutionTask) {
+            const issuedProcurement = await ProjectPurchaseOrderModel.exists({ projectId: task.projectId, approvedRevisionId: { $type: "string" }, cancelledAt: null }).session(session);
+            if (issuedProcurement) throw new ApiError(409, "PROCUREMENT_LIFECYCLE_ADOPTION_REQUIRED", "Set up this project's Procurement lifecycle before final closure. Procurement readiness and the existing Client and Super Admin signoff are required.");
             const completedProject = await ProjectModel.findOneAndUpdate(
               {
                 _id: task.projectId,
@@ -1787,45 +1844,11 @@ async function finalizeDesignApproval(input: {
     { session: input.session }
   );
   requireMatched(estimateUpdated, "This Design plan changed before approval was recorded.");
-  if (quotation) await recordQuotationDesignHandoff({ ...input.estimate, designPlanStatus: "approved",
-    estimation: { ...input.estimate.estimation, approvedDesignScopeRevision: input.estimate.estimation.designScopeRevision, designApproval } },
-    input.actorId, input.occurredAt, input.session);
-  if (!collaborative) await generateDownstreamTasks(
-    input.estimate,
-    Number(input.round.designPlanVersion),
-    input.occurredAt,
-    input.session
-  );
-  if (input.finance && !collaborative) {
-    await input.finance.open({
-      projectId: String(input.estimate.projectId),
-      designPlanVersion: Number(input.round.designPlanVersion),
-      openedById: input.actorId,
-      occurredAt: input.occurredAt,
-      fallbackBaseline: {
-        estimateId: String(input.estimate._id),
-        estimateVersion: Number(input.estimate.version),
-        estimateReviewRoundId: null,
-        approvedSubtotalRupees: Number(input.estimate.subtotal),
-        approvedGstRupees: Number(input.estimate.gst),
-        approvedContractTotalRupees: Number(input.estimate.total),
-        ...(input.estimate.subtotalPaise == null ? {} : { approvedSubtotalPaise: Number(input.estimate.subtotalPaise) }),
-        ...(input.estimate.gstPaise == null ? {} : { approvedGstPaise: Number(input.estimate.gstPaise) }),
-        ...(input.estimate.totalPaise == null ? {} : { approvedContractTotalPaise: Number(input.estimate.totalPaise) }),
-        ...(input.estimate.roundOffPaise === undefined ? {} : { approvedRoundOffPaise: input.estimate.roundOffPaise })
-      }
-    }, input.session);
-  }
-  if (!collaborative) await ProjectModel.updateOne(
-    { _id: input.estimate.projectId, status: "planning" },
-    { $set: { status: "active", actualStartAt: input.occurredAt, updatedAt: input.occurredAt } },
-    { session: input.session }
-  );
   await LeadModel.updateOne(
     { _id: input.estimate.leadId, projectId: input.estimate.projectId },
     {
       $set: {
-        nextAction: quotation ? "Procurement handoff; confirm payment before issuing work orders" : collaborative ? "Final estimate approval" : "project kickoff",
+        nextAction: "Awaiting designer signoff",
         nextActionAt: input.occurredAt
       }
     },
@@ -1958,7 +1981,7 @@ async function activatePreparationSiteTask(
   };
   await new ProjectWorkflowTaskModel({ ...current, ...activation, version: current.version + 1 }).validate();
   // The source and phase remain schema-immutable for every ordinary write.
-  // This validated, versioned one-way payment transition is the sole exception.
+  // This validated, versioned one-way execution activation is the sole exception.
   const changed = await ProjectWorkflowTaskModel.collection.updateOne({
     _id: current._id,
     projectId,
@@ -2564,10 +2587,12 @@ export async function ensureQuotationDesignTask(estimate: Row, occurredAt: Date,
   return openedAt;
 }
 
-/** Immutable commercial/design binding. Execution still has a separate payment/issue gate. */
+/** Immutable commercial/design binding and transactional execution activation. */
 export async function recordQuotationDesignHandoff(estimate: Row, actorId: string, occurredAt: Date, session: mongoose.ClientSession) {
   const lifecycle = estimate.estimation;
   if (lifecycle?.workflowVersion !== 3 || !lifecycle.designApproval) return;
+  const signoff = await readDesignSignoff(String(estimate.projectId), session);
+  if (!signoff.procurementAllowed || !signoff.signoff) return;
   const effective = await resolveCurrentQuotationApproval(estimate, session);
   if (!effective.currentQuotationApproval) return;
   const quote = effective.currentQuotationApproval;
@@ -2580,14 +2605,15 @@ export async function recordQuotationDesignHandoff(estimate: Row, actorId: strin
   if (!approved) throw new ApiError(409, "DESIGN_SOURCE_CONFLICT", "The approved design source is unavailable.");
   const key = { estimateId: String(estimate._id), estimateReviewRoundId: quote.reviewRoundId, designReviewRoundId: design.reviewRoundId };
   await QuotationDesignHandoffModel.updateOne(key, { $setOnInsert: { ...key, _id: `quotation-handoff-${randomUUID()}`,
-    projectId: String(estimate.projectId), estimateVersion: quote.estimateVersion, designPlanVersion: design.designPlanVersion,
+    projectId: String(estimate.projectId), signoffId: signoff.signoff.id, estimateVersion: quote.estimateVersion, designPlanVersion: design.designPlanVersion,
     designScopeRevision: lifecycle.designScopeRevision, actorId, occurredAt } }, { session, upsert: true, runValidators: true });
   if (design.estimateReviewRoundId !== quote.reviewRoundId) {
     await EstimateModel.updateOne({ _id: estimate._id, "estimation.designApproval.reviewRoundId": design.reviewRoundId },
     { $set: { "estimation.designApproval.estimateReviewRoundId": quote.reviewRoundId } }, { session, runValidators: true });
   }
   await ProjectWorkflowTaskModel.updateOne({ estimateId: String(estimate._id), kind: "procurement" },
-    { $set: { description: "Quotation and uploaded design approved. Review procurement; work-order issuing still requires payment and source checks." } }, { session });
+    { $set: { description: "Quotation and uploaded design approved. Review procurement and the remaining work-order release checks." } }, { session });
+  await activateCollaborativeProjectWorkflow(String(estimate.projectId), actorId, occurredAt, session);
 }
 
 export async function ensureCollaborativePreparationTask(estimate: Row, occurredAt: Date, session: mongoose.ClientSession) {
@@ -2601,7 +2627,7 @@ export async function ensureCollaborativePreparationTask(estimate: Row, occurred
     await ProjectWorkflowTaskModel.updateOne({ dedupeKey: blueprint.dedupeKey }, { $setOnInsert: {
       _id: `workflow-task-${randomUUID()}`, ...blueprint,
       title: preparationOnly ? "Prepare Site supervision" : blueprint.kind === "finance" ? "Review provisional project budget" : blueprint.title,
-      description: "Prepare and review the approved pre-estimate. Execution and work orders require final approval and initial payment.",
+      description: "Prepare and review the approved pre-estimate. Execution and work orders require current quotation and design approval.",
       projectId: String(estimate.projectId), estimateId, designPlanVersion: Number(estimate.designPlanVersion ?? 0),
       assigneeUserId: preparationOnly ? managerAssignment.ownerId : null, status: "open", progress: 0, version: 1, openedAt: occurredAt,
       preparationOnly,
@@ -2613,22 +2639,29 @@ export async function ensureCollaborativePreparationTask(estimate: Row, occurred
 }
 
 export async function activateCollaborativeProjectWorkflow(projectId: string, actorId: string, occurredAt: Date, session: mongoose.ClientSession) {
+  const project = await ProjectModel.findById(projectId).session(session).lean();
+  if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
+  if (![2, 3].includes(project.estimationWorkflowVersion)) return;
+  if (!(await readDesignSignoff(projectId, session)).procurementAllowed) return;
+  await assertProjectWorkOrderIssueEligible(projectId, session);
   const estimate = await EstimateModel.findOne({ projectId, "estimation.workflowVersion": { $in: [2, 3] } }).session(session).lean();
   const effective = estimate?.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate, session) : null;
   const final = estimate?.estimation?.workflowVersion === 3 ? effective?.currentQuotationApproval : estimate?.estimation?.finalApproval;
   const design = estimate?.estimation?.workflowVersion === 3 ? estimate.estimation.designApproval : { reviewRoundId: final?.designReviewRoundId, designPlanVersion: final?.designPlanVersion };
-  const payment = await DesignWorkflowStateModel.findById(projectId).session(session).lean();
   if (!estimate || !final || !design?.reviewRoundId || !design.designPlanVersion ||
     estimate.estimation.workflowVersion === 3 && (!effective?.currentQuotationApproved ||
-      design.estimateReviewRoundId !== final.reviewRoundId || payment?.initialPaymentEstimateId !== String(estimate._id) || payment?.initialPaymentEstimateVersion !== final.estimateVersion) ||
+      design.estimateReviewRoundId !== final.reviewRoundId) ||
     estimate.designPlanStatus !== "approved" || estimate.estimation.approvedDesignScopeRevision !== final.designScopeRevision ||
-    final.designScopeRevision !== estimate.estimation.designScopeRevision || payment?.initialPaymentReviewRoundId !== final.reviewRoundId ||
-    payment.initialPaymentDesignReviewRoundId !== design.reviewRoundId || !payment.initialPaymentAt)
-    throw new ApiError(409, "PROJECT_EXECUTION_BLOCKED", "Final estimate, design and initial payment must match before execution starts.");
-  const executionOpenedAt = new Date(payment.initialPaymentAt);
-  if (!Number.isFinite(executionOpenedAt.getTime()) || executionOpenedAt > occurredAt) throw new ApiError(409, "PROJECT_EXECUTION_BLOCKED", "The initial payment date is invalid for execution activation.");
+    final.designScopeRevision !== estimate.estimation.designScopeRevision)
+    throw new ApiError(409, "PROJECT_EXECUTION_BLOCKED", "Current quotation and design approval must match before execution starts.");
+  if (project.status !== "planning" && project.status !== "active") return;
+  const executionOpenedAt = new Date(project.actualStartAt ?? occurredAt);
+  if (!Number.isFinite(occurredAt.getTime()) || !Number.isFinite(executionOpenedAt.getTime()) || executionOpenedAt > occurredAt)
+    throw new ApiError(409, "PROJECT_EXECUTION_BLOCKED", "The execution activation date is invalid.");
   await fenceCollaborativeEstimate(estimate, session);
-  if (estimate.estimation.workflowVersion === 3) await assertProjectWorkOrderIssueEligible(projectId, session);
+  await openProjectFinanceBucket({ projectId, designPlanVersion: design.designPlanVersion, openedById: actorId,
+    occurredAt: executionOpenedAt }, session);
+  if (project.status === "active") return;
   await generateDownstreamTasks(estimate, design.designPlanVersion, executionOpenedAt, session);
   await ProjectModel.updateOne({ _id: projectId, status: "planning" }, { $set: { status: "active", actualStartAt: executionOpenedAt, updatedAt: occurredAt } }, { session });
   await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: executionOpenedAt } }, { session });

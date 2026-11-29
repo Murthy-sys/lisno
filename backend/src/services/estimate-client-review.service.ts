@@ -1026,6 +1026,8 @@ function mapSnapshot(row: Row): EstimateClientReviewSnapshot {
         ...(lineItem.pmcVendorPayable === undefined ? {} : { pmcVendorPayable: true as const }),
         ...(lineItem.pmcPaymentSplit === undefined ? {} : { pmcPaymentSplit: readEstimatePmcPaymentSplit(lineItem.pmcPaymentSplit)! }),
         ...(lineItem.rateSource === undefined ? {} : { rateSource: stringField(lineItem, "rateSource") as EstimateRateSource }),
+        ...(lineItem.customizationType === undefined ? {} : { customizationType: lineItem.customizationType as "standard" | "custom" }),
+        ...(lineItem.customCostApproval === undefined ? {} : { customCostApproval: lineItem.customCostApproval as import("../contracts/estimate-custom-costing.js").CustomCostApprovalReference }),
         ...(lineItem.selectedInHouseComponentIds === undefined ? {} : { selectedInHouseComponentIds: lineItem.selectedInHouseComponentIds as string[] }),
         ...(lineItem.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing: readEstimateComponentPricing(lineItem.componentPricing)! } : {}),
         specification: null,

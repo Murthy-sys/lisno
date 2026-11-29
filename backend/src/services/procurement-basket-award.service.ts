@@ -1,3 +1,5 @@
+import type { DesignSignoffView } from "../contracts/design-signoff.js";
+import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { fenceBasketConfiguration } from "./procurement-basket-enquiry.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { procurementPreparationProjectFilter, procurementPreparationProjectAllowed } from "./procurement.service.js";
@@ -53,6 +55,7 @@ export interface ProcurementBasketComparisonDto {
   counteroffersHasMore: boolean;
 }
 export interface ProcurementBasketAwardDto {
+  designSignoff?: DesignSignoffView;
   id: string; enquiryId: string; projectId: string; mainBasketId: string; version: number;
   status: "draft" | "pending_approvals" | "ready_to_issue" | "issued" | "rejected";
   requiresRevision: boolean;
@@ -146,6 +149,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
             return String(existing._id);
           tenderConflict("PROCUREMENT_BASKET_AWARD_EXISTS", "This enquiry already has an award proposal. Edit that proposal.");
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         if (enquiry.status !== "sent" || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before selecting an award.");
         const calculation = await prepareAward(enquiry, input.bidId, input.advanceBasisPoints, input.designerId ?? null,
@@ -190,6 +194,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           if (award.lastRequestDigest !== requestDigest) tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This award update key was reused with different terms.");
           return;
         }
+        await assertDesignSignoffForProcurement(projectId, session);
         const revisableStatuses = ["draft", "rejected", "pending_approvals", "ready_to_issue"];
         if (!revisableStatuses.includes(award.status) || award.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", "This award changed. Reload before editing it.");
@@ -243,6 +248,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         if (!["pending_approvals", "ready_to_issue"].includes(award.status) ||
           award.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", "This award changed. Reload before withdrawing it.");
+        await assertDesignSignoffForProcurement(projectId, session);
         const enquiry = await getBasketEnquiry(projectId, basketId, enquiryId, session);
         if (enquiry.status !== "award_pending" || enquiry.latestAwardId !== awardId)
           tenderConflict("PROCUREMENT_BASKET_ENQUIRY_STATE", "This enquiry is not awaiting the current award.");
@@ -291,6 +297,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         }
         if (award.status !== "draft" || award.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", "This award changed. Reload before submitting it.");
+        await assertDesignSignoffForProcurement(projectId, session);
         if (award.requiresRevision)
           tenderConflict("PROCUREMENT_BASKET_REVISION_REQUIRED", "Save a fresh award proposal before submitting it for approval.");
         const proposal = await currentProposal(award, session);
@@ -434,11 +441,12 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           if (replay.slot !== input.slot || replay.decision !== input.decision || (replay.reason ?? null) !== (input.reason ?? null))
             tenderConflict("PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT", "This decision key was reused with different details.");
           return { projectId: String(award.projectId), basketId: String(award.mainBasketId), enquiryId: String(award.enquiryId),
-            autoIssueOnApproval: autoIssueOnApproval && award.status === "ready_to_issue" &&
+            autoIssueOnApproval: autoIssueOnApproval && (await readDesignSignoff(String(award.projectId), session)).procurementAllowed && award.status === "ready_to_issue" &&
               String(proposal._id) === input.proposalRevisionId,
             proposalRevisionId: String(proposal._id), expectedVersion: Number(award.version),
             triggeringApprovalId: String(replay._id) };
         }
+        await assertDesignSignoffForProcurement(String(award.projectId), session);
         if (award.status !== "pending_approvals" || award.version !== input.expectedVersion ||
           String(proposal._id) !== input.proposalRevisionId)
           tenderConflict("PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", "This award changed. Reload before deciding.");
@@ -788,7 +796,7 @@ async function awardDto(award: TenderRow, session: ClientSession): Promise<Procu
       unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints),
       netPaise: Number(line.netPaise), gstPaise: Number(line.gstPaise), totalPaise: Number(line.totalPaise) };
   });
-  return { id: String(award._id), enquiryId: String(award.enquiryId), projectId: String(award.projectId),
+  return { designSignoff: await readDesignSignoff(String(award.projectId), session), id: String(award._id), enquiryId: String(award.enquiryId), projectId: String(award.projectId),
     mainBasketId: String(award.mainBasketId), version: Number(award.version), status: award.status,
     requiresRevision: Boolean(award.requiresRevision),
     autoIssueOnApproval: await automaticIssueEnabled(award, proposal, session),

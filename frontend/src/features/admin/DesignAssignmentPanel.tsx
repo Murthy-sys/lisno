@@ -5,8 +5,7 @@ import { ApiError } from "../../api/client";
 import type { AdminProjectSummary } from "../../api/types";
 import { useAuth } from "../../auth/AuthProvider";
 import { Button } from "../../components/ui/Button";
-import { Field, Input } from "../../components/ui/Field";
-import { PROJECT_LANGUAGE_OPTIONS } from "../../../../shared/projects/projectInitiation";
+import { DesignerSuggestionList, DesignerSuggestionPagination, DesignerSuggestionSearch, designerLanguageLabel as languageLabel } from "../designer/DesignerSuggestionList";
 import { projectReadDenied } from "../projects/projectReadQueries";
 import { AdminDetailSection } from "./AdminDetailSection";
 import { canAssignProjectDesigner, hasInitialEstimateApproval } from "./adminProjectPresentation";
@@ -16,9 +15,6 @@ import {
 } from "../designer/designerAssignmentApi";
 import "../designer/designerHandoff.css";
 
-const languageLabel = (value: string | null) => PROJECT_LANGUAGE_OPTIONS.find(option => option.value === value)?.label ?? "Not provided";
-const languageMatches = { preferred: "Preferred language matches project", known: "Speaks the project’s preferred language", none: "No language match", unknown: "Language match unavailable" };
-const locationMatches = { same_location: "Same area/location", city_text: "City text match", none: "No location match", unknown: "Location match unavailable" };
 type AssignmentAction = { kind: "request"; designerId: string; revision: string } | { kind: "cancel"; requestId: string; designerId: string; version: number };
 type DesignAssignmentPanelProps = { project: AdminProjectSummary; canManage?: boolean };
 
@@ -109,35 +105,24 @@ function ProjectDesignerAssignment({ project, canManage = false, actor }: Design
         </div> : null}
         {data.blockedReason ? <p role="status">{data.blockedReason}</p> : null}
       </> : null}
-      <form className="designer-suggestions__search" onSubmit={event => { event.preventDefault(); setSearch(searchInput.trim()); setOffset(0); }}>
-        <Field id={`designer-search-${project.id}`} label="Search Designers by name">{props => <Input {...props} value={searchInput} onChange={event => setSearchInput(event.target.value)} />}</Field>
-        <Button variant="secondary" type="submit" disabled={assignment.isPending}>Search</Button>
-      </form>
+      <DesignerSuggestionSearch id={`designer-search-${project.id}`} value={searchInput} onChange={setSearchInput}
+        onSearch={() => { setSearch(searchInput.trim()); setOffset(0); }} disabled={assignment.isPending} />
       {designers.isPending ? <p role="status">Loading active Designers…</p> : null}
       {designers.isError ? <div role="alert"><p>Active Designers could not be loaded. Refresh before sending a request.</p><Button variant="secondary" onClick={() => void designers.refetch()}>Retry Designers</Button></div> : null}
       {assignment.isError ? <div role="alert"><p>{assignment.error instanceof ApiError ? assignment.error.message : "The assignment request could not be saved."}</p>{conflict ? <Button variant="secondary" onClick={() => void refresh()}>Refresh assignment</Button> : null}</div> : null}
       {assignment.isSuccess ? <p role="status">{assignment.variables.kind === "cancel" ? "Assignment request cancelled." : assignment.data.status === "pending" ? "Assignment request sent. Waiting for the Designer to accept." : "This assignment request has already been resolved. The assignment details have been refreshed."}</p> : null}
       {data?.items.length === 0 ? <p>No active Designers match this search.</p> : null}
-      {data ? <><ol className="designer-suggestions__list" aria-label="Designer suggestions">{data.items.map(designer => {
+      {data ? <><DesignerSuggestionList items={data.items} renderActions={designer => {
         const pending = pendingByDesigner.get(designer.id);
-        return <li className="designer-suggestion" key={designer.id}>
-        <h3>{designer.name}</h3>
-        <dl><div><dt>Projects handling</dt><dd>{designer.activeProjectCount}</dd></div>
-          <div><dt>Preferred language</dt><dd>{languageLabel(designer.preferredLanguage)}</dd></div>
-          <div><dt>Known languages</dt><dd>{designer.languagesKnown.length ? designer.languagesKnown.map(languageLabel).join(", ") : "Not provided"}</dd></div>
-          <div><dt>Location</dt><dd>{designer.location || "Not provided"}</dd></div></dl>
-        <p className="designer-suggestion__match">{languageMatches[designer.languageMatch]} · {locationMatches[designer.locationMatch]}</p>
-        {designer.blockedReason ? <p>{designer.blockedReason}</p> : null}
-        <div className="designer-assignment-actions">
-          {pending ? <>
-            <p className="designer-suggestion__state">Request sent</p>
-            <Button type="button" variant="secondary" disabled={busy} aria-label={`Cancel assignment request to ${designer.name}`} onClick={() => assignment.mutate({ kind: "cancel", requestId: pending.id, designerId: designer.id, version: pending.version })}>Cancel request</Button>
-          </> : <Button type="button" disabled={busy || !data.canRequest || !data.sourceRevision || !designer.eligible} aria-label={`Send assignment request to ${designer.name}`} onClick={() => {
-            if (data.sourceRevision) assignment.mutate({ kind: "request", designerId: designer.id, revision: data.sourceRevision });
-          }}>Send assignment request</Button>}
-        </div>
-      </li>; })}</ol>
-        <nav className="designer-assignment-pagination" aria-label="Designer suggestions pages"><Button variant="secondary" disabled={offset === 0 || designers.isFetching || assignment.isPending} onClick={() => setOffset(Math.max(0, offset - assignmentPageSize))}>Previous Designers</Button><span>{data.pagination.total} active Designers</span><Button variant="secondary" disabled={!data.pagination.hasMore || designers.isFetching || assignment.isPending} onClick={() => setOffset(offset + assignmentPageSize)}>Next Designers</Button></nav>
+        return pending ? <>
+          <p className="designer-suggestion__state">Request sent</p>
+          <Button type="button" variant="secondary" disabled={busy} aria-label={`Cancel assignment request to ${designer.name}`} onClick={() => assignment.mutate({ kind: "cancel", requestId: pending.id, designerId: designer.id, version: pending.version })}>Cancel request</Button>
+        </> : <Button type="button" disabled={busy || !data.canRequest || !data.sourceRevision || !designer.eligible} aria-label={`Send assignment request to ${designer.name}`} onClick={() => {
+          if (data.sourceRevision) assignment.mutate({ kind: "request", designerId: designer.id, revision: data.sourceRevision });
+        }}>Send assignment request</Button>;
+      }} />
+        <DesignerSuggestionPagination pagination={data.pagination} offset={offset} pageSize={assignmentPageSize}
+          disabled={designers.isFetching || assignment.isPending} onOffsetChange={setOffset} />
       </> : null}
     </div>}
   </AdminDetailSection>;

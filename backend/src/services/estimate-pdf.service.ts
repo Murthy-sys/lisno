@@ -21,7 +21,9 @@ export interface EstimatePdfLine extends EstimateDimensionMetadata {
   itemType?: "main_line" | "temporary";
   modeTier?: KnowledgeModeTier;
   pricingMode?: "pmc" | "sub_vendor" | "in_house";
-  rateSource?: "configuration" | "manual";
+  rateSource?: "configuration" | "manual" | "designer_approved";
+  customizationType?: "standard" | "custom";
+  customCostApproval?: import("../contracts/estimate-custom-costing.js").CustomCostApprovalReference;
   pmcVendorPayable?: true;
   pmcPaymentSplit?: EstimatePmcPaymentSplit;
   pricingBasis?: typeof ESTIMATE_COMPONENT_PRICING_BASIS;

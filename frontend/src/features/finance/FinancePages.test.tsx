@@ -1,3 +1,4 @@
+import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -160,6 +161,7 @@ function installFinanceSession() {
 function installSuperAdminFinanceSession() {
   tokenStorage.set("super-admin-finance-token");
   server.use(
+    http.get("/api/v1/projects/:projectId/status", ({ params }) => HttpResponse.json({ data: { projectId: params.projectId, designSignoff: designSignoffFixture(String(params.projectId)), projectName: "Aurora Villa", projectStatus: "active", state: "active", serverNow: "2026-11-28T10:00:00Z", issue: null, currentStage: null, pendingActions: [] } })),
     http.get("/api/v1/auth/me", () =>
       HttpResponse.json({
         data: {
@@ -181,7 +183,8 @@ function installSuperAdminFinanceSession() {
             "finance.bucket.read",
             "finance.entry.read",
             "finance.entry.create",
-            "procurement.project_completion.decide"
+            "procurement.project_completion.decide",
+            "projects.status.read"
           ]
         }
       })

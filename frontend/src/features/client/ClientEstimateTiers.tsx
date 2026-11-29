@@ -224,7 +224,9 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
         const selected = draft?.groupKey === group.key ? draft.lines[line.id] : undefined;
         const source = selected?.source ?? measurementSource(line);
         return source && line.pricingMode ? { mainLineId: line.mainLineId, lineItemId: line.id, ...source, quantity: line.quantity,
-          pricingMode: line.pricingMode, modeTier: selected?.modeTier ?? line.modeTier, ...(selected ? { rateSource: "configuration" as const } : {}),
+          pricingMode: line.pricingMode, modeTier: selected?.modeTier ?? line.modeTier,
+          ...(line.customizationType === "custom" ? { customizationType: "custom" as const, rateSource: line.rateSource,
+            ...(line.customCostApproval ? { customCostApproval: line.customCostApproval } : {}) } : selected ? { rateSource: "configuration" as const } : {}),
           ...(hasGovernedInHousePrice(line.choices.find(choice => choice.modeTier === (selected?.modeTier ?? line.modeTier))) ? {} : { selectedInHouseComponentIds: selected?.selectedInHouseComponentIds ?? line.selectedInHouseComponentIds ?? [] }),
           ...(line.dimensionsMandatory && line.dimensions ? { dimensions: line.dimensions, ...(line.dimensionRule ? { expectedDimensionRule: line.dimensionRule } : {}) } : {}) } : null;
       });

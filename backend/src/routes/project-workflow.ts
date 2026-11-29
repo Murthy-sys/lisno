@@ -1,3 +1,4 @@
+import { designSignoffSchema } from "../domain/design-signoff.js";
 import { Router } from "express";
 import { z } from "zod";
 
@@ -79,6 +80,13 @@ export function createProjectWorkflowRouter(
 ): Router {
   const router = Router();
   const protectedRoute = authenticate(auth);
+
+  router.post("/projects/:projectId/design-plan/signoff", protectedRoute,
+    requireOperation("POST /projects/:projectId/design-plan/signoff"), validateBody(designSignoffSchema),
+    async (request, response, next) => {
+      try { response.json({ data: await service.signOffDesign(request.authenticatedUser!, String(request.params.projectId), request.body) }); }
+      catch (error) { next(error); }
+    });
 
   router.post("/projects/:projectId/design-plan/reconcile-scope", protectedRoute,
     requireOperation("POST /projects/:projectId/design-plan/reconcile-scope"),

@@ -1,3 +1,4 @@
+import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { WorkOrderReadiness } from "./ProcurementEstimateSource";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -60,7 +61,7 @@ export function SuperAdminPurchaseOrdersPage() {
       reviewOpenerRef.current = null;
       setPendingKey(null); setSelectedId(null); setReason(""); setOverrideReason(""); setError("");
       await refreshProcurementLifecycle(queryClient);
-      setNotice(order.status === "ready_to_issue" ? `${order.orderNumber} internally approved. Procurement must issue after final approval and initial payment.` : `${order.orderNumber} ${decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "returned for changes"}.`);
+      setNotice(order.status === "ready_to_issue" ? `${order.orderNumber} internally approved. Procurement can issue when current Client and design approvals and release checks are complete.` : `${order.orderNumber} ${decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "returned for changes"}.`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.pending }),
         queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.project(order.projectId) }),
@@ -71,6 +72,7 @@ export function SuperAdminPurchaseOrdersPage() {
   });
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!selected || !designSignoffAllowed(selected.designSignoff, selected.projectId)) return setError("Designer signoff is required before this decision.");
     if (selected?.status === "ready_to_issue" && decision === "approve") return setError("This preparation is already internally approved. Procurement must issue it after release conditions are met.");
     if (!selected?.submittedRevisionId || !submitted) return setError("The submitted revision is unavailable. Refresh the queue.");
     if (decision === "approve" && !commitments.data) return setError("Load the approved budget before making a decision.");
@@ -114,7 +116,7 @@ export function SuperAdminPurchaseOrdersPage() {
           {!orders.isError && selected.projectId?.trim() ? <ProjectStatusButton projectId={selected.projectId} presentation="chip" /> : null}
           <Button type="button" variant="quiet" onClick={closeReview}>Close</Button>
         </div></div>
-        <WorkOrderReadiness readiness={selected.issueReadiness} />
+        <DesignSignoffNotice projectId={selected.projectId} view={selected.designSignoff} /><WorkOrderReadiness readiness={selected.issueReadiness} />
         {submitted ? <dl className="purchase-orders__totals"><div><dt>Before GST</dt><dd>{formatPaise(submitted.totals.netPaise)}</dd></div><div><dt>GST</dt><dd>{formatPaise(submitted.totals.gstPaise)}</dd></div><div><dt>Order total</dt><dd>{formatPaise(submitted.totals.totalPaise)}</dd></div></dl> : null}
         {!submitted ? <InlineMessage tone="error">The submitted revision is unavailable. Refresh this request before deciding.</InlineMessage> : null}
         {submitted && (commitments.data ? <div className="purchase-orders__budget"><p><strong>Approved estimate before GST</strong><span>{formatPaise(commitments.data.approvedEstimatePaise)}</span></p><p><strong>Already committed before GST</strong><span>{formatPaise(commitments.data.committedPaise)}</span></p><p><strong>This order before GST</strong><span>{formatPaise(submitted.totals.netPaise)}</span></p>{exceedsBudget ? <InlineMessage tone="warning">This order would exceed the approved estimate before GST. Record a budget override reason to approve.</InlineMessage> : null}</div> : commitments.isError ? <InlineMessage tone="error">{procurementError(commitments.error, "The approved budget could not be loaded. Approval is unavailable until it is refreshed.")}</InlineMessage> : <p className="purchase-orders__hint">Loading approved budget…</p>)}
@@ -124,7 +126,7 @@ export function SuperAdminPurchaseOrdersPage() {
         {decision === "approve" ? <Field id="purchase-order-budget-override" label="Budget override reason" required={exceedsBudget} hint="Required if approved commitments would exceed the estimate before GST.">{(props) => <Textarea {...props} rows={2} maxLength={2000} value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} />}</Field> : <Field id="purchase-order-decision-reason" label="Reason" required>{(props) => <Textarea {...props} rows={2} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>}
         {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
         {act.isError ? <InlineMessage tone="error">{procurementError(act.error, "This decision could not be recorded. Refresh the queue and review its current version.")}</InlineMessage> : null}
-        <div className="purchase-orders__actions"><Button type="submit" busy={act.isPending} disabled={!submitted || decision === "approve" && !commitments.data}>{decision === "approve" ? "Approve purchase order" : decision === "reject" ? "Reject purchase order" : "Send back for changes"}</Button></div>
+        <div className="purchase-orders__actions"><Button type="submit" busy={act.isPending} disabled={!designSignoffAllowed(selected.designSignoff, selected.projectId) || orders.isFetching || orders.isError || !submitted || decision === "approve" && !commitments.data}>{decision === "approve" ? "Approve purchase order" : decision === "reject" ? "Reject purchase order" : "Send back for changes"}</Button></div>
       </form> : null}
       </section>
     </>}

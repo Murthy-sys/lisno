@@ -26,6 +26,7 @@ export function projectDetailEndpoint(role: Role, id: string): string {
 }
 
 export const FEATURE_DEFINITIONS: Readonly<Record<FeatureId, FeatureDefinition>> = Object.freeze({
+  "custom-costing": { id: "custom-costing", eyebrow: "ESTIMATION", title: "Custom item costing", description: "Designer costing requests and custom item approvals.", emptyMessage: "No custom costing requests are available.", family: "estimates", endpoint: "/designer/custom-costing-requests" },
   "ask-lisno": { id: "ask-lisno", eyebrow: "YOUR PRIVATE ASSISTANT", title: "Ask Lisno", description: "Ask about your projects, plans and estimates.", emptyMessage: "How can Lisno help you today?", family: "chat", endpoint: "/client/ask-lisno" },
   performance: { id: "performance", eyebrow: "MY PERFORMANCE", title: "My performance", description: "Monthly delivery and quality measures from your assigned work.", emptyMessage: "No performance data for this month.", family: "kpi", endpoint: "/auth/me" },
   "staff-estimates": { id: "staff-estimates", eyebrow: "ESTIMATION", title: "Estimate review", description: "Saved estimates, review and client publication.", emptyMessage: "No estimates are available.", family: "estimates", endpoint: "/estimates" },
