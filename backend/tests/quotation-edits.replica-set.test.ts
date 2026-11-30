@@ -247,13 +247,13 @@ describe("quotation pricing-mode changes", () => {
     expect(detail.lines[1]!.pricingModeChoices.map(option => option.pricingMode)).toEqual(["sub_vendor"]);
     expect(JSON.stringify(detail)).not.toMatch(/privateMargin|never-expose-this|modeCalculations|minimumMarkupBps/);
     const pmc = await service.save(client, "tier-project", modeChange("pmc"));
-    expect(pmc.lines[0]).toMatchObject({ pricingMode: "pmc", quantity: 2, ratePaise: 4100, amountPaise: 8200 });
-    expect(pmc.totalPaise).toBe(17900);
+    expect(pmc.lines[0]).toMatchObject({ pricingMode: "pmc", quantity: 2, ratePaise: 615, amountPaise: 1230 });
+    expect(pmc.totalPaise).toBe(9700);
     expect(pmc.lines[0]!.pmcPaymentSplit).toMatchObject({ marginBps: 1500, vendorAmountPaise: 8200,
-      lisnoAmountPaise: 1447, estimatedValuePaise: 9647, vendorPayablePaise: 9676, lisnoPayablePaise: 1707, totalPayablePaise: 11383 });
-    expect(pmc.pmcPaymentSummary).toMatchObject({ vendorPayablePaise: 9676, lisnoPayablePaise: 1707,
-      pmcTotalPayablePaise: 11383, otherWorkPayablePaise: 8260, roundOffPaise: -36, customerTotalPayablePaise: 19607 });
-    expect(pmc.lines[0]!.taxInclusiveAmountPaise).toBe(9676);
+      lisnoAmountPaise: 1230, estimatedValuePaise: 9430, vendorPayablePaise: 8200, lisnoPayablePaise: 1451, totalPayablePaise: 9651 });
+    expect(pmc.pmcPaymentSummary).toMatchObject({ vendorPayablePaise: 8200, lisnoPayablePaise: 1451,
+      pmcTotalPayablePaise: 9651, otherWorkPayablePaise: 8260, roundOffPaise: -11, customerTotalPayablePaise: 17900 });
+    expect(pmc.lines[0]!.taxInclusiveAmountPaise).toBe(1451);
     expect(JSON.stringify(pmc)).not.toMatch(/pmcMarginBps|pmcMarginAmountPaise|pmcMarginSnapshot|pmcPricing/);
     const inHouse = await service.save(client, "tier-project", modeChange("in_house", 2));
     expect(inHouse.lines[0]).toMatchObject({ pricingMode: "in_house", quantity: 2, ratePaise: 3300, amountPaise: 6600 });
@@ -264,6 +264,36 @@ describe("quotation pricing-mode changes", () => {
     expect(stored.lineItems[0]?.pmcPaymentSplit).toBeUndefined();
     expect(stored.lineItems.slice(1)).toEqual(before.lineItems.slice(1));
     expect((await service.detail(client, "tier-project")).lines[0]!.pricingMode).toBe("sub_vendor");
+  });
+
+  it("offers a PMC quotation choice when the fee per unit rounds to zero", async () => {
+    await eligibleModes();
+    await Section.updateOne({ _id: "advanced-visible" }, { $set: { "payload.modeCalculations.pmc.baseRatePaise": 1 } });
+    const saved = await service.save(sales, "tier-project", modeChange("pmc"));
+    expect(saved.lines[0]!.choices.find(choice => choice.modeTier === "signature"))
+      .toMatchObject({ available: true, ratePaise: 0 });
+  });
+
+  it("guides the editor to refresh a legacy PMC price before an unrelated partial edit", async () => {
+    await eligibleModes();
+    await service.save(sales, "tier-project", modeChange("pmc"));
+    await EstimateModel.updateOne({ _id: "tier-estimate" }, {
+      $set: { "lineItems.0.ratePaise": 4100, "lineItems.0.rate": 41, "lineItems.0.amountPaise": 8200, "lineItems.0.amount": 82,
+        "lineItems.0.pmcMarginSnapshot": { pmcMarginBps: 1500, pmcMarginAmountPaise: 1447 },
+        "lineItems.0.pmcPaymentSplit": { version: 1, marginBps: 1500, vendorAmountPaise: 8200, lisnoAmountPaise: 1447,
+          estimatedValuePaise: 9647, vendorPayablePaise: 9676, lisnoPayablePaise: 1707, totalPayablePaise: 11383,
+          taxBasis: { subtotalPaise: 15200, gstPaise: 2736 } },
+        pmcPaymentSummary: { version: 1, vendorPayablePaise: 9676, lisnoPayablePaise: 1707, pmcTotalPayablePaise: 11383,
+          otherWorkPayablePaise: 8260, roundOffPaise: -36, customerTotalPayablePaise: 19607, nonPmcMilestoneBasisPaise: 8260 },
+        subtotal: 152, gst: 27.36, total: 179, subtotalPaise: 15200, gstPaise: 2736, totalPaise: 17900, roundOffPaise: -36 }
+    });
+    const edit = { kind: "update" as const, lineItemId: "line-two", source, quantity: 4 };
+    await expect(service.save(sales, "tier-project", { expectedVersion: 2, operations: [edit] }))
+      .rejects.toMatchObject({ code: "ESTIMATE_CONFIGURATION_CHANGED", message: expect.stringContaining("save the current Configuration prices") });
+    const refreshed = await service.save(sales, "tier-project", modeChange("pmc", 2));
+    expect(refreshed.lines[0]?.pmcPaymentSplit).toMatchObject({ version: 2, vendorPayablePaise: 8200, lisnoAmountPaise: 1230 });
+    const updated = await service.save(sales, "tier-project", { expectedVersion: 3, operations: [edit] });
+    expect(updated.lines[1]?.quantity).toBe(4);
   });
 
   it("previews the saved PMC split without writes and requires refresh after a margin-only change", async () => {
@@ -288,24 +318,24 @@ describe("quotation pricing-mode changes", () => {
       .rejects.toMatchObject({ code: "ESTIMATE_INCOMPLETE" });
   });
 
-  it("recalculates PMC vendor charges when quantity crosses the low-quantity limit", async () => {
+  it("uses the same configured PMC base on either side of the low-quantity threshold", async () => {
     await eligibleModes();
     await Section.updateOne({ _id: "advanced-visible" }, { $set: {
       "payload.modeCalculations.pmc": { baseRatePaise: 10000, lowQuantityLimit: "5", impactBps: 1000 }
     } });
     const first = await service.save(client, "tier-project", modeChange("pmc"));
-    expect(first.lines[0]).toMatchObject({ quantity: 2, ratePaise: 11000, amountPaise: 22000, taxInclusiveAmountPaise: 25960 });
+    expect(first.lines[0]).toMatchObject({ quantity: 2, ratePaise: 1500, amountPaise: 3000, taxInclusiveAmountPaise: 3540 });
     const next = await service.save(client, "tier-project", quantityChange(2, 10));
-    expect(next.lines[0]).toMatchObject({ quantity: 10, ratePaise: 10000, amountPaise: 100000, taxInclusiveAmountPaise: 118000 });
+    expect(next.lines[0]).toMatchObject({ quantity: 10, ratePaise: 1500, amountPaise: 15000, taxInclusiveAmountPaise: 17700 });
     expect(next.lines[0]!.choices.find(row => row.modeTier === "signature")!.vendorRateSchedule)
-      .toEqual({ lowQuantityLimit: "5", standardRatePaise: 10000, lowQuantityRatePaise: 11000 });
-    expect(next.totalPaise).toBe(126300);
+      .toEqual({ lowQuantityLimit: "5", marginBps: 1500, standardRatePaise: 10000, lowQuantityRatePaise: 10000 });
+    expect(next.totalPaise).toBe(26000);
     await service.save(client, "tier-project", { expectedVersion: 3, operations: [
       { kind: "update", lineItemId: "line-two", source, quantity: 3.5 }
     ] });
     const stored = await EstimateModel.findById("tier-estimate").select("+lineItems.pmcMarginSnapshot").lean();
-    expect(stored!.lineItems[0]).toMatchObject({ pmcMarginSnapshot: { pmcMarginBps: 1500, pmcMarginAmountPaise: 17647 } });
-    expect((await service.detail(client, "tier-project")).lines[0]).toMatchObject({ ratePaise: 10000, taxInclusiveAmountPaise: 118000 });
+    expect(stored!.lineItems[0]).toMatchObject({ pmcMarginSnapshot: { pmcMarginBps: 1500, vendorAmountPaise: 100000, pmcMarginAmountPaise: 15000 } });
+    expect((await service.detail(client, "tier-project")).lines[0]).toMatchObject({ ratePaise: 1500, taxInclusiveAmountPaise: 17700 });
   });
 
   it("rejects Standard and unavailable-tier mode changes without partial saves", async () => {
@@ -353,7 +383,7 @@ describe("quotation pricing-mode changes", () => {
     expect((await EstimateModel.findById("tier-estimate").lean())!.version).toBe(1);
     await service.save(sales, "tier-project", quantityChange(1, 3));
     const result = await service.save(designer, "tier-project", modeChange("pmc", 2));
-    expect(result.lines[0]).toMatchObject({ pricingMode: "pmc", amountPaise: 12300 });
+    expect(result.lines[0]).toMatchObject({ pricingMode: "pmc", amountPaise: 1845 });
     const priorApproval = (await EstimateModel.findById("tier-estimate").lean())!.estimation!.preApproval;
     const clientSaved = await service.save(client, "tier-project", modeChange("sub_vendor", 3));
     expect(clientSaved.lines[0]).toMatchObject({ pricingMode: "sub_vendor", amountPaise: 6000 });
@@ -385,7 +415,7 @@ describe("quotation pricing-mode changes", () => {
       expect.objectContaining({ pricingMode: "pmc" }) ]) });
     const saved = await service.save(client, "tier-project", { expectedVersion: 1, operations: [{ kind: "add", mainLineId: "visible", roomId: "Room3", source,
       quantity: 5, pricingMode: "pmc", modeTier: "signature" }] });
-    expect(saved.lines.find(line => line.roomId === "Room3")).toMatchObject({ pricingMode: "pmc", classification: "special", amountPaise: 20500 });
+    expect(saved.lines.find(line => line.roomId === "Room3")).toMatchObject({ pricingMode: "pmc", classification: "special", amountPaise: 3075 });
     expect(saved.lines.find(line => line.roomId === "Room1")!.pricingMode).toBe("sub_vendor");
   });
 
@@ -404,15 +434,15 @@ describe("quotation pricing-mode changes", () => {
     const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer sales").expect(200);
     const modes = detail.body.data.lines.find((line: any) => line.id === "line-one").pricingModeChoices;
     expect(modes.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
-      .toMatchObject({ available: true, ratePaise: null, amountPaise: 5000, aggregatePricing: { totalPaise: 5000 } });
-    for (const [mode, ratePaise, amountPaise] of [["pmc", 4100, 8200], ["sub_vendor", 2000, 4000]] as const) {
+      .toMatchObject({ available: true, ratePaise: null, amountPaise: 4800, aggregatePricing: { totalPaise: 4800 } });
+    for (const [mode, ratePaise, amountPaise] of [["pmc", 615, 1230], ["sub_vendor", 2000, 4000]] as const) {
       expect(modes.find((option: any) => option.pricingMode === mode).choices.find((choice: any) => choice.modeTier === "signature"))
         .toMatchObject({ available: true, ratePaise, amountPaise });
     }
     const candidates = await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer sales").expect(200);
     const candidate = candidates.body.data.items.find((line: any) => line.mainLineId === "visible");
     expect(candidate.pricingModeChoices.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
-      .toMatchObject({ available: true, ratePaise: null, amountPaise: 2500, aggregatePricing: { totalPaise: 2500 } });
+      .toMatchObject({ available: true, ratePaise: null, amountPaise: 2400, aggregatePricing: { totalPaise: 2400 } });
     expect(JSON.stringify([detail.body, candidates.body])).not.toMatch(/configured-private-component|selectedInHouseComponentIds|laborSellingPaise|materialSellingPaise/);
   });
 
@@ -427,7 +457,7 @@ describe("quotation pricing-mode changes", () => {
     expect(calculated.lines[0]).toMatchObject({ pricingMode: "in_house", pricingBasis: "in_house_components_v1", selectedInHouseComponentIds: ["component"] });
     await service.save(client, "tier-project", modeChange("pmc", 2));
     const line = (await EstimateModel.findById("tier-estimate").lean())!.lineItems[0]!;
-    expect(line).toMatchObject({ pricingMode: "pmc", ratePaise: 4100, amountPaise: 8200 });
+    expect(line).toMatchObject({ pricingMode: "pmc", ratePaise: 615, amountPaise: 1230 });
     expect(line.selectedInHouseComponentIds).toBeUndefined();
     expect(line.componentPricing).toBeUndefined();
     expect(line.pricingBasis).toBeUndefined();

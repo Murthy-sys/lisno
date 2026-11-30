@@ -359,13 +359,18 @@ async function seedPmcPublication() {
     sectionKey: "advanced", applicability: "configured", payload: { pmcMarginBps: 2000,
       modeCalculations: { pmc: { baseRatePaise: 10000, lowQuantityLimit: "0", impactBps: 0 } } }
   } as never);
-  const saved = (await EstimateModel.findById(fixture.estimateId).lean())!;
+  await savePmcPricing(fixture.estimateId);
+  return fixture;
+}
+
+async function savePmcPricing(estimateId: string) {
+  const saved = (await EstimateModel.findById(estimateId).lean())!;
+  const totals = { subtotal: 20, gst: 3.60, total: 24, subtotalPaise: 2000, gstPaise: 360, totalPaise: 2400, roundOffPaise: 40 };
   const payments = buildEstimatePmcPayments(saved.lineItems.map(row => ({ ...row,
     classification: "special", pricingMode: "pmc", rateSource: "configuration", pmcVendorPayable: true,
-    pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2500 } })),
-    { subtotalPaise: 10000, gstPaise: 1800, totalPaise: 11800 });
-  await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: payments });
-  return fixture;
+    rate: 20, ratePaise: 2000, amount: 20, amountPaise: 2000,
+    pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2000, vendorAmountPaise: 10000 } })), totals);
+  await EstimateModel.updateOne({ _id: estimateId }, { $set: { ...payments, ...totals } });
 }
 
 function createHarness(input: {
@@ -494,35 +499,29 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
       ...(pricingMode === "pmc" ? { "lineItems.0.pmcVendorPayable": true } : {}),
       "lineItems.0.rateSource": "configuration", "lineItems.0.recommendationSourceMainLineIds": ["source-line"]
     } });
-    if (pricingMode === "pmc") {
-      const saved = (await EstimateModel.findById(fixture.estimateId).lean())!;
-      const payments = buildEstimatePmcPayments(saved.lineItems.map(row => ({ ...row,
-        pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2500 } })),
-        { subtotalPaise: 10000, gstPaise: 1800, totalPaise: 11800 });
-      await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: payments });
-    }
+    if (pricingMode === "pmc") await savePmcPricing(fixture.estimateId);
     const storage = createReviewStorage();
     const mail = createSequencedMailer();
     const harness = createHarness({ storage: storage.storage, mailer: mail.mailer, now: () => new Date(BASE_TIME) });
     const published = await harness.publication.publishEstimateToClient(publicationInput(fixture));
     const frozen = await selectedRound(published.clientReview.id);
-    expect(frozen!.estimateSnapshot.lineItems[0]).toMatchObject({ pricingMode, rateSource: "configuration", ratePaise: 10_000 });
+    expect(frozen!.estimateSnapshot.lineItems[0]).toMatchObject({ pricingMode, rateSource: "configuration", ratePaise: pricingMode === "pmc" ? 2000 : 10000 });
     expect(frozen!.estimateSnapshot.lineItems[0].pmcVendorPayable).toBe(pricingMode === "pmc" ? true : undefined);
     expect(frozen!.estimateSnapshot.lineItems[0]).not.toHaveProperty("recommendationSourceMainLineIds");
     const detail = await harness.reviews.detail(ADMIN, published.clientReview.id);
     expect(detail.estimateSnapshot.lineItems[0]).toMatchObject({ pricingMode, rateSource: "configuration" });
     if (pricingMode === "pmc") {
-      expect(frozen!.estimateSnapshot.pmcPaymentSummary?.customerTotalPayablePaise).toBe(14750);
+      expect(frozen!.estimateSnapshot.pmcPaymentSummary?.customerTotalPayablePaise).toBe(12400);
       expect(detail.estimateSnapshot.pmcPaymentSummary).toEqual(frozen!.estimateSnapshot.pmcPaymentSummary);
       expect(detail.estimateSnapshot.lineItems[0]?.pmcPaymentSplit).toEqual(frozen!.estimateSnapshot.lineItems[0]?.pmcPaymentSplit);
-      expect(mail.calls[0]?.total).toBe(147.5);
+      expect(mail.calls[0]?.total).toBe(24);
       expect(harness.pdfInputs[0]?.pmcPaymentSummary).toEqual(frozen!.estimateSnapshot.pmcPaymentSummary);
       expect(JSON.stringify(frozen!.estimateSnapshot)).not.toContain("pmcMarginSnapshot");
     }
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "publication-advanced" },
       { $set: { "payload.modeCalculations.pmc.baseRatePaise": 999_999 } });
     expect((await selectedRound(published.clientReview.id))!.estimateSnapshot.lineItems[0])
-      .toMatchObject({ pricingMode, rateSource: "configuration", ratePaise: 10_000 });
+      .toMatchObject({ pricingMode, rateSource: "configuration", ratePaise: pricingMode === "pmc" ? 2000 : 10000 });
   });
 
   it("requires a saved complete PMC split for new publications without creating artifacts", async () => {
@@ -553,7 +552,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     expect(storage.deleted).toEqual(storage.saved);
     expect(mail.calls).toHaveLength(0);
     const saved = await EstimateModel.findById(fixture.estimateId).lean();
-    expect(saved).toMatchObject({ totalPaise: 11800, pmcPaymentSummary: { customerTotalPayablePaise: 14750 } });
+    expect(saved).toMatchObject({ totalPaise: 2400, pmcPaymentSummary: { customerTotalPayablePaise: 12400 } });
   });
 
   it("rejects stale configuration-derived publication prices without replacing customer totals", async () => {
@@ -1138,7 +1137,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     const duringRevision = await harness.reviews.listClientEstimates(CLIENT, fixture.estimateId);
     expect(duringRevision).toHaveLength(1);
     expect(duringRevision[0]).toMatchObject({
-      status: "draft", total: firstRound!.estimateSnapshot.total, rooms: [], scopes: [],
+      status: "draft", total: firstRound!.estimateSnapshot.total, rooms: [], scopes: firstRound!.estimateSnapshot.scopes,
       publishedReview: { id: first.clientReview.id, status: "changes_requested", canDecide: false, decisionNote: "Please revise." }
     });
     await expect(harness.reviews.currentClientFeedbackForEstimate(ESTIMATOR, fixture.estimateId))

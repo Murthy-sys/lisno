@@ -1,5 +1,5 @@
 import { calculateKnowledgePmcPrice, KNOWLEDGE_LOW_QUANTITY_IMPACT_BPS } from "./ai-estimator-knowledge-mode-calculation.js";
-import { KnowledgeCalculationError } from "./ai-estimator-knowledge-calculation.js";
+import { applyBasisPoints, KnowledgeCalculationError } from "./ai-estimator-knowledge-calculation.js";
 
 export interface EstimatePmcPricing {
   baseRatePaise: number;
@@ -8,10 +8,18 @@ export interface EstimatePmcPricing {
   pmcMarginBps: number;
 }
 
-export function calculateEstimatePmcPayable(settings: EstimatePmcPricing | null | undefined, quantity: number, quantityScale: number) {
+export function calculateEstimatePmcPayable(settings: EstimatePmcPricing | null | undefined, quantity: number, quantityScale: number, discountBps?: number) {
   if (!settings || !Number.isFinite(quantity) || quantity < 0) return null;
   try {
-    return calculateKnowledgePmcPrice({ ...settings, quantity: String(quantity), quantityScale });
+    const calculation = calculateKnowledgePmcPrice({
+      ...settings, quantity: String(quantity), quantityScale, ...(discountBps === undefined ? {} : { discountBps })
+    }, "configured_base");
+    const maximumUnitFee = applyBasisPoints(calculation.revisedUnitRatePaise, settings.pmcMarginBps);
+    return {
+      ...calculation,
+      lisnoUnitRatePaise: maximumUnitFee - applyBasisPoints(maximumUnitFee, discountBps ?? 0),
+      lisnoFeePaise: calculation.pmcMarginAmountPaise - (calculation.discount?.amountPaise ?? 0)
+    };
   } catch (error) {
     if (error instanceof KnowledgeCalculationError) return null;
     throw error;

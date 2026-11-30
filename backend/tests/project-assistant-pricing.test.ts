@@ -17,9 +17,9 @@ function reads(sources = [source()], rules: AssistantRecommendation[] = []) {
 const rule = (from: string, to: string[], extras: Partial<AssistantRecommendation> = {}): AssistantRecommendation => ({ sourceMainLineId: from, ruleId: `${from}-recommendation`, requirement: "must", targetKind: "main_line", targetMainLineIds: to, available: true, completionRequired: false, unavailableChildCount: 0, ...extras });
 
 describe("assistant exact Configuration selling prices", () => {
-  it.each([ ["pmc", "9", 87353], ["pmc", "10", 97059], ["pmc", "11", 97059],
-    ["sub_vendor", "9", 85800], ["sub_vendor", "10", 95333], ["sub_vendor", "11", 95333],
-    ["in_house", "9", 86626], ["in_house", "10", 96250], ["in_house", "11", 96250] ] as const)("uses %s at quantity %s with inclusive threshold", (mode, quantity, amount) => {
+  it.each([ ["pmc", "9", 10125], ["pmc", "10", 11250], ["pmc", "11", 12375],
+    ["sub_vendor", "9", 73125], ["sub_vendor", "10", 81250], ["sub_vendor", "11", 89375],
+    ["in_house", "9", 75600], ["in_house", "10", 84000], ["in_house", "11", 92400] ] as const)("uses %s at quantity %s using the configured base", (mode, quantity, amount) => {
     expect(assistantSellingAmount(source(), mode, quantity)).toBe(amount);
   });
   it("rounds split labor and material independently and never reuses an incomplete split's legacy combined value", () => {
@@ -44,7 +44,7 @@ describe("assistant exact Configuration selling prices", () => {
     const item = source();
     item.advanced!.inHouseComponents = ["selected", "unselected"].map((id) => ({ id, basketId: "external", subBasketId: `scope-${id}`, inclusions: [], exclusions: [], labor: settings(2300), material: settings(4700) }));
     item.candidate.inHouseComponents = ["selected", "unselected"].map((id) => ({ id, basketId: "external", subBasketId: `scope-${id}`, basketName: "External", subBasketName: "Scope", available: id === "selected" }));
-    expect(assistantSellingAmount(item, "in_house", "11", ["selected"])).toBe(96250);
+    expect(assistantSellingAmount(item, "in_house", "11", ["selected"])).toBe(92400);
   });
   it("uses the governed preset without exposing it and refuses assistant supplied overrides", async () => {
     const item = source();
@@ -52,10 +52,10 @@ describe("assistant exact Configuration selling prices", () => {
     item.advanced!.inHouseUsage = "estimator";
     item.advanced!.inHousePresetComponentIds = ["selected"];
     item.componentMetadata = ["selected", "unselected"].map(id => ({ id, basketId: "external", subBasketId: `scope-${id}`, basketName: "Private target", subBasketName: "Private scope", available: true }));
-    expect(assistantSellingAmount(item, "in_house", "11")).toBe(96250);
+    expect(assistantSellingAmount(item, "in_house", "11")).toBe(92400);
     expect(() => assistantSellingAmount(item, "in_house", "11", ["unselected"])).toThrow();
     const result = await calculateAssistantAddition({ lines: [line("ceiling", { pricingMode: "in_house" })] }, approved(), reads([item]));
-    expect(result.lines[0]?.amountPaise).toBe(96250);
+    expect(result.lines[0]?.amountPaise).toBe(92400);
     expect(JSON.stringify(result)).not.toMatch(/selectedInHouseComponentIds|Private target|Private scope|unselected/);
     const refused = await calculateAssistantAddition({ lines: [line("ceiling", { pricingMode: "in_house", selectedInHouseComponentIds: ["unselected"] })] }, approved(), reads([item]));
     expect(refused.lines[0]?.amountPaise).toBeNull();
@@ -63,15 +63,15 @@ describe("assistant exact Configuration selling prices", () => {
   });
   it("uses separate saved PMC/Sub-Vendor margins, refuses absent values, and never supplies discounts", () => {
     const item = source(); (item.advanced!.modeCalculations as any).pmc.startingMarkupBps = 9000;
-    expect(assistantSellingAmount(item, "pmc", "11")).toBe(97059);
+    expect(assistantSellingAmount(item, "pmc", "11")).toBe(12375);
     delete item.advanced!.pmcMarginBps;
     expect(() => assistantSellingAmount(item, "pmc", "11")).toThrow();
   });
   it("calculates GST once and keeps unequal approved baselines and quantities isolated", async () => {
     const first = await calculateAssistantAddition({ lines: [line()] }, approved(), reads());
     const second = await calculateAssistantAddition({ lines: [line("ceiling", { quantity: "3", roomId: "bedroom" })] }, approved(432100), reads());
-    expect(first).toMatchObject({ subtotalPaise: 95333, gstPaise: 17160, totalPaise: 112493, approvedBaselinePaise: 910000, hypotheticalTotalPaise: 1022493, state: "complete" });
-    expect(second).toMatchObject({ subtotalPaise: 28600, gstPaise: 5148, totalPaise: 33748, approvedBaselinePaise: 432100, hypotheticalTotalPaise: 465848 });
+    expect(first).toMatchObject({ subtotalPaise: 89375, gstPaise: 16088, totalPaise: 105463, approvedBaselinePaise: 910000, hypotheticalTotalPaise: 1015463, state: "complete" });
+    expect(second).toMatchObject({ subtotalPaise: 24375, gstPaise: 4388, totalPaise: 28763, approvedBaselinePaise: 432100, hypotheticalTotalPaise: 460863 });
     expect(JSON.stringify(first)).not.toMatch(/baseRatePaise|MarginBps|MarkupBps|revisedAmountPaise|impactBps/);
   });
   it.each([null, "0", "-1", "1.001", "NaN", "1e3"])("requests valid UOM quantity for %s without assuming one unit", async quantity => {
@@ -89,7 +89,7 @@ describe("assistant exact Configuration selling prices", () => {
     expect((await calculateAssistantAddition({ lines: [line(), line()] }, approved(), reads())).lines).toHaveLength(1);
     expect((await calculateAssistantAddition({ lines: [line(), line("ceiling", { quantity: "8" })] }, approved(), reads())).totalPaise).toBeNull();
     const rooms = await calculateAssistantAddition({ lines: [line(), line("ceiling", { roomId: "bedroom", quantity: "3" })] }, approved(), reads());
-    expect(rooms.lines).toHaveLength(2); expect(rooms.subtotalPaise).toBe(123933);
+    expect(rooms.lines).toHaveLength(2); expect(rooms.subtotalPaise).toBe(113750);
   });
 });
 
@@ -108,7 +108,7 @@ describe("assistant recommendations and immutable approved allowances", () => {
 
   it("expands all Sub Basket children, does not infer quantity, separates optional charges, and labels partial totals", async () => {
     const result = await calculateAssistantAddition({ lines: [line(), line("paint", { quantity: "2", optional: true })] }, approved(), reads([source(), source("cove"), source("paint"), source("trim")], [rule("ceiling", ["cove", "trim"], { targetKind: "sub_basket" }), rule("ceiling", ["paint"], { requirement: "can", ruleId: "paint-optional" })]));
-    expect(result.state).toBe("partial"); expect(result.totalPaise).toBeNull(); expect(result.subtotalPaise).toBe(95333); expect(result.optionalSubtotalPaise).toBe(19067);
+    expect(result.state).toBe("partial"); expect(result.totalPaise).toBeNull(); expect(result.subtotalPaise).toBe(89375); expect(result.optionalSubtotalPaise).toBe(16250);
     expect(result.lines.filter(line => ["cove", "trim"].includes(line.mainLineId)).every(line => line.quantity === null && line.amountPaise === null && !line.optional)).toBe(true);
     expect(result.assumptions.join(" ")).toContain("partial subtotal");
   });
@@ -125,7 +125,7 @@ describe("assistant recommendations and immutable approved allowances", () => {
     const blocked = await calculateAssistantAddition({ lines: [line("ceiling", { additiveConfirmed: false })] }, baseline, reads());
     expect(blocked.lines[0]!.pricingMode).toBe("pmc"); expect(blocked.totalPaise).toBeNull(); expect(blocked.missingInputs.join(" ")).toContain("already included");
     const extra = await calculateAssistantAddition({ lines: [line()] }, baseline, reads());
-    expect(extra.subtotalPaise).toBe(97059); expect(extra.hypotheticalTotalPaise).toBe(1024530);
+    expect(extra.subtotalPaise).toBe(12375); expect(extra.hypotheticalTotalPaise).toBe(924603);
     expect(baseline.totalPaise).toBe(910000);
   });
   it("does not fabricate a complete addition when approved scope is unavailable or a special historical mode is ambiguous", async () => {

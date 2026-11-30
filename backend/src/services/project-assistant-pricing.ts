@@ -3,10 +3,10 @@ import { hasInHouseComponents, readInHouseComponents, selectedInHouseComponents 
 import type { KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { z } from "zod";
 import type { AssistantAdditionRequest, AssistantCatalogueCandidate, AssistantCommercialSnapshot, AssistantPriceLine, AssistantRecommendation } from "../contracts/project-chat-assistant.js";
-import type { KnowledgeModeCalculationSettings } from "../contracts/ai-estimator-knowledge.js";
 import { canonicalizeScaledDecimal, deriveTaxAmounts, parseScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
 import { AI_ESTIMATOR_KNOWLEDGE_FIXED_GST_POLICY } from "../domain/ai-estimator-knowledge-fixed-gst.js";
-import { calculateKnowledgeInHousePrice, calculateKnowledgeModePrice, calculateKnowledgePmcPrice, calculateKnowledgeSubVendorPrice } from "../domain/ai-estimator-knowledge-mode-calculation.js";
+import { calculateEstimatePmcPayable, readEstimatePmcPricing } from "../domain/estimate-pmc-payable.js";
+import { calculateEstimateSellingAmountPaise, readEstimateProfitPricing } from "../domain/estimate-mode-pricing.js";
 import { ApiError } from "../middleware/errors.js";
 
 export interface AssistantPricingSource {
@@ -36,7 +36,6 @@ export const assistantAdditionSchema = z.object({ lines: z.array(z.object({
   pricingMode: z.enum(["pmc", "sub_vendor", "in_house"]).nullable(), additiveConfirmed: z.boolean(), optional: z.boolean()
 }).strict()).min(1).max(8) }).strict();
 const key = (line: { mainLineId: string; roomId: string | null }) => JSON.stringify([line.mainLineId, line.roomId]);
-const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 function sum(values: number[]): number {
   const total = values.reduce((amount, value) => amount + BigInt(value), 0n);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Unsupported amount");
@@ -53,37 +52,26 @@ export function assistantSellingAmount(source: AssistantPricingSource, mode: Ass
     if (policy.state !== "ready" || selectedInHouseComponentIds !== undefined && (selectedInHouseComponentIds.length !== policy.componentIds.length || new Set(selectedInHouseComponentIds).size !== selectedInHouseComponentIds.length || selectedInHouseComponentIds.some(id => !policy.componentIds.includes(id)))) throw new Error("Current In-house price selection unavailable");
     selectedInHouseComponentIds = policy.componentIds;
   }
-  const modes = object(advanced.modeCalculations);
-  if (!modes && !(mode === "in_house" && hasInHouseComponents(advanced))) throw new Error("Mode settings unavailable");
-  const common = { quantity, quantityScale: source.candidate.uom.decimalScale };
-  if (mode === "in_house") {
-    if (hasInHouseComponents(advanced)) {
-      const selected = selectedInHouseComponents(readInHouseComponents(advanced) ?? null, selectedInHouseComponentIds);
-      if (!selected || selected.some((component) => !component.labor || !component.material)) throw new Error("Choose the In-house components to include.");
-      const metadata = selectedInHouseComponents(source.componentMetadata ?? source.candidate.inHouseComponents ?? null, selectedInHouseComponentIds);
-      if (!metadata || metadata.some((component) => component.available !== true)) throw new Error("A selected In-house component is unavailable.");
-      return sum(selected.map((component) => calculateKnowledgeInHousePrice({ labor: component.labor!, material: component.material!,
-        ...common, markupBasis: "starting" }).totalPaise));
-    }
-    if (Object.hasOwn(modes!, "in_house_labor") || Object.hasOwn(modes!, "in_house_material")) {
-      const labor = object(modes!.in_house_labor);
-      const material = object(modes!.in_house_material);
-      if (!labor || !material) throw new Error("Split settings incomplete");
-      return calculateKnowledgeInHousePrice({ labor: labor as unknown as KnowledgeModeCalculationSettings,
-        material: material as unknown as KnowledgeModeCalculationSettings, ...common, markupBasis: "starting" }).totalPaise;
-    }
-    const legacy = object(modes!.in_house);
-    if (!legacy) throw new Error("Mode settings unavailable");
-    // A historical combined In-house setting is one amount, never duplicated into both costs.
-    return calculateKnowledgeModePrice({ ...legacy as unknown as KnowledgeModeCalculationSettings, ...common, markupBasis: "starting" }).totalPaise;
+  const scale = source.candidate.uom.decimalScale;
+  const units = Number(canonicalizeScaledDecimal(quantity, scale));
+  if (mode === "pmc") {
+    const result = calculateEstimatePmcPayable(readEstimatePmcPricing(advanced, scale), units, scale);
+    if (!result) throw new Error("Mode settings unavailable");
+    return result.lisnoFeePaise;
   }
-  const settings = object(modes![mode]);
-  if (!settings || typeof settings.baseRatePaise !== "number" || typeof settings.lowQuantityLimit !== "string") throw new Error("Mode settings unavailable");
-  const inputs = { ...common, baseRatePaise: settings.baseRatePaise, lowQuantityLimit: settings.lowQuantityLimit,
-    ...(settings.impactBps === undefined ? {} : { impactBps: settings.impactBps as number }) };
-  return mode === "pmc"
-    ? calculateKnowledgePmcPrice({ ...inputs, pmcMarginBps: advanced.pmcMarginBps as number }).totalPaise
-    : calculateKnowledgeSubVendorPrice({ ...inputs, subVendorMarginBps: advanced.subVendorMarginBps as number }).totalPaise;
+  let scopes = readEstimateProfitPricing(advanced)[mode];
+  if (mode === "in_house" && hasInHouseComponents(advanced)) {
+    const selected = selectedInHouseComponents(readInHouseComponents(advanced) ?? null, selectedInHouseComponentIds);
+    if (!selected || selected.some(component => !component.labor || !component.material)) throw new Error("Choose the In-house components to include.");
+    const metadata = selectedInHouseComponents(source.componentMetadata ?? source.candidate.inHouseComponents ?? null, selectedInHouseComponentIds);
+    if (!metadata || metadata.some(component => component.available !== true)) throw new Error("A selected In-house component is unavailable.");
+    scopes = selected.flatMap(component => [component.labor!, component.material!].map(settings => ({
+      baseRatePaise: settings.baseRatePaise, profitBps: settings.startingMarkupBps
+    })));
+  }
+  const sellingAmount = calculateEstimateSellingAmountPaise(scopes, units, scale);
+  if (sellingAmount === null) throw new Error("Mode settings unavailable");
+  return sellingAmount;
 }
 
 export async function calculateAssistantAddition(request: AssistantAdditionRequest, approved: AssistantApprovedScope, reads: AssistantPricingReads): Promise<AssistantCommercialSnapshot> {

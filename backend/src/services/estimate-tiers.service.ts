@@ -1,10 +1,11 @@
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
-import { normalizeCustomCostLine, customCostEstimateTotals, customCostCurrentFields, customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
+import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals, customCostCurrentFields, customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments, estimatePmcPaymentsAreValid, readEstimatePmcPaymentSplit, readEstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { toEstimateAggregatePricing } from "../domain/estimate-aggregate-pricing.js";
 import { projectEstimateInHouseResponse } from "./estimate-in-house-presentation.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
 import { allocateEstimatePayables } from "../domain/estimate-gst-presentation.js";
+import { recordedEstimateGrossRate } from "./estimate-pdf-pricing.js";
 import { calculateEstimateTotal } from "../domain/estimate-total-rounding.js";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid } from "../domain/estimate-component-pricing.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
@@ -14,7 +15,7 @@ import { z } from "zod";
 import { canonicalEstimateDimensions, calculateDimensionQuantity, estimateDimensionRulesEqual, estimateLineDimensionsValid, readEstimateDimensionRule, ESTIMATE_DIMENSION_INPUT_UNITS, ESTIMATE_DIMENSION_QUANTITY_UNITS } from "../domain/estimate-dimensions.js";
 import { KNOWLEDGE_MODE_TIERS, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { selectedInHouseBaseRate, selectedInHouseComponents } from "../domain/ai-estimator-knowledge-in-house-components.js";
-import { ESTIMATE_PRICING_MODES, estimateConfigurationRateMatches, type EstimatePricingMode } from "../domain/estimate-mode-pricing.js";
+import { calculateEstimateSellingAmountPaise, ESTIMATE_PRICING_MODES, currentEstimateLineRateMatches, estimateConfigurationRateMatches, type EstimatePricingMode } from "../domain/estimate-mode-pricing.js";
 import { effectiveCommercialStatus, isCollaborativeEstimate, clientQuotationEditable } from "../domain/estimation-lifecycle.js";
 import { ApiError } from "../middleware/errors.js";
 import { EstimateModel } from "../models/Estimate.js";
@@ -163,7 +164,7 @@ export async function estimateTierChoices(line: Row, source?: Source, session?: 
       amountPaise: componentAmount([component.id])?.totalPaise ?? null }));
     const pmc = mode === "pmc" && pricing?.pmcPricing && source && matchingUom
       ? calculateEstimatePmcPayable(pricing.pmcPricing, line.quantity, source.line.uom.decimalScale) : null;
-    const ratePaise = mode === "pmc" ? pmc?.revisedUnitRatePaise ?? null : components !== undefined
+    const ratePaise = mode === "pmc" ? pmc?.lisnoUnitRatePaise ?? null : components !== undefined
       ? tierOf(line) === modeTier ? selectedInHouseBaseRate(components, line.selectedInHouseComponentIds) : null
       : mode && pricing ? pricing.modeBaseRatesPaise[mode] : null;
     const componentPricing = components !== undefined && (governed || tierOf(line) === modeTier)
@@ -176,16 +177,17 @@ export async function estimateTierChoices(line: Row, source?: Source, session?: 
     // Zero is inside the inclusive low-quantity band and yields its unit rate even for an empty band.
     const lowBand = pmc && pricing?.pmcPricing && source
       ? calculateEstimatePmcPayable(pricing.pmcPricing, 0, source.line.uom.decimalScale) : null;
+    const profitScopes = mode && mode !== "pmc" ? pricing?.profitPricing?.[mode] : undefined;
     choices.push({ modeTier, available, unavailableReason,
       ...(available && lowBand && pricing?.pmcPricing ? { vendorRateSchedule: {
-        lowQuantityLimit: pricing.pmcPricing.lowQuantityLimit,
+        lowQuantityLimit: pricing.pmcPricing.lowQuantityLimit, marginBps: pricing.pmcPricing.pmcMarginBps,
         standardRatePaise: pricing.pmcPricing.baseRatePaise, lowQuantityRatePaise: lowBand.revisedUnitRatePaise
       } } : {}),
       description: source?.line.applicableTiers.includes(modeTier) ? source.line.tierDescriptions?.[modeTier] ?? null : null,
       ...(componentPricing ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, ...(governed ? { aggregatePricing: toEstimateAggregatePricing(componentPricing) } : { componentPricing }) } : {}),
       ...(governed ? { inHouseUsage: pricing.inHouseUsage, inHousePricingState: pricing.inHousePricingState } : {}),
       ratePaise: components === undefined && available && validMoney(ratePaise) ? ratePaise : null,
-      amountPaise: mode === "pmc" ? pmc?.finalVendorChargesPaise ?? null : components !== undefined ? componentPricing?.totalPaise ?? null : available && validMoney(ratePaise) ? estimateAmountFor(ratePaise, line.quantity, source!.line.uom.decimalScale) : null,
+      amountPaise: mode === "pmc" ? pmc?.lisnoFeePaise ?? null : components !== undefined ? componentPricing?.totalPaise ?? null : available && validMoney(ratePaise) ? (profitScopes ? calculateEstimateSellingAmountPaise(profitScopes, line.quantity, source!.line.uom.decimalScale) : estimateAmountFor(ratePaise, line.quantity, source!.line.uom.decimalScale)) : null,
       source: source ? { revisionId: source.line.revisionId, itemVersion: source.line.itemVersion,
         revisionVersion: source.line.revisionVersion, uomId: source.line.uom.id } : null,
       ...(componentChoices === undefined ? {} : { inHouseComponents: componentChoices }) });
@@ -194,17 +196,19 @@ export async function estimateTierChoices(line: Row, source?: Source, session?: 
 }
 
 /** Allocate across the complete saved scope before filtering rows by client visibility. */
-function savedPayables(estimate: Row | null | undefined): Map<string, number> {
+function savedPayables(estimate: Row | null | undefined) {
   const rows = (estimate?.lineItems ?? []).filter((line: Row) => line.included !== false);
   const amounts: number[] = rows.map((line: Row) => line.amountPaise ?? (
     typeof line.amount === "number" ? Math.round(line.amount * 100) : null));
-  if (!estimate || !amounts.every(validMoney)) return new Map();
+  if (!estimate || !amounts.every(validMoney)) return null;
   const subtotal = estimate.subtotalPaise ?? Math.round(estimate.subtotal * 100);
   const gst = estimate.gstPaise ?? Math.round(estimate.gst * 100);
   if (!validMoney(subtotal) || !validMoney(gst) || !Number.isSafeInteger(subtotal + gst) ||
-      amounts.reduce((sum, amount) => sum + BigInt(amount), 0n) !== BigInt(subtotal) || subtotal === 0 && gst !== 0) return new Map();
-  const allocated = allocateEstimatePayables(amounts, { subtotalPaise: subtotal, gstPaise: gst });
-  return new Map(rows.map((line: Row, index: number) => [String(line.id), allocated[index]!]));
+      amounts.reduce((sum, amount) => sum + BigInt(amount), 0n) !== BigInt(subtotal) || subtotal === 0 && gst !== 0) return null;
+  const tax = { subtotalPaise: subtotal, gstPaise: gst };
+  const allocated = allocateEstimatePayables(amounts, tax);
+  const amountsById = new Map<string, number>(rows.map((line: Row, index: number) => [String(line.id), allocated[index]!]));
+  return { amountsById, tax };
 }
 
 export async function presentEstimateTiers(context: Awaited<ReturnType<typeof estimateTierScope>>, session?: ClientSession,
@@ -221,6 +225,7 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
   // but let staff repair it without exposing a formerly visible line to the client.
   const lines = [];
   const staleCustom = new Set<string>();
+  const staleComponents = new Set<string>();
   for (const savedLine of presentedLines.filter(line => !(context.client || context.secondary) || current.has(line.mainLineId) &&
     line.clientVisible !== false && current.get(line.mainLineId)!.line.clientVisible !== false)) {
       const source = current.get(savedLine.mainLineId);
@@ -228,6 +233,10 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
       if (source && estimate && isCustomCostLine(line) && editing(context).editingAllowed) {
         line = await normalizeCustomCostLine(String(estimate._id), line, line, source, session);
         if (!line.customCostApproval) staleCustom.add(String(line.id));
+      }
+      if (editing(context).editingAllowed && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS &&
+        !isCustomCostLine(line) && (!source || !await currentEstimateComponentPricingMatches(line, source, session))) {
+        staleComponents.add(String(line.id));
       }
       lines.push({ id: String(line.id), mainLineId: String(line.mainLineId), mainLineName: source?.line.name ?? line.mainLineName,
         roomId: line.roomId, mainBasketId: line.mainBasketId, mainBasketName: source?.mainBasketName ?? line.mainBasketName,
@@ -243,7 +252,8 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
         ...(readEstimatePmcPaymentSplit(line.pmcPaymentSplit) ? { pmcPaymentSplit: readEstimatePmcPaymentSplit(line.pmcPaymentSplit)! } : {}),
         ...(estimateComponentLineAmountIsValid(line) ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing: line.componentPricing } : {}),
         ...(line.selectedInHouseComponentIds === undefined ? {} : { selectedInHouseComponentIds: line.selectedInHouseComponentIds }),
-        ...(payables.has(String(line.id)) ? { taxInclusiveAmountPaise: payables.get(String(line.id))! } : {}),
+        ...(payables?.amountsById.has(String(line.id)) ? { taxInclusiveAmountPaise: payables.amountsById.get(String(line.id))! } : {}),
+        ...(payables && line.included && validMoney(line.ratePaise) ? { taxInclusiveRatePaise: recordedEstimateGrossRate(line.ratePaise, payables.tax) } : {}),
         choices: await estimateTierChoices({ ...line, _customCostEstimateId: estimate?._id }, source, session) });
     }
   const totalPaise = estimate?.totalPaise ?? (typeof estimate?.total === "number" ? Math.round(estimate.total * 100) : null);
@@ -252,13 +262,12 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
     estimateVersion: estimate?.version ?? null, ...editState, totalPaise: validMoney(totalPaise) ? totalPaise : null,
     ...(estimate?.roundOffPaise === undefined ? {} : { roundOffPaise: Number(estimate.roundOffPaise) }),
     ...(readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary) ? { pmcPaymentSummary: readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary)! } : {}),
-    isIncomplete: staleCustom.size > 0 || Boolean(estimate?.isIncomplete) || !!estimate && !estimatePmcPaymentsAreValid(estimate as any, { requirePmcSplit: true }) || savedLines.some(line => {
+    isIncomplete: staleCustom.size > 0 || staleComponents.size > 0 || Boolean(estimate?.isIncomplete) || !!estimate && !estimatePmcPaymentsAreValid(estimate as any, { requirePmcSplit: true }) || savedLines.some(line => {
       const source = current.get(line.mainLineId);
-      if (editState.editingAllowed && line.pricingMode === "pmc" && !isCustomCostLine(line)) {
+      if (editState.editingAllowed && (line.pricingMode === "pmc" || line.rateSource === "configuration") &&
+        line.pricingBasis !== ESTIMATE_COMPONENT_PRICING_BASIS && !isCustomCostLine(line)) {
         const pricing = source && estimatorCatalogueTierPricing(source.line, tierOf(line));
-        const currentPayable = source && calculateEstimatePmcPayable(pricing?.pmcPricing, line.quantity, source.line.uom.decimalScale);
-        if (!currentPayable || currentPayable.revisedUnitRatePaise !== line.ratePaise || currentPayable.finalVendorChargesPaise !== line.amountPaise ||
-          currentPayable.pmcMarginBps !== line.pmcPaymentSplit?.marginBps || currentPayable.pmcMarginAmountPaise !== line.pmcPaymentSplit?.lisnoAmountPaise) return true;
+        if (!source || !pricing || !currentEstimateLineRateMatches(line, pricing, source.line.uom.decimalScale)) return true;
       }
       return source ? dimensionsNeedReview(line, source) : false;
     }), lines }, current);
@@ -352,9 +361,9 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
           } else {
             if (change.input.selectedInHouseComponentIds?.length) return unavailable();
             selected = undefined;
-            ratePaise = mode === "pmc" ? pmcFor(quantity)?.revisedUnitRatePaise ?? null : pricing.modeBaseRatesPaise[mode];
+            ratePaise = mode === "pmc" ? pmcFor(quantity)?.lisnoUnitRatePaise ?? null : pricing.modeBaseRatesPaise[mode];
           }
-          if (!validMoney(ratePaise) || ratePaise <= 0) return unavailable();
+          if (!validMoney(ratePaise)) return unavailable();
           rateSource = "configuration";
         } else {
           if (!pricing) return unavailable();
@@ -378,7 +387,7 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
             if (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && !await currentEstimateComponentPricingMatches(line, source, session)) {
               throw new ApiError(409, "ESTIMATE_DIMENSIONS_PRICE_CHANGED", "The configured component price changed. Ask Sales to review this line before saving dimensions.");
             }
-            const configuredRate = mode === "pmc" ? pmcFor(line.quantity)?.revisedUnitRatePaise : mode && pricing ? mode === "in_house" && pricing.inHouseComponents !== undefined
+            const configuredRate = mode === "pmc" ? pmcFor(line.quantity)?.lisnoUnitRatePaise : mode && pricing ? mode === "in_house" && pricing.inHouseComponents !== undefined
               ? selectedInHouseBaseRate(pricing.inHouseComponents, selected) : pricing.modeBaseRatesPaise[mode] : null;
             if (validMoney(ratePaise) && (!pricing || configuredRate !== ratePaise)) {
               throw new ApiError(409, "ESTIMATE_DIMENSIONS_PRICE_CHANGED", "The configured price changed. Ask Sales to review this line before saving dimensions.");
@@ -391,10 +400,14 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
         const pmc = pmcFor(quantity);
         if (mode === "pmc") {
           if (!pmc) return unavailable();
-          ratePaise = pmc.revisedUnitRatePaise;
+          ratePaise = pmc.lisnoUnitRatePaise;
           rateSource = "configuration";
         }
-        const amountPaise = pmc ? pmc.finalVendorChargesPaise : componentPricing ? componentPricing.totalPaise : ratePaise === null ? null : estimateAmountFor(ratePaise, quantity, source.line.uom.decimalScale);
+        const profitScopes = rateSource === "configuration" && mode && mode !== "pmc" ? pricing?.profitPricing?.[mode] : undefined;
+        const amountPaise = pmc ? pmc.lisnoFeePaise : componentPricing ? componentPricing.totalPaise : ratePaise === null ? null
+          : profitScopes
+            ? calculateEstimateSellingAmountPaise(profitScopes, quantity, source.line.uom.decimalScale)
+            : estimateAmountFor(ratePaise, quantity, source.line.uom.decimalScale);
         if (ratePaise !== null && amountPaise === null) return unavailable();
         const nextLine: Row = { ...line, modeTier: selectedTier, rateSource, ratePaise, rate: ratePaise === null ? null : ratePaise / 100,
           quantity, amountPaise, amount: amountPaise === null ? null : amountPaise / 100, revisionId: source.line.revisionId,
@@ -412,7 +425,7 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
         delete nextLine.pmcVendorPayable;
         if (pmc) {
           nextLine.pmcVendorPayable = true;
-          nextLine.pmcMarginSnapshot = { pmcMarginBps: pmc.pmcMarginBps, pmcMarginAmountPaise: pmc.pmcMarginAmountPaise };
+          nextLine.pmcMarginSnapshot = { vendorAmountPaise: pmc.finalVendorChargesPaise, pmcMarginBps: pmc.pmcMarginBps, pmcMarginAmountPaise: pmc.pmcMarginAmountPaise };
         }
         if (componentPricing) { nextLine.pricingBasis = ESTIMATE_COMPONENT_PRICING_BASIS; nextLine.componentPricing = componentPricing; }
         if (source.line.dimensionsMandatory) nextLine.dimensionRule = source.line.dimensionRule;
@@ -428,6 +441,7 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
           newValues: { lineItemId, modeTier: selectedTier, estimateVersion: input.expectedVersion + 1, ratePaise, amountPaise,
             selectedInHouseComponentIds: selected ?? [], ...(change.kind === "dimensions" ? { dimensions, quantity, dimensionRule: nextLine.dimensionRule } : {}) } });
         }
+        assertCurrentPmcDraftBasis(lineItems);
         let subtotalPaise = 0;
         for (const entry of lineItems) {
           if (!entry.included) continue;

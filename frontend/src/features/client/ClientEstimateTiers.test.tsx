@@ -15,7 +15,7 @@ const source = { revisionId: "revision-1", itemVersion: 4, revisionVersion: 2, u
 const fixture = (): api.EstimateTiersDetail => ({ projectId: "project", estimateId: "estimate", estimateVersion: 7,
   editingAllowed: true, editingBlockReason: null, totalPaise: 11800, isIncomplete: false,
   lines: [{ id: "estimate-line", mainLineId: "main-line", mainLineName: "Ceiling", roomName: "Living", quantity: 2, uomName: "sq ft",
-    pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 5000, amountPaise: 10000, choices: [
+    pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 5000, amountPaise: 10000, taxInclusiveAmountPaise: 11800, choices: [
       { modeTier: "signature", available: true, unavailableReason: null, ratePaise: 5000, amountPaise: 10000, source },
       { modeTier: "premium", available: true, unavailableReason: null, ratePaise: 7000, amountPaise: 14000, source },
       { modeTier: "functional", available: false, unavailableReason: "Not applicable", ratePaise: null, amountPaise: null, source: null }
@@ -29,7 +29,7 @@ function setup(detail = fixture()) {
     state.detail = { ...state.detail, estimateVersion: state.detail.estimateVersion! + 1, totalPaise: 16520,
       lines: state.detail.lines.map(line => line.id === id ? { ...line, modeTier: input.modeTier, selectedInHouseComponentIds: input.selectedInHouseComponentIds,
         ratePaise: line.choices.find(choice => choice.modeTier === input.modeTier)!.ratePaise,
-        amountPaise: line.choices.find(choice => choice.modeTier === input.modeTier)!.amountPaise } : line) };
+        amountPaise: line.choices.find(choice => choice.modeTier === input.modeTier)!.amountPaise, taxInclusiveAmountPaise: 16520 } : line) };
     return state.detail;
   });
   const view = render(<QueryClientProvider client={client}><ClientEstimateTiers projectId="project" /></QueryClientProvider>);

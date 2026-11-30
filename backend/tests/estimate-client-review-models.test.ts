@@ -110,7 +110,7 @@ describe("EstimateClientReviewRound persistence model", () => {
       mainBasketId: "basket-a", subBasketId: "sub-a", revisionId: "revision-a", uomId: "uom-a",
       mainBasketName: "Painting", subBasketName: "Walls", mainLineName: "Wall work", uomName: "Square feet",
       specification: null, classification: "special", customizationType: "custom", pricingMode: "pmc", rateSource: "configuration", pmcVendorPayable: true,
-      ratePaise: 12000, amountPaise: 120000, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 30000 }
+      ratePaise: 12000, amountPaise: 120000, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 120000, vendorAmountPaise: 600000 }
     })), { subtotalPaise: 120000, gstPaise: 21600, totalPaise: 141600 });
     const saved = { ...original, ...payments, lineItems: payments.lineItems.map(({ pmcMarginSnapshot: _private, ...line }) => line),
       subtotalPaise: 120000, gstPaise: 21600, totalPaise: 141600 };

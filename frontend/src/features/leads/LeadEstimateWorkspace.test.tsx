@@ -885,7 +885,9 @@ describe("LeadEstimateWorkspace", () => {
       if (url.endsWith("/leads/lead-1") && method === "GET") return response(leadFixture);
       if (url.endsWith("/leads/lead-1/estimate") && method === "GET") return response(savedEstimate);
       if (url.includes("/estimation/catalogue?")) return response(catalogue);
-      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [] });
+      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources:
+        catalogue.items[0].subBaskets[0].mainLines.map(line => ({ mainLineId: line.mainLineId, revisionId: line.revisionId,
+          itemVersion: line.itemVersion, revisionVersion: line.revisionVersion, available: true, rules: [], guidance: [] })) });
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         saves.push(payload);
@@ -918,10 +920,10 @@ describe("LeadEstimateWorkspace", () => {
     expect(within(row()).queryByRole("radio", { name: /Special item type/ })).not.toBeInTheDocument();
     await user.click(within(row()).getByRole("switch", { name: /PMC pricing mode/ }));
     const rate = within(row()).getByRole("textbox", { name: /Selling rate/ });
-    expect(rate).toHaveValue("141.6");
+    expect(rate).toHaveValue("28.32");
     expect(rate).toBeDisabled();
     fireEvent.change(rate, { target: { value: "177.35" } });
-    expect(rate).toHaveValue("141.6");
+    expect(rate).toHaveValue("28.32");
     await user.clear(within(row()).getByRole("spinbutton", { name: /Quantity/ }));
     await user.type(within(row()).getByRole("spinbutton", { name: /Quantity/ }), "1.25");
     await user.click(within(row()).getByRole("checkbox"));
@@ -940,7 +942,7 @@ describe("LeadEstimateWorkspace", () => {
     await addConfiguredItem(user, "POP false ceiling");
     expect(within(row()).queryByRole("radio", { name: /Special item type/ })).not.toBeInTheDocument();
     expect(within(row()).getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked();
-    expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("141.6");
+    expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("28.32");
     expect(screen.getByRole("checkbox", { name: /Cove in Gypsum/ })).not.toBeChecked();
     await user.click(within(row()).getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Bedroom 1.*₹0/ }));
@@ -951,12 +953,12 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /Living & Dining.*₹0/ }));
     await addConfiguredItem(user, "POP false ceiling");
     await addConfiguredItem(user, "Cove in Gypsum");
-    expect(screen.getByText("₹266 total incl. GST")).toBeVisible();
+    expect(screen.getByText("₹124 total incl. GST")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText("Estimate draft saved.");
     expect(saves[1]!.lineItems).toHaveLength(2);
     expect(saves[1]!.lineItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ mainLineId: "line-pop", classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 12000, quantity: 1.25, included: true }),
+      expect.objectContaining({ mainLineId: "line-pop", classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 2400, quantity: 1.25, included: true }),
       expect.objectContaining({ mainLineId: "line-cove", classification: "standard", pricingMode: "sub_vendor", rateSource: "configuration", ratePaise: 7550, included: true })
     ]));
     view.unmount();
@@ -964,14 +966,14 @@ describe("LeadEstimateWorkspace", () => {
     await screen.findByText("POP false ceiling");
     await waitFor(() => expect(within(row()).getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked());
     expect(within(row()).queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
-    expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("141.6");
+    expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("28.32");
     expect(saves).toHaveLength(2);
     await user.click(within(row()).getByRole("checkbox"));
     expect(screen.getByRole("checkbox", { name: /POP false ceiling/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText("Estimate draft saved.");
     expect(saves[2]!.lineItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ mainLineId: "line-pop", classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 12000, included: false })
+      expect.objectContaining({ mainLineId: "line-pop", classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 2400, included: false })
     ]));
   });
 
@@ -1012,7 +1014,8 @@ describe("LeadEstimateWorkspace", () => {
             uom: { id: "uom-sq", code: "SQFT", name: "sq ft", decimalScale: 2 }
           }] }] }], pagination: { limit: 100, offset: 0, total: 1, hasMore: false }, ineligibleLineCount: 0 });
       }
-      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [] });
+      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [{ mainLineId: "line-pop",
+        available: true, revisionId: `revision-pop-${catalogueVersion}`, itemVersion: catalogueVersion, revisionVersion: catalogueVersion, rules: [], guidance: [] }] });
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         submittedInput = JSON.parse(String(init?.body)) as Record<string, unknown>;
         await saveGate.promise;
@@ -1034,7 +1037,7 @@ describe("LeadEstimateWorkspace", () => {
       await addConfiguredItem(user, "POP false ceiling");
     }
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("141.9");
+      expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue(kind === "new" ? "141.9" : "28.38");
       expect(screen.getByRole("radio", { name: /Signature tier/ })).toBeEnabled();
     });
     await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -1048,20 +1051,20 @@ describe("LeadEstimateWorkspace", () => {
     for (const button of screen.getAllByRole("button", { name: "Submitting…" })) expect(button).toBeEnabled();
     await user.type(price, "900");
     await user.click(screen.getByRole("checkbox", { name: /POP false ceiling/ }));
-    expect(price).toHaveValue("141.9");
+    expect(price).toHaveValue(kind === "new" ? "141.9" : "28.38");
     expect(screen.getByRole("checkbox", { name: /POP false ceiling/ })).toBeChecked();
     catalogueVersion = 2;
     await user.click(screen.getByRole("button", { name: "Refresh available items" }));
     await waitFor(() => expect(catalogueReads).toBe(2));
-    expect(price).toHaveValue("141.9");
-    expect(screen.getByText("₹142 total incl. GST")).toBeVisible();
+    expect(price).toHaveValue(kind === "new" ? "141.9" : "28.38");
+    expect(screen.getByText(kind === "new" ? "₹142 total incl. GST" : "₹28 total incl. GST")).toBeVisible();
     saveGate.resolve();
     await waitFor(() => expect(posts).toBe(1));
     expect(screen.getByRole("textbox", { name: /Selling rate/ })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("141.9");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue(kind === "new" ? "141.9" : "28.38");
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Summary" }));
-    expect(screen.getByText("₹142 total incl. GST")).toBeVisible();
+    expect(screen.getByText(kind === "new" ? "₹142 total incl. GST" : "₹28 total incl. GST")).toBeVisible();
     publishGate.resolve();
     await screen.findByText(/Submitted to the client portal/);
     expect(screen.getByRole("heading", { name: "Estimate summary" })).toBeVisible();
@@ -1074,7 +1077,7 @@ describe("LeadEstimateWorkspace", () => {
     expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("141.9");
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
-    expect((submittedInput!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({ classification: kind === "new" ? "standard" : "special", pricingMode: kind === "new" ? "sub_vendor" : "pmc", rateSource: "configuration", ratePaise: 12025, revisionId: "revision-pop-1" });
+    expect((submittedInput!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({ classification: kind === "new" ? "standard" : "special", pricingMode: kind === "new" ? "sub_vendor" : "pmc", rateSource: "configuration", ratePaise: kind === "new" ? 12025 : 2405, revisionId: "revision-pop-1" });
   });
 
   it.each([
@@ -1110,7 +1113,9 @@ describe("LeadEstimateWorkspace", () => {
           displayOrder: 1, revisionId: "revision-pmc", itemVersion: 1, revisionVersion: 1, pmcPricing: pmcPricingFixture(rates.pmc), modeBaseRatesPaise: rates,
           uom: { id: "uom-sq", code: "SQFT", name: "sq ft", decimalScale: 2 }
         }] }] }], pagination: { limit: 100, offset: 0, total: 1, hasMore: false }, ineligibleLineCount: 0 });
-      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [] });
+      if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [{
+        mainLineId: "line-pmc", available: true, revisionId: "revision-pmc", itemVersion: 1, revisionVersion: 1, rules: [], guidance: []
+      }] });
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         saves.push(payload);
@@ -1128,7 +1133,7 @@ describe("LeadEstimateWorkspace", () => {
     const toggle = screen.getByRole("switch", { name: /PMC pricing mode.*Ceiling finish/ });
     const rate = screen.getByRole("textbox", { name: /Selling rate.*Ceiling finish/ });
     expect(rate).toBeDisabled();
-    expect(rate).toHaveValue(String((initialRate + Math.round(initialRate * 0.18)) / 100));
+    expect(rate).toHaveValue(mode === "pmc" ? "28.32" : String((initialRate + Math.round(initialRate * 0.18)) / 100));
     expect(saves).toEqual([]);
     expect(screen.queryByRole("radio", { name: /Special item type|pricing mode/ })).not.toBeInTheDocument();
     const persist = async (expected: Record<string, unknown>) => {
@@ -1152,7 +1157,7 @@ describe("LeadEstimateWorkspace", () => {
     expect(toggle).toBeEnabled();
     await user.click(toggle);
     const startsPmc = mode === "pmc";
-    expect(rate).toHaveValue(startsPmc ? "177" : "141.6");
+    expect(rate).toHaveValue(startsPmc ? "177" : "28.32");
     if (!startsPmc) {
       // Every explicit PMC-off edit adopts the configured Sub-vendor estimate basis.
       await user.click(toggle);
@@ -1160,8 +1165,8 @@ describe("LeadEstimateWorkspace", () => {
     }
     await persist({ classification: "standard", pricingMode: "sub_vendor", ratePaise: 15000 });
     await user.click(toggle);
-    expect(rate).toHaveValue("141.6");
-    await persist({ classification: "special", pricingMode: "pmc", ratePaise: 12000 });
+    expect(rate).toHaveValue("28.32");
+    await persist({ classification: "special", pricingMode: "pmc", ratePaise: 2400 });
   });
 
   it("preserves newer mode choices and refreshed prices during a pending save, then saves and restores both rooms", async () => {
@@ -1225,11 +1230,11 @@ describe("LeadEstimateWorkspace", () => {
     const view = renderWorkspace();
     await screen.findByRole("textbox", { name: /Selling rate.*Living & Dining/ });
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: /Selling rate.*Living & Dining/ })).toHaveValue("141.9");
+      expect(screen.getByRole("textbox", { name: /Selling rate.*Living & Dining/ })).toHaveValue("28.38");
       expect(screen.getByRole("radio", { name: /Signature tier.*Living & Dining/ })).toBeEnabled();
     });
     const rate = screen.getByRole("textbox", { name: /Selling rate.*Living & Dining/ });
-    expect(rate).toHaveValue("141.9");
+    expect(rate).toHaveValue("28.38");
     await user.click(screen.getByRole("radio", { name: /^Custom item type.*Living & Dining/ }));
     // A new Custom scope must await Designer pricing, including while an earlier save is pending.
     expect(rate).toHaveValue("");
@@ -2565,7 +2570,9 @@ it.each([false, true])("preserves explicitly saved In-house components on reload
     if (url.endsWith("/leads/lead-1") && method === "GET") return response(leadFixture);
     if (url.endsWith("/leads/lead-1/estimate") && method === "GET") return response(savedEstimate);
     if (url.includes("/estimation/catalogue?")) return response(catalogue);
-    if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [] });
+    if (url.includes("/estimation/catalogue/recommendations?")) return response({ sources: [{ mainLineId: "line-pop",
+      available: true, revisionId: "revision-pop", itemVersion: catalogue.items[0].subBaskets[0].mainLines[0].itemVersion,
+      revisionVersion: catalogue.items[0].subBaskets[0].mainLines[0].revisionVersion, rules: [], guidance: [] }] });
     if (url.endsWith("/leads/lead-1/estimate/in-house-preview") && method === "POST") {
       const request = JSON.parse(String(init?.body));
       return response({ lines: request.lines.map((line: Record<string, unknown>) => ({ key: line.key, state: "ready", componentPricing: pricingFor(line), issues: [] })) });
@@ -2598,7 +2605,7 @@ it.each([false, true])("preserves explicitly saved In-house components on reload
     ratePaise: null, rateSource: "configuration", pricingBasis: "in_house_components_v1", componentPricingFingerprint: "a".repeat(64) });
   await waitFor(() => expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).toBeEnabled());
   await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
-  expect(screen.getByRole("textbox", { name: /Selling rate.*POP false ceiling/ })).toHaveValue("59");
+  expect(screen.getByRole("textbox", { name: /Selling rate.*POP false ceiling/ })).toHaveValue("11.8");
   await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
   expect(screen.queryByRole("group", { name: /In-house components for/ })).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: /Selling rate.*POP false ceiling/ })).toHaveValue("118");

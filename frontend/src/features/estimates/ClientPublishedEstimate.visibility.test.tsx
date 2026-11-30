@@ -30,6 +30,17 @@ function projectedEstimate(showLine: boolean): EstimateQueueItem {
 }
 
 describe("client screen visibility projection", () => {
+  it("renders the frozen gross rate and allocated line amount in client approval", () => {
+    const estimate = projectedEstimate(true);
+    Object.assign(estimate.publishedReview!.snapshot.lineItems[0]!, {
+      taxInclusiveRatePaise: 11800, taxInclusiveAmountPaise: 11801
+    });
+    renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+    expect(screen.getByText("Item amounts and section subtotals include GST.")).toBeVisible();
+    expect(screen.getByText("1 sq ft × ₹118")).toBeVisible();
+    expect(screen.getAllByText("₹118.01")).toHaveLength(2);
+  });
+
   it("displays the immutable aggregate price without stale component details or a missing-rate warning", () => {
     const estimate = projectedEstimate(true);
     const evidence = componentPricingFixture("paint");
@@ -238,4 +249,32 @@ it("keeps a legacy approved amount separate from a later split-bearing revision"
   renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
   expect(screen.getByText("Pre-estimate ₹413 · Final submitted estimate ₹442.5")).toBeVisible();
   expect(within(screen.getByLabelText("Changes from pre-estimate")).getByText("₹413")).toBeInTheDocument();
+});
+
+it("shows separate vendor prices and charges only the two saved Lisno fees in the quotation and approval", async () => {
+  const estimate = projectedEstimate(true);
+  const snapshot = estimate.publishedReview!.snapshot;
+  const original = snapshot.lineItems[0]!;
+  const taxBasis = { subtotalPaise: 3500, gstPaise: 630 };
+  snapshot.lineItems = [1500, 2000].map((fee, index) => ({
+    ...original, id: `line-${index}`, catalogueId: `catalogue-${index}`, pricingMode: "pmc", pmcVendorPayable: true,
+    mainLineName: index === 0 ? "Ceiling" : "Custom trim", rate: fee / 100, amount: fee / 100,
+    ratePaise: fee, amountPaise: fee,
+    pmcPaymentSplit: { version: 2, marginBps: fee, vendorAmountPaise: 10000, vendorPayablePaise: 10000,
+      lisnoAmountPaise: fee, lisnoPayablePaise: fee * 118 / 100, estimatedValuePaise: 10000 + fee,
+      totalPayablePaise: 10000 + fee * 118 / 100, taxBasis }
+  }));
+  Object.assign(snapshot, taxBasis, { subtotal: 35, gst: 6.3, total: 41, totalPaise: 4100, roundOffPaise: -30,
+    pmcPaymentSummary: { version: 2, vendorPayablePaise: 20000, lisnoPayablePaise: 4130, pmcTotalPayablePaise: 24130,
+      customerTotalPayablePaise: 24100, otherWorkPayablePaise: 0, roundOffPaise: -30, nonPmcMilestoneBasisPaise: 0 } });
+
+  renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+  const items = screen.getAllByRole("definition").filter(el => el.previousElementSibling?.textContent === "PMC Maximum");
+  expect(items.map(el => el.textContent)).toEqual(["15%", "20%"]);
+  const summary = within(screen.getByLabelText("PMC payment breakdown"));
+  expect(summary.getByText("Tentative vendor price (no GST)").nextElementSibling).toHaveTextContent("₹200");
+  expect(screen.getByText("Subtotal").nextElementSibling).toHaveTextContent("₹35");
+  expect(screen.getByText("Total including GST").nextElementSibling).toHaveTextContent(/^₹41$/);
+  await userEvent.click(screen.getByRole("button", { name: "Approve estimate" }));
+  expect(within(screen.getByRole("dialog")).getByText("Total including GST").nextElementSibling).toHaveTextContent(/^₹41$/);
 });

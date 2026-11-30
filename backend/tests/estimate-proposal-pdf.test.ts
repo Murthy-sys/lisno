@@ -2,6 +2,7 @@ import { toEstimateAggregatePricing } from "../src/domain/estimate-aggregate-pri
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
 import { createEstimatePdfService } from "../src/services/estimate-pdf.service.js";
+import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-split.js";
 import { proposalPayments } from "../src/domain/estimate-proposal.js";
 import { renderEstimateProposalPdf } from "../src/services/estimate-proposal-pdf/index.js";
 import { money, proposalGroups } from "../src/services/estimate-proposal-pdf/content.js";
@@ -97,6 +98,29 @@ describe("reference proposal booklet", () => {
     expect(pdf.text).toContain("No PMC payment dates are specified in this proposal.");
     for (const bound of pdf.bounds) { expect(bound.y, `${bound.page}: ${bound.text}`).toBeGreaterThan(20); expect(bound.x + bound.width, bound.text).toBeLessThan(550); }
   });
+  it("quotes the configured fee per Main Line and separates untaxed vendor prices in both PDF formats", async () => {
+    const fixture = proposalFixture();
+    const basis = { subtotalPaise: 3500, gstPaise: 630, totalPaise: 4100, roundOffPaise: -30 };
+    const lines = [1500, 2000].map((marginBps, index) => ({
+      ...fixture.lineItems[index], pricingMode: "pmc" as const, pmcVendorPayable: true as const,
+      customizationType: index === 0 ? "standard" as const : "custom" as const,
+      quantity: 1, ratePaise: marginBps, rate: marginBps / 100, amountPaise: marginBps, amount: marginBps / 100,
+      pmcMarginSnapshot: { pmcMarginBps: marginBps, pmcMarginAmountPaise: marginBps, vendorAmountPaise: 10000 }
+    }));
+    const input = { ...fixture, ...basis, subtotal: 35, gst: 6.3, total: 41, ...buildEstimatePmcPayments(lines, basis) };
+    expect(proposalGroups(input)[0].amountPaise).toBe(4130);
+    const { proposal, ...simple } = input;
+    for (const [document, symbol] of [[input, "₹"], [simple, "INR"]] as const) {
+      const { bytes } = await createEstimatePdfService().generate(document);
+      const pdf = await readPdf(bytes);
+      expect(pdf.text.split(`Tentative vendor price (no GST): ${symbol} 100`)).toHaveLength(3);
+      expect(pdf.text).toContain(`Lisno PMC fee before GST (maximum 15%): ${symbol} 15`);
+      expect(pdf.text).toContain(`Lisno PMC fee before GST (maximum 20%): ${symbol} 20`);
+      expect(pdf.text).toContain(`Quotation total ${symbol} 41`);
+      expect(pdf.text).not.toContain(`${symbol} 241`);
+    }
+  });
+
   it("uses only non-PMC work for mixed milestones and retains a separate signed adjustment", async () => {
     const fixture = pmcProposalFixture(true);
     const pdf = await readPdf(await renderEstimateProposalPdf(fixture));

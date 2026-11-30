@@ -15,7 +15,7 @@ export interface EstimateTierSource {
 }
 
 export interface EstimateTierChoice {
-  vendorRateSchedule?: { lowQuantityLimit: string; standardRatePaise: number; lowQuantityRatePaise: number };
+  vendorRateSchedule?: { marginBps?: number; lowQuantityLimit: string; standardRatePaise: number; lowQuantityRatePaise: number };
   aggregatePricing?: EstimateAggregatePricing;
   inHouseUsage?: "estimator" | "execution" | null;
   inHousePricingState?: "ready" | "incomplete" | "invalid";
@@ -38,6 +38,7 @@ export interface EstimateTierLine {
   customCostApproval?: CustomCostApprovalReference;
   pmcPaymentSplit?: EstimatePmcPaymentSplit;
   taxInclusiveAmountPaise?: number | null;
+  taxInclusiveRatePaise?: number | null;
   aggregatePricing?: EstimateAggregatePricing;
   inHouseUsage?: "estimator" | "execution" | null;
   inHousePricingState?: "ready" | "incomplete" | "invalid";

@@ -85,7 +85,7 @@ describe("component evidence at publication and PDF boundaries", () => {
         text += content.items.flatMap(item => "str" in item ? [item.str] : []).join(" ");
       }
       expect(text.replace(/\s+/gu, " ")).toContain("From components");
-      expect(text).toContain("783.33");
+      expect(text).toContain("924.33");
     } finally { await pdf.destroy(); }
   });
 });

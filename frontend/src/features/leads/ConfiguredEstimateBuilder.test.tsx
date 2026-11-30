@@ -1090,11 +1090,11 @@ describe("selected project items and inline picker", () => {
     render(<LiveBuilder initialLines={[{ ...chosen()[0]!, classification: "special" }]} />);
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
     const rate = screen.getByRole("textbox", { name: /Selling rate/ });
-    expect(rate).toHaveValue("1121");
+    expect(rate).toHaveValue("224.2");
     expect(rate).toBeDisabled();
     fireEvent.change(rate, { target: { value: "999" } });
     await user.click(screen.getByRole("button", { name: /Increase quantity/ }));
-    expect(rate).toHaveValue("1121");
+    expect(rate).toHaveValue("224.2");
     expect(screen.getByRole("spinbutton", { name: /Quantity/ })).toHaveValue(2);
   });
   it("removes the canonical Sub Basket despite filtered and collapsed siblings", async () => {
@@ -1207,7 +1207,7 @@ describe("selected item editing regressions", () => {
     expect(changed.mock.lastCall?.[0][0]).toMatchObject({ modeTier: "premium", pricingMode: "sub_vendor", rateInput: "" });
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
     expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("283.2");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("56.64");
     const functional = screen.getByRole("radio", { name: /Functional tier for/ });
     expect(functional).toBeEnabled();
     functional.focus(); await user.keyboard(" ");
@@ -1233,7 +1233,7 @@ describe("selected item editing regressions", () => {
     expect(screen.queryByRole("radio", { name: /^Special/ })).not.toBeInTheDocument();
     expect(changed).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: /Increase quantity/ }));
-    expect(changed).toHaveBeenLastCalledWith([expect.objectContaining({ pricingMode: "pmc", classification: "special", rateInput: "950", rateSource: "configuration" })]);
+    expect(changed).toHaveBeenLastCalledWith([expect.objectContaining({ pricingMode: "pmc", classification: "special", rateInput: "190", rateSource: "configuration" })]);
   });
 
   it("shows the saved mode without mode controls when its current source is missing", () => {
@@ -1306,10 +1306,10 @@ describe("selected item editing regressions", () => {
     expect(changed).not.toHaveBeenCalled();
     pmc.focus(); await user.keyboard(" ");
     expect(pmc).toBeChecked(); expect(pmc).toHaveFocus();
-    expect(rate).toHaveValue("1121");
+    expect(rate).toHaveValue("224.2");
     expect(rate).toBeDisabled();
-    expect(within(pop).getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹1,121");
-    expect(changed.mock.lastCall?.[0][0]).toMatchObject({ classification: "special", pricingMode: "pmc", rateInput: "950" });
+    expect(within(pop).getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹224.2");
+    expect(changed.mock.lastCall?.[0][0]).toMatchObject({ classification: "special", pricingMode: "pmc", rateInput: "190" });
     fireEvent.change(rate, { target: { value: "999.25" } });
     await user.keyboard("{Enter}");
     expect(pmc).not.toBeChecked(); expect(pmc).toHaveFocus();
@@ -1376,7 +1376,7 @@ describe("selected item editing regressions", () => {
     expect(within(pop).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("91.16");
     expect(changed).not.toHaveBeenCalled();
     await user.click(pmc);
-    expect(within(pop).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("1121");
+    expect(within(pop).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("224.2");
     await user.click(pmc);
     expect(within(pop).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("1239");
     expect(changed.mock.lastCall?.[0][0]).toMatchObject({ classification: "standard", pricingMode: "sub_vendor" });
@@ -1443,7 +1443,7 @@ describe("selected item editing regressions", () => {
     view.rerender(<LiveBuilder initialLines={[line]} reviewContextKey="estimate-b" onLinesChange={onLinesChange} />);
     view.rerender(<LiveBuilder initialLines={[line]} reviewContextKey="estimate-a" onLinesChange={onLinesChange} />);
     expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("1121");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("224.2");
     expect(onLinesChange).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
     expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).not.toBeChecked();

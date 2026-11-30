@@ -15,7 +15,7 @@ export function ScopeSection({
   id: string;
   label: string;
   icon: LucideIcon;
-  subtotal: number;
+  subtotal: number | null;
   expanded: boolean;
   onToggleExpand: () => void;
   money: (value: number) => string;
@@ -43,8 +43,8 @@ export function ScopeSection({
           <span className="truncate font-semibold text-[var(--color-primary)]">{label}</span>
         </div>
         <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
-          <span className={`shrink-0 text-sm font-semibold ${subtotal > 0 ? "text-[var(--color-primary)]" : "text-[var(--color-text-muted)]"}`}>
-            {money(subtotal)}
+          <span className={`shrink-0 text-sm font-semibold ${subtotal !== null && subtotal > 0 ? "text-[var(--color-primary)]" : "text-[var(--color-text-muted)]"}`}>
+            {subtotal === null ? "Unavailable" : money(subtotal)}
           </span>
         </div>
       </button>

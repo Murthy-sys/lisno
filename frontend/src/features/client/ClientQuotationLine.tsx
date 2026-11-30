@@ -1,5 +1,4 @@
-import { readEstimatePmcPaymentSplit } from "../../../../shared/estimation/estimatePmcPaymentSplit";
-import { PmcPaymentLine } from "../estimates/estimatePmcPaymentPresentation";
+import { savedEstimateLinePayablePaise, PmcPaymentLine } from "../estimates/estimatePmcPaymentPresentation";
 import { parseScaledQuantity } from "../../../../shared/knowledge/knowledgeSlabRate";
 import { calculateDimensionQuantity } from "../../../../shared/estimation/estimateDimensions";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
@@ -50,7 +49,16 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
     unitRatePaise = quantityUnits.status !== "valid" ? null
       : limitUnits.status === "valid" ? (quantityUnits.scaledQuantity <= limitUnits.scaledQuantity ? schedule.lowQuantityRatePaise : schedule.standardRatePaise)
       : limitUnits.reason === "positive" ? schedule.standardRatePaise : null;
+    if (unitRatePaise !== null && schedule.marginBps !== undefined) {
+      unitRatePaise = Number((BigInt(unitRatePaise) * BigInt(schedule.marginBps) + 5000n) / 10000n);
+    }
   }
+  const unchangedSavedRate = item.kind === "update" && item.pricingMode === currentLine.pricingMode &&
+    item.modeTier === currentLine.modeTier && (useRecordedPmcRate || quantity === currentLine.quantity && !line.dimensionsMandatory);
+  const grossUnitRate = unchangedSavedRate && currentLine.taxInclusiveRatePaise !== undefined
+    ? currentLine.taxInclusiveRatePaise : estimatePriceIncludingGst(unitRatePaise);
+  const feeRate = item.pricingMode === "pmc" && (useRecordedPmcRate ? currentLine.pmcPaymentSplit?.version === 2 : schedule?.marginBps !== undefined);
+  const rateLabel = feeRate ? "Lisno fee rate" : item.pricingMode === "pmc" && !useRecordedPmcRate ? "Vendor rate" : "Rate";
   const changeQuantity = (direction: -1 | 1) => {
     if (fieldsDisabled) return;
     const next = (Number.isFinite(quantity) ? quantity : 0) + direction;
@@ -74,8 +82,8 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
           <input aria-label={`Quantity for ${label} ${line.uomName}`} type="number" inputMode="decimal" min="0" step="any" value={item.quantity} disabled={fieldsDisabled} onChange={event => onChange({ quantity: event.target.value })} />
           <button type="button" aria-label={`Increase quantity for ${label}`} disabled={fieldsDisabled} onClick={() => changeQuantity(1)}>+</button>
         </span></label>}
-      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${item.pricingMode === "pmc" && !useRecordedPmcRate ? "Vendor rate" : "Rate"} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(estimatePriceIncludingGst(unitRatePaise))}</output></div>
-      <div className="configured-estimate-line__amount"><span>{item.kind === "update" ? "Saved amount" : "Amount"} incl. GST</span><output aria-label={`${item.kind === "update" ? "Saved amount" : "Amount"} including GST for ${label}`}>{item.kind === "update" ? money(currentLine.pmcPaymentSplit !== undefined ? readEstimatePmcPaymentSplit(currentLine.pmcPaymentSplit)?.totalPayablePaise ?? null : currentLine.taxInclusiveAmountPaise === undefined ? estimatePriceIncludingGst(currentLine.amountPaise) : currentLine.taxInclusiveAmountPaise) : "After save"}</output></div>
+      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${rateLabel} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(grossUnitRate)}</output></div>
+      <div className="configured-estimate-line__amount"><span>{item.kind === "update" ? "Saved amount" : "Amount"} incl. GST</span><output aria-label={`${item.kind === "update" ? "Saved amount" : "Amount"} including GST for ${label}`}>{item.kind === "update" ? money(savedEstimateLinePayablePaise(currentLine)) : "After save"}</output></div>
       <EstimateLineActions name={label} disabled={blocked} included={selected} onToggle={() => onChange({ included: !selected })}
         {...(!line.dimensionsMandatory && selected && !fieldsDisabled ? { onResetQuantity: () => onChange({ quantity: "1" }) } : {})} />
     </>}>

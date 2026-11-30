@@ -1,6 +1,10 @@
+import { calculateEstimateSellingAmountPaise, type EstimateProfitPricing, type EstimateProfitScope } from "./estimate-profit.js";
 import { calculateEstimatePmcPayable, readEstimatePmcPricing, type EstimatePmcPricing } from "./estimate-pmc-payable.js";
 import { isKnowledgeModeTier } from "./ai-estimator-knowledge-mode-tiers.js";
 import { hasInHouseComponents, selectedInHouseComponents, selectedInHouseBaseRate, type InHouseComponentRate } from "./ai-estimator-knowledge-in-house-components.js";
+
+export { calculateEstimateSellingAmountPaise, type EstimateProfitPricing } from "./estimate-profit.js";
+
 export const ESTIMATE_PRICING_MODES = ["pmc", "sub_vendor", "in_house"] as const;
 export const ESTIMATE_RATE_SOURCES = ["configuration", "manual", "designer_approved"] as const;
 export type EstimatePricingMode = (typeof ESTIMATE_PRICING_MODES)[number];
@@ -29,39 +33,34 @@ export function estimateModeBaseRatesPaise(payload: unknown): EstimateModeBaseRa
   return { pmc: base(scopes?.pmc), sub_vendor: base(scopes?.sub_vendor), in_house: hasInHouseComponents(payload) ? null : inHouse };
 }
 
-/** PMC publishes the vendor base; its final rate depends on quantity. Other modes retain their selling rates. */
-export function estimateModeSellingRatesPaise(payload: unknown, pmcPricing: EstimatePmcPricing | null | undefined = readEstimatePmcPricing(payload, 3)): EstimateModeBaseRatesPaise {
-  const bases = estimateModeBaseRatesPaise(payload);
+export function readEstimateProfitPricing(payload: unknown): EstimateProfitPricing {
   const settings = object(payload);
-  const sellingRate = (baseRatePaise: unknown, maximumMarginBps: unknown, marginLimit = 9_500): number | null => {
+  const scopes = object(settings?.modeCalculations);
+  const profitScope = (baseRatePaise: unknown, profitBps: unknown, limit: number): EstimateProfitScope | undefined => {
     if (typeof baseRatePaise !== "number" || !Number.isSafeInteger(baseRatePaise) || baseRatePaise < 0 ||
-      typeof maximumMarginBps !== "number" || !Number.isSafeInteger(maximumMarginBps) ||
-      maximumMarginBps < 0 || maximumMarginBps > marginLimit) return null;
-    const total = (BigInt(baseRatePaise) * (10_000n + BigInt(maximumMarginBps)) + 5_000n) / 10_000n;
-    return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
+      typeof profitBps !== "number" || !Number.isSafeInteger(profitBps) || profitBps < 0 || profitBps > limit) return undefined;
+    return { baseRatePaise, profitBps };
   };
-  const inHouseRate = (value: unknown): number | null => {
-    const cost = object(value);
-    return sellingRate(cost?.baseRatePaise, cost?.startingMarkupBps, 9_999);
-  };
-  let inHouse: number | null = null;
-  if (!hasInHouseComponents(payload)) {
-    const scopes = object(settings?.modeCalculations);
-    if (scopes && (Object.hasOwn(scopes, "in_house_labor") || Object.hasOwn(scopes, "in_house_material"))) {
-      const labor = inHouseRate(scopes.in_house_labor);
-      const material = inHouseRate(scopes.in_house_material);
-      if (labor !== null && material !== null) {
-        const total = BigInt(labor) + BigInt(material);
-        inHouse = total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
-      }
-    } else {
-      inHouse = inHouseRate(scopes?.in_house);
-    }
-  }
+  const subVendor = profitScope(object(scopes?.sub_vendor)?.baseRatePaise, settings?.subVendorMarginBps, 9_500);
+  const pricing: EstimateProfitPricing = subVendor ? { sub_vendor: [subVendor] } : {};
+  if (!scopes || hasInHouseComponents(payload)) return pricing;
+  const inHouseKeys = Object.hasOwn(scopes, "in_house_labor") || Object.hasOwn(scopes, "in_house_material")
+    ? ["in_house_labor", "in_house_material"] : ["in_house"];
+  const inHouse = inHouseKeys.map(key => {
+    const cost = object(scopes[key]);
+    return profitScope(cost?.baseRatePaise, cost?.startingMarkupBps, 9_999);
+  });
+  if (inHouse.every(scope => scope !== undefined)) pricing.in_house = inHouse;
+  return pricing;
+}
+
+/** PMC publishes the vendor base. Other modes expose the unit selling price before GST. */
+export function estimateModeSellingRatesPaise(payload: unknown, pmcPricing: EstimatePmcPricing | null | undefined = readEstimatePmcPricing(payload, 3)): EstimateModeBaseRatesPaise {
+  const pricing = readEstimateProfitPricing(payload);
   return {
     pmc: pmcPricing?.baseRatePaise ?? null,
-    sub_vendor: sellingRate(bases.sub_vendor, settings?.subVendorMarginBps),
-    in_house: inHouse
+    sub_vendor: calculateEstimateSellingAmountPaise(pricing.sub_vendor, 1, 0),
+    in_house: calculateEstimateSellingAmountPaise(pricing.in_house, 1, 0)
   };
 }
 
@@ -97,11 +96,18 @@ export function estimateConfigurationRateMatches(line: {
 
 /** Validate PMC against the measured quantity, including legacy drafts with a manual rate. */
 export function currentEstimateLineRateMatches(line: Parameters<typeof estimateConfigurationRateMatches>[0] & {
-  quantity?: unknown; amountPaise?: unknown;
-}, pricing: { modeBaseRatesPaise: EstimateModeBaseRatesPaise; inHouseComponents?: readonly InHouseComponentRate[]; pmcPricing?: EstimatePmcPricing }, quantityScale: number): boolean {
-  if (line.pricingMode !== "pmc") return estimateConfigurationRateMatches(line, pricing.modeBaseRatesPaise, pricing.inHouseComponents);
+  quantity?: unknown; amountPaise?: unknown; pmcPaymentSplit?: unknown; pmcVendorPayable?: unknown;
+}, pricing: { modeBaseRatesPaise: EstimateModeBaseRatesPaise; inHouseComponents?: readonly InHouseComponentRate[]; pmcPricing?: EstimatePmcPricing; profitPricing?: EstimateProfitPricing }, quantityScale: number): boolean {
+  if (line.pricingMode !== "pmc") {
+    const scopes = line.pricingMode === "sub_vendor" || line.pricingMode === "in_house" ? pricing.profitPricing?.[line.pricingMode] : undefined;
+    if (scopes && line.rateSource === "configuration" &&
+      (typeof line.quantity !== "number" || calculateEstimateSellingAmountPaise(scopes, line.quantity, quantityScale) !== line.amountPaise)) return false;
+    return estimateConfigurationRateMatches(line, pricing.modeBaseRatesPaise, pricing.inHouseComponents);
+  }
   if (line.rateSource !== "configuration" || typeof line.quantity !== "number") return false;
   const payable = calculateEstimatePmcPayable(pricing.pmcPricing, line.quantity, quantityScale);
-  return !!payable && line.amountPaise === payable.finalVendorChargesPaise && line.ratePaise === payable.revisedUnitRatePaise &&
-    estimateConfigurationRateMatches(line, { ...pricing.modeBaseRatesPaise, pmc: payable.revisedUnitRatePaise });
+  const split = object(line.pmcPaymentSplit);
+  return !!payable && line.pmcVendorPayable === true && split?.version === 2 && split.marginBps === payable.pmcMarginBps &&
+    split.vendorAmountPaise === payable.finalVendorChargesPaise && line.amountPaise === payable.lisnoFeePaise && line.ratePaise === payable.lisnoUnitRatePaise &&
+    estimateConfigurationRateMatches(line, { ...pricing.modeBaseRatesPaise, pmc: payable.lisnoUnitRatePaise });
 }

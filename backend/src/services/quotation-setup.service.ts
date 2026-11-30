@@ -75,8 +75,11 @@ export async function quotationTierChoices(line: Row, source?: Source, session?:
     const components = choice.inHouseComponents?.map(component => ({ ...component,
       available: component.available && positive(component.ratePaise) }));
     const aggregate = mode === "in_house" && "aggregatePricing" in choice ? readEstimateAggregatePricing(choice.aggregatePricing) : null;
+    const positiveRate = mode === "pmc"
+      ? "vendorRateSchedule" in choice && positive(choice.vendorRateSchedule?.standardRatePaise)
+      : positive(choice.ratePaise);
     const available = choice.available && source?.line.basePriceAvailability[choice.modeTier][mode] === true &&
-      (components === undefined ? aggregate ? aggregate.totalPaise === choice.amountPaise : positive(choice.ratePaise) : components.some(component => component.available));
+      (components === undefined ? aggregate ? aggregate.totalPaise === choice.amountPaise : positiveRate : components.some(component => component.available));
     return { ...choice, available,
       unavailableReason: available ? null : choice.unavailableReason ?? "A positive price is not configured for this tier and pricing method.",
       ...(components === undefined ? {} : { inHouseComponents: components }) };

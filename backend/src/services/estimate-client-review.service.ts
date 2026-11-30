@@ -788,8 +788,8 @@ function roundPresentationStages(includeDetail: boolean): Pipeline {
     estimate: {
       id: "$estimateId",
       version: "$estimateVersion",
-      total: { $cond: [{ $eq: [{ $type: "$estimateSnapshot.pmcPaymentSummary" }, "missing"] }, "$estimateSnapshot.total",
-        { $divide: ["$estimateSnapshot.pmcPaymentSummary.customerTotalPayablePaise", 100] }] }
+      total: { $cond: [{ $eq: ["$estimateSnapshot.pmcPaymentSummary.version", 1] },
+        { $divide: ["$estimateSnapshot.pmcPaymentSummary.customerTotalPayablePaise", 100] }, "$estimateSnapshot.total"] }
     },
     assignedAdmin: { $cond: [
       { $ne: [{ $ifNull: ["$assignedAdminId", null] }, null] },

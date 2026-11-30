@@ -41,6 +41,9 @@ const estimateLineSchema = new Schema({
   pmcPaymentSplit: { type: Schema.Types.Mixed, default: undefined, validate: (value: unknown) => value === undefined || readEstimatePmcPaymentSplit(value) !== null },
   pmcMarginSnapshot: { type: new Schema({
     pmcMarginBps: { type: Number, required: true, min: 1000, max: 2000, validate: Number.isSafeInteger },
+    vendorAmountPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+    discountAmountPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+    vendorUnitRatePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
     pmcMarginAmountPaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger }
   }, { _id: false }), default: undefined, select: false },
   selectedInHouseComponentIds: { type: [String], default: undefined, validate: (ids: string[] | undefined) => ids === undefined || ids.length <= 50 && new Set(ids).size === ids.length },

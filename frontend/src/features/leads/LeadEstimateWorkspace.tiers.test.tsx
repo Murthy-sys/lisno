@@ -80,7 +80,7 @@ function fixture(withDimensions = false) {
 }
 
 describe("Sales estimate tier persistence", () => {
-  it("shows Lisno’s maximum margin separately and reconciles the vendor rate, row, room and estimate totals", async () => {
+  it("shows the vendor payable separately and reconciles the Lisno fee rate, row, room and estimate totals", async () => {
     const data = fixture();
     const tier = data.source.tierPricing!.signature!;
     tier.pmcPricing = { baseRatePaise: 10_000, pmcMarginBps: 2000, lowQuantityLimit: "5", impactBps: 1500 };
@@ -91,17 +91,33 @@ describe("Sales estimate tier persistence", () => {
     await waitFor(() => expect(toggle()).toBeEnabled());
     await user.click(toggle());
     fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity/ }), { target: { value: "2.5" } });
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("135.7");
-    expect(screen.getByText(/Maximum Lisno margin/)).toHaveTextContent("20% · ₹71.88");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("23.6");
+    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹250.00");
     fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity/ }), { target: { value: "10" } });
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("118");
-    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹1,180");
-    expect(screen.getByText(/Maximum Lisno margin/)).toHaveTextContent("20% · ₹250");
-    expect(screen.getByRole("button", { name: /Collapse Gypsum, subtotal/ })).toHaveAccessibleName(/₹1,180/);
-    expect(screen.getByRole("button", { name: /Living & Dining.*sqft/ })).toHaveTextContent("₹1,180 incl. GST");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("23.6");
+    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹236");
+    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹1,000.00");
+    expect(screen.getByRole("button", { name: /Collapse Gypsum, subtotal/ })).toHaveAccessibleName(/₹236/);
+    expect(screen.getByRole("button", { name: /Living & Dining.*sqft/ })).toHaveTextContent("₹236 incl. GST");
     await user.click(screen.getByRole("button", { name: "Summary" }));
-    expect(screen.getByText("Total payable to vendor (incl. GST)").closest("span")).toHaveTextContent("₹1,180");
-    expect(screen.queryByText(/Maximum Lisno margin/)).not.toBeInTheDocument();
+    expect(screen.getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent("₹236");
+    expect(screen.queryByText(/Tentative vendor payable amount without GST/)).not.toBeInTheDocument();
+  });
+
+  it("can select a fractional PMC unit fee and charges the rounded line fee", async () => {
+    const data = fixture();
+    const tier = data.source.tierPricing!.signature!;
+    tier.pmcPricing = { baseRatePaise: 1, pmcMarginBps: 1500, lowQuantityLimit: "0", impactBps: 0 };
+    tier.modeBaseRatesPaise.pmc = 1;
+    const user = userEvent.setup();
+    data.mount();
+    const toggle = () => screen.getByRole("switch", { name: /PMC pricing mode/ });
+    await waitFor(() => expect(toggle()).toBeEnabled());
+    await user.click(toggle());
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity/ }), { target: { value: "100" } });
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("0");
+    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹1.00");
+    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹0.18");
   });
 
   it("enables Signature PMC for one sq ft and restores the selection and pricing after saving", async () => {
@@ -118,12 +134,12 @@ describe("Sales estimate tier persistence", () => {
     expect(toggle()).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText("Estimate draft saved.");
-    expect(data.saves[0]?.lineItems).toMatchObject([{ pricingMode: "pmc", modeTier: "signature", quantity: 1, ratePaise: 10_000 }]);
+    expect(data.saves[0]?.lineItems).toMatchObject([{ pricingMode: "pmc", modeTier: "signature", quantity: 1, ratePaise: 2_000 }]);
     view.unmount();
     data.mount();
     await waitFor(() => expect(toggle()).toBeChecked());
-    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹118");
-    expect(screen.getByText(/Maximum Lisno margin/)).toHaveTextContent("20% · ₹25");
+    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹23.6");
+    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹100.00");
   });
 
   it("lets a saved excluded zero-Signature row choose Premium before inclusion and saves its configured price", async () => {
@@ -262,11 +278,11 @@ describe("Sales estimate tier persistence", () => {
     await waitFor(() => expect(screen.getByRole("radio", { name: /Premium tier for/ })).toBeEnabled());
     expect(pmc).toBeChecked();
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
-    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹35.4");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("3.54");
+    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹7.08");
     expect(data.saves).toEqual([]);
     await act(async () => { await view.client.refetchQueries({ queryKey: estimationCatalogueKeys.ready }); });
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("3.54");
     expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked(); expect(data.saves).toEqual([]);
 
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
@@ -292,15 +308,15 @@ describe("Sales estimate tier persistence", () => {
     await user.click(screen.getByRole("switch", { name: /PMC pricing mode/ }));
     expect(screen.getByRole("switch", { name: /PMC pricing mode/ })).toBeChecked();
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
-    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹35.4");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("3.54");
+    expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹7.08");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(data.saves).toHaveLength(2));
     expect(data.saves[1]).toMatchObject({ expectedVersion: 8, lineItems: [{ pricingMode: "pmc", modeTier: "premium",
-      rateSource: "configuration", ratePaise: 1500, quantity: 2, itemVersion: 4, revisionVersion: 2 }] });
+      rateSource: "configuration", ratePaise: 300, quantity: 2, itemVersion: 4, revisionVersion: 2 }] });
     await screen.findByText("Estimate draft saved."); reloaded.unmount(); data.mount();
     expect(await screen.findByRole("switch", { name: /PMC pricing mode/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("3.54");
     expect(data.saves).toHaveLength(2);
   });
 

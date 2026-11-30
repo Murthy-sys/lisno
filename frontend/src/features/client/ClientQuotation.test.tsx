@@ -18,7 +18,7 @@ const detail: QuotationDetail = {
   phase: "pre", status: "sent_to_client", reviewState: "ready_for_approval", editingAllowed: true, editingBlockReason: null,
   totalPaise: 618000, isIncomplete: false, rooms: [{ id: "room-one", name: "Living Room" }],
   lines: [{ id: "line-one", mainLineId: "storage", mainLineName: "Storage", roomId: "room-one", roomName: "Living Room", included: true, source,
-    quantity: 2, uomName: "Unit", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 50000, amountPaise: 100000, choices }]
+    quantity: 2, uomName: "Unit", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 50000, amountPaise: 100000, taxInclusiveAmountPaise: 118000, choices }]
 };
 const candidate: QuotationCandidate = { mainLineId: "desk", name: "Desk", source, pricingMode: "sub_vendor", modeTier: "signature",
   dimensionsMandatory: false, dimensionRule: null, uomName: "Unit", choices };
@@ -28,8 +28,8 @@ function groupedDetail(): QuotationDetail {
   return { ...structuredClone(detail), rooms: [{ id: "room-one", name: "Kitchen" }, { id: "room-two", name: "Bedroom" }],
     baskets: [{ id: "furniture", name: "Furniture", subBaskets: [{ id: "storage", name: "Storage units" }] }], excludedLines: [],
     lines: [{ ...base, roomName: "Kitchen" },
-      { ...base, id: "line-shelf", mainLineId: "shelf", mainLineName: "Shelf", roomName: "Kitchen", quantity: 3, amountPaise: 150000 },
-      { ...base, id: "line-bedroom", roomId: "room-two", roomName: "Bedroom", quantity: 5, amountPaise: 250000 }],
+      { ...base, id: "line-shelf", mainLineId: "shelf", mainLineName: "Shelf", roomName: "Kitchen", quantity: 3, amountPaise: 150000, taxInclusiveAmountPaise: 177000 },
+      { ...base, id: "line-bedroom", roomId: "room-two", roomName: "Bedroom", quantity: 5, amountPaise: 250000, taxInclusiveAmountPaise: 295000 }],
     groups: [{ mainBasketId: "furniture", subBasketId: null, roomId: null, includedCount: 3, sourceToken: "basket-all" },
       { mainBasketId: "furniture", subBasketId: "storage", roomId: "room-one", includedCount: 2, sourceToken: "storage-kitchen" },
       { mainBasketId: "furniture", subBasketId: "storage", roomId: "room-two", includedCount: 1, sourceToken: "storage-bedroom" }] };
@@ -114,12 +114,12 @@ describe("Client quotation", () => {
   it.each([false, true])("saves an explicit same-tier selection and verifies its configured price after a lost response (applied=%s)", async applied => {
     const fixture = groupedDetail();
     fixture.lines = [fixture.lines[0]!];
-    fixture.lines[0] = { ...fixture.lines[0]!, ratePaise: 30000, amountPaise: 60000 };
+    fixture.lines[0] = { ...fixture.lines[0]!, ratePaise: 30000, amountPaise: 60000, taxInclusiveAmountPaise: 70800 };
     const { state, saves } = setup(fixture); const user = userEvent.setup();
     server.use(http.patch("/api/v1/projects/project-one/quotation", async ({ request }) => {
       saves.push(await request.json() as Record<string, unknown>);
       state.detail = { ...state.detail, estimateVersion: 8, lines: state.detail.lines.map(line => applied
-        ? { ...line, ratePaise: 50000, amountPaise: 100000 } : line) };
+        ? { ...line, ratePaise: 50000, amountPaise: 100000, taxInclusiveAmountPaise: 118000 } : line) };
       return HttpResponse.error();
     }));
     await user.click(await screen.findByRole("radio", { name: "Signature tier for Storage units in Kitchen" }));
@@ -345,7 +345,7 @@ describe("Client quotation", () => {
     const { state, saves, client } = setup(); const user = userEvent.setup();
     const quantity = await screen.findByRole("spinbutton", { name: /Quantity for Storage/ });
     await user.clear(quantity); await user.type(quantity, "9");
-    state.detail = { ...state.detail, estimateVersion: 8, lines: [{ ...state.detail.lines[0]!, quantity: 3, amountPaise: 150000 }] };
+    state.detail = { ...state.detail, estimateVersion: 8, lines: [{ ...state.detail.lines[0]!, quantity: 3, amountPaise: 150000, taxInclusiveAmountPaise: 177000 }] };
     await act(async () => { await client().refetchQueries({ queryKey: quotationKeys.detail("project-one") }); });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument());
     expect(quantity).toHaveValue(9);
@@ -423,7 +423,7 @@ describe("Client quotation", () => {
     const pending = new Promise<void>(resolve => { release = resolve; });
     server.use(http.patch("/api/v1/projects/project-one/quotation", async ({ request }) => {
       saves.push(await request.json() as Record<string, unknown>); await pending;
-      state.detail = { ...state.detail, estimateVersion: 8, lines: state.detail.lines.map(line => line.id === "line-one" ? { ...line, quantity: 4, amountPaise: 200000, choices: line.choices.map(choice => ({ ...choice, amountPaise: choice.ratePaise! * 4 })) } : line) };
+      state.detail = { ...state.detail, estimateVersion: 8, lines: state.detail.lines.map(line => line.id === "line-one" ? { ...line, quantity: 4, amountPaise: 200000, taxInclusiveAmountPaise: 236000, choices: line.choices.map(choice => ({ ...choice, amountPaise: choice.ratePaise! * 4 })) } : line) };
       return HttpResponse.json({ data: state.detail });
     }));
     const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" });

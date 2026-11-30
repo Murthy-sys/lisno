@@ -14,12 +14,12 @@ describe("In-house exact component amount", () => {
     expect(configuredLineAmountPaise({ ...line, componentPricing: undefined, rateInput: "300" })).toBeNull();
     expect(configuredLineAmountPaise({ ...line, included: false })).toBe(0);
   });
-  it("preserves manual and other-mode arithmetic and clears a stale basis on changes", () => {
+  it("keeps configured prices read-only and clears a stale component basis on mode changes", () => {
     const line = componentDraftFixture();
-    expect(configuredLineAmountPaise(updateConfiguredLinePricing(line, { rateInput: "100.01" }))).toBe(20002);
+    expect(updateConfiguredLinePricing(line, { rateInput: "100.01" })).toBe(line);
     const pmc = updateConfiguredLinePricing(line, { pricingMode: "pmc" });
     expect(pmc.componentPricing).toBeUndefined();
-    expect(configuredLineAmountPaise(pmc)).toBe(2000);
+    expect(configuredLineAmountPaise(pmc)).toBe(400);
     expect(configuredComponentPricing(updateConfiguredLinePricing(line, { quantity: 4 }))).toBeNull();
     expect(configuredLineAmountPaise({ ...line, pricingMode: "sub_vendor", rateInput: "80" })).toBe(16000);
   });

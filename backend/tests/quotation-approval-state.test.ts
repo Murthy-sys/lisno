@@ -210,7 +210,7 @@ describe("effective current quotation approval", () => {
   it("requires the approved PMC vendor basis to match while keeping private margins outside the approval", () => {
     const { estimate, preRound } = fixture();
     const basis = { pricingMode: "pmc", classification: "special", rateSource: "configuration", pmcVendorPayable: true };
-    Object.assign(estimate.lineItems[0], basis, { pmcMarginSnapshot: { pmcMarginBps: 1500, pmcMarginAmountPaise: 1765 } });
+    Object.assign(estimate.lineItems[0], basis, { pmcMarginSnapshot: { pmcMarginBps: 1500, pmcMarginAmountPaise: 10000, vendorAmountPaise: 66667 } });
     Object.assign(preRound.estimateSnapshot.lineItems[0], basis);
     preRound.sourceDigest = quotationSnapshotDigest(preRound.estimateSnapshot);
     preRound.salesApproval.sourceDigest = preRound.sourceDigest;
@@ -219,11 +219,11 @@ describe("effective current quotation approval", () => {
     expect(resolve(estimate, [preRound]).currentQuotationApproved).toBe(false);
   });
 
-  it("binds the approved PMC split and combined customer amount even when vendor totals stay fixed", () => {
+  it("binds the approved PMC split and combined customer amount even when the quotation total stays fixed", () => {
     const { estimate, preRound } = fixture();
     const payments = buildEstimatePmcPayments(estimate.lineItems.map((line: Row) => ({ ...line,
       pricingMode: "pmc", classification: "special", rateSource: "configuration", pmcVendorPayable: true,
-      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2500 } })),
+      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 10000, vendorAmountPaise: 50000 } })),
       { subtotalPaise: 10000, gstPaise: 1800, totalPaise: 11800 });
     Object.assign(estimate, payments);
     Object.assign(preRound.estimateSnapshot, structuredClone(payments));
@@ -231,7 +231,7 @@ describe("effective current quotation approval", () => {
     preRound.salesApproval.sourceDigest = preRound.sourceDigest;
     expect(resolve(estimate, [preRound]).currentQuotationApproved).toBe(true);
     const revised = buildEstimatePmcPayments(estimate.lineItems.map((line: Row) => ({ ...line,
-      pmcMarginSnapshot: { pmcMarginBps: 1500, pmcMarginAmountPaise: 1765 } })),
+      pmcMarginSnapshot: { pmcMarginBps: 1500, pmcMarginAmountPaise: 10000, vendorAmountPaise: 66667 } })),
       { subtotalPaise: 10000, gstPaise: 1800, totalPaise: 11800 });
     Object.assign(estimate, revised);
     expect(estimate.totalPaise).toBe(preRound.estimateSnapshot.totalPaise);

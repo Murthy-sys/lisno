@@ -38,7 +38,7 @@ import { EstimateBuilder, type BuilderLine, type BuilderRoom, type BuilderSectio
 import { ConfiguredEstimateBuilder } from "./ConfiguredEstimateBuilder";
 import { CustomCostingDialog, customCostingStateLabels } from "./CustomCostingPanel";
 import { costingDenied, customCostingKeys, useCustomCostingWorkspace } from "./customCostingApi";
-import { configuredCustomPriceIsCurrent, configuredLineIsCustom, formatRateInput } from "./configuredEstimate";
+import { configuredPmcMargin, configuredCustomPriceIsCurrent, configuredLineIsCustom, formatRateInput } from "./configuredEstimate";
 import { isEstimationLinePriceVisible } from "./estimationCatalogueVisibility";
 import { createConfiguredEstimateViewState } from "./useConfiguredEstimateViewState";
 import { emptyAutomaticBasketIds, inferEmptySavedBasketIds, inferRecommendationOnlyBasketIds, salesCatalogueBrowseBasketIds } from "./salesRecommendationScope";
@@ -574,32 +574,73 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     total: saved.data.totalPaise === undefined ? saved.data.total : saved.data.totalPaise / 100
   } : { subtotal: subtotalPaise / 100, gst: gstPaise / 100, total: roundedTotal ? roundedTotal.totalPaise / 100 : null };
   const roundOffPaise = useSavedTotals ? saved.data?.roundOffPaise : roundedTotal?.roundOffPaise;
-  const pmcPayables = useMemo(() => {
-    if (!configuredLines.some(line => line.included && line.pricingMode === "pmc")) return undefined;
+  const linePayables = useMemo(() => {
     const rows = [
       ...lines.filter(line => line.included).map(line => ({ key: line.id, savedId: line.persistedId, net: Math.round(line.quantity * line.rate) * 100 })),
       ...configuredLines.filter(line => line.included).map(line => ({ key: line.key, savedId: line.persistedId, net: configuredLineAmountPaise(line) }))
     ];
-    if (useSavedTotals && saved.data) {
-      const order = new Map(saved.data.lineItems.map((line, index) => [line.id, index]));
-      rows.sort((a, b) => (order.get(a.savedId) ?? Infinity) - (order.get(b.savedId) ?? Infinity));
-    }
     const allocated = new Map<string, number>();
-    const netAmounts = rows.map(row => row.net);
-    if (netAmounts.some(amount => amount === null || !Number.isSafeInteger(amount) || amount < 0) || hasIncompleteConfiguredTotal) return allocated;
-    const recorded = useSavedTotals && saved.data ? {
-      subtotalPaise: saved.data.subtotalPaise ?? Math.round(saved.data.subtotal * 100),
-      gstPaise: saved.data.gstPaise ?? Math.round(saved.data.gst * 100)
-    } : undefined;
-    const amounts = allocateEstimatePayables(netAmounts as number[], recorded);
-    rows.forEach((row, index) => allocated.set(row.key, amounts[index]!));
+    const allocate = (amounts: readonly (number | null)[], tax: { subtotalPaise: number; gstPaise: number }) => {
+      if (!amounts.every((amount): amount is number => amount !== null && Number.isSafeInteger(amount) && amount >= 0) ||
+        amounts.reduce((sum, amount) => sum + amount, 0) !== tax.subtotalPaise) return null;
+      try { return allocateEstimatePayables(amounts, tax); }
+      catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        return null;
+      }
+    };
+    if (useSavedTotals && saved.data) {
+      const recorded = saved.data.lineItems.filter(line => line.included);
+      const amounts = allocate(recorded.map(line => line.amountPaise === undefined
+        ? line.amount == null ? null : Math.round(line.amount * 100)
+        : line.amountPaise), {
+        subtotalPaise: saved.data.subtotalPaise ?? Math.round(saved.data.subtotal * 100),
+        gstPaise: saved.data.gstPaise ?? Math.round(saved.data.gst * 100)
+      });
+      if (!amounts) return allocated;
+      const indexes = new Map(recorded.flatMap((line, index) => line.id ? [[line.id, index] as const] : []));
+      for (const row of rows) {
+        const index = row.savedId === undefined ? undefined : indexes.get(row.savedId);
+        if (index !== undefined) allocated.set(row.key, amounts[index]!);
+      }
+      return allocated;
+    }
+    if (hasIncompleteConfiguredTotal) return allocated;
+    const amounts = allocate(rows.map(row => row.net), { subtotalPaise, gstPaise });
+    if (amounts) rows.forEach((row, index) => allocated.set(row.key, amounts[index]!));
     return allocated;
-  }, [configuredLines, lines, useSavedTotals, saved.data, hasIncompleteConfiguredTotal]);
-  const payableLabel = pmcPayables && !selectedLines.length && selectedConfiguredLines.every(line => line.pricingMode === "pmc" && (!useSavedTotals && line.savedPmcAmountPaise === undefined || line.pmcVendorPayable === true))
+  }, [configuredLines, lines, useSavedTotals, saved.data, hasIncompleteConfiguredTotal, subtotalPaise, gstPaise]);
+  const savedGrossRates = useMemo(() => {
+    if (!useSavedTotals || !saved.data) return undefined;
+    const snapshot = saved.data;
+    const tax = {
+      subtotalPaise: snapshot.subtotalPaise ?? Math.round(snapshot.subtotal * 100),
+      gstPaise: snapshot.gstPaise ?? Math.round(snapshot.gst * 100)
+    };
+    const rates = new Map<string, number>();
+    for (const line of snapshot.lineItems) {
+      const rate = line.source === "configuration" && line.ratePaise !== undefined
+        ? line.ratePaise : line.rate == null ? null : Math.round(line.rate * 100);
+      if (!line.id || rate === null) continue;
+      try { rates.set(line.id, allocateEstimatePayables([rate], tax)[0]!); }
+      catch (error) { if (!(error instanceof RangeError)) throw error; }
+    }
+    return rates;
+  }, [useSavedTotals, saved.data]);
+  const legacyPmc = useSavedTotals && saved.data?.pmcPaymentSummary?.version === 1;
+  const pmcVendors = selectedConfiguredLines.filter(line => line.pricingMode === "pmc");
+  const vendorAmounts = pmcVendors.map(line => configuredPmcMargin(line)?.vendorAmountPaise);
+  const tentativeVendorTotal = !legacyPmc && vendorAmounts.length > 0
+    ? vendorAmounts.every((amount): amount is number => amount !== undefined) ? moneyPaise(vendorAmounts.reduce((sum, amount) => sum + amount, 0)) : "Incomplete"
+    : null;
+  const payableLabel = legacyPmc && !selectedLines.length && selectedConfiguredLines.length > 0 && selectedConfiguredLines.every(line => line.pricingMode === "pmc" && line.pmcVendorPayable === true)
     ? "Total payable to vendor (incl. GST)" : "Total payable (incl. GST)";
-  const linePayableLabel = (key: string, net: number | null) => {
-    if (!pmcPayables) return priceIncludingGstLabel(net);
-    const payable = pmcPayables.get(key);
+  const proposalRateLabel = (line: ConfiguredLineDraft) => {
+    const recorded = line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined;
+    return recorded === undefined ? priceIncludingGstLabel(parseSellingRate(line.rateInput).paise) : moneyPaise(recorded);
+  };
+  const linePayableLabel = (key: string) => {
+    const payable = linePayables.get(key);
     return payable === undefined ? "Incomplete" : moneyPaise(payable);
   };
   const canStartSubmission = canPublish || canPrepareFirstSubmission || canPrepareSubmission && hasUnsavedChanges;
@@ -1432,25 +1473,20 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   };
   const browseMainBasketIds = salesCatalogueBrowseBasketIds(selectedMainBasketIds,
     recommendationOnlyBasketIds, browsedRecommendationBasketsByRoom[activeRoomId] ?? new Set());
-  const roomTotalPaise = (roomId: string) => {
-    const room = rooms.find((item) => item.id === roomId);
-    const legacy = lines.filter((line) => line.roomName === room?.label && line.included).reduce((sum, line) => sum + Math.round(line.quantity * line.rate) * 100, 0);
-    const configured = configuredLines.filter((line) => line.roomId === roomId).reduce((sum, line) => sum + (configuredLineAmountPaise(line) ?? 0), 0);
-    return legacy + configured;
-  };
   const roomDisplayTotal = (roomId: string) => {
-    if (!pmcPayables) return roomTotalPaise(roomId);
     const keys = [...selectedConfiguredLines.filter(line => line.roomId === roomId).map(line => line.key),
       ...selectedLines.filter(line => line.roomName === rooms.find(room => room.id === roomId)?.label).map(line => line.id)];
-    if (keys.some(key => !pmcPayables.has(key))) return null;
-    return keys.reduce((sum, key) => sum + pmcPayables.get(key)!, 0);
+    if (keys.some(key => !linePayables.has(key))) return null;
+    return keys.reduce((sum, key) => sum + linePayables.get(key)!, 0);
   };
   const roomTotalLabel = (roomId: string) => {
     const amount = roomDisplayTotal(roomId);
-    return amount === null || configuredLines.some(line => line.roomId === roomId && line.included && configuredLineAmountPaise(line) === null)
-      ? "Incomplete" : moneyPaise(amount);
+    return amount === null ? "Incomplete" : moneyPaise(amount);
   };
-  const roomTotal = (roomName: string) => roomTotalPaise(rooms.find((room) => room.label === roomName)?.id ?? "") / 100;
+  const roomTotal = (roomName: string) => {
+    const amount = roomDisplayTotal(rooms.find((room) => room.label === roomName)?.id ?? "");
+    return amount === null ? null : amount / 100;
+  };
   const builderRooms: BuilderRoom[] = rooms.map((room) => ({ id: room.id, typeId: room.typeId, label: room.label, sqft: room.sqft }));
   const builderSections: BuilderSection[] = estimateBuilderSections
     .filter((section) => enabledSections.has(section.id))
@@ -1458,7 +1494,9 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
   const builderLines: BuilderLine[] = lines.map((line) => ({
     id: line.id, catalogueId: line.catalogueId, sectionId: line.sectionId, roomName: line.roomName,
     description: catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? "",
-    specification: line.specification, options: line.options, unit: line.unit, rate: line.rate, quantity: line.quantity, included: line.included
+    specification: line.specification, options: line.options, unit: line.unit, rate: line.rate, quantity: line.quantity, included: line.included,
+    payablePaise: linePayables.get(line.id) ?? null,
+    grossRatePaise: line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined
   }));
   const handleBuilderLineUpdate = (id: string, change: { specification?: string; quantity?: number; included?: boolean }) => {
     if (change.specification !== undefined) {
@@ -1726,7 +1764,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       onRefreshAvailableItems={() => void refreshAvailableItems()}
       refreshingAvailableItems={catalogue.isFetching || saved.isFetching}
       availableItemsState={catalogue.isError ? "error" : catalogue.isFetching ? "loading" : "ready"}
-      roomTotal={roomDisplayTotal} payables={pmcPayables}
+      roomTotal={roomDisplayTotal} payables={linePayables} savedGrossRates={savedGrossRates}
       roomIcons={roomIcons}
       moneyPaise={moneyPaise}
       editable={editable}
@@ -1758,8 +1796,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
       money={money}
       editable={editable}
     /></section></div> : null}
-    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>{pmcPayables ? "Room amounts include all taxes." : "Room subtotals are before GST."}</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{lines.filter((line) => line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length} selected items</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {incompleteConfiguredLines.length} selected items.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {invalidSelectedAmountCount} selected items.</p> : null}<div className="estimate-total-card">{!pmcPayables && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{pmcPayables ? payableLabel : "Total (incl. GST)"} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
-    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-proposal"><header><p className="eyebrow">Lisno interior proposal</p><h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p><p>Item prices and amounts include 18% GST.</p></header>{rooms.map((room) => <article key={room.id}><h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>{selectedLines.filter((line) => line.roomName === room.label).map((line) => <div key={line.id}><span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span><strong>{linePayableLabel(line.id, Math.round(line.quantity * line.rate) * 100)}</strong></div>)}{selectedConfiguredLines.filter((line) => line.roomId === room.id).map((line) => <div key={line.key}><span>{line.mainLineName}<small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.itemType === "temporary" ? "Temporary item" : "Main Line"} · {line.quantity} {line.uomName} · {configuredUsesComponentPricing(line) ? "Calculated from components" : parseSellingRate(line.rateInput).kind === "blank" ? "Rate required" : `${priceIncludingGstLabel(parseSellingRate(line.rateInput).paise)} per ${line.uomName}`}</small></span><strong>{linePayableLabel(line.key, configuredLineAmountPaise(line))}</strong></div>)}</article>)}{hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}{invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}<div className="estimate-total-card">{!pmcPayables && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{pmcPayables ? payableLabel : "Total (incl. GST)"} <strong>{totalLabel(totals.total)}</strong></span></div><p className="estimate-terms">Valid for 30 days. Rates subject to material market changes. Final scope on site measurement. GST as applicable.</p></section></div> : null}
+    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>Room amounts include GST.</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{lines.filter((line) => line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length} selected items</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {incompleteConfiguredLines.length} selected items.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {invalidSelectedAmountCount} selected items.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
+    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-proposal"><header><p className="eyebrow">Lisno interior proposal</p><h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p><p>Item prices and amounts include 18% GST.</p></header>{rooms.map((room) => <article key={room.id}><h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>{selectedLines.filter((line) => line.roomName === room.label).map((line) => <div key={line.id}><span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span><strong>{linePayableLabel(line.id)}</strong></div>)}{selectedConfiguredLines.filter((line) => line.roomId === room.id).map((line) => <div key={line.key}><span>{line.mainLineName}<small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.itemType === "temporary" ? "Temporary item" : "Main Line"} · {line.quantity} {line.uomName} · {configuredUsesComponentPricing(line) ? "Calculated from components" : parseSellingRate(line.rateInput).kind === "blank" ? "Rate required" : `${proposalRateLabel(line)} per ${line.uomName}`}</small>{line.pricingMode === "pmc" && !legacyPmc ? <PmcProposalAmounts line={line} /> : null}</span><strong>{linePayableLabel(line.key)}</strong></div>)}</article>)}{hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}{invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div><p className="estimate-terms">Valid for 30 days. Rates subject to material market changes. Final scope on site measurement. GST as applicable.</p></section></div> : null}
     {historical && tab !== "configure" ? <EstimateBuilderArea className="estimate-workspace__history-area">
       {selectedSnapshot ? <EstimateRevisionView revision={selectedSnapshot} view={tab} activeRoomId={historicalRoomId} onSelectRoom={setHistoricalRoomId} navigation={revisionNavigation} /> : <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<div className="estimate-workspace__history-state">
         {historyDenied ? <div role="alert"><p>This revision is no longer available for your current access.</p><button type="button" className="button button--secondary" disabled={revisions.isFetching || saved.isFetching || lead.isFetching} onClick={() => void retryRevisionHistory()}>Retry revisions</button></div> : historicalDetail.isError || historicalDetail.isSuccess && !selectedSnapshot ? <div role="alert"><p>The selected revision could not be loaded.</p><button type="button" className="button button--secondary" onClick={() => void historicalDetail.refetch()}>Retry revision</button></div> : <p role="status">Loading selected revision…</p>}
@@ -1818,4 +1856,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId }: { leadId: s
     {estimateVersionConflict && !saveOutcomeUnknown ? <div className="estimate-notice estimate-notice--error" role="alert"><p>This estimate changed elsewhere. Reload the latest saved estimate before editing it again.</p><p>Your local edits are preserved. Review or copy them before reloading.</p><button type="button" className="button button--secondary" onClick={() => void reloadSavedEstimate()}>Reload saved estimate (discard edits)</button></div> : [save.error, submit.error].some((error) => error instanceof ApiError && ["ESTIMATE_CATALOGUE_CHANGED", "ESTIMATE_UOM_CHANGED", "ESTIMATE_CONFIGURATION_UNAVAILABLE", "ESTIMATE_CONFIGURATION_CHANGED"].includes(error.code)) ? <div className="estimate-notice estimate-notice--error" role="alert"><p>Configuration changed since you opened this estimate. Refresh available items and check the selected lines before saving.</p><button type="button" className="button button--secondary" onClick={() => void refreshAvailableItems()}>Refresh catalogue</button></div> : save.isError || submit.isError || sendToClient.isError ? <p className="estimate-notice estimate-notice--error" role="alert"><span>{submit.isError && submissionSaved ? "Your changes are saved, but submission could not be confirmed. Check the latest estimate and retry Submit if it is still editable." : "The estimate action could not be completed. Check the current workflow state and try again."}</span>{[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)?.message ? <span> {[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)!.message}</span> : null}</p> : null}{retryError ? <p className="estimate-notice estimate-notice--error" role="alert">{retryError}</p> : null}{notice ? <p className="estimate-notice" role="status">{notice}</p> : null}
     </> : null}
   </section>;
+}
+
+function PmcProposalAmounts({ line }: { line: ConfiguredLineDraft }) {
+  const margin = configuredPmcMargin(line);
+  if (!margin || margin.vendorAmountPaise === undefined) return <small>PMC pricing unavailable</small>;
+  return <small>Tentative vendor price (no GST): {moneyPaise(margin.vendorAmountPaise)} · PMC Maximum: {margin.pmcMarginBps / 100}%</small>;
 }

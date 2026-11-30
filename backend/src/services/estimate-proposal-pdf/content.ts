@@ -1,5 +1,5 @@
 import { allocateEstimatePayables } from "../../domain/estimate-gst-presentation.js";
-import { recordedPaise, formatPdfPaise, estimatePdfTax, pdfPayableAmounts } from "../estimate-pdf-pricing.js";
+import { recordedPaise, formatPdfPaise, pmcFeeDetails, estimatePdfTax, pdfPayableAmounts, recordedEstimateGrossRate } from "../estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid } from "../../domain/estimate-aggregate-pricing.js";
 import { estimateTotalsReconcile } from "../../domain/estimate-total-rounding.js";
 import type { EstimatePdfInput, EstimatePdfLine } from "../estimate-pdf.service.js";
@@ -23,7 +23,7 @@ export function proposalTotals(input: EstimatePdfInput) {
     throw new TypeError("The proposal totals do not reconcile.");
   }
   if (!estimatePmcPaymentsAreValid(input, { projected: true })) throw new TypeError("The proposal PMC payments do not reconcile.");
-  return { subtotal, gst, total: input.pmcPaymentSummary?.customerTotalPayablePaise ?? total, roundOff: input.roundOffPaise ?? 0 };
+  return { subtotal, gst, total: input.pmcPaymentSummary?.version === 1 ? input.pmcPaymentSummary.customerTotalPayablePaise : total, roundOff: input.roundOffPaise ?? 0 };
 }
 function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax: ReturnType<typeof estimatePdfTax>): ProposalLine {
   if (!Number.isFinite(line.quantity) || line.quantity < 0 || !estimateDimensionSnapshotValid(line) || line.modeTier !== undefined && !isKnowledgeModeTier(line.modeTier)) throw new TypeError("The proposal has invalid saved item details.");
@@ -53,16 +53,16 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
     });
   }
   const split = line.pmcPaymentSplit;
-  const paymentBreakdown = split ? [
+  const paymentBreakdown = split?.version === 2 ? pmcFeeDetails(line, "₹") : split ? [
     `PMC estimated value: ${money(split.totalPayablePaise)}`,
     `Payable to Lisno · ${split.marginBps / 100}% of estimated value: ${money(split.lisnoPayablePaise)}`,
     `Payable to vendor · remaining ${(10000 - split.marginBps) / 100}%: ${money(split.vendorPayablePaise)}`,
     "Percentage applied before tax; amounts include all taxes."
   ] : undefined;
-  const rate = aggregate ? "Included" : component ? "Components" : money(allocateEstimatePayables([recordedPaise(line.ratePaise, line.rate)], tax)[0]!, false);
+  const rate = aggregate ? "Included" : component ? "Components" : money(recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax), false);
   return { title, description: details.join(" · "), ...(paymentBreakdown ? { paymentBreakdown } : {}), unit: line.uomCode || line.unit,
     quantity: new Intl.NumberFormat("en-IN", { maximumFractionDigits: line.source === "configuration" ? 6 : 2 }).format(line.quantity),
-    rate: split ? `Vendor\n${rate}` : rate, amountPaise: split?.totalPayablePaise ?? grossAmount };
+    rate: split?.version === 1 ? `Vendor\n${rate}` : rate, amountPaise: split?.version === 1 ? split.totalPayablePaise : grossAmount };
 }
 export function proposalGroups(input: EstimatePdfInput): ProposalGroup[] {
   for (const identity of [input.lead.clientName, input.lead.projectName]) {

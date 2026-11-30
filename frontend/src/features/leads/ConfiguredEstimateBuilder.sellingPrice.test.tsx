@@ -133,6 +133,68 @@ describe("configured estimate selling prices", () => {
     expect(container).not.toHaveTextContent(/margin|profit|25%|base price|configured price|200 \+/i);
   });
 
+  it.each([
+    { quantity: 100, vendorAmountPaise: 825_000, feePaise: 165_000, expected: "₹8,250.00", total: "₹1,947" },
+    { vendorAmountPaise: 8250, feePaise: 1650, expected: "₹82.50", total: "₹19.47" },
+    { vendorAmountPaise: 0, feePaise: 0, expected: "₹0.00", total: "₹0" },
+    { vendorAmountPaise: undefined, feePaise: 1650, expected: "Unavailable", total: "₹19.47" }
+  ])("displays the saved Custom PMC vendor amount as $expected", ({ quantity = 1, vendorAmountPaise, feePaise, expected, total }) => {
+    const line: ConfiguredLineDraft = {
+      ...createConfiguredLine(catalogue, room, { mainLineId: "paint", basketId: "finishes", subBasketId: "walls" })!,
+      included: true, quantity, pricingMode: "pmc", itemType: "main_line", customizationType: "custom",
+      customCostHistorical: true, savedCustomAmountPaise: feePaise,
+      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: feePaise, vendorAmountPaise }
+    };
+    render(<ConfiguredEstimateBuilder rooms={[room]} activeRoomId={room.id} onSelectRoom={vi.fn()} catalogue={catalogue}
+      selectedMainBasketIds={baskets} lines={[line]} editable roomIcons={{}} moneyPaise={amount => `₹${(amount / 100).toLocaleString("en-IN")}`}
+      roomTotal={() => feePaise} onUpdateLine={vi.fn()} onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false} />);
+    const row = paintRow();
+    expect(row.getByText("Lisno total incl. GST")).toBeVisible();
+    expect(row.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent(expected);
+    expect(row.queryByText(/Maximum Lisno margin/)).not.toBeInTheDocument();
+    expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent(total);
+  });
+
+  it.each([[12_000, 1, 15_000, "177", "₹177"], [101, 3, 379, "1.49", "₹4.47"]])("includes the non-PMC base and markup before adding GST for base %s", (baseRatePaise, quantity, expectedAmount, rate, total) => {
+    const current = structuredClone(catalogue);
+    const source = current.items[0]!.subBaskets[0]!.mainLines[0]!;
+    source.tierPricing!.signature!.modeBaseRatesPaise.sub_vendor = Math.round(baseRatePaise * 1.25);
+    source.tierPricing!.signature!.profitPricing = { sub_vendor: [{ baseRatePaise, profitBps: 2_500 }] };
+    const line = {
+      ...createConfiguredLine(current, room, { mainLineId: "paint", basketId: "finishes", subBasketId: "walls" })!,
+      included: true, quantity, rateInput: "26.25"
+    };
+    render(<ConfiguredEstimateBuilder rooms={[room]} activeRoomId={room.id} onSelectRoom={vi.fn()} catalogue={current}
+      selectedMainBasketIds={baskets} lines={[line]} editable roomIcons={{}} moneyPaise={amount => `₹${amount / 100}`}
+      roomTotal={() => configuredLineAmountPaise(line) ?? 0} onUpdateLine={vi.fn()} onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false} />);
+    const row = paintRow();
+    expect(row.getByRole("textbox", { name: /Selling rate/ })).toHaveValue(rate);
+    expect(configuredLineAmountPaise(line)).toBe(expectedAmount);
+    expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent(total);
+  });
+
+  it("uses the configured PMC base for the vendor and applies GST only to the Lisno fee", () => {
+    const current = structuredClone(catalogue);
+    const source = current.items[0]!.subBaskets[0]!.mainLines[0]!;
+    source.tierPricing!.signature!.pmcPricing = {
+      baseRatePaise: 7_500, pmcMarginBps: 2_000, lowQuantityLimit: "150", impactBps: 1_000
+    };
+    const line: ConfiguredLineDraft = {
+      ...createConfiguredLine(current, room, { mainLineId: "paint", basketId: "finishes", subBasketId: "walls" })!,
+      included: true, quantity: 100, pricingMode: "pmc", itemType: "main_line"
+    };
+    const update = updateConfiguredLinePricing(line, { quantity: 100 });
+    render(<ConfiguredEstimateBuilder rooms={[room]} activeRoomId={room.id} onSelectRoom={vi.fn()} catalogue={current}
+      selectedMainBasketIds={baskets} lines={[update]} editable roomIcons={{}}
+      moneyPaise={amount => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount / 100)}
+      roomTotal={() => configuredLineAmountPaise(update) ?? 0} onUpdateLine={vi.fn()} onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false} />);
+    const row = paintRow();
+    expect(row.getByText("Lisno total incl. GST")).toBeVisible();
+    expect(row.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
+    expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹1,770");
+    expect(row.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹7,500.00");
+  });
+
   it("blocks manual selling prices and adopts the final price on mode and tier changes", async () => {
     const user = userEvent.setup();
     render(<SellingPriceBuilder paintClassification="special" />);
@@ -150,19 +212,24 @@ describe("configured estimate selling prices", () => {
     pmc.focus();
     await user.keyboard(" ");
     expect(pmc).toBeChecked();
+    expect(paint.getByText("Lisno total incl. GST")).toBeVisible();
     expect(paint.queryByRole("radio", { name: /Sub-Vendor pricing mode/ })).not.toBeInTheDocument();
-    expect(rate).toHaveValue("212.4");
-    expect(paint.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹637.2");
+    expect(rate).toHaveValue("42.48");
+    expect(paint.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹127.44");
     await user.click(paint.getByRole("radio", { name: /Premium tier/ }));
-    expect(rate).toHaveValue("283.2");
+    expect(rate).toHaveValue("56.64");
     await user.click(pmc);
     expect(pmc).not.toBeChecked();
+    expect(paint.getByText("Total")).toBeVisible();
+    expect(paint.queryByText("Lisno total incl. GST")).not.toBeInTheDocument();
+    expect(paint.queryByText(/Tentative vendor payable amount without GST/)).not.toBeInTheDocument();
     expect(rate).toHaveValue("354");
     expect(paint.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹1062");
     await user.click(pmc);
-    expect(rate).toHaveValue("283.2");
+    expect(rate).toHaveValue("56.64");
     expect(paint.queryByText(/Configured price|Base price/)).not.toBeInTheDocument();
-    expect(paint.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹849.6");
-    expect(paint.getByText(/Maximum Lisno margin/)).toHaveTextContent("20% · ₹180");
+    expect(paint.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹169.92");
+    expect(paint.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹720.00");
+    expect(paint.queryByText(/Maximum Lisno margin/)).not.toBeInTheDocument();
   });
 });

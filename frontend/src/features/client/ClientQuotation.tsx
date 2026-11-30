@@ -1,6 +1,4 @@
-import { PmcPaymentSummary, clientEstimateTotalPaise } from "../estimates/estimatePmcPaymentPresentation";
-import { readEstimatePmcPaymentSplit } from "../../../../shared/estimation/estimatePmcPaymentSplit";
-import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
+import { savedEstimateLinePayablePaise, PmcPaymentSummary, clientEstimateTotalPaise } from "../estimates/estimatePmcPaymentPresentation";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
 import { EstimateSubBasketModes } from "../estimates/EstimateSubBasketModes";
 import { quotationGroupComparison, quotationGroupModeOptions, quotationModeOperations, quotationModeScopeKey, stageQuotationGroupMode, type QuotationModeSelection } from "./clientSubBasketModes";
@@ -218,7 +216,7 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
   const baskets = [...basketMap.values()];
   const subtotal = (lines: readonly QuotationLine[]) => {
     const saved = lines.filter(line => line.included && !addedItems.some(item => item.line.id === line.id));
-    const amounts = saved.map(line => line.pmcPaymentSplit !== undefined ? readEstimatePmcPaymentSplit(line.pmcPaymentSplit)?.totalPayablePaise ?? null : line.taxInclusiveAmountPaise === undefined ? estimatePriceIncludingGst(line.amountPaise) : line.taxInclusiveAmountPaise);
+    const amounts = saved.map(line => savedEstimateLinePayablePaise(line));
     if (amounts.some(amount => amount === null)) return "Visible subtotal unavailable";
     const total = amounts.reduce<number>((sum, amount) => sum + amount!, 0);
     return Number.isSafeInteger(total) ? `Saved visible subtotal ${money(total)}` : "Visible subtotal unavailable";

@@ -47,7 +47,8 @@ function projectSelling(decision: Row, context: CustomCostingDecisionContext | n
   if (decision.action !== "approved" || !decision.selling) return null;
   const selling = decision.selling;
   const componentPricing = readEstimateComponentPricing(selling.componentPricing);
-  return { ratePaise: money(selling.ratePaise), amountPaise: money(selling.amountPaise),
+  return { ratePaise: money(selling.pmcMarginSnapshot?.vendorUnitRatePaise ?? selling.ratePaise),
+    amountPaise: money(selling.pmcMarginSnapshot?.vendorAmountPaise ?? selling.amountPaise),
     pmcMarginAmountPaise: money(selling.pmcMarginSnapshot?.pmcMarginAmountPaise),
     components: componentPricing?.components.map(row => ({ id: row.id,
       name: context?.components.find(component => component.id === row.id)?.name ?? row.basketName,

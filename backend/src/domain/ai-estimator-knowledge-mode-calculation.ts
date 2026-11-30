@@ -102,10 +102,10 @@ export function calculateKnowledgeInHousePrice(input: KnowledgeInHouseCalculatio
 
 export function calculateKnowledgePmcPrice(input: KnowledgeModeBaseRateInput & KnowledgePmcCalculationSettings & {
   readonly discountBps?: number;
-}): KnowledgePmcCalculationPreview {
+}, feeBasis: "selling_price" | "vendor_cost" | "configured_base" = "selling_price"): KnowledgePmcCalculationPreview {
   const { marginBps, marginAmountPaise, ...calculation } = calculateKnowledgeMarginPrice({
     ...input, marginBps: input.pmcMarginBps
-  }, "PMC");
+  }, "PMC", feeBasis);
   return { ...calculation, pmcMarginBps: marginBps, pmcMarginAmountPaise: marginAmountPaise };
 }
 
@@ -121,7 +121,7 @@ export function calculateKnowledgeSubVendorPrice(input: KnowledgeModeBaseRateInp
 function calculateKnowledgeMarginPrice(input: KnowledgeModeBaseRateInput & {
   readonly marginBps: number;
   readonly discountBps?: number;
-}, label: "PMC" | "Sub-Vendor") {
+}, label: "PMC" | "Sub-Vendor", feeBasis: "selling_price" | "vendor_cost" | "configured_base" = "selling_price") {
   if (typeof input.quantity !== "string" || typeof input.lowQuantityLimit !== "string") {
     throw new KnowledgeCalculationError("INVALID_DECIMAL", `${label} quantity and low quantity limit must be non-negative decimal strings.`);
   }
@@ -141,10 +141,12 @@ function calculateKnowledgeMarginPrice(input: KnowledgeModeBaseRateInput & {
     throw new KnowledgeCalculationError("INVALID_BASIS_POINTS", KNOWLEDGE_CUSTOM_DISCOUNT_MESSAGE);
   }
   const baseAmountPaise = multiplyMoneyByQuantity(input.baseRatePaise, input.quantity, input.quantityScale);
-  const revised = calculateKnowledgeModeBaseRate({ ...input, impactBps }, "inclusive");
+  const revised = calculateKnowledgeModeBaseRate({ ...input, impactBps: feeBasis === "configured_base" ? 0 : impactBps }, "inclusive");
   // Derive the charge from rounded amounts so the displayed stages reconcile.
   const lowQuantityImpactAmountPaise = revised.revisedAmountPaise - baseAmountPaise;
-  const totalBeforeDiscountPaise = calculateMarginSellingPrice(revised.revisedAmountPaise, input.marginBps);
+  const totalBeforeDiscountPaise = feeBasis !== "selling_price"
+    ? applyBasisPoints(revised.revisedAmountPaise, 10_000 + input.marginBps)
+    : calculateMarginSellingPrice(revised.revisedAmountPaise, input.marginBps);
   const marginAmountPaise = totalBeforeDiscountPaise - revised.revisedAmountPaise;
   const discountBasisPaise = label === "PMC" ? marginAmountPaise : totalBeforeDiscountPaise;
   const discountAmountPaise = applyBasisPoints(discountBasisPaise, discountBps);

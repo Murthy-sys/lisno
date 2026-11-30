@@ -192,11 +192,37 @@ describe("Configuration-owned estimation save prices", { timeout: 30_000 }, () =
   const line = (overrides: Record<string, unknown> = {}) => configuredLine({ classification: "standard", pricingMode: "sub_vendor",
     modeTier: "signature", rateSource: "configuration", itemVersion: 1, revisionVersion: 1, ratePaise: 2001, quantity: 1, ...overrides });
 
-  it("provides the selected Signature PMC inputs and persists the switch on a reopened Sales estimate", async () => {
+  it("keeps Custom PMC costing available when the Designer must supply the vendor base", async () => {
+    await pricedSource();
+    await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "owned-price" }, { $unset: { "payload.modeCalculations.pmc.baseRatePaise": "" } });
+    const { server } = app();
+    const path = "/api/v1/leads/custom-pmc-base/estimate";
+    await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([line({ classification: "special", pricingMode: "pmc", customizationType: "custom", ratePaise: null })])).expect(200);
+    const current = (await request(server).get(path).set(bearer("estimator")).expect(200)).body.data;
+    expect(current.lineItems[0]).toMatchObject({ configurationTierUnavailable: false, amountPaise: null });
+    expect(current.isIncomplete).toBe(true);
+  });
+
+  it("refreshes a historical vendor-priced PMC line in place through the Sales workspace save", async () => {
+    await pricedSource();
+    const [legacy] = await seedHistoricalDraft("old-pmc", [line({ classification: "special", pricingMode: "pmc", ratePaise: 5003 })]);
+    const { server } = app();
+    const path = "/api/v1/leads/old-pmc/estimate";
+    const before = await request(server).get(path).set(bearer("estimator")).expect(200);
+    expect(before.body.data.isIncomplete).toBe(true);
+    const refreshed = await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([{ ...legacy, ratePaise: 750 }], ["basket-a"], 1)).expect(200);
+    expect(refreshed.body.data.lineItems[0]).toMatchObject({ id: legacy.id, ratePaise: 750, amountPaise: 750,
+      pmcPaymentSplit: { version: 2, vendorPayablePaise: 5003 } });
+    expect(refreshed.body.data.isIncomplete).toBe(false);
+  });
+
+  it("persists exact configured selling amount before GST and switches to the Signature PMC base", async () => {
     await pricedSource();
     const pmc = { baseRatePaise: 7500, lowQuantityLimit: "150", impactBps: 1000 };
     await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "owned-price" }, { $set: {
-      "payload.modeCalculations.pmc": pmc, "payload.pmcMarginBps": 2000
+      "payload.modeCalculations.pmc": pmc, "payload.pmcMarginBps": 2000, "payload.subVendorMarginBps": 2500, "payload.modeCalculations.sub_vendor.baseRatePaise": 2001
     } });
     await ProjectModel.collection.insertOne({ _id: "switch-project" as never, assignedEstimatorId: actors.estimator.id,
       estimationWorkflowVersion: 3, estimateRequirementsVersion: 0, estimationFenceEpoch: 0 });
@@ -206,15 +232,32 @@ describe("Configuration-owned estimation save prices", { timeout: 30_000 }, () =
     expect(source.tierPricing.signature.pmcPricing).toEqual({ ...pmc, pmcMarginBps: 2000 });
     expect(source.tierPricing.premium.pmcPricing).toBeUndefined();
     const path = "/api/v1/leads/switch-lead/estimate";
-    await request(server).put(path).set(bearer("estimator")).send(estimateInput([line()])).expect(200);
+    await request(server).put(path).set(bearer("estimator")).send(estimateInput([line({ ratePaise: 2501, quantity: 3 })])).expect(200);
     const reopened = (await request(server).get(path).set(bearer("estimator")).expect(200)).body.data;
     expect(reopened.capabilities.canChangePricingMode).toBe(true);
+    expect(reopened.lineItems[0]).toMatchObject({ amountPaise: 7504, ratePaise: 2501 });
     const id = reopened.lineItems[0].id;
-    const selected = line({ id, classification: "special", pricingMode: "pmc", ratePaise: 8250 });
+    const selected = line({ id, classification: "special", pricingMode: "pmc", ratePaise: 1500, quantity: 100 });
     await request(server).put(path).set(bearer("estimator")).send(estimateInput([selected], ["basket-a"], reopened.version)).expect(200);
     const saved = (await request(server).get(path).set(bearer("estimator")).expect(200)).body.data;
-    expect(saved.lineItems[0]).toMatchObject({ id, modeTier: "signature", quantity: 1, pricingMode: "pmc", ratePaise: 8250,
-      amountPaise: 8250, pmcVendorPayable: true, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2063 } });
+    expect(saved.lineItems[0]).toMatchObject({ id, modeTier: "signature", quantity: 100, pricingMode: "pmc", ratePaise: 1500,
+      amountPaise: 150000, pmcVendorPayable: true, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 150000, vendorAmountPaise: 750000 } });
+    expect(saved).toMatchObject({ subtotalPaise: 150000, gstPaise: 27000, totalPaise: 177000 });
+  });
+
+  it("rejects a saved zero-profit draft rate when a current non-PMC base is available", async () => {
+    await pricedSource();
+    await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "owned-price" }, { $set: {
+      "payload.subVendorMarginBps": 0, "payload.modeCalculations.sub_vendor.baseRatePaise": 12000
+    } });
+    const { server } = app();
+    const path = "/api/v1/leads/owned-price-new/estimate";
+    const [history] = await seedHistoricalDraft("owned-price-new", [line({ ratePaise: 0 })]);
+    const stale = await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([history], ["basket-a"], 1)).expect(400);
+    expect(stale.body.error.code).toBe("ESTIMATE_PRICE_READ_ONLY");
+    await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([{ ...history, ratePaise: 12000 }], ["basket-a"], 1)).expect(200);
   });
 
   it("rejects new manual, omitted-origin, forged and manufactured legacy prices without writes", async () => {
@@ -307,6 +350,7 @@ describe("staff pricing-mode handoff", () => {
     const path = "/api/v1/leads/mode-handoff-lead/estimate";
     const original = configuredLine({ classification: "special", pricingMode: "pmc" });
     await configureFixturePrices([original, configuredLine()]);
+    original.ratePaise = 1950;
     const created = await request(server).put(path).set(bearer("estimator")).send(estimateInput([original])).expect(200);
     expect(created.body.data.capabilities.canChangePricingMode).toBe(true);
     const id = created.body.data.id;
@@ -314,7 +358,7 @@ describe("staff pricing-mode handoff", () => {
     await EstimateModel.updateOne({ _id: id }, { $set: { designPlanDesignerId: actors.designer.id, "estimation.phase": "post",
       "estimation.preApproval": { reviewRoundId: "initial-mode-proof", estimateVersion: 1, approvedAt: new Date().toISOString() } } });
     const before = await EstimateModel.findById(id).lean();
-    const changed = { ...original, pricingMode: "sub_vendor" };
+    const changed = { ...original, pricingMode: "sub_vendor", ratePaise: 12999 };
     const blocked = await request(server).put(path).set(bearer("estimator")).send(estimateInput([changed], ["basket-a"], 1)).expect(403);
     expect(blocked.body.error.code).toBe("ESTIMATE_PRICING_MODE_FORBIDDEN");
     await request(server).put(path).set(bearer("estimator")).send(estimateInput([{ ...changed, classification: "standard" }], ["basket-a"], 1)).expect(403);
@@ -1190,7 +1234,7 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     });
   });
 
-  it("adds each current Main Line's maximum profit, saves the final price, and keeps margin details private", async () => {
+  it("applies each current Main Line's base plus maximum markup, saves the final price, and keeps margin details private", async () => {
     await AiEstimatorKnowledgeSectionModel.collection.insertOne({
       _id: "margin-active", mainLineId: "line-a", revisionId: "revision-a", sectionKey: "advanced", applicability: "configured",
       payload: { subVendorMarginBps: 1000, modeCalculations: { sub_vendor: { baseRatePaise: 10_000 } } }
@@ -1248,28 +1292,28 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     await configureFixturePrices([directTemporaryLine({ ratePaise: 1000 })]);
     const { server } = app({ "vendor-one": "project-one", "vendor-two": "project-two" });
     const path = "/api/v1/leads/vendor-one/estimate";
-    const line = configuredLine({ classification: "special", pricingMode: "pmc", quantity: 10, ratePaise: 10_000 });
+    const line = configuredLine({ classification: "special", pricingMode: "pmc", quantity: 10, ratePaise: 2_000 });
     const saved = await request(server).put(path).set(bearer("estimator")).send(estimateInput([line])).expect(200);
-    const margin = { pmcMarginBps: 2000, pmcMarginAmountPaise: 25_000 };
-    expect(saved.body.data).toMatchObject({ subtotalPaise: 100_000, gstPaise: 18000, totalPaise: 118_000,
-      pmcPaymentSummary: { vendorPayablePaise: 118000, lisnoPayablePaise: 29500, customerTotalPayablePaise: 147500 },
-      lineItems: [{ ratePaise: 10_000, amountPaise: 100_000, pmcMarginSnapshot: margin }] });
+    const margin = { pmcMarginBps: 2000, pmcMarginAmountPaise: 20_000, vendorAmountPaise: 100_000 };
+    expect(saved.body.data).toMatchObject({ subtotalPaise: 20_000, gstPaise: 3600, totalPaise: 23_600,
+      pmcPaymentSummary: { vendorPayablePaise: 100000, lisnoPayablePaise: 23600, customerTotalPayablePaise: 123600 },
+      lineItems: [{ ratePaise: 2_000, amountPaise: 20_000, pmcMarginSnapshot: margin }] });
     expect((await request(server).get(path).set(bearer("estimator")).expect(200)).body.data.lineItems[0].pmcMarginSnapshot).toEqual(margin);
-    const mixed = [configuredLine({ classification: "special", pricingMode: "pmc", quantity: 1.25, ratePaise: 11_000 }),
+    const mixed = [configuredLine({ classification: "special", pricingMode: "pmc", quantity: 1.25, ratePaise: 2_000 }),
       directTemporaryLine({ ratePaise: 1_000, quantity: 3 })];
     const other = await request(server).put("/api/v1/leads/vendor-two/estimate").set(bearer("otherEstimator")).send(estimateInput(mixed)).expect(200);
-    expect(other.body.data).toMatchObject({ subtotalPaise: 16750, gstPaise: 3015, totalPaise: 19800, roundOffPaise: 35,
-      pmcPaymentSummary: { vendorPayablePaise: 16225, lisnoPayablePaise: 4057, otherWorkPayablePaise: 3540, customerTotalPayablePaise: 23857 },
-      lineItems: [{ ratePaise: 11000, amountPaise: 13750, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 3438 } }, { amountPaise: 3000 }] });
+    expect(other.body.data).toMatchObject({ subtotalPaise: 5500, gstPaise: 990, totalPaise: 6500, roundOffPaise: 10,
+      pmcPaymentSummary: { vendorPayablePaise: 12500, lisnoPayablePaise: 2950, otherWorkPayablePaise: 3540, customerTotalPayablePaise: 19000 },
+      lineItems: [{ ratePaise: 2000, amountPaise: 2500, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2500 } }, { amountPaise: 3000 }] });
     const stored = await EstimateModel.findById(saved.body.data.id).lean();
     expect(stored!.lineItems[0]!.pmcMarginSnapshot).toBeUndefined();
     await assertCurrentConfiguredPublication(stored as never);
     const frozen = toEstimateSnapshot(stored as never, { clientName: "Client", projectName: "Project", location: "City" } as never);
     expect(frozen.lineItems[0]?.pmcVendorPayable).toBe(true);
-    expect(frozen.lineItems[0]?.pmcPaymentSplit).toMatchObject({ marginBps: 2000, vendorAmountPaise: 100000, lisnoAmountPaise: 25000 });
+    expect(frozen.lineItems[0]?.pmcPaymentSplit).toMatchObject({ marginBps: 2000, vendorAmountPaise: 100000, lisnoAmountPaise: 20000 });
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "pmc-vendor" }, { $set: { "payload.pmcMarginBps": 1500 } });
     await expect(assertCurrentConfiguredPublication(stored as never)).rejects.toMatchObject({ code: "ESTIMATE_CONFIGURATION_CHANGED" });
-    expect(frozen.pmcPaymentSummary?.customerTotalPayablePaise).toBe(147500);
+    expect(frozen.pmcPaymentSummary?.customerTotalPayablePaise).toBe(123600);
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "pmc-vendor" }, { $set: { "payload.pmcMarginBps": 2000 } });
     const legacy = structuredClone(stored!);
     delete legacy.lineItems[0]!.pmcVendorPayable;
@@ -1278,7 +1322,7 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "pmc-vendor" }, { $unset: { "payload.modeCalculations.pmc.lowQuantityLimit": "" } });
     expect((await request(server).get(path).set(bearer("estimator")).expect(200)).body.data.isIncomplete).toBe(true);
     await expect(assertCurrentConfiguredPublication(stored as never)).rejects.toMatchObject({ code: "ESTIMATE_CONFIGURATION_CHANGED" });
-    expect(frozen.totalPaise).toBe(118_000);
+    expect(frozen.totalPaise).toBe(23_600);
   });
 
   it("saves independent mode choices across rooms and unequal estimates and preserves older callers", async () => {
@@ -1291,13 +1335,13 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     const path = "/api/v1/leads/lead-modes/estimate";
     const rooms = [{ id: "room-one", label: "Living room" }, { id: "room-two", label: "Bedroom" }];
     const firstLine = configuredLine({ classification: "special", pricingMode: "pmc", rateSource: "configuration",
-      itemVersion: 1, revisionVersion: 1, ratePaise: 1001, quantity: 1.25 });
+      itemVersion: 1, revisionVersion: 1, ratePaise: 150, quantity: 1.25 });
     const secondLine = configuredLine({ roomId: "room-two", roomName: "Bedroom", classification: "standard",
       pricingMode: "sub_vendor", rateSource: "configuration", itemVersion: 1, revisionVersion: 1, ratePaise: 2303, quantity: 2 });
     const input = { ...estimateInput([firstLine, secondLine]), rooms };
     const saved = await request(server).put(path).set(bearer("estimator")).send(input).expect(200);
-    expect(saved.body.data).toMatchObject({ projectId: "project-mode-a", subtotalPaise: 5857, gstPaise: 1054, totalPaise: 6900, roundOffPaise: -11,
-      lineItems: [{ pricingMode: "pmc", rateSource: "configuration", amountPaise: 1251 },
+    expect(saved.body.data).toMatchObject({ projectId: "project-mode-a", subtotalPaise: 4794, gstPaise: 863, totalPaise: 5700, roundOffPaise: 43,
+      lineItems: [{ pricingMode: "pmc", rateSource: "configuration", amountPaise: 188 },
         { pricingMode: "sub_vendor", rateSource: "configuration", amountPaise: 4606 }] });
     expect((await AiEstimatorKnowledgeMainLineModel.findById("line-a").lean())?.dependencyEpoch).toBe(1);
     const inHouse = configuredLine({ classification: "special", pricingMode: "in_house", rateSource: "configuration",
@@ -1378,11 +1422,11 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     const lines = [directTemporaryLine({ pricingMode: "sub_vendor", rateSource: "configuration",
       itemVersion: 1, revisionVersion: 1, ratePaise: 307 }),
     groupedTemporaryLine({ classification: "special", pricingMode: "pmc", rateSource: "configuration",
-      itemVersion: 1, revisionVersion: 1, ratePaise: 109 })];
+      itemVersion: 1, revisionVersion: 1, ratePaise: 16 })];
     const saved = await request(server).put(path).set(bearer("estimator")).send(estimateInput(lines)).expect(200);
-    expect(saved.body.data).toMatchObject({ subtotalPaise: 941, gstPaise: 169, totalPaise: 1100, roundOffPaise: -10,
+    expect(saved.body.data).toMatchObject({ subtotalPaise: 663, gstPaise: 119, totalPaise: 800, roundOffPaise: 18,
       lineItems: [{ itemType: "temporary", pricingMode: "sub_vendor", amountPaise: 614 },
-        { itemType: "temporary", pricingMode: "pmc", amountPaise: 327 }] });
+        { itemType: "temporary", pricingMode: "pmc", amountPaise: 49 }] });
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "mode-direct" },
       { $set: { "payload.modeCalculations.sub_vendor.baseRatePaise": 401 } });
     const stale = await request(server).post(`${path}/submit`).set(bearer("estimator")).expect(409);
@@ -1390,7 +1434,7 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     expect(publication.publishEstimateToClient).not.toHaveBeenCalled();
     const corrected = await request(server).put(path).set(bearer("estimator"))
       .send(estimateInput([{ ...lines[0], ratePaise: 401 }, lines[1]], ["basket-a"], saved.body.data.version)).expect(200);
-    expect(corrected.body.data.subtotalPaise).toBe(1129);
+    expect(corrected.body.data.subtotalPaise).toBe(851);
     await request(server).post(`${path}/submit`).set(bearer("estimator")).expect(200);
     expect(publication.publishEstimateToClient).toHaveBeenCalledOnce();
   });
@@ -1419,8 +1463,8 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "mode-a" }, { $set: { "payload.modeCalculations.pmc.baseRatePaise": 100 } });
     await request(server).put(path).set(bearer("estimator")).send(estimateInput([{ ...history, ratePaise: 100 }], ["basket-a"], 2)).expect(409);
     const corrected = await request(server).put(path).set(bearer("estimator"))
-      .send(estimateInput([{ ...history, revisionVersion: 2, ratePaise: 100 }], ["basket-a"], 2)).expect(200);
-    expect(corrected.body.data).toMatchObject({ subtotalPaise: 125, lineItems: [{ ratePaise: 100, sourceRevisionVersion: 2 }] });
+      .send(estimateInput([{ ...history, revisionVersion: 2, ratePaise: 15 }], ["basket-a"], 2)).expect(200);
+    expect(corrected.body.data).toMatchObject({ subtotalPaise: 19, lineItems: [{ ratePaise: 15, sourceRevisionVersion: 2 }] });
   });
 
   it("opts into ready Draft and Inactive items without changing the default Active-only catalogue", async () => {
@@ -1810,9 +1854,8 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
       .send(estimateInput([
         directTemporaryLine({ id: directId, ratePaise: 0 }),
         groupedTemporaryLine({ id: groupedId })
-      ], ["basket-a"], incomplete.body.data.version)).expect(200);
-    expect(zero.body.data).toMatchObject({ isIncomplete: false, subtotalPaise: 2703,
-      lineItems: [{ id: directId, ratePaise: 0, amountPaise: 0 }, { id: groupedId }] });
+      ], ["basket-a"], incomplete.body.data.version)).expect(400);
+    expect(zero.body.error.code).toBe("ESTIMATE_PRICE_READ_ONLY");
     const reloaded = await request(server).get(path).set(bearer("estimator")).expect(200);
     expect(reloaded.body.data.lineItems[0]).toMatchObject({
       id: directId, itemType: "temporary", subBasketId: null, subBasketName: null
@@ -1826,7 +1869,7 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     const retained = await request(server).put(path).set(bearer("estimator"))
       .send(estimateInput([
         directTemporaryLine({ id: directId }), groupedTemporaryLine({ id: groupedId })
-      ], ["basket-a"], zero.body.data.version)).expect(200);
+      ], ["basket-a"], incomplete.body.data.version)).expect(200);
     expect(retained.body.data).toMatchObject({
       isIncomplete: false, subtotalPaise: 4705, gstPaise: 847, totalPaise: 5600, roundOffPaise: 48,
       lineItems: [{ id: directId, itemType: "temporary", subBasketId: null,
@@ -2467,7 +2510,7 @@ describe("estimate Main Line customization metadata", { timeout: 30_000 }, () =>
     for (const [index, pricingMode] of modes.entries()) {
       const line = configuredLine({ itemType: "main_line", classification: "special", customizationType: "standard", pricingMode,
         roomId: `room-${index}`, roomName: `Room ${index}`, quantity: 2,
-        ratePaise: pricingMode === "sub_vendor" ? 750 : pricingMode === "pmc" ? 700 : null });
+        ratePaise: pricingMode === "sub_vendor" ? 750 : pricingMode === "pmc" ? 105 : null });
       if (pricingMode === "in_house") {
         const preview = (await request(server).post(`${path}/in-house-preview`).set(bearer("estimator"))
           .send(componentPreviewInput(line)).expect(200)).body.data.lines[0];
@@ -2536,11 +2579,11 @@ describe("estimate Main Line customization metadata", { timeout: 30_000 }, () =>
     const changed = (await request(server).put(path).set(bearer("estimator")).send(command(savedCommands.map((line, index) => ({ ...line, customizationType: index === 1 ? "standard" : "custom" })), first.version)).expect(200)).body.data;
     expect(first.lineItems[1]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
     expect(changed.lineItems[0]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
-    expect(changed.lineItems[1]).toMatchObject({ customizationType: "standard", rateSource: "configuration", ratePaise: 5003 });
+    expect(changed.lineItems[1]).toMatchObject({ customizationType: "standard", rateSource: "configuration", ratePaise: 750 });
     expect(changed.lineItems[2]).toMatchObject({ customizationType: "custom", ratePaise: null, amountPaise: null });
     expect(changed.isIncomplete).toBe(true);
     expect(changed.lineItems.map((line: any) => line.designRules)).toEqual(first.lineItems.map((line: any) => line.designRules));
-    const older = (await request(server).put(path).set(bearer("estimator")).send(command([...savedCommands].reverse().map(({ customizationType: _label, ...line }) => line), changed.version)).expect(200)).body.data;
+    const older = (await request(server).put(path).set(bearer("estimator")).send(command([...savedCommands].reverse().map(({ customizationType: _label, ...line }) => ({ ...line, ratePaise: changed.lineItems.find((row: any) => row.id === line.id).ratePaise })), changed.version)).expect(200)).body.data;
     expect(older.lineItems.map((line: any) => [line.roomId, line.customizationType])).toEqual([
       ["room-three", "custom"], ["room-two", "standard"], ["room-one", "custom"]
     ]);
@@ -2816,7 +2859,7 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
       "payload.inHouseUsage": "estimator", "payload.inHousePresetComponentIds": ["component-electrical", "component-third"]
     } });
     const { server } = app({ "govern-one": "project-one", "govern-two": "project-two" });
-    for (const [leadId, quantity, expected] of [["govern-one", 2, 103833], ["govern-two", 3, 155750]] as const) {
+    for (const [leadId, quantity, expected] of [["govern-one", 2, 98300], ["govern-two", 3, 147450]] as const) {
       const input = line({ selectedInHouseComponentIds: undefined, ratePaise: null, quantity });
       const preview = await request(server).post(`/api/v1/leads/${leadId}/estimate/in-house-preview`).set(bearer("estimator")).send(componentPreviewInput(input)).expect(200);
       expect(preview.body.data.lines[0]).toMatchObject({ state: "ready", componentPricing: null, aggregatePricing: { visibility: "aggregate", totalPaise: expected } });
@@ -3001,7 +3044,7 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
     const before = await capture();
     const preview = await request(server).post(`${path}/in-house-preview`).set(bearer("estimator"))
       .send(componentPreviewInput(line())).expect(200);
-    expect(preview.body.data.lines[0]).toMatchObject({ state: "ready", componentPricing: { totalPaise: 5506 } });
+    expect(preview.body.data.lines[0]).toMatchObject({ state: "ready", componentPricing: { totalPaise: 4692 } });
     expect(preview.headers["cache-control"]).toBe("no-store");
     await request(server).post(`${path}/in-house-preview`).send(componentPreviewInput(line())).expect(401);
     for (const actor of ["procurement", "client"] as const) {
@@ -3041,8 +3084,8 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
     const saved = await request(server).put("/api/v1/leads/components-frozen-selling/estimate").set(bearer("estimator"))
       .send(estimateInput([priced])).expect(200);
     const stored = (await EstimateModel.findById(saved.body.data.id).lean())!;
-    expect(stored.lineItems[0]).toMatchObject({ rate: null, ratePaise: null, amountPaise: 78333,
-      componentPricing: { totalPaise: 78333, components: [{ laborSellingPaise: 25000, materialSellingPaise: 53333 }] } });
+    expect(stored.lineItems[0]).toMatchObject({ rate: null, ratePaise: null, amountPaise: 74000,
+      componentPricing: { totalPaise: 74000, components: [{ laborSellingPaise: 24000, materialSellingPaise: 50000 }] } });
     expect(() => assertPublishableConfiguredLines(stored as never)).not.toThrow();
     await assertCurrentConfiguredPublication(stored as never);
     const lead = { _id: stored.leadId, clientName: "Fixture client", clientEmail: actors.client.email, projectName: "Fixture project", location: "Fixture city" };
@@ -3059,8 +3102,8 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "component-mode" }, { $set: { "payload.inHouseComponents.0.labor.baseRatePaise": 90000 } });
     const client = presentClientEstimate(actors.client, { ...stored, status: "sent_to_client" }, lead, round.toObject());
     expect(client).toMatchObject({ reviewSourceIssue: null, publishedReview: { snapshot: { lineItems: [{
-      ratePaise: null, amountPaise: 78333, sourceItemVersion: 1, sourceRevisionVersion: 1,
-      componentPricing: { totalPaise: 78333, components: [{ laborSellingPaise: 25000, materialSellingPaise: 53333 }] }
+      ratePaise: null, amountPaise: 74000, sourceItemVersion: 1, sourceRevisionVersion: 1,
+      componentPricing: { totalPaise: 74000, components: [{ laborSellingPaise: 24000, materialSellingPaise: 50000 }] }
     }] } } });
     expect(JSON.stringify(client)).not.toMatch(/baseRatePaise|startingMarkupBps|minimumMarkupBps|impactBps|lowQuantityLimit/);
     expect(frozen).toEqual(before);
@@ -3120,7 +3163,7 @@ describe("estimate In-house component selections", { timeout: 30_000 }, () => {
   });
   it("serializes high-value submission with selected component basket deactivation", async () => {
     await configure();
-    await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "component-mode" }, { $set: { "payload.inHouseComponents.1.material.baseRatePaise": 200_000_000 } });
+    await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "component-mode" }, { $set: { "payload.inHouseComponents.1.material.baseRatePaise": 800_000_000 } });
     const { server, publication } = app();
     const path = "/api/v1/leads/components-submit-race/estimate";
     const saved = await request(server).put(path).set(bearer("estimator"))

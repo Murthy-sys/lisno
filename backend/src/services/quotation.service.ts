@@ -1,5 +1,5 @@
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
-import { normalizeCustomCostLine, customCostEstimateTotals } from "./estimate-custom-costing-pricing.js";
+import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals } from "./estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments } from "../domain/estimate-pmc-payment-split.js";
 import { isMainLineApplicableToRoom } from "../domain/estimate-room-options.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
@@ -13,7 +13,7 @@ import { selectedInHouseBaseRate } from "../domain/ai-estimator-knowledge-in-hou
 import { canonicalEstimateDimensions, calculateDimensionQuantity, estimateLineDimensionsValid } from "../domain/estimate-dimensions.js";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid } from "../domain/estimate-component-pricing.js";
 import { clientQuotationEditable, effectiveCommercialStatus } from "../domain/estimation-lifecycle.js";
-import { ESTIMATE_PRICING_MODES } from "../domain/estimate-mode-pricing.js";
+import { ESTIMATE_PRICING_MODES, calculateEstimateSellingAmountPaise } from "../domain/estimate-mode-pricing.js";
 import { ApiError } from "../middleware/errors.js";
 import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
@@ -271,16 +271,18 @@ async function pricedLine(estimateId: string, prior: Row, source: Source, operat
     const payable = calculateEstimatePmcPayable(pricing.pmcPricing, next.quantity, source.line.uom.decimalScale);
     if (!payable || selectingPrice && payable.revisedUnitRatePaise <= 0) return unavailable();
     delete next.selectedInHouseComponentIds;
-    next.ratePaise = payable.revisedUnitRatePaise;
-    next.amountPaise = payable.finalVendorChargesPaise;
+    next.ratePaise = payable.lisnoUnitRatePaise;
+    next.amountPaise = payable.lisnoFeePaise;
     next.pmcVendorPayable = true;
-    next.pmcMarginSnapshot = { pmcMarginBps: payable.pmcMarginBps, pmcMarginAmountPaise: payable.pmcMarginAmountPaise };
+    next.pmcMarginSnapshot = { vendorAmountPaise: payable.finalVendorChargesPaise, pmcMarginBps: payable.pmcMarginBps, pmcMarginAmountPaise: payable.pmcMarginAmountPaise };
   } else {
     if (operation.selectedInHouseComponentIds?.length) return unavailable();
     delete next.selectedInHouseComponentIds;
     next.ratePaise = pricing.modeBaseRatesPaise[next.pricingMode as keyof typeof pricing.modeBaseRatesPaise];
-    if (!money(next.ratePaise) || selectingPrice && next.ratePaise <= 0) return unavailable();
-    const amount = estimateAmountFor(next.ratePaise, next.quantity, source.line.uom.decimalScale);
+    if (!money(next.ratePaise) || selectingPrice && next.ratePaise < 0) return unavailable();
+    const profitScopes = pricing.profitPricing?.[next.pricingMode as "sub_vendor" | "in_house"];
+    const amount = profitScopes ? calculateEstimateSellingAmountPaise(profitScopes, next.quantity, source.line.uom.decimalScale)
+      : estimateAmountFor(next.ratePaise, next.quantity, source.line.uom.decimalScale);
     if (amount === null) throw new ApiError(400, "ESTIMATE_QUANTITY_INVALID", "Enter a positive quantity using the configured unit precision.");
     next.amountPaise = next.included ? amount : 0;
   }
@@ -556,6 +558,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
             ]
           } : null;
           const membershipChanges = { ...setupChanges, ...scopeChanges };
+          assertCurrentPmcDraftBasis(lineItems);
           let subtotalPaise = 0;
           for (const line of lineItems.filter(line => line.included)) {
             const amount = line.amountPaise ?? (line.source === "configuration" ? null : Math.round(line.amount * 100));

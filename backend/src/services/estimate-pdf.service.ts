@@ -1,6 +1,5 @@
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSplit, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
-import { allocateEstimatePayables } from "../domain/estimate-gst-presentation.js";
-import { estimatePdfTax, formatPdfPaise, pdfPayableAmounts, recordedPaise, vendorOnly } from "./estimate-pdf-pricing.js";
+import { estimatePdfTax, formatPdfPaise, pmcFeeDetails, pdfPayableAmounts, recordedEstimateGrossRate, recordedPaise, vendorOnly } from "./estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid, type EstimateAggregatePricing } from "../domain/estimate-aggregate-pricing.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
 import { estimateComponentLineAmountIsValid, type EstimateComponentPricing, type ESTIMATE_COMPONENT_PRICING_BASIS } from "../domain/estimate-component-pricing.js";
@@ -272,7 +271,7 @@ function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnTyp
   const description = line.source === "configuration"
     ? [lineDescription(line), `Tier: ${tierLabel}`, line.itemType === "temporary"
       ? ["Temporary item", line.subBasketName].filter(Boolean).join(" · ")
-      : line.subBasketName, measurements, ...(line.estimateNotes ?? [])].filter(Boolean).join("\n")
+      : line.subBasketName, measurements, ...(line.estimateNotes ?? []), ...pmcFeeDetails(line, "INR")].filter(Boolean).join("\n")
     : [lineDescription(line), line.specification].filter(Boolean).join("\n");
   return {
     description,
@@ -281,7 +280,7 @@ function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnTyp
       maximumFractionDigits: line.source === "configuration" ? 6 : 2
     }).format(line.quantity)} ${line.unit}`,
     rate: estimateAggregateLineAmountIsValid(line) ? "Included" : estimateComponentLineAmountIsValid(line) ? "From components"
-      : `INR ${formatPdfPaise(allocateEstimatePayables([recordedPaise(line.ratePaise, line.rate)], tax)[0]!)}`,
+      : `INR ${formatPdfPaise(recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax))}`,
     total: `INR ${formatPdfPaise(grossAmount)}`
   };
 }
@@ -759,7 +758,8 @@ function drawTotals(
   input: EstimatePdfInput,
   profile: EstimatePdfProfile
 ): void {
-  ensureSpace(doc, input.roundOffPaise ? 194 : 174);
+  const separateVendorPrice = input.pmcPaymentSummary?.version === 2;
+  ensureSpace(doc, 174 + (input.roundOffPaise ? 20 : 0) + (separateVendorPrice ? 60 : 0));
   doc.y += 16;
 
   const labelX = doc.page.width - doc.page.margins.right - 220;
@@ -781,6 +781,10 @@ function drawTotals(
     doc.y = y + (bold ? 24 : 20);
   };
 
+  if (separateVendorPrice) {
+    row("Subtotal", recordedPaise(input.subtotalPaise, input.subtotal));
+    row("GST", recordedPaise(input.gstPaise, input.gst));
+  }
   if (input.roundOffPaise) row("Round off", input.roundOffPaise, false, true);
   doc
     .strokeColor(colors.red)
@@ -788,13 +792,15 @@ function drawTotals(
     .moveTo(labelX, doc.y - 5)
     .lineTo(amountX + amountWidth, doc.y - 5)
     .stroke();
-  row(vendorOnly(input) ? "Payable to vendor" : "Total payable", recordedPaise(input.totalPaise, input.total), true);
+  row(separateVendorPrice ? "Quotation total" : vendorOnly(input) ? "Payable to vendor" : "Total payable", recordedPaise(input.totalPaise, input.total), true);
+
+  if (separateVendorPrice) row("Tentative vendor price", input.pmcPaymentSummary!.vendorPayablePaise);
 
   const terms = [
     "Valid for 30 days.",
     "Rates are subject to material market changes.",
     "Final scope depends on site measurement.",
-    "Unit rates and amounts include all taxes."
+    separateVendorPrice ? "Tentative vendor prices are payable directly, without GST." : "Unit rates and amounts include all taxes."
   ];
   doc
     .font("Helvetica")

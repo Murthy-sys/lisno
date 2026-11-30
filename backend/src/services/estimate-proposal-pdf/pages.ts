@@ -5,6 +5,18 @@ import { proposalPayments } from "../../domain/estimate-proposal.js";
 import { ProposalDocument, page, palette } from "./document.js";
 import { dateLabel, money, sectionLetter, type ProposalGroup } from "./content.js";
 
+function recipientAmounts(pmc: NonNullable<EstimatePdfInput["pmcPaymentSummary"]>): Array<[string, number]> {
+  if (pmc.version === 2) return [
+    ["Lisno PMC fees incl. GST", pmc.lisnoPayablePaise],
+    ["Tentative vendor price (no GST)", pmc.vendorPayablePaise]
+  ];
+  return [
+    ["PMC payable to Lisno", pmc.lisnoPayablePaise],
+    ["PMC payable to vendors", pmc.vendorPayablePaise],
+    ["Total PMC estimated value", pmc.pmcTotalPayablePaise]
+  ];
+}
+
 type Input = EstimatePdfInput & { proposal: EstimateProposalMetadata };
 const measure = (pdf: ProposalDocument, text: string, width: number, size: number, lineHeight: number, font: "body" | "medium" | "heading" = "body") => pdf.lines(text, width, size, font).length * lineHeight;
 function fitted(pdf: ProposalDocument, text: string, x: number, y: number, width: number, height: number, size: number, color: string = palette.ink) {
@@ -74,7 +86,7 @@ export function welcome(pdf: ProposalDocument, input: Input, total: number) {
   pdf.photo("welcome-detail", 368, 136, 176, 426);
   pdf.line("FROM OUR COMPLETED WORK", 368, 570, 176, 6.4, { color: palette.faint, spacing: 1.4 });
   const paymentCell = pmc && !pmc.nonPmcMilestoneBasisPaise ? ["2", "PMC PAYMENT\nRECIPIENTS"] : [String(input.proposal.terms.paymentStages.length), pmc ? "NON-PMC PAYMENT\nSTAGES" : "PAYMENT\nSTAGES"];
-  const cells = [ [String(input.proposal.terms.designWorkingDays), "WORKING DAYS\nFOR DESIGN"], [String(input.proposal.terms.executionWorkingDays), "WORKING DAYS\nFOR EXECUTION"], paymentCell, [money(total), pmc ? "TOTAL CUSTOMER PAYABLE\nINCLUDING ALL TAXES" : "PROJECT PRICE\nINCLUDING ALL TAXES"] ];
+  const cells = [ [String(input.proposal.terms.designWorkingDays), "WORKING DAYS\nFOR DESIGN"], [String(input.proposal.terms.executionWorkingDays), "WORKING DAYS\nFOR EXECUTION"], paymentCell, [money(total), pmc?.version === 2 ? "QUOTATION TOTAL\nINCLUDING GST" : pmc ? "TOTAL CUSTOMER PAYABLE\nINCLUDING ALL TAXES" : "PROJECT PRICE\nINCLUDING ALL TAXES"] ];
   const bandY = Math.max(676, y + 42);
   if (bandY + 104 > 790) { pdf.addPage(); pdf.heading("Welcome", "Your project at a glance"); }
   const actualY = bandY + 104 > 790 ? 155 : bandY;
@@ -153,16 +165,12 @@ export function investment(pdf: ProposalDocument, input: Input, groups: Proposal
   const panelX = 323, panelY = 137, panelW = 221;
   if (input.pmcPaymentSummary) {
     const pmc = input.pmcPaymentSummary;
-    const entries: Array<[string, string]> = [
-      ["PMC payable to Lisno", money(pmc.lisnoPayablePaise)],
-      ["PMC payable to vendors", money(pmc.vendorPayablePaise)],
-      ["Total PMC estimated value", money(pmc.pmcTotalPayablePaise)]
-    ];
+    const entries: Array<[string, string]> = recipientAmounts(pmc).map(([label, amount]) => [label, money(amount)]);
     if (pmc.otherWorkPayablePaise) entries.push(["Non-PMC work", money(pmc.otherWorkPayablePaise)]);
     if (pmc.roundOffPaise) entries.push(["Round off", `${pmc.roundOffPaise < 0 ? "-" : "+"}${money(Math.abs(pmc.roundOffPaise))}`]);
     const panelHeight = 114 + entries.length * 34;
     pdf.rect(panelX, panelY, panelW, panelHeight, palette.ink);
-    pdf.text("Total customer payable", panelX + 19, panelY + 23, panelW - 38, 9, { font: "medium", color: palette.goldLight });
+    pdf.text(pmc.version === 2 ? "Quotation total" : "Total customer payable", panelX + 19, panelY + 23, panelW - 38, 9, { font: "medium", color: palette.goldLight });
     fitted(pdf, money(totals.total), panelX + 19, panelY + 45, panelW - 38, 44, 28, palette.white);
     pdf.text("Inclusive of all taxes", panelX + 19, panelY + 90, panelW - 38, 9, { color: palette.white });
     entries.forEach(([label, amount], index) => {
@@ -194,8 +202,8 @@ export function payments(pdf: ProposalDocument, input: Input, total: number) {
   const pmc = input.pmcPaymentSummary;
   if (pmc) {
     pdf.addPage();
-    pdf.heading("Payments", "PMC payment breakdown", "PMC amounts are payable to the recipients below. All amounts include taxes; the configured percentage is applied before tax.");
-    const entries: Array<[string, number]> = [["PMC payable to Lisno", pmc.lisnoPayablePaise], ["PMC payable to vendors", pmc.vendorPayablePaise], ["Total PMC estimated value", pmc.pmcTotalPayablePaise]];
+    pdf.heading("Payments", "PMC payment breakdown", pmc.version === 2 ? "The quotation includes Lisno’s PMC fees. Tentative vendor prices are payable directly, without GST." : "PMC amounts are payable to the recipients below. All amounts include taxes; the configured percentage is applied before tax.");
+    const entries = recipientAmounts(pmc);
     let y = 180;
     entries.forEach(([label, amount], index) => {
       pdf.rule(page.left, y, page.widthInside, index === 2 ? palette.ink : palette.rule);
@@ -355,7 +363,7 @@ export function terms(pdf: ProposalDocument, input: Input) {
 export function acceptance(pdf: ProposalDocument, input: Input, total: number) {
   const pmc = input.pmcPaymentSummary;
   pdf.addPage(false);
-  pdf.heading("Acceptance", "Let's begin", pmc ? "Signing below confirms the selected scope, total customer payable and the separate PMC amounts payable to Lisno and vendors. Any milestone schedule applies only to non-PMC work." : "Signing below confirms the scope, price and payment schedule in this estimate. Our design team is assigned once the booking advance is received.");
+  pdf.heading("Acceptance", "Let's begin", pmc?.version === 2 ? "Signing below confirms the scope, quotation total and separate tentative vendor prices." : pmc ? "Signing below confirms the selected scope, total customer payable and the separate PMC amounts payable to Lisno and vendors. Any milestone schedule applies only to non-PMC work." : "Signing below confirms the scope, price and payment schedule in this estimate. Our design team is assigned once the booking advance is received.");
   pdf.rule(page.left, 248, 226, palette.ink);
   pdf.rule(317, 248, 227, palette.ink);
   fitted(pdf, input.lead.clientName, page.left, 258, 226, 35, 10);
@@ -364,7 +372,7 @@ export function acceptance(pdf: ProposalDocument, input: Input, total: number) {
   pdf.label(`For ${input.proposal.terms.company.name} · signature & date`, 317, 288, 227, palette.faint);
   pdf.rect(page.left, 317, page.widthInside, 41, palette.pale);
   if (pmc) {
-    pdf.text("Total customer payable, including all taxes", 71, 332, 300, 8.6, { color: palette.gold });
+    pdf.text(pmc.version === 2 ? "Quotation total, including GST" : "Total customer payable, including all taxes", 71, 332, 300, 8.6, { color: palette.gold });
     pdf.text(money(total), 390, 332, 136, 10.3, { font: "medium", align: "right" });
     if (pmc.nonPmcMilestoneBasisPaise) {
       const booking = proposalPayments(pmc.nonPmcMilestoneBasisPaise, input.proposal.terms.paymentStages)[0];

@@ -413,18 +413,18 @@ describe("initial Estimate PDF delivery", () => {
     expectSafeSummary(result, harness.record);
   });
 
-  it("uses the frozen customer payable in split-bearing email text without replacing vendor totals", async () => {
+  it("uses the frozen quotation total in email when vendors are paid directly", async () => {
     const original = round().estimateSnapshot as any;
     const payment = buildEstimatePmcPayments(original.lineItems.map((line: any) => ({ ...line, pricingMode: "pmc",
-      pmcVendorPayable: true, amountPaise: 120000000, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 30000000 } })),
+      pmcVendorPayable: true, amountPaise: 120000000, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 120000000, vendorAmountPaise: 600000000 } })),
       { subtotalPaise: 120000000, gstPaise: 21600000, totalPaise: 141600000 });
     const estimateSnapshot = { ...original, ...payment, subtotalPaise: 120000000, gstPaise: 21600000, totalPaise: 141600000 };
     const send = vi.fn(async () => ({ kind: "sent" as const }));
     const harness = setup({ round: { estimateSnapshot }, mailer: enabledMailer(send) });
     await harness.delivery.deliverInitial(ROUND_ID, OWNER.id);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ total: 1770000 }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ total: 1416000 }));
     expect((harness.record.estimateSnapshot as any).total).toBe(1416000);
-    expect((harness.record.estimateSnapshot as any).pmcPaymentSummary.customerTotalPayablePaise).toBe(177000000);
+    expect((harness.record.estimateSnapshot as any).pmcPaymentSummary.customerTotalPayablePaise).toBe(741600000);
   });
 
   it("leases generation one once, sends the safe rendition and immutable snapshot presentation, and atomically completes sent", async () => {

@@ -24,7 +24,7 @@ function quotation(phase: QuotationDetail["phase"] = "pre"): QuotationDetail {
     baskets: [{ id: "furniture", name: "Furniture", subBaskets: [] }],
     lines: [{ id: "storage-living", mainLineId: "storage", mainLineName: "Storage", roomId: "living", roomName: "Living Room", included: true, source,
       mainBasketId: "furniture", mainBasketName: "Furniture", subBasketId: null, subBasketName: null, classification: "special",
-      quantity: 2, uomName: "Unit", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 50000, amountPaise: 100000,
+      quantity: 2, uomName: "Unit", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 50000, amountPaise: 100000, taxInclusiveAmountPaise: 118000,
       choices: structuredClone(modeChoices[0]!.choices), pricingModeChoices: structuredClone(modeChoices) }]
   };
 }
@@ -71,6 +71,7 @@ function setup(initial = quotation(), options: { readOnly?: boolean; candidate?:
         line.choices = line.pricingModeChoices!.find(choice => choice.pricingMode === line.pricingMode)!.choices;
         line.ratePaise = line.choices[0]!.ratePaise;
         line.amountPaise = line.ratePaise === null ? null : line.ratePaise * line.quantity;
+        line.taxInclusiveAmountPaise = line.amountPaise === null ? null : Math.round(line.amountPaise * 1.18);
       }
       next.estimateVersion = next.estimateVersion! + 1;
       next.pricedRevision++;

@@ -24,6 +24,16 @@ const setup = (lines: Line[], props: { workspace?: boolean; refreshing?: boolean
 };
 
 describe("SubmittedEstimateBuilder", () => {
+  it("uses the projected gross rate and keeps the preallocated GST share in section subtotals", () => {
+    setup([line({ taxInclusiveRatePaise: 11948, taxInclusiveAmountPaise: 23894 }),
+      line({ id: "hidden", clientVisible: false, taxInclusiveRatePaise: 5901, taxInclusiveAmountPaise: 11801 })]);
+    const item = within(screen.getByRole("article", { name: "Submitted oak cabinet in Kitchen" }));
+    expect(item.getByText("Rate incl. GST").nextElementSibling).toHaveTextContent("₹119.48");
+    expect(item.getByText("₹238.94")).toBeVisible();
+    expect(screen.getAllByText("Subtotal ₹238.94").length).toBeGreaterThan(0);
+    expect(screen.queryByText("₹118.01")).not.toBeInTheDocument();
+  });
+
   it("shows a frozen combined price and hides obsolete component evidence", () => {
     const evidence = componentPricingFixture("cabinet");
     setup([line({ pricingMode: "in_house", rateSource: "configuration", modeTier: "signature", rate: null, ratePaise: null,

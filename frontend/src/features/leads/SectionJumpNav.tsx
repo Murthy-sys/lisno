@@ -1,7 +1,7 @@
 export type SectionPill = {
   id: string;
   label: string;
-  subtotal: number;
+  subtotal: number | null;
 };
 
 export function SectionJumpNav({
@@ -29,7 +29,7 @@ export function SectionJumpNav({
               active ? "bg-[var(--color-primary)]/8 text-[var(--color-primary)]" : "bg-transparent text-[var(--color-text-muted)]"
             }`}
           >
-            {section.label} · {money(section.subtotal)}
+            {section.label} · {section.subtotal === null ? "Unavailable" : money(section.subtotal)}
           </button>
         );
       })}
