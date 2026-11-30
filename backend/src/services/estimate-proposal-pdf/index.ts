@@ -14,7 +14,7 @@ export async function renderEstimateProposalPdf(input: EstimatePdfInput & { prop
   cover(pdf, source);
   welcome(pdf, source, totals.total);
   scope(pdf, groups);
-  details(pdf, groups);
+  details(pdf, groups, source.pmcPaymentSummary?.version === 2);
   investment(pdf, source, groups, totals);
   payments(pdf, source, totals.total);
   workflow(pdf, source);

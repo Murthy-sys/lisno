@@ -1,5 +1,4 @@
-import { PmcPaymentSummary, PmcPaymentLine, clientEstimateTotalPaise } from "../estimates/estimatePmcPaymentPresentation";
-import { readEstimatePmcPaymentSplit } from "../../../../shared/estimation/estimatePmcPaymentSplit";
+import { savedEstimateLinePayablePaise, PmcPaymentSummary, PmcPaymentLine, clientEstimateTotalPaise } from "../estimates/estimatePmcPaymentPresentation";
 import { EstimateSubBasketModes } from "../estimates/EstimateSubBasketModes";
 import { EstimateLineTierDetails } from "../estimates/EstimateLineTierDetails";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
@@ -249,7 +248,7 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
       const disabled = !mayEdit || needsReview || dimensionsRequired || Boolean(dimensionsDraft) || Boolean(draft && draft.groupKey !== group.key);
       const label = `${line.mainLineName} in ${line.roomName}`;
       return <div className="client-estimate-tiers__line" key={line.id}>
-        <div className="client-estimate-tiers__line-heading"><div><h3>{line.mainLineName}</h3><p>{line.roomName} · {line.quantity} {line.uomName}</p></div><p>Saved amount incl. GST <strong>{money(line.pmcPaymentSplit !== undefined ? readEstimatePmcPaymentSplit(line.pmcPaymentSplit)?.totalPayablePaise ?? null : line.taxInclusiveAmountPaise === undefined ? estimatePriceIncludingGst(line.amountPaise) : line.taxInclusiveAmountPaise)}</strong></p></div>
+        <div className="client-estimate-tiers__line-heading"><div><h3>{line.mainLineName}</h3><p>{line.roomName} · {line.quantity} {line.uomName}</p></div><p>Saved amount incl. GST <strong>{money(savedEstimateLinePayablePaise(line))}</strong></p></div>
         <PmcPaymentLine value={line.pmcPaymentSplit} />
         <EstimateLineTierDetails rowKey={line.id} label={label} tier={tier} description={choice?.source ? choice.description : null} />
         {line.dimensionsMandatory ? dimensionsDraft?.lineId === line.id ? <div>
@@ -271,7 +270,7 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
         </fieldset> : null}
         {componentAmount(line, line) ? <EstimateComponentBreakdown pricing={componentAmount(line, line)!} label={label} /> : null}
         {hasGovernedInHousePrice(line) ? <p>Price incl. GST: {money(estimatePriceIncludingGst(lineAggregatePrice(line, line)?.totalPaise))}</p> : null}
-        {editing ? <p>{line.pricingMode === "in_house" && choice?.inHouseComponents !== undefined ? "The server will calculate the amount for your selected components when saved." : line.pricingMode === "pmc" ? `Selected vendor payable incl. GST: ${money(estimatePriceIncludingGst(choice?.amountPaise))}. Save to update the full Lisno and vendor payment breakdown.` : `Selected amount incl. GST: ${money(estimatePriceIncludingGst(choice?.amountPaise))}`}</p> : null}
+        {editing ? <p>{line.pricingMode === "in_house" && choice?.inHouseComponents !== undefined ? "The server will calculate the amount for your selected components when saved." : line.pricingMode === "pmc" && choice?.vendorRateSchedule?.marginBps !== undefined ? `Selected Lisno fee incl. GST: ${money(estimatePriceIncludingGst(choice.amountPaise))}.` : line.pricingMode === "pmc" ? `Selected vendor payable incl. GST: ${money(estimatePriceIncludingGst(choice?.amountPaise))}. Save to update the full Lisno and vendor payment breakdown.` : `Selected amount incl. GST: ${money(estimatePriceIncludingGst(choice?.amountPaise))}`}</p> : null}
       </div>;
     })}</section>;
     })}

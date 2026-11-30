@@ -12,7 +12,8 @@ import { z } from "zod";
 import { estimateProposalSchema } from "../domain/estimate-proposal.js";
 
 import { configuredEstimateParentIsValid, type ClientPublishedEstimateReview, type EstimateClientReviewSnapshot } from "../domain/estimate-client-review.js";
-import type { ClientQuotationProjectionService } from "./client-quotation-projection.service.js";
+import type { ClientQuotationProjection, ClientQuotationProjectionService } from "./client-quotation-projection.service.js";
+import { estimatePdfTax, recordedEstimateGrossRate, recordedPaise } from "./estimate-pdf-pricing.js";
 import { readProjectNumber } from "../domain/project-number.js";
 import { normalizeEmail } from "../domain/email.js";
 import type { PublicUser } from "./auth.service.js";
@@ -140,6 +141,25 @@ function clientScreenSnapshot(snapshot: z.infer<typeof snapshotSchema>) {
   };
 }
 
+/** Attach the same pre-filter GST shares used by the PDF rendition. */
+function clientProjectedSnapshot({ snapshot, includedPayablesPaise }: ClientQuotationProjection): EstimateClientReviewSnapshot {
+  if (!includedPayablesPaise) return snapshot;
+  let includedIndex = 0;
+  const tax = estimatePdfTax(snapshot);
+  return {
+    ...snapshot,
+    lineItems: snapshot.lineItems.map(line => {
+      if (!line.included) return line;
+      return {
+        ...line,
+        taxInclusiveAmountPaise: includedPayablesPaise[includedIndex++],
+        ...(line.ratePaise != null || line.rate != null
+          ? { taxInclusiveRatePaise: recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax) } : {})
+      };
+    })
+  };
+}
+
 /** All client-facing readers must resolve current Configuration before presentation. */
 export async function presentClientEstimateWithVisibility(
   projection: ClientQuotationProjectionService,
@@ -158,9 +178,9 @@ export async function presentClientEstimateWithVisibility(
     ? await resolveCurrentQuotationApproval(estimate, session)
     : null;
   const current = readable.publishedReview && round
-    ? (await projection.project(round.estimateSnapshot, session)).snapshot : undefined;
+    ? clientProjectedSnapshot(await projection.project(round.estimateSnapshot, session)) : undefined;
   const pre = readable.preApprovedReview && preRound
-    ? (await projection.project(preRound.estimateSnapshot, session)).snapshot : undefined;
+    ? clientProjectedSnapshot(await projection.project(preRound.estimateSnapshot, session)) : undefined;
   const presented = presentClientEstimate(actor, estimate, lead, round, project, preRound, { current, pre });
   return presentEstimateInHouseResponse(presented && quotationApproval
     ? { ...presented, ...quotationApprovalPublicFields(quotationApproval) }
@@ -308,8 +328,8 @@ export function comparePublishedEstimateSnapshots(before: Row, after: Row) {
     (previous.get(id)!.dimensionsMandatory ?? false) !== (current.get(id)!.dimensionsMandatory ?? false)));
   const scopeChanged = ["propertyType", "bedroomCount", "rooms", "scopes", "selectedMainBasketIds"].some((field) =>
     !isDeepStrictEqual(before[field] ?? null, after[field] ?? null));
-  const beforeTotal = before.pmcPaymentSummary?.customerTotalPayablePaise !== undefined ? before.pmcPaymentSummary.customerTotalPayablePaise / 100 : before.total;
-  const afterTotal = after.pmcPaymentSummary?.customerTotalPayablePaise !== undefined ? after.pmcPaymentSummary.customerTotalPayablePaise / 100 : after.total;
+  const beforeTotal = before.pmcPaymentSummary?.version === 1 ? before.pmcPaymentSummary.customerTotalPayablePaise / 100 : before.total;
+  const afterTotal = after.pmcPaymentSummary?.version === 1 ? after.pmcPaymentSummary.customerTotalPayablePaise / 100 : after.total;
   return { addedLineIds, removedLineIds, changedLineIds, scopeChanged,
     noChanges: !addedLineIds.length && !removedLineIds.length && !changedLineIds.length && !scopeChanged && beforeTotal === afterTotal &&
       isDeepStrictEqual(before.pmcPaymentSummary ?? null, after.pmcPaymentSummary ?? null) &&

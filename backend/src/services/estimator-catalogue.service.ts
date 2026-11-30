@@ -11,7 +11,7 @@ import { projectEstimatorTierDetails, type EstimatorCatalogueTierDetails } from 
 import { projectEstimatorTierDescription } from "../domain/estimator-tier-description.js";
 import type mongoose from "mongoose";
 
-import { estimateModeSellingRatesPaise, type EstimateModeBaseRatesPaise, type EstimatePricingMode } from "../domain/estimate-mode-pricing.js";
+import { readEstimateProfitPricing, type EstimateProfitPricing, estimateModeSellingRatesPaise, type EstimateModeBaseRatesPaise, type EstimatePricingMode } from "../domain/estimate-mode-pricing.js";
 
 import { selectCurrentMainLineRevision } from "../domain/ai-estimator-knowledge-current-revision.js";
 import { normalizeKnowledgeBudgetAlterationTarget } from "../domain/ai-estimator-knowledge-recommendation.js";
@@ -27,11 +27,12 @@ import type { PublicUser } from "./auth.service.js";
 
 export interface EstimatorCatalogueTierPricing {
   pmcPricing?: EstimatePmcPricing;
+  profitPricing?: EstimateProfitPricing;
   /** Internal selection authority. Never serialize this member to an estimator. */
   inHousePolicy?: InHouseUsagePolicy;
   inHouseUsage?: "estimator" | "execution" | null;
   inHousePricingState?: "ready" | "incomplete" | "invalid";
-  /** PMC is a vendor base rate. Execution modes expose selling rates. */
+  /** PMC is a vendor base rate. The other modes expose profit per unit. */
   modeBaseRatesPaise: EstimateModeBaseRatesPaise;
   inHouseComponents?: Array<{ id: string; basketId: string; subBasketId: string | null;
     basketName: string; subBasketName: string | null; baseRatePaise: number | null; unavailableReason?: string | null }>;
@@ -39,6 +40,7 @@ export interface EstimatorCatalogueTierPricing {
 
 export interface EstimatorCatalogueLine {
   pmcPricing?: EstimatePmcPricing;
+  profitPricing?: EstimateProfitPricing;
   id: string;
   mainLineId: string;
   basketId: string;
@@ -673,6 +675,7 @@ async function projectLines(
       return {
         ...(pmcPricing ? { pmcPricing } : {}),
         ...(policy.state === "legacy" ? {} : { inHousePolicy: policy, inHouseUsage: policy.usage, inHousePricingState }),
+        ...(configured ? { profitPricing: readEstimateProfitPricing(section!.payload) } : {}),
         modeBaseRatesPaise: estimateModeSellingRatesPaise(configured ? section!.payload : null, pmcPricing ?? null),
         ...(components === undefined && policy.state === "legacy" ? {} : { inHouseComponents: (components ?? []).map(component => {
           const basket = componentBaskets.get(component.basketId);
@@ -752,6 +755,7 @@ export function presentEstimatorCatalogueLine(line: EstimatorCatalogueLine): Est
     const { inHousePolicy, ...safe } = pricing;
     if (inHousePolicy && inHousePolicy.state !== "legacy") {
       delete safe.inHouseComponents;
+      if (safe.profitPricing) safe.profitPricing = { sub_vendor: safe.profitPricing.sub_vendor };
       safe.modeBaseRatesPaise = { ...safe.modeBaseRatesPaise, in_house: null };
     }
     return safe;

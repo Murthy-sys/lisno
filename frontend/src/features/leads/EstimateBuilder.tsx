@@ -24,6 +24,8 @@ export type BuilderLine = {
   rate: number;
   quantity: number;
   included: boolean;
+  payablePaise?: number | null;
+  grossRatePaise?: number;
 };
 
 export type BuilderSection = {
@@ -51,7 +53,7 @@ export function EstimateBuilder({
   roomIcons: Record<string, LucideIcon>;
   lines: readonly BuilderLine[];
   onUpdateLine: (id: string, change: { specification?: string; quantity?: number; included?: boolean }) => void;
-  roomTotal: (roomName: string) => number;
+  roomTotal: (roomName: string) => number | null;
   money: (value: number) => string;
   editable: boolean;
 }) {
@@ -103,12 +105,15 @@ export function EstimateBuilder({
     block: "start"
   });
 
-  const sectionSubtotal = (sectionId: string) =>
-    visibleLines.filter((line) => line.sectionId === sectionId && line.included).reduce((sum, line) => sum + Math.round(line.quantity * line.rate), 0);
+  const sectionSubtotal = (sectionId: string) => {
+    const included = visibleLines.filter(line => line.sectionId === sectionId && line.included);
+    if (included.some(line => line.payablePaise === null)) return null;
+    return included.reduce((sum, line) => sum + (line.payablePaise ?? Math.round(line.quantity * line.rate) * 100), 0) / 100;
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <p className="text-xs text-[var(--color-text-muted)]">Room and section subtotals are before GST.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">{lines.some(line => line.payablePaise !== undefined) ? "Room and section amounts include GST." : "Room and section subtotals are before GST."}</p>
       <SectionJumpNav
         sections={sections.map((section) => ({ id: section.id, label: section.label, subtotal: sectionSubtotal(section.id) }))}
         activeSectionId={activeSectionId}
@@ -148,6 +153,8 @@ export function EstimateBuilder({
                   <LineItemRow
                     key={line.id}
                     pricesIncludeGst
+                    payablePaise={line.payablePaise}
+                    grossRatePaise={line.grossRatePaise}
                     catalogueId={line.catalogueId}
                     description={line.description}
                     unit={line.unit}

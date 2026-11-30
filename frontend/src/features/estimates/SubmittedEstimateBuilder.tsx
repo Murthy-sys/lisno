@@ -1,5 +1,4 @@
-import { readEstimatePmcPaymentSplit } from "../../../../shared/estimation/estimatePmcPaymentSplit";
-import { PmcPaymentLine } from "./estimatePmcPaymentPresentation";
+import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 import { useState } from "react";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
 import { KNOWLEDGE_MODE_TIER_LABELS } from "../../../../shared/knowledge/knowledgeModeTiers";
@@ -26,15 +25,16 @@ function paise(value: number | null | undefined, legacyRupees: number | null): n
   return Number.isSafeInteger(converted) ? converted : null;
 }
 
-function submittedLineAmount(line: SnapshotLine): number | null {
-  if (line.pmcPaymentSplit !== undefined) return readEstimatePmcPaymentSplit(line.pmcPaymentSplit)?.estimatedValuePaise ?? null;
+function submittedLineAmount(line: SnapshotLine, allocated: boolean): number | null {
+  if (allocated) return savedEstimateLinePayablePaise(line);
+  if (line.pmcPaymentSplit !== undefined) return pmcQuotationLineAmount(line.pmcPaymentSplit, false);
   return paise(line.amountPaise, line.amount);
 }
 
-function visibleSubtotal(lines: readonly SnapshotLine[]) {
+function visibleSubtotal(lines: readonly SnapshotLine[], allocated: boolean) {
   let total = 0n;
   for (const line of lines) {
-    const amount = submittedLineAmount(line);
+    const amount = submittedLineAmount(line, allocated);
     if (amount === null) return "Submitted visible subtotal unavailable";
     total += BigInt(amount);
   }
@@ -71,6 +71,7 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
   const [activeRoomId, setActiveRoomId] = useState("");
   const [viewState, setViewState] = useState(createConfiguredEstimateViewState);
   const rows = submittedRows(snapshot);
+  const allocated = rows.some(row => row.line.taxInclusiveAmountPaise !== undefined);
   const rooms = [...new Map(rows.map(row => [row.roomId, { id: row.roomId, label: row.roomName }])).values()];
   const currentRoomId = rooms.find(room => room.id === activeRoomId)?.id ?? rooms[0]?.id ?? "";
   const roomRows = rows.filter(row => row.roomId === currentRoomId);
@@ -84,12 +85,12 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
     .map(basket => {
       const scoped = roomRows.filter(row => row.basketId === basket.id);
       const subs = [...new Map(scoped.flatMap(row => row.subBasketId ? [[row.subBasketId, { id: row.subBasketId, name: row.subBasketName }]] as const : [])).values()];
-      return { ...basket, count: scoped.length, subtotalLabel: visibleSubtotal(scoped.map(row => row.line)),
+      return { ...basket, count: scoped.length, subtotalLabel: visibleSubtotal(scoped.map(row => row.line), allocated),
         directLines: scoped.filter(row => row.subBasketId === null && matches(row)),
-        directSubtotalLabel: visibleSubtotal(scoped.filter(row => row.subBasketId === null).map(row => row.line)),
+        directSubtotalLabel: visibleSubtotal(scoped.filter(row => row.subBasketId === null).map(row => row.line), allocated),
         subBaskets: subs.map(sub => {
           const lines = scoped.filter(row => row.subBasketId === sub.id);
-          return { ...sub, count: lines.length, subtotalLabel: visibleSubtotal(lines.map(row => row.line)), lines: lines.filter(matches) };
+          return { ...sub, count: lines.length, subtotalLabel: visibleSubtotal(lines.map(row => row.line), allocated), lines: lines.filter(matches) };
         }).filter(sub => !search || sub.lines.length > 0)
       };
     }).filter(basket => !search || basket.directLines.length > 0 || basket.subBaskets.some(sub => sub.lines.length > 0));
@@ -103,11 +104,11 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
     const components = !governed && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.pricingMode === "in_house" &&
       (line.rateSource === "configuration" || line.rateSource === "designer_approved" && line.customCostApproval) && evidence?.totalPaise === line.amountPaise ? evidence : null;
     return <article className="submitted-estimate-line" aria-label={`${name} in ${line.roomName}`}>
-      <div className="submitted-estimate-line__heading"><h4>{name}</h4><strong>{money(submittedLineAmount(line))}</strong></div>
+      <div className="submitted-estimate-line__heading"><h4>{name}</h4><strong>{money(submittedLineAmount(line, allocated))}</strong></div>
       <p className="submitted-estimate-line__context">{line.roomName}{line.itemType === "temporary" ? " · Temporary item" : ""}</p>
       <dl className="submitted-estimate-line__values">
         <div><dt>Quantity</dt><dd>{line.quantity} {line.uomName ?? line.unit}</dd></div>
-        <div><dt>{governed ? "Price including margin" : line.pmcPaymentSplit !== undefined ? "Vendor rate before GST" : "Rate"}</dt><dd>{governed ? money(aggregate?.totalPaise ?? null) : components ? "Calculated from saved components" : money(paise(line.ratePaise, line.rate))}</dd></div>
+        <div><dt>{governed ? "Price including margin" : line.taxInclusiveRatePaise !== undefined ? line.pmcPaymentSplit?.version === 2 ? "Lisno fee rate incl. GST" : "Rate incl. GST" : line.pmcPaymentSplit?.version === 2 ? "Lisno fee rate before GST" : line.pmcPaymentSplit !== undefined ? "Vendor rate before GST" : "Rate"}</dt><dd>{governed ? money(aggregate?.totalPaise ?? null) : components ? "Calculated from saved components" : money(line.taxInclusiveRatePaise === undefined ? paise(line.ratePaise, line.rate) : line.taxInclusiveRatePaise)}</dd></div>
         {line.modeTier ? <div><dt>Configured option</dt><dd>{KNOWLEDGE_MODE_TIER_LABELS[line.modeTier]}</dd></div> : null}
       </dl>
       <PmcPaymentLine value={line.pmcPaymentSplit} />
@@ -123,11 +124,11 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
     <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>Refresh submitted items</Button>
   </div>;
   return <EstimateBuilderShell rooms={rooms.map(room => ({ ...room, hasSelectedItems: true,
-    detail: visibleSubtotal(rows.filter(row => row.roomId === room.id).map(row => row.line)) }))}
+    detail: visibleSubtotal(rows.filter(row => row.roomId === room.id).map(row => row.line), allocated) }))}
     activeRoomId={currentRoomId} onSelectRoom={setActiveRoomId} selectedCount={rows.length} selectedItemsOnly
-    baskets={baskets.map(basket => ({ ...basket, detail: visibleSubtotal(roomRows.filter(row => row.basketId === basket.id).map(row => row.line)) }))}
+    baskets={baskets.map(basket => ({ ...basket, detail: visibleSubtotal(roomRows.filter(row => row.basketId === basket.id).map(row => row.line), allocated) }))}
     groups={groups} renderLine={renderLine} viewState={viewState} onViewStateChange={setViewState}
     onRefresh={onRefresh} refreshing={refreshing} scrollMode={workspace ? "pane" : "document"}
-    beforeGroups={<p className="client-quotation__hint">Submitted items are read-only. Item amounts, rates and section subtotals are before tax unless labelled otherwise. Total payable includes all taxes and all submitted scope.</p>}
+    beforeGroups={<p className="client-quotation__hint">{allocated ? "Item amounts and section subtotals include GST. Rate labels show whether GST is included." : "Submitted items are read-only. Item amounts, rates and section subtotals are before tax unless labelled otherwise. Total payable includes all taxes and all submitted scope."}</p>}
     emptyMessage={!groups.length ? "No submitted items match your search." : undefined} />;
 }

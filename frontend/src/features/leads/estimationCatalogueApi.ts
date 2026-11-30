@@ -1,3 +1,4 @@
+import type { EstimateProfitPricing } from "../../../../shared/estimation/estimateProfit";
 import type { EstimatePmcPricing } from "../../../../shared/estimation/estimatePmcPayable";
 import type { RoomCategoryId } from "../../../../shared/estimation/estimateRoomOptions";
 import type { EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
@@ -28,6 +29,7 @@ export interface EstimationInHouseComponent {
 
 export interface EstimationTierPricing {
   pmcPricing?: EstimatePmcPricing;
+  profitPricing?: EstimateProfitPricing;
   modeBaseRatesPaise: EstimationModeBaseRatesPaise;
   inHouseComponents?: EstimationInHouseComponent[];
   inHouseUsage?: "estimator" | "execution" | null;

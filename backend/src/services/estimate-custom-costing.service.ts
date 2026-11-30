@@ -197,7 +197,8 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         name: sources.get(line.mainLineId)?.line.name ?? line.mainLineName, specification: line.specification ?? null,
         unit: line.unit, quantity: line.quantity, pricingMode: line.pricingMode ?? null, modeTier: line.modeTier ?? null,
         included: !!line.included, state, sourceFingerprint: fingerprint, version: working?.version ?? 0, components,
-        draft: canReadCosts ? working?.costs ?? null : null, unitRatePaise: selling?.ratePaise ?? null, amountPaise: selling?.amountPaise ?? null,
+        draft: canReadCosts ? working?.costs ?? null : null, unitRatePaise: selling?.pmcMarginSnapshot?.vendorUnitRatePaise ?? selling?.ratePaise ?? null,
+        amountPaise: selling?.pmcMarginSnapshot?.vendorAmountPaise ?? selling?.amountPaise ?? null,
         latestDecision: history[0] ?? null, history, canSave: canAct, canApprove: canAct && !!working?.costs && customCostInputsComplete(working.costs) && working.sourceFingerprint === fingerprint,
         canRequestChanges: canAct, blockers });
     }

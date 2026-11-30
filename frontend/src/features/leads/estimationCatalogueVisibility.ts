@@ -26,6 +26,7 @@ export function isEstimationTierBaseAvailable(line: PriceVisibilitySource, tier:
   const pricing = line.tierPricing !== undefined ? line.tierPricing[tier] : tier === "signature" ? line : undefined;
   if (!pricing) return false;
   if (mode === "in_house" && pricing.inHousePricingState !== undefined) return pricing.inHousePricingState === "ready";
+  if (mode !== "pmc" && "profitPricing" in pricing && pricing.profitPricing?.[mode]?.some(scope => isPositiveConfiguredPrice(scope.baseRatePaise))) return true;
   return mode === "in_house" && pricing.inHouseComponents !== undefined
     ? pricing.inHouseComponents.some(component => !component.unavailableReason && isPositiveConfiguredPrice(component.baseRatePaise))
     : isPositiveConfiguredPrice(pricing.modeBaseRatesPaise?.[mode]);

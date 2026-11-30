@@ -2706,6 +2706,16 @@
 .configured-estimate-line__source,
 .configured-estimate-line__rate-note { margin: 0; color: #5b6b84; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 
+.configured-estimate-line__message.configured-estimate-line__vendor-payable {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px 10px;
+  background: #edf4eb;
+  color: #23472b;
+  font-weight: 600;
+}
+
 .configured-estimate-line__message.error { color: #a63028; }
 .configured-estimate-line__fields .configured-estimate-line__rate input[aria-invalid="true"],
 .configured-estimate-line__stepper:has(input[aria-invalid="true"]) { border-color: #b43d32; }

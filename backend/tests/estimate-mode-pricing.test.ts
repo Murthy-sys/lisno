@@ -1,5 +1,6 @@
+import { estimatePriceIncludingGst } from "../src/domain/estimate-gst-presentation.js";
 import { describe, expect, it } from "vitest";
-import { estimateModeBaseRatesPaise, estimateModeSellingRatesPaise, estimateConfigurationRateMatches, estimatePricingMetadataIsValid } from "../src/domain/estimate-mode-pricing.js";
+import { calculateEstimateSellingAmountPaise, estimateModeBaseRatesPaise, estimateModeSellingRatesPaise, estimateConfigurationRateMatches, estimatePricingMetadataIsValid } from "../src/domain/estimate-mode-pricing.js";
 
 describe("configured estimate mode bases", () => {
   it("validates tier metadata independently from pricing mode and keeps legacy Signature omissions", () => {
@@ -43,7 +44,7 @@ describe("configured estimate mode bases", () => {
 
 
 describe("configured estimate selling rates", () => {
-  it("adds the configured maximum profit to the base price without using a gross-margin divisor", () => {
+  it("adds the configured maximum markup to the base price", () => {
     expect(estimateModeSellingRatesPaise({
       subVendorMinimumMarginBps: 500, subVendorMarginBps: 2500,
       modeCalculations: { sub_vendor: { baseRatePaise: 20_000, startingMarkupBps: 9000 } }
@@ -92,23 +93,26 @@ describe("configured estimate selling rates", () => {
   });
 
   it.each([[1, 2500, 1], [2, 2500, 3], [3, 2500, 4], [101, 1500, 116], [101, 9500, 197]])(
-    "rounds %i paise plus %i basis points once to %i paise", (baseRatePaise, subVendorMarginBps, expected) => {
+    "rounds %i paise times %i basis points once to %i paise", (baseRatePaise, subVendorMarginBps, expected) => {
       expect(estimateModeSellingRatesPaise({ subVendorMarginBps,
         modeCalculations: { sub_vendor: { baseRatePaise } }
       }).sub_vendor).toBe(expected);
     }
   );
 
-  it("rejects unsafe selling totals without overflowing intermediate arithmetic", () => {
-    expect(estimateModeSellingRatesPaise({ subVendorMarginBps: 1,
-      modeCalculations: { sub_vendor: { baseRatePaise: Number.MAX_SAFE_INTEGER } }
-    }).sub_vendor).toBeNull();
-    expect(estimateModeSellingRatesPaise({ subVendorMarginBps: 2500,
-      modeCalculations: { sub_vendor: { baseRatePaise: 7_205_759_403_792_793 } }
-    }).sub_vendor).toBe(Number.MAX_SAFE_INTEGER);
+  it("charges the base and markup before applying GST", () => {
+    const sellingAmount = calculateEstimateSellingAmountPaise([{ baseRatePaise: 12_000, profitBps: 2500 }], 1, 0);
+    expect(sellingAmount).toBe(15_000);
+    expect(estimatePriceIncludingGst(sellingAmount)).toBe(17_700);
   });
 
-  it("adds the legacy In-house maximum to its own combined base", () => {
+  it("rounds the exact selling amount once per scope, after quantity multiplication", () => {
+    expect(calculateEstimateSellingAmountPaise([{ baseRatePaise: 1, profitBps: 9500 }], 0.5, 1)).toBe(1);
+    expect(calculateEstimateSellingAmountPaise([{ baseRatePaise: 101, profitBps: 2500 }], 3, 0)).toBe(379);
+    expect(calculateEstimateSellingAmountPaise([{ baseRatePaise: Number.MAX_SAFE_INTEGER, profitBps: 9500 }], 2, 0)).toBeNull();
+  });
+
+  it("applies the legacy In-house maximum to its own combined base", () => {
     expect(estimateModeSellingRatesPaise({
       pmcMarginBps: 1500, subVendorMarginBps: 500,
       modeCalculations: { in_house: { baseRatePaise: 20_000, minimumMarkupBps: 1000, startingMarkupBps: 2500 } }
@@ -157,13 +161,10 @@ describe("configured estimate selling rates", () => {
     }
   });
 
-  it("rejects overflow in combined or summed In-house selling rates", () => {
+  it("rejects overflow when summed In-house selling amounts exceed safe paise", () => {
     expect(estimateModeSellingRatesPaise({ modeCalculations: {
-      in_house: { baseRatePaise: Number.MAX_SAFE_INTEGER, startingMarkupBps: 1 }
-    } }).in_house).toBeNull();
-    expect(estimateModeSellingRatesPaise({ modeCalculations: {
-      in_house_labor: { baseRatePaise: Number.MAX_SAFE_INTEGER, startingMarkupBps: 0 },
-      in_house_material: { baseRatePaise: 1, startingMarkupBps: 0 }
+      in_house_labor: { baseRatePaise: Number.MAX_SAFE_INTEGER, startingMarkupBps: 9000 },
+      in_house_material: { baseRatePaise: Number.MAX_SAFE_INTEGER, startingMarkupBps: 9000 }
     } }).in_house).toBeNull();
   });
 

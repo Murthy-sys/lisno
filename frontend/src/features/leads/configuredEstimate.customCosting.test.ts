@@ -20,7 +20,7 @@ function approvedLines() {
 describe("Custom estimate pricing authority", () => {
   it("retains distinct Designer selling snapshots across catalogue refresh and PMC/In-house modes", () => {
     for (const mode of ["sub_vendor", "pmc", "in_house"] as const) {
-      const lines = approvedLines().map(line => ({ ...line, pricingMode: mode }));
+      const lines = approvedLines().map(line => ({ ...line, pricingMode: mode, ...(mode === "pmc" ? { pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: line.savedCustomAmountPaise!, vendorAmountPaise: line.savedCustomAmountPaise! * 5 } } : {}) }));
       const updated = buildConfiguredLines(catalogue, rooms, new Set(["basket"]), lines);
       expect(updated.map(configuredLineAmountPaise)).toEqual([56175, 112950]);
       expect(updated.map(line => line.rateSource)).toEqual(["designer_approved", "designer_approved"]);

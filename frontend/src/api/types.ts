@@ -314,10 +314,12 @@ export interface EstimateClientReviewSnapshot {
     unit: string;
     rate: number | null;
     ratePaise?: number | null;
+    taxInclusiveRatePaise?: number | null;
     quantity: number;
     included: boolean;
     amount: number | null;
     amountPaise?: number | null;
+    taxInclusiveAmountPaise?: number | null;
     mainBasketId?: string;
     itemType?: "main_line" | "temporary";
     classification?: "standard" | "special";

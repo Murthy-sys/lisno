@@ -1,8 +1,9 @@
 import type { ClientSession } from "mongoose";
 import type { CustomCostInputs, CustomCostingComponent } from "../contracts/estimate-custom-costing.js";
 import { customCostDigest, customCostInputsComplete, isCustomCostLine, clearCustomCostSelling } from "../domain/estimate-custom-costing.js";
-import { calculateKnowledgePmcPrice, calculateKnowledgeSubVendorPrice } from "../domain/ai-estimator-knowledge-mode-calculation.js";
-import { canonicalizeScaledDecimal, parseScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
+import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
+import { calculateEstimateSellingAmountPaise } from "../domain/estimate-mode-pricing.js";
+import { canonicalizeScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
 import { projectKnowledgeModeTierSection, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { readInHouseComponents, selectedInHouseComponents, type KnowledgeInHouseComponent } from "../domain/ai-estimator-knowledge-in-house-components.js";
 import { ESTIMATE_COMPONENT_PRICING_BASIS } from "../domain/estimate-component-pricing.js";
@@ -82,7 +83,7 @@ export async function customCostPricingContext(estimateId: string, line: Row, so
     dimensionsMandatory: source.line.dimensionsMandatory, quantity: canonicalizeScaledDecimal(String(line.quantity), source.line.uom.decimalScale),
     uomId: source.line.uom.id, quantityScale: source.line.uom.decimalScale, pricingMode: line.pricingMode, modeTier,
     classification: line.classification ?? "standard", designRules: source.line.designRules, estimateNotes: source.line.estimateNotes,
-    policy });
+    configuredBaseProfit: true, ...(line.pricingMode === "pmc" ? {} : { sellingPriceIncludesBase: true }), policy });
   if (session && fence) {
     const locked = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: source.line.mainLineId,
       version: source.line.itemVersion }, { $inc: { dependencyEpoch: 1 } }, { session, timestamps: false });
@@ -105,19 +106,20 @@ export function calculateCustomCostSelling(line: Row, context: CustomCostPricing
         pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing: evidence };
     }
     if (costs.kind !== "unit") throw unavailable();
-    const input = { ...context.policy, baseRatePaise: costs.baseCostPaise!, quantity: String(line.quantity), quantityScale: context.source.line.uom.decimalScale };
     if (line.pricingMode === "pmc") {
-      const result = calculateKnowledgePmcPrice(input as Parameters<typeof calculateKnowledgePmcPrice>[0]);
-      return { ratePaise: result.revisedUnitRatePaise, rate: result.revisedUnitRatePaise / 100,
-        amountPaise: result.finalVendorChargesPaise, amount: result.finalVendorChargesPaise / 100,
-        pmcVendorPayable: true, pmcMarginSnapshot: { pmcMarginBps: result.pmcMarginBps, pmcMarginAmountPaise: result.pmcMarginAmountPaise } };
+      const result = calculateEstimatePmcPayable({ baseRatePaise: costs.baseCostPaise!, lowQuantityLimit: context.policy.lowQuantityLimit,
+        impactBps: context.policy.impactBps, pmcMarginBps: context.policy.pmcMarginBps }, line.quantity, context.source.line.uom.decimalScale);
+      if (!result) throw unavailable();
+      return { ratePaise: result.lisnoUnitRatePaise, rate: result.lisnoUnitRatePaise / 100,
+        amountPaise: result.lisnoFeePaise, amount: result.lisnoFeePaise / 100,
+        pmcVendorPayable: true, pmcMarginSnapshot: { vendorUnitRatePaise: result.revisedUnitRatePaise, vendorAmountPaise: result.finalVendorChargesPaise,
+          pmcMarginBps: result.pmcMarginBps, pmcMarginAmountPaise: result.pmcMarginAmountPaise } };
     }
-    const result = calculateKnowledgeSubVendorPrice(input as Parameters<typeof calculateKnowledgeSubVendorPrice>[0]);
-    const scale = context.source.line.uom.decimalScale;
-    const quantityUnits = parseScaledDecimal(String(line.quantity), scale);
-    const ratePaise = Number((BigInt(result.totalPaise) * 10n ** BigInt(scale) + quantityUnits / 2n) / quantityUnits);
-    if (!Number.isSafeInteger(ratePaise)) throw unavailable();
-    return { ratePaise, rate: ratePaise / 100, amountPaise: result.totalPaise, amount: result.totalPaise / 100 };
+    const scopes = [{ baseRatePaise: costs.baseCostPaise!, profitBps: context.policy.subVendorMarginBps }];
+    const amountPaise = calculateEstimateSellingAmountPaise(scopes, line.quantity, context.source.line.uom.decimalScale);
+    const ratePaise = calculateEstimateSellingAmountPaise(scopes, 1, 0);
+    if (amountPaise === null || ratePaise === null) throw unavailable();
+    return { ratePaise, rate: ratePaise / 100, amountPaise, amount: amountPaise / 100 };
   } catch (error) { if (error instanceof ApiError) throw error; throw unavailable(); }
 }
 
@@ -160,13 +162,24 @@ export async function assertEstimateCustomCostingReady(estimate: Row, session?: 
     const context = await customCostPricingContext(estimateId, line, source, session, !!session);
     const approved = await approvedCustomCostSelling(estimateId, line, context, session);
     if (!approved || line.rateSource !== "designer_approved" || line.ratePaise !== approved.ratePaise || line.amountPaise !== approved.amountPaise ||
-      line.pricingMode === "pmc" && (line.pmcPaymentSplit?.marginBps !== approved.pmcMarginSnapshot.pmcMarginBps || line.pmcPaymentSplit?.lisnoAmountPaise !== approved.pmcMarginSnapshot.pmcMarginAmountPaise))
+      line.pricingMode === "pmc" && (line.pmcPaymentSplit?.version !== 2 || line.pmcPaymentSplit?.vendorAmountPaise !== approved.pmcMarginSnapshot.vendorAmountPaise ||
+        line.pmcPaymentSplit?.marginBps !== approved.pmcMarginSnapshot.pmcMarginBps || line.pmcPaymentSplit?.lisnoAmountPaise !== approved.pmcMarginSnapshot.pmcMarginAmountPaise))
       throw new ApiError(409, "CUSTOM_COST_APPROVAL_REQUIRED", "The Designer must approve the current cost of every included Custom item before sending this estimate.");
+  }
+}
+
+/** Partial saves must not combine a historical vendor-based line with current fee-based totals. */
+export function assertCurrentPmcDraftBasis(lines: readonly Row[]): void {
+  if (lines.some(line => line.included && line.pricingMode === "pmc" && line.amountPaise != null &&
+      line.pmcMarginSnapshot?.vendorAmountPaise == null)) {
+    throw new ApiError(409, "ESTIMATE_CONFIGURATION_CHANGED",
+      "This draft contains older PMC prices. Open the estimate in the estimation workspace and save the current Configuration prices before continuing.");
   }
 }
 
 /** Incomplete Custom PMC rows have no fabricated vendor split until they are approved. */
 export function customCostEstimateTotals(lines: Row[]): Row {
+  assertCurrentPmcDraftBasis(lines);
   const subtotalPaise = lines.reduce((sum, line) => { const amount = line.included ? line.amountPaise ?? 0 : 0;
     if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum + amount)) throw unavailable("The estimate amount exceeds the supported range.");
     return sum + amount; }, 0);

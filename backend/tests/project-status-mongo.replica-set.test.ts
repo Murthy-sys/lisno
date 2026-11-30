@@ -60,7 +60,7 @@ describe("project status Mongo snapshot reads", () => {
       subtotal: 100.24, gst: 18.04, total: 118, subtotalPaise: 10_024, gstPaise: 1_804, totalPaise: 11_800, roundOffPaise: -28 };
     if (withPmc) {
       Object.assign(snapshot, buildEstimatePmcPayments(snapshot.lineItems.map(line => ({ ...line, pricingMode: "pmc", pmcVendorPayable: true,
-        amountPaise: 10_024, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2506 } })), snapshot));
+        amountPaise: 10_024, pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 10024, vendorAmountPaise: 50120 } })), snapshot));
     }
     const sourceDigest = quotationSnapshotDigest(snapshot);
     const salesApproval = { actorId: "sales-a", pricedRevision: 1, estimateVersion: 4, sourceDigest, approvedAt };

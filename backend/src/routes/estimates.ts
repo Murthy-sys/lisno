@@ -33,7 +33,7 @@ import { z } from "zod";
 
 import { normalizeEmail } from "../domain/email.js";
 import { ESTIMATE_PRICING_MODES, ESTIMATE_RATE_SOURCES, currentEstimateLineRateMatches, estimateConfigurationRateMatches,
-  estimatePricingMetadataIsValid, type EstimatePricingMode, type EstimateRateSource } from "../domain/estimate-mode-pricing.js";
+  calculateEstimateSellingAmountPaise, estimatePricingMetadataIsValid, type EstimatePricingMode, type EstimateRateSource } from "../domain/estimate-mode-pricing.js";
 import { ApiError } from "../middleware/errors.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireOperation } from "../middleware/authorization.js";
@@ -354,7 +354,7 @@ export function createEstimatesRouter(
         }
         const modeTier = line.modeTier ?? "signature";
         const currentPricing = estimatorCatalogueTierPricing(source.line, modeTier);
-        const configurationTierUnavailable = !currentPricing || line.included === true && line.pricingMode === "pmc" &&
+        const configurationTierUnavailable = !currentPricing || line.included === true && line.pricingMode === "pmc" && !isCustomCostLine(line) &&
           !calculateEstimatePmcPayable(currentPricing.pmcPricing, Number(line.quantity), source.line.uom.decimalScale);
         const configurationDimensionsChanged = (line.dimensionsMandatory === true) !== source.line.dimensionsMandatory ||
           source.line.dimensionsMandatory && !estimateDimensionRulesEqual(line.dimensionRule, source.line.dimensionRule) ||
@@ -376,7 +376,8 @@ export function createEstimatesRouter(
       estimate = { ...estimate, lineItems,
         isIncomplete: estimate.isIncomplete === true || !estimatePmcPaymentsAreValid(estimate as any, { requirePmcSplit: true }) || lineItems.some((line) =>
           line.source === "configuration" &&
-          (line.roomMismatch === true && line.included === true || line.configurationSourceUnavailable === true || line.configurationUomChanged === true || line.configurationDimensionsChanged === true ||
+          (line.included === true && line.pricingMode === "pmc" && line.amountPaise != null && (line.pmcPaymentSplit as { version?: number } | undefined)?.version !== 2 ||
+            line.roomMismatch === true && line.included === true || line.configurationSourceUnavailable === true || line.configurationUomChanged === true || line.configurationDimensionsChanged === true ||
             line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && !estimateComponentLineAmountIsValid(line))) };
     }
     const [clientReview, clientFeedback] = await Promise.all([
@@ -651,7 +652,7 @@ export function createEstimatesRouter(
           const mode = pricingMode ?? "sub_vendor";
           const payable = mode === "pmc" ? calculateEstimatePmcPayable(tier?.pmcPricing, line.quantity, snapshot.line.uom.decimalScale) : null;
           line = { ...line, rateSource: "configuration", ratePaise: mode === "in_house" && tier?.inHouseComponents ? null :
-            mode === "pmc" ? payable?.revisedUnitRatePaise ?? null : tier?.modeBaseRatesPaise[mode] ?? null,
+            mode === "pmc" ? payable?.lisnoUnitRatePaise ?? null : tier?.modeBaseRatesPaise[mode] ?? null,
             itemVersion: snapshot.line.itemVersion, revisionVersion: snapshot.line.revisionVersion, revisionId: snapshot.line.revisionId };
           if (mode === "in_house" && tier?.inHouseComponents) {
             const selection = resolveEstimateInHouseSelection(snapshot, (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier, line.selectedInHouseComponentIds);
@@ -679,11 +680,11 @@ export function createEstimatesRouter(
         }
         const savedIdMatches = line.id !== undefined && previousLines.filter(saved => saved.id === line.id).length === 1;
         const unchangedSavedPrice = savedIdMatches && unchangedSavedEstimatePrice({ ...line, ...pricing }, prior, snapshot.line);
-        const positiveCurrentPrice = pricingMode !== undefined && snapshot.line.basePriceAvailability[modeTier as KnowledgeModeTier][pricingMode] &&
-          (pricingMode === "in_house" && tierPricing?.inHouseComponents !== undefined || (tierPricing?.modeBaseRatesPaise[pricingMode] ?? 0) > 0);
+        const currentPriceAvailable = pricingMode !== undefined && snapshot.line.basePriceAvailability[modeTier as KnowledgeModeTier][pricingMode] &&
+          (pricingMode === "in_house" && tierPricing?.inHouseComponents !== undefined || tierPricing?.modeBaseRatesPaise[pricingMode] != null);
         const historicalZeroPmc = pricingMode === "pmc" && rateSource === "configuration" &&
           prior?.ratePaise === 0 && tierPricing?.pmcPricing?.baseRatePaise === 0;
-        const preserveSavedPrice = unchangedSavedPrice && (!line.included || pricingMode !== "pmc" || historicalZeroPmc) && (!line.included || rateSource !== "configuration" || prior?.ratePaise === 0 || !positiveCurrentPrice);
+        const preserveSavedPrice = unchangedSavedPrice && (!line.included || pricingMode !== "pmc" || historicalZeroPmc) && (!line.included || rateSource !== "configuration" || historicalZeroPmc || !currentPriceAvailable);
         const preserveExcludedPrice = preserveSavedPrice && !line.included;
         if (preserveExcludedPrice) preservedSnapshotIds.add(line.id!);
         if (!preserveSavedPrice && (rateSource !== "configuration" || line.rateSource !== "configuration" && !unchangedSavedPrice)) throw estimatePriceReadOnly();
@@ -713,15 +714,20 @@ export function createEstimatesRouter(
           }
           if (!snapshot.line.basePriceAvailability[modeTier as KnowledgeModeTier][pricingMode as EstimatePricingMode] ||
             componentCalculated && (line.ratePaise !== null || (selectedInHouseBaseRate(tierPricing!.inHouseComponents!, selectedInHouseComponentIds) ?? 0) <= 0) ||
-            !componentCalculated && (line.ratePaise === null || line.ratePaise <= 0 ||
-              !estimateConfigurationRateMatches(pricing, pricingMode === "pmc" ? { ...tierPricing!.modeBaseRatesPaise, pmc: pmcPayable?.revisedUnitRatePaise ?? null } : tierPricing!.modeBaseRatesPaise, tierPricing!.inHouseComponents))) throw estimatePriceReadOnly();
+            !componentCalculated && (line.ratePaise === null || (pmcPayable ? pmcPayable.revisedUnitRatePaise <= 0 : line.ratePaise < 0) ||
+              !estimateConfigurationRateMatches(pricing, pricingMode === "pmc" ? { ...tierPricing!.modeBaseRatesPaise, pmc: pmcPayable?.lisnoUnitRatePaise ?? null } : tierPricing!.modeBaseRatesPaise, tierPricing!.inHouseComponents))) throw estimatePriceReadOnly();
         }
         if (preserveComponentPricing && measurements.quantity !== prior?.quantity) throw estimatePriceReadOnly();
         const componentPricing = preserveComponentPricing ? prior!.componentPricing as EstimateComponentPricing : componentCalculated ? await resolveEstimateComponentPricing(snapshot, modeTier as KnowledgeModeTier, measurements.quantity, selectedInHouseComponentIds, session) : undefined;
         if (componentPricing && !preserveComponentPricing && (line.pricingBasis !== ESTIMATE_COMPONENT_PRICING_BASIS || line.ratePaise !== null || line.componentPricingFingerprint !== componentPricing.inputFingerprint)) {
           throw new ApiError(409, "ESTIMATE_COMPONENT_PRICING_CHANGED", "Review the current component calculation before saving this In-house line.");
         }
-        const amountPaise = line.included && pmcPayable ? pmcPayable.finalVendorChargesPaise : componentPricing ? line.included ? componentPricing.totalPaise : 0 : line.included && line.ratePaise === null
+        const profitScopes = rateSource === "configuration" && !preserveSavedPrice &&
+          (pricingMode === "sub_vendor" || pricingMode === "in_house") ? tierPricing?.profitPricing?.[pricingMode] : undefined;
+        const preservedAmount = preserveSavedPrice && prior?.quantity === measurements.quantity && typeof prior.amountPaise === "number"
+          ? prior.amountPaise : undefined;
+        const amountPaise = line.included && preservedAmount !== undefined && !pmcPayable ? preservedAmount : line.included && profitScopes ? calculateEstimateSellingAmountPaise(profitScopes, measurements.quantity, quantityScale)
+          : line.included && pmcPayable ? pmcPayable.lisnoFeePaise : componentPricing ? line.included ? componentPricing.totalPaise : 0 : line.included && line.ratePaise === null
           ? null : line.included
             ? calculateAmountPaise(line.ratePaise!, quantityUnits, quantityScale)
             : 0;
@@ -738,7 +744,7 @@ export function createEstimatesRouter(
           ...(line.recommendationSourceMainLineIds !== undefined
             ? { recommendationSourceMainLineIds: line.recommendationSourceMainLineIds } : {}),
           ...currentConfiguredFields(snapshot, modeTier as KnowledgeModeTier),
-          ...(line.included && pmcPayable ? { pmcVendorPayable: true as const, pmcMarginSnapshot: { pmcMarginBps: pmcPayable.pmcMarginBps, pmcMarginAmountPaise: pmcPayable.pmcMarginAmountPaise } } : {}),
+          ...(line.included && pmcPayable ? { pmcVendorPayable: true as const, pmcMarginSnapshot: { vendorAmountPaise: pmcPayable.finalVendorChargesPaise, pmcMarginBps: pmcPayable.pmcMarginBps, pmcMarginAmountPaise: pmcPayable.pmcMarginAmountPaise } } : {}),
           ...(componentPricing ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing } : {}),
           specification: null, unit: snapshot.line.uom.name,
           ratePaise: line.ratePaise, rate: line.ratePaise === null ? null : line.ratePaise / 100,
@@ -1150,7 +1156,6 @@ async function assertEstimateCurrentConfiguration(
     const modeTier = line.modeTier ?? "signature";
     const tierPricing = estimatorCatalogueTierPricing(source.line, modeTier);
     const custom = isCustomCostLine(line);
-    const currentPmc = !custom && line.included !== false && line.pricingMode === "pmc" ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, Number(line.quantity), source.line.uom.decimalScale) : null;
     const fields = currentConfiguredFields(source, modeTier as KnowledgeModeTier);
     if (Object.entries(fields).some(([field, value]) => !["designRules", "designRulesDigest", "estimateNotes", "dimensionRule"].includes(field) &&
       (field === "clientVisible" ? line[field] !== false : field === "dimensionsMandatory" ? line[field] === true : field === "modeTier" ? line[field] ?? "signature" : line[field]) !== value) ||
@@ -1158,9 +1163,6 @@ async function assertEstimateCurrentConfiguration(
       line.included === true && !estimateLineDimensionsValid(line) ||
       designRulesDigest(line.designRules) !== source.line.designRulesDigest ||
       JSON.stringify(line.estimateNotes ?? []) !== JSON.stringify(source.line.estimateNotes) ||
-      !custom && line.included !== false && line.pricingMode === "pmc" && (!currentPmc ||
-        (line.pmcPaymentSplit as { marginBps?: number; lisnoAmountPaise?: number } | undefined)?.marginBps !== currentPmc.pmcMarginBps ||
-        (line.pmcPaymentSplit as { lisnoAmountPaise?: number } | undefined)?.lisnoAmountPaise !== currentPmc.pmcMarginAmountPaise) ||
       !tierPricing || !custom && (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
         ? !await currentEstimateComponentPricingMatches(line, source, session)
         : line.included !== false && !currentEstimateLineRateMatches(line, tierPricing, source.line.uom.decimalScale))) {

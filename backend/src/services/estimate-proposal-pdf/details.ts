@@ -6,13 +6,13 @@ const descriptionWidth = 255;
 
 /** Each row is measured before drawing. Oversized descriptions continue on fresh
  * pages with the row's money printed once, preserving searchable original text. */
-export function details(pdf: ProposalDocument, groups: ProposalGroup[]) {
+export function details(pdf: ProposalDocument, groups: ProposalGroup[], separateVendorPrices: boolean) {
   let y = 0, pageIndex = 0;
   const newPage = () => {
     pdf.addPage();
     pdf.label("Estimate", page.left, 53);
     pdf.text(pageIndex++ ? "Detailed estimate, continued" : "Detailed estimate", page.left, 71, page.widthInside, 20, { font: "heading", lineHeight: 24 });
-    pdf.text("Itemised scope, quantities and recorded prices. All unit rates and amounts are in Indian rupees and include all taxes.", page.left, 101, page.widthInside, 8.5, { color: palette.muted, lineHeight: 13 });
+    pdf.text(separateVendorPrices ? "Quotation amounts include applicable GST. Tentative vendor prices are payable separately without GST." : "Itemised scope, quantities and recorded prices. All unit rates and amounts are in Indian rupees and include all taxes.", page.left, 101, page.widthInside, 8.5, { color: palette.muted, lineHeight: 13 });
     y = 128;
   };
   const groupHeader = (group: ProposalGroup, index: number, continued: boolean) => {

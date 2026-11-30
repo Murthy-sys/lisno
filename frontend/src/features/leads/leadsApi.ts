@@ -85,7 +85,7 @@ export type EstimateLineInput = LegacyEstimateLineInput | ConfiguredEstimateLine
 export interface ConfiguredEstimateLine extends Omit<ConfiguredEstimateLineInput, "itemType"> {
   pmcPaymentSplit?: EstimatePmcPaymentSplit;
   pmcVendorPayable?: true;
-  pmcMarginSnapshot?: { pmcMarginBps: number; pmcMarginAmountPaise: number };
+  pmcMarginSnapshot?: { vendorAmountPaise?: number; pmcMarginBps: number; pmcMarginAmountPaise: number };
   roomMismatch?: boolean;
   componentPricing?: EstimateComponentPricing;
   aggregatePricing?: EstimateAggregatePricing;

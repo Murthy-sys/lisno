@@ -39,7 +39,8 @@ export function createClientQuotationRenditionService(input: {
       };
       const projected = await projectForRecipient();
       const sourceDigest = sha256Hex(JSON.stringify(round.estimateSnapshot));
-      const approvedTotalPaise = projected.snapshot.pmcPaymentSummary?.customerTotalPayablePaise ?? projected.snapshot.totalPaise ?? Math.round(projected.snapshot.total * 100);
+      const approvedTotalPaise = projected.snapshot.pmcPaymentSummary?.version === 1
+        ? projected.snapshot.pmcPaymentSummary.customerTotalPayablePaise : projected.snapshot.totalPaise ?? Math.round(projected.snapshot.total * 100);
       if (!Number.isSafeInteger(approvedTotalPaise) || approvedTotalPaise < 0) unavailable();
       const identity = { reviewRoundId, visibilityDigest: projected.visibilityDigest, policyVersion: CLIENT_QUOTATION_RENDITION_POLICY_VERSION };
       let row = await ClientQuotationRenditionModel.findOne(identity).select("+storageReference").lean();

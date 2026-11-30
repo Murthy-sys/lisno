@@ -6,7 +6,7 @@ import type { QuotationLine } from "./quotationApi";
 
 const source = { revisionId: "revision", itemVersion: 1, revisionVersion: 1, uomId: "sqft" };
 const line: QuotationLine = { id: "line", mainLineId: "ceiling", mainLineName: "Ceiling", roomId: "living", roomName: "Living room",
-  included: true, source, quantity: 10, uomName: "sq ft", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 10000, amountPaise: 100000,
+  included: true, source, quantity: 10, uomName: "sq ft", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 10000, amountPaise: 100000, taxInclusiveAmountPaise: 118001,
   choices: [
     { modeTier: "signature", description: "Signature finish.\nIncludes installation.", available: true, unavailableReason: null, ratePaise: 10000, amountPaise: 100000, source },
     { modeTier: "premium", description: "Premium acoustic finish.", available: true, unavailableReason: null, ratePaise: 15000, amountPaise: 150000, source },
@@ -31,12 +31,18 @@ describe("client estimator description", () => {
     expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent("8260");
   });
 
+  it("does not estimate a saved amount in isolation when its allocated payable is absent", () => {
+    render(<ClientQuotationLine {...props} currentLine={{ ...line, taxInclusiveAmountPaise: undefined }}
+      money={value => value === null ? "Unavailable" : String(value)} />);
+    expect(screen.getByLabelText(/Saved amount including GST/)).toHaveTextContent("Unavailable");
+  });
+
   it("keeps an incompatible saved row visible and removable while blocking new inclusion", () => {
     const saved = { ...line, roomMismatch: true };
     const view = render(<ClientQuotationLine {...props} currentLine={saved} />);
     expect(screen.getByText(/no longer applies to Living room/)).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Include Ceiling in Living room" })).toBeEnabled();
-    expect(screen.getByLabelText("Saved amount including GST for Ceiling in Living room")).toHaveTextContent("118000");
+    expect(screen.getByLabelText("Saved amount including GST for Ceiling in Living room")).toHaveTextContent("118001");
     view.rerender(<ClientQuotationLine {...props} currentLine={{ ...saved, included: false }} selected={false} />);
     expect(screen.getByRole("checkbox", { name: "Include Ceiling in Living room" })).toBeDisabled();
   });
@@ -48,7 +54,7 @@ describe("client estimator description", () => {
     expect(screen.queryByText("Internal specifications")).not.toBeInTheDocument();
     expect(screen.queryByText("Description")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Configured price including GST for Ceiling in Living room")).toHaveTextContent("11800");
-    expect(screen.getByLabelText("Saved amount including GST for Ceiling in Living room")).toHaveTextContent("118000");
+    expect(screen.getByLabelText("Saved amount including GST for Ceiling in Living room")).toHaveTextContent("118001");
     view.rerender(<ClientQuotationLine {...props} item={{ ...props.item, modeTier: "premium" }} />);
     expect(screen.getByText("Premium acoustic finish.")).toBeVisible();
     expect(screen.getByRole("region", { name: /^Premium description for/ }).textContent).toBe("Premium acoustic finish.");
@@ -82,4 +88,15 @@ it("keeps PMC recipient amounts tied to the saved row while quantity edits await
   expect(screen.getByText("Payable to Lisno · 20% of estimated value before tax").nextElementSibling).toHaveTextContent("₹295");
   expect(screen.getByText("Payable to vendor · remaining share").nextElementSibling).toHaveTextContent("₹1,180");
   expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent("11800");
+});
+
+it("previews the selected tier’s Lisno unit fee using its configured maximum and quantity band", () => {
+  const pmc: QuotationLine = { ...line, pricingMode: "pmc", choices: [{
+    ...line.choices[0]!, ratePaise: 1500, vendorRateSchedule: { marginBps: 1500, lowQuantityLimit: "2.5", standardRatePaise: 10000, lowQuantityRatePaise: 11500 }
+  }] };
+  const item = draftQuotationItem(pmc);
+  const view = render(<ClientQuotationLine {...props} currentLine={pmc} item={{ ...item, quantity: "2.5" }} />);
+  expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent(/^2036$/);
+  view.rerender(<ClientQuotationLine {...props} currentLine={pmc} item={{ ...item, quantity: "3" }} />);
+  expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent(/^1770$/);
 });

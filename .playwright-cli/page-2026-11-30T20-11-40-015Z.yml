@@ -1,0 +1,92 @@
+- generic [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e9]: Search estimate items
+      - searchbox "Search estimate items" [ref=e10]
+    - generic [ref=e11]:
+      - generic [ref=e14]: Filter Main Baskets
+      - combobox "Filter Main Baskets":
+        - option "All Sections" [selected]
+        - option "Finishes"
+    - button "Refresh available items" [ref=e15] [cursor=pointer]: Refresh items
+  - generic [ref=e18]:
+    - complementary "Estimate sections" [ref=e19]:
+      - paragraph [ref=e20]: 1 selected item
+      - navigation "Rooms" [ref=e21]:
+        - button "Living room 100 sqft · ₹1,500 before GST" [ref=e22]:
+          - generic [ref=e26]:
+            - strong [ref=e27]: Living room
+            - generic [ref=e28]: 100 sqft · ₹1,500 before GST
+    - generic [ref=e31]:
+      - navigation "Jump to Main Basket" [ref=e32]:
+        - button "Finishes 1 item · ₹1,500" [ref=e33]:
+          - generic [ref=e36]:
+            - strong [ref=e37]: Finishes
+            - generic [ref=e38]: 1 item · ₹1,500
+      - region "Estimate items for Living room" [ref=e39]:
+        - paragraph [ref=e40]: Room and basket subtotals are before GST.
+        - region "Add items to Living room" [ref=e41]:
+          - button "Add items" [ref=e43]
+          - status
+        - region "Finishes" [ref=e45]:
+          - heading [level=2] [ref=e47]:
+            - button "Collapse Finishes, subtotal ₹1,500" [expanded] [ref=e48] [cursor=pointer]:
+              - generic [ref=e51]: Finishes
+              - generic [ref=e52]: 1 item
+              - strong [ref=e53]: ₹1,500
+          - region "Walls" [ref=e55]:
+            - generic [ref=e56]:
+              - heading [level=3] [ref=e57]:
+                - button "Walls, 1 item, subtotal ₹1,500" [expanded] [ref=e58]:
+                  - generic [ref=e61]: Walls
+                - generic [ref=e62]:
+                  - button "Check tier comparison for Finishes, Walls in Living room" [disabled] [ref=e63]: Check tier comparison
+                  - text: Refresh the estimate and complete quantities to compare current tier prices.
+              - generic [ref=e64]: 1 item
+              - strong [ref=e65]: ₹1,500
+            - generic [ref=e67]:
+              - generic [ref=e68]:
+                - generic [ref=e69] [cursor=pointer]:
+                  - checkbox "Include Wall painting in Living room" [checked] [ref=e70]
+                  - strong [ref=e73]: Wall painting
+                - group "Configuration tier for Finishes, Walls, Wall painting in Living room" [ref=e75]:
+                  - generic [ref=e76]: Tier
+                  - generic [ref=e77]:
+                    - generic [ref=e78] [cursor=pointer]:
+                      - radio "Signature tier for Finishes, Walls, Wall painting in Living room" [checked] [ref=e79]
+                      - generic [ref=e80]: Signature
+                    - generic [ref=e81] [cursor=pointer]:
+                      - radio "Premium tier for Finishes, Walls, Wall painting in Living room" [ref=e82]
+                      - generic [ref=e83]: Premium
+                    - generic "Not applicable" [ref=e84]:
+                      - radio "Functional tier for Finishes, Walls, Wall painting in Living room" [disabled] [ref=e85]
+                      - generic [ref=e86]: Functional
+                - switch "PMC pricing mode for Finishes, Walls, Wall painting in Living room" [checked] [ref=e89] [cursor=pointer]:
+                  - generic [ref=e90]: PMC
+                - group "Item type for Finishes, Walls, Wall painting in Living room" [ref=e94]:
+                  - generic [ref=e95]: Item type
+                  - generic [ref=e96]:
+                    - generic [ref=e97] [cursor=pointer]:
+                      - radio "Standard item type for Finishes, Walls, Wall painting in Living room" [checked] [ref=e98]
+                      - generic [ref=e99]: Standard
+                    - generic [ref=e100] [cursor=pointer]:
+                      - radio "Custom item type for Finishes, Walls, Wall painting in Living room" [ref=e101]
+                      - generic [ref=e102]: Custom
+                - generic [ref=e103]:
+                  - generic [ref=e104]:
+                    - generic [ref=e105]: Qty
+                    - generic [ref=e106]:
+                      - button "Decrease quantity for Finishes, Walls, Wall painting in Living room" [ref=e107]: −
+                      - spinbutton "Quantity (sq ft) for Finishes, Walls, Wall painting in Living room" [ref=e108]: "100"
+                      - button "Increase quantity for Finishes, Walls, Wall painting in Living room" [ref=e109]: +
+                  - generic [ref=e110]:
+                    - generic [aria-hidden] [ref=e111]: Rate
+                    - generic [ref=e112]: Selling rate (₹/sq ft) for Finishes, Walls, Wall painting in Living room, including 18% GST
+                    - textbox "Selling rate (₹/sq ft) for Finishes, Walls, Wall painting in Living room, including 18% GST" [disabled] [ref=e113]: "17.7"
+                  - generic [ref=e114]:
+                    - generic [ref=e115]: Lisno total incl. GST
+                    - status "Amount for Finishes, Walls, Wall painting in Living room, including 18% GST" [ref=e116]: ₹1,770
+                  - button "More options for Wall painting" [ref=e118]
+              - generic [ref=e123]:
+                - paragraph [ref=e124]: "Tentative vendor payable amount without GST: ₹7,500.00"
+                - paragraph [ref=e125]: "Functional: Not applicable"

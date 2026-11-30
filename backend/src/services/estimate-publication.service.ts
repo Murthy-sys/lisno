@@ -1,6 +1,5 @@
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
-import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { presentEstimateInHouseResponse } from "./estimate-in-house-presentation.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
@@ -747,8 +746,6 @@ export async function assertCurrentConfiguredPublication(
     const stored = line as unknown as Record<string, unknown>;
     const tierPricing = estimatorCatalogueTierPricing(source.line, line.modeTier ?? "signature");
     const custom = isCustomCostLine(line);
-    const currentPmc = !custom && line.included !== false && line.pricingMode === "pmc"
-      ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, line.quantity, source.line.uom.decimalScale) : null;
     const expected: Record<string, unknown> = {
       itemType: source.line.itemType,
       clientVisible: source.line.clientVisible,
@@ -775,8 +772,6 @@ export async function assertCurrentConfiguredPublication(
       source.line.dimensionsMandatory && (!estimateDimensionRulesEqual(line.dimensionRule, source.line.dimensionRule) || !estimateDimensionSnapshotValid(line)) ||
       designRulesDigest(stored.designRules) !== source.line.designRulesDigest ||
       JSON.stringify(line.estimateNotes ?? []) !== JSON.stringify(source.line.estimateNotes) ||
-      (!custom && line.included !== false && line.pricingMode === "pmc" && (line.pmcVendorPayable !== true || !currentPmc ||
-        line.pmcPaymentSplit?.marginBps !== currentPmc.pmcMarginBps || line.pmcPaymentSplit?.lisnoAmountPaise !== currentPmc.pmcMarginAmountPaise)) ||
       !tierPricing || !custom && (line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS
         ? !await currentEstimateComponentPricingMatches(line, source, session)
         : line.included !== false && !currentEstimateLineRateMatches(line, tierPricing, source.line.uom.decimalScale))) {

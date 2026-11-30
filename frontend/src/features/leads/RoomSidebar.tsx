@@ -6,7 +6,7 @@ export type RoomSidebarItem = {
   typeId: string;
   label: string;
   sqft: number;
-  total: number;
+  total: number | null;
 };
 
 export function RoomSidebar({
@@ -43,7 +43,7 @@ export function RoomSidebar({
             <span className="min-w-[7rem] flex-1 lg:min-w-0">
               <span className="block truncate font-semibold">{room.label}</span>
               <span className={`block truncate text-xs ${active ? "text-[var(--color-bg)]/80" : "text-[var(--color-text-muted)]"}`}>
-                {room.sqft} sqft · {money(room.total)}
+                {room.sqft} sqft · {room.total === null ? "Unavailable" : money(room.total)}
               </span>
             </span>
           </button>

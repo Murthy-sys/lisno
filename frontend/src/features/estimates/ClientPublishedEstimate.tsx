@@ -1,6 +1,5 @@
-import { clientEstimateMoney, clientEstimateTotal, PmcPaymentSummary, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
+import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, clientEstimateMoney, clientEstimateTotal, PmcPaymentSummary, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 export { clientEstimateMoney } from "./estimatePmcPaymentPresentation";
-import { readEstimatePmcPaymentSplit } from "../../../../shared/estimation/estimatePmcPaymentSplit";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
 import { EstimateComponentBreakdown } from "../leads/EstimateComponentBreakdown";
 import { hasGovernedInHousePrice, lineAggregatePrice } from "./estimateAggregatePresentation";
@@ -110,22 +109,31 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
     group.items.push(item);
   }
   const pricing = (item: typeof included[number]) => !hasGovernedInHousePrice(item) && item.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && item.pricingMode === "in_house" && (item.rateSource === "configuration" || item.rateSource === "designer_approved" && item.customCostApproval) && readEstimateComponentPricing(item.componentPricing)?.totalPaise === item.amountPaise ? readEstimateComponentPricing(item.componentPricing) : null;
-  const amount = (value: typeof included[number]) => value.pmcPaymentSplit !== undefined
-    ? (() => { const split = readEstimatePmcPaymentSplit(value.pmcPaymentSplit); return split ? split.estimatedValuePaise / 100 : null; })()
-    : value.amountPaise === undefined ? value.amount : value.amountPaise === null ? null : value.amountPaise / 100;
+  const allocated = included.some(item => item.taxInclusiveAmountPaise !== undefined);
+  const amountPaise = (item: typeof included[number]) => {
+    if (allocated) return savedEstimateLinePayablePaise(item);
+    if (item.pmcPaymentSplit !== undefined) return pmcQuotationLineAmount(item.pmcPaymentSplit, false);
+    return item.amountPaise === undefined ? item.amount === null ? null : Math.round(item.amount * 100) : item.amountPaise;
+  };
+  const groupAmount = (items: typeof included) => {
+    const amounts = items.map(amountPaise);
+    if (amounts.some(value => value === null)) return null;
+    const total = amounts.reduce<number>((sum, value) => sum + value!, 0);
+    return Number.isSafeInteger(total) ? total / 100 : null;
+  };
   return <details className="ui-expansion-panel client-commercial-details" open>
     <summary className="ui-expansion-trigger">Review section-wise estimate</summary>
     <div className="client-commercial-details__sections">
-      {snapshot.pmcPaymentSummary !== undefined ? <p>Item amounts are before GST. Payment breakdowns and the customer total include GST.</p> : null}
+      {included.length ? <p>{allocated ? "Item amounts and section subtotals include GST." : "Item amounts and section subtotals are before GST."}</p> : null}
       {groups.map((group) => <details className="ui-expansion-panel client-commercial-section" key={group.id} open>
-        <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(group.items.some(item => amount(item) === null) ? null : group.items.reduce((total, item) => total + amount(item)!, 0))}</strong></summary>
+        <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(groupAmount(group.items))}</strong></summary>
         <div className="client-commercial-lines">
           {group.items.map((item, index) => <div className="client-commercial-line" key={`${item.catalogueId}:${item.roomName}:${index}`}>
             <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
-            <div className="client-commercial-line__quantity"><span>{hasGovernedInHousePrice(item) ? "Price including margin" : item.pmcPaymentSplit !== undefined ? "Quantity / vendor rate before GST" : "Quantity / rate"}</span><span>{item.quantity} {item.source === "configuration" ? item.uomName ?? item.unit : item.unit}{hasGovernedInHousePrice(item)
+            <div className="client-commercial-line__quantity"><span>{hasGovernedInHousePrice(item) ? "Price including margin" : item.taxInclusiveRatePaise !== undefined ? item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate incl. GST" : "Quantity / rate incl. GST" : item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate before GST" : item.pmcPaymentSplit !== undefined ? "Quantity / vendor rate before GST" : "Quantity / rate"}</span><span>{item.quantity} {item.source === "configuration" ? item.uomName ?? item.unit : item.unit}{hasGovernedInHousePrice(item)
               ? lineAggregatePrice(item, item) ? ` · ${clientEstimateMoney(lineAggregatePrice(item, item)!.totalPaise / 100)}` : " · Price unavailable"
-              : <> × {pricing(item) ? "Calculated from components" : item.rate === null ? "Rate unavailable" : clientEstimateMoney(item.ratePaise === undefined || item.ratePaise === null ? item.rate : item.ratePaise / 100)}</>}</span></div>
-            <strong className="client-commercial-line__amount">{amount(item) === null ? "Amount unavailable" : clientEstimateMoney(amount(item)!)}</strong>
+              : <> × {pricing(item) ? "Calculated from components" : item.taxInclusiveRatePaise !== undefined ? item.taxInclusiveRatePaise === null ? "Rate unavailable" : clientEstimateMoney(item.taxInclusiveRatePaise / 100) : item.rate === null ? "Rate unavailable" : clientEstimateMoney(item.ratePaise === undefined || item.ratePaise === null ? item.rate : item.ratePaise / 100)}</>}</span></div>
+            <strong className="client-commercial-line__amount">{amountPaise(item) === null ? "Amount unavailable" : clientEstimateMoney(amountPaise(item)! / 100)}</strong>
             <PmcPaymentLine value={item.pmcPaymentSplit} />
             {pricing(item) ? <EstimateComponentBreakdown pricing={pricing(item)!} label={item.mainLineName ?? "Main Line"} /> : null}
           </div>)}
@@ -134,7 +142,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
       {!included.length ? <p>No item details are available for this quotation.</p> : null}
       <PmcPaymentSummary value={snapshot.pmcPaymentSummary} />
       <dl className="client-commercial-totals">
-        {snapshot.pmcPaymentSummary === undefined ? <><div><dt>Subtotal</dt><dd>{clientEstimateMoney(snapshot.subtotalPaise === undefined ? snapshot.subtotal : snapshot.subtotalPaise / 100)}</dd></div>
+        {snapshot.pmcPaymentSummary?.version !== 1 ? <><div><dt>Subtotal</dt><dd>{clientEstimateMoney(snapshot.subtotalPaise === undefined ? snapshot.subtotal : snapshot.subtotalPaise / 100)}</dd></div>
         <div><dt>GST</dt><dd>{clientEstimateMoney(snapshot.gstPaise === undefined ? snapshot.gst : snapshot.gstPaise / 100)}</dd></div>
         {snapshot.roundOffPaise !== undefined && snapshot.roundOffPaise !== 0 ? <div><dt>Round off</dt><dd>{snapshot.roundOffPaise < 0 ? "−" : "+"}{clientEstimateMoney(Math.abs(snapshot.roundOffPaise) / 100)}</dd></div> : null}
         </> : null}

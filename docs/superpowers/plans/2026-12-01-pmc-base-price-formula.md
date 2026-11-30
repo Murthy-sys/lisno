@@ -1,0 +1,8 @@
+# Estimate pricing from the configured base
+
+[Approved specification](../specs/2026-12-01-pmc-base-price-formula-design.md)
+
+1. Trace editable estimate rates and amounts from the selected mode and tier through the preview, server save and publication. Identify Standard and Custom base-price sources, applicable discounts and immutable snapshot boundaries before editing the shared pricing logic.
+2. The backend owner implements and tests the approved formulas in estimate pricing. PMC uses base times quantity for the vendor payable and applies the configured maximum PMC percentage to that basis for Lisno’s fee. Non-PMC uses base times quantity times the applicable maximum profit percentage for the taxable amount. Reuse the existing paise, discount and GST calculation paths. Preserve previously published and approved snapshots.
+3. The frontend owner independently audits the estimate editor’s inputs and displays while backend work proceeds. After the shared calculation contract is settled, wire the preview to the same basis and align the Rate, Total and vendor payable with saved values. The frontend owner owns frontend files and the backend owner owns backend files. The root agent owns any shared contract changes and integration.
+4. Verify the ₹75 × 100 example at 20% gives ₹7,500 vendor payable without GST and ₹1,770 Lisno payable with GST. Exercise non-PMC with an independent rate and profit percentage, plus quantity changes, fractional rounding, missing configuration, discounts and historical snapshots. Compare preview, save and publication outputs, including generated documents. Run focused frontend and backend suites, typechecks, affected builds, and rendered checks of the estimate row.

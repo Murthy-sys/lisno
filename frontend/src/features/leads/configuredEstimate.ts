@@ -1,3 +1,4 @@
+import { calculateEstimateSellingAmountPaise } from "../../../../shared/estimation/estimateProfit";
 import { allocateEstimatePayables } from "../../../../shared/estimation/estimateGstPresentation";
 import { calculateEstimatePmcPayable } from "../../../../shared/estimation/estimatePmcPayable";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
@@ -23,6 +24,7 @@ export interface ConfiguredLineDraft {
   pmcVendorPayable?: true;
   pmcMarginSnapshot?: ConfiguredEstimateLine["pmcMarginSnapshot"];
   savedPmcAmountPaise?: number | null;
+  savedStandardAmountPaise?: number | null;
   roomMismatch?: boolean;
   roomId: string;
   roomName: string;
@@ -97,6 +99,7 @@ export function configuredLineKey(roomId: string, mainLineId: string): string {
 
 export const configuredLineIsCustom = (line: Pick<ConfiguredLineDraft, "itemType" | "customizationType">) => line.itemType === "main_line" && line.customizationType === "custom";
 export const configuredCustomPriceIsCurrent = (line: ConfiguredLineDraft) => configuredLineIsCustom(line) && line.rateSource === "designer_approved" &&
+  (line.pricingMode !== "pmc" || line.customCostHistorical || line.pmcMarginSnapshot?.vendorAmountPaise !== undefined) &&
   Boolean(line.customCostApproval?.decisionId && line.customCostApproval.sourceFingerprint) &&
   (line.customCostingState === undefined || line.customCostingState === "approved" || line.customCostingState === "not_required") &&
   !line.configurationPricingChanged && !line.sourceMissing && !line.uomNeedsQuantityReview;
@@ -140,7 +143,9 @@ export function configuredTierUnavailableReason(line: TierPricingSource, modeTie
   const available = (selectedMode: EstimatePricingMode) => isEstimationTierBaseAvailable(line, modeTier, selectedMode) &&
     (selectedMode === "in_house" && pricing.inHousePricingState !== undefined ? pricing.inHousePricingState === "ready" : selectedMode === "in_house" && pricing.inHouseComponents !== undefined
       ? pricing.inHouseComponents.some(component => !component.unavailableReason && isPositiveConfiguredPrice(component.baseRatePaise))
-      : isPositiveConfiguredPrice(pricing.modeBaseRatesPaise[selectedMode]));
+      : isPositiveConfiguredPrice(pricing.modeBaseRatesPaise[selectedMode]) ||
+        selectedMode !== "pmc" && pricing.modeBaseRatesPaise[selectedMode] === 0 &&
+        pricing.profitPricing?.[selectedMode]?.some(scope => isPositiveConfiguredPrice(scope.baseRatePaise)));
   return (mode ? available(mode) : (["pmc", "sub_vendor", "in_house"] as const).some(available)) ? null : "Price not configured";
 }
 
@@ -156,7 +161,7 @@ export function configuredModeBaseRate(line: TierPricingSource & Pick<Configured
   const pricing = configuredTierPricing(line);
   if (!pricing) return null;
   if (mode === "pmc" && line.quantity !== undefined && line.uomDecimalScale !== undefined) {
-    return calculateEstimatePmcPayable(pricing.pmcPricing, line.quantity, line.uomDecimalScale)?.revisedUnitRatePaise ?? null;
+    return calculateEstimatePmcPayable(pricing.pmcPricing, line.quantity, line.uomDecimalScale)?.lisnoUnitRatePaise ?? null;
   }
   if (mode === "in_house" && (pricing.inHouseUsage !== undefined || pricing.inHousePricingState !== undefined)) return null;
   if (mode === "in_house" && pricing.inHouseComponents !== undefined) {
@@ -227,13 +232,13 @@ export function updateConfiguredLinePricing(
   if (change.modeTier !== undefined && (!nextMode || configuredTierSelectionUnavailableReason(line, change.modeTier))) return line;
   const pricingInputsChanged = ["quantity", "dimensions", "dimensionsNeedReview", "modeTier", "pricingMode", "classification", "selectedInHouseComponentIds", "rateInput", "included"].some(key => Object.hasOwn(change, key));
   const excludesSavedLine = line.persistedId && change.included === false && Object.keys(change).every(key => key === "included");
-  const next = withSelectedTierPricing({ ...line, savedPmcAmountPaise: undefined, pmcVendorPayable: undefined, pmcMarginSnapshot: undefined, ...(explicitTypeOrMode ? { classification } : {}), ...change,
+  const next = withSelectedTierPricing({ ...line, savedStandardAmountPaise: undefined, savedPmcAmountPaise: undefined, pmcVendorPayable: undefined, pmcMarginSnapshot: undefined, ...(explicitTypeOrMode ? { classification } : {}), ...change,
     ...(pricingInputsChanged && !excludesSavedLine ? { pricingBasis: undefined, componentPricing: undefined, aggregatePricing: undefined, componentPricingState: undefined, componentPricingIssue: undefined } : {}),
     ...(tierChanged ? { selectedInHouseComponentIds: [] } : {}) });
   if (configuredLineIsCustom(next)) {
-    if (excludesSavedLine) return { ...next, customCostApproval: line.customCostApproval, savedCustomAmountPaise: line.savedCustomAmountPaise };
+    if (excludesSavedLine) return { ...next, customCostApproval: line.customCostApproval, savedCustomAmountPaise: line.savedCustomAmountPaise, pmcMarginSnapshot: line.pmcMarginSnapshot };
     return pricingInputsChanged ? { ...next, rateInput: "", rateSource: "configuration", customCostApproval: undefined,
-      savedCustomAmountPaise: undefined, customCostingState: line.customCostApproval ? "stale" : undefined } : next;
+      savedCustomAmountPaise: undefined, customCostingState: line.customCostApproval ? "stale" : undefined } : { ...next, pmcMarginSnapshot: line.pmcMarginSnapshot };
   }
   if (tierChanged || change.modeTier !== undefined && change.rateSource === "configuration") {
     const pricingMode = next.pricingMode ?? (classification === "standard" ? "sub_vendor" : undefined);
@@ -391,10 +396,11 @@ export function configuredAttributedAmountPaise(lines: readonly ConfiguredLineDr
 
 export function configuredPmcMargin(line: ConfiguredLineDraft) {
   if (line.pricingMode !== "pmc" || !line.included) return null;
-  if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) ? line.pmcMarginSnapshot ?? null : null;
+  if (configuredLineIsCustom(line)) return line.customCostHistorical || configuredCustomPriceIsCurrent(line) ? line.pmcMarginSnapshot ?? null : null;
   if (line.savedPmcAmountPaise !== undefined) return line.pmcMarginSnapshot ?? null;
   if (line.sourceMissing || line.roomMismatch || line.uomNeedsQuantityReview || configuredDimensionsIssue(line)) return null;
-  return calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale);
+  const pricing = calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale);
+  return pricing && { pmcMarginBps: pricing.pmcMarginBps, pmcMarginAmountPaise: pricing.pmcMarginAmountPaise, vendorAmountPaise: pricing.finalVendorChargesPaise };
 }
 
 export function configuredLineAmountPaise(line: ConfiguredLineDraft): number | null {
@@ -407,12 +413,19 @@ export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): num
   if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) && !configuredDimensionsIssue(line)
     ? line.savedCustomAmountPaise ?? null : null;
   if (line.savedPmcAmountPaise !== undefined && line.pricingMode === "pmc") return line.savedPmcAmountPaise;
+  if (line.savedStandardAmountPaise !== undefined) return line.savedStandardAmountPaise;
   if (line.uomNeedsQuantityReview || configuredDimensionsIssue(line)) return null;
   if (line.pricingMode === "pmc") {
     if (configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) return null;
-    return calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale)?.finalVendorChargesPaise ?? null;
+    return calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale)?.lisnoFeePaise ?? null;
   }
   if (configuredUsesComponentPricing(line)) return configuredAggregatePricing(line)?.totalPaise ?? configuredComponentPricing(line)?.totalPaise ?? null;
+  const pricing = line.pricingMode && line.rateSource === "configuration"
+    ? configuredTierPricing(line)?.profitPricing?.[line.pricingMode] : undefined;
+  if (pricing) {
+    if (line.sourceMissing || line.roomMismatch || configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) return null;
+    return calculateEstimateSellingAmountPaise(pricing, line.quantity, line.uomDecimalScale);
+  }
   const rate = parseSellingRate(line.rateInput);
   if (rate.kind !== "value") return null;
   const units = configuredQuantityUnits(line.quantity, line.uomDecimalScale, true);
@@ -436,6 +449,7 @@ export function restoreConfiguredLine(line: ConfiguredEstimateLine): ConfiguredL
   return {
     key: configuredLineKey(line.roomId, line.mainLineId),
     persistedId: line.id,
+    ...(line.pricingMode !== "pmc" && line.customizationType !== "custom" ? { savedStandardAmountPaise: line.amountPaise } : {}),
     ...(line.pricingMode === "pmc" ? { savedPmcAmountPaise: line.amountPaise, pmcVendorPayable: line.pmcVendorPayable, pmcMarginSnapshot: line.pmcMarginSnapshot } : {}),
     roomMismatch: line.roomMismatch,
     roomId: line.roomId,
@@ -586,7 +600,7 @@ export function buildConfiguredLines(
       return [{ ...saved, roomMismatch: true, sourceMissing: false }];
     }
     const fresh = source ? newLine(room, source.basket, source.subBasket, source.item) : null;
-    if (!fresh) return [{ ...saved, ...(preservePersisted && saved.persistedId && configuredLineIsCustom(saved) ? { customCostHistorical: true } : {}), ...(preservePersisted ? {} : { savedPmcAmountPaise: undefined, pmcMarginSnapshot: undefined }), roomMismatch: undefined, sourceMissing: true, modeBaseRatesPaise: undefined, tierPricing: {}, tierDetails: undefined, tierDescriptions: undefined, inHouseComponents: undefined }];
+    if (!fresh) return [{ ...saved, ...(preservePersisted && saved.persistedId && configuredLineIsCustom(saved) ? { customCostHistorical: true } : {}), ...(preservePersisted ? {} : { savedStandardAmountPaise: undefined, savedPmcAmountPaise: undefined, pmcMarginSnapshot: undefined }), roomMismatch: undefined, sourceMissing: true, modeBaseRatesPaise: undefined, tierPricing: {}, tierDetails: undefined, tierDescriptions: undefined, inHouseComponents: undefined }];
     const sourceMissing = saved.mainBasketId !== fresh.mainBasketId ||
       saved.subBasketId !== fresh.subBasketId || saved.itemType !== fresh.itemType;
     const selectedFresh = withSelectedTierPricing({ ...fresh, modeTier: saved.modeTier ?? "signature" });
@@ -648,6 +662,7 @@ export function buildConfiguredLines(
       classification: saved.classification,
       ...(saved.itemType === "main_line" ? { customizationType: saved.customizationType ?? "standard" } : {}),
       customCostApproval: saved.customCostApproval,
+      pmcMarginSnapshot: configuredLineIsCustom(saved) ? saved.pmcMarginSnapshot : undefined,
       savedCustomAmountPaise: saved.savedCustomAmountPaise,
       customCostingState: saved.customCostingState,
       customCostHistorical: undefined,

@@ -4,6 +4,8 @@ import { createClientQuotationProjectionService } from "../src/services/client-q
 import { presentClientEstimateWithVisibility } from "../src/services/estimate-client-presentation.js";
 import type { EstimateClientReviewSnapshot } from "../src/domain/estimate-client-review.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
+import { pdfPayableAmounts } from "../src/services/estimate-pdf-pricing.js";
+import { proposalGroups, proposalTotals } from "../src/services/estimate-proposal-pdf/content.js";
 import * as quotationApproval from "../src/services/quotation-approval-state.service.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -39,16 +41,16 @@ describe("client quotation current visibility", () => {
     const payment = buildEstimatePmcPayments(original.lineItems.map((row, index) => index < 2 ? {
       ...row, classification: "special" as const, pricingMode: "pmc" as const, rateSource: "configuration" as const,
       pmcVendorPayable: true, sourceItemVersion: 3, sourceRevisionVersion: 5,
-      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 6250 }
+      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 25000, vendorAmountPaise: 125000 }
     } : row), { subtotalPaise: 100000, gstPaise: 18000, totalPaise: 118000 });
     const source = { ...original, ...payment };
     const projected = await service().projection.project(source);
     expect(projected.snapshot.pmcPaymentSummary).toEqual(payment.pmcPaymentSummary);
-    expect(projected.snapshot.pmcPaymentSummary).toMatchObject({ vendorPayablePaise: 59000, lisnoPayablePaise: 14750,
-      pmcTotalPayablePaise: 73750, otherWorkPayablePaise: 59000, customerTotalPayablePaise: 132750 });
+    expect(projected.snapshot.pmcPaymentSummary).toMatchObject({ vendorPayablePaise: 250000, lisnoPayablePaise: 59000,
+      pmcTotalPayablePaise: 309000, otherWorkPayablePaise: 59000, customerTotalPayablePaise: 368000 });
     expect(projected.snapshot.lineItems.map(row => row.id)).toEqual(["shown", "historical"]);
     expect(projected.snapshot.lineItems[0]).toMatchObject({ sourceItemVersion: 3, sourceRevisionVersion: 5,
-      pmcPaymentSplit: { marginBps: 2000, vendorPayablePaise: 29500, lisnoPayablePaise: 7375, totalPayablePaise: 36875 } });
+      pmcPaymentSplit: { marginBps: 2000, vendorPayablePaise: 125000, lisnoPayablePaise: 29500, totalPayablePaise: 154500 } });
     expect(JSON.stringify(projected.snapshot)).not.toMatch(/pmcMarginSnapshot|pmcMarginAmountPaise|basket-hidden/);
     await expect(service().projection.project({ ...source, pmcPaymentSummary: undefined }))
       .rejects.toMatchObject({ code: "QUOTATION_SOURCE_UNAVAILABLE" });
@@ -110,6 +112,44 @@ describe("client quotation current visibility", () => {
     await expect(service().projection.project({ ...snapshot(), total: 1179 }))
       .rejects.toMatchObject({ code: "QUOTATION_SOURCE_UNAVAILABLE" });
   });
+  it("reconciles a mixed saved revision across approval, summary and PDF inputs", async () => {
+    const actor = { id: "client", name: "Client", email: "client@example.test", role: "client" as const };
+    const original = snapshot();
+    const totals = { subtotalPaise: 150_158, gstPaise: 27_028, totalPaise: 177_200, roundOffPaise: 14 };
+    const fractionalLine = (id: string, visible?: boolean) => ({
+      ...line(id, visible), pricingMode: "sub_vendor" as const, quantity: 0.03, ratePaise: 100, rate: 1, amount: 0.03, amountPaise: 3
+    });
+    const payments = buildEstimatePmcPayments([
+      { ...line("shown"), mainLineName: "POP ceiling", pricingMode: "pmc", classification: "special", rateSource: "configuration",
+        pmcVendorPayable: true as const, quantity: 100, rate: 15, ratePaise: 1500, amount: 1500, amountPaise: 150_000,
+        pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 150_000, vendorAmountPaise: 750_000 } },
+      fractionalLine("hidden", false),
+      { ...line("newly-hidden"), pricingMode: "pmc", classification: "special", rateSource: "configuration",
+        pmcVendorPayable: true as const, quantity: 1, rate: 1.52, ratePaise: 152, amount: 1.52, amountPaise: 152,
+        pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 202, vendorAmountPaise: 1010, discountAmountPaise: 50 } },
+      fractionalLine("historical")
+    ], totals);
+    const source = { ...original, ...totals, ...payments, subtotal: 1501.58, gst: 270.28, total: 1772 };
+    const { projection } = service();
+    const projected = await projection.project(source);
+    const estimate = { _id: "estimate", version: 4, status: "sent_to_client", leadId: "lead", projectId: "project" };
+    const round = { _id: "round", estimateId: "estimate", leadId: "lead", projectId: "project", estimateVersion: 4, version: 1,
+      sendGeneration: 1, status: "pending", recipientEmailNormalized: actor.email, createdAt: new Date("2026-10-30T12:00:00Z"), estimateSnapshot: source };
+    const presented = await presentClientEstimateWithVisibility(projection, actor, estimate,
+      { _id: "lead", projectId: "project", clientEmail: actor.email }, round, { id: "project", clientId: actor.id });
+    const pdf = { ...projected.snapshot, lineItems: [...projected.snapshot.lineItems], includedPayablesPaise: projected.includedPayablesPaise,
+      id: "estimate", version: 4, status: "sent_to_client", lead: { ...original, clientEmail: actor.email } };
+    const pdfLineAmounts = pdfPayableAmounts(pdf, pdf.lineItems.filter(row => row.included));
+    expect(pdfLineAmounts).toEqual([177_000, 3]);
+    expect(proposalGroups(pdf).flatMap(group => group.lines.map(row => row.amountPaise))).toEqual(pdfLineAmounts);
+    expect(presented?.publishedReview.snapshot.lineItems.map((row: { taxInclusiveAmountPaise: number }) => row.taxInclusiveAmountPaise)).toEqual(pdfLineAmounts);
+    expect(presented?.lineItems).toEqual(presented?.publishedReview.snapshot.lineItems);
+    expect(presented).toMatchObject(totals);
+    expect(proposalTotals(pdf)).toEqual({ subtotal: 150_158, gst: 27_028, total: 177_200, roundOff: 14 });
+    expect(presented?.lineItems[0].pmcPaymentSplit).toMatchObject({ vendorPayablePaise: 750_000, lisnoPayablePaise: 177_000 });
+    expect(presented?.pmcPaymentSummary).toEqual(payments.pmcPaymentSummary);
+    expect(payments.lineItems[2]?.pmcPaymentSplit).toMatchObject({ discountAmountPaise: 50, lisnoPayablePaise: 179 });
+  });
   it("does not expose hidden IDs through current/pre-approved review differences", async () => {
     // This unit exercises visibility; approval persistence has its own replica-set suite.
     vi.spyOn(quotationApproval, "resolveCurrentQuotationApproval").mockResolvedValueOnce({
@@ -117,9 +157,14 @@ describe("client quotation current visibility", () => {
       requiresClientReapproval: true, quotationApprovalSource: null, currentQuotationApproval: null
     });
     const actor = { id: "client", name: "Client", email: "client@example.test", role: "client" as const };
-    const source = snapshot();
+    const original = snapshot();
+    const source = { ...original,
+      lineItems: original.lineItems.map(row => ({ ...row, rate: 1, ratePaise: 100, quantity: 0.03, amount: 0.03, amountPaise: 3 })),
+      subtotal: 0.12, gst: 0.02, total: 0.14, subtotalPaise: 12, gstPaise: 2, totalPaise: 14
+    };
     const pre = { _id: "pre", estimateId: "estimate", leadId: "lead", projectId: "project", estimateVersion: 2,
-      status: "approved", decision: "approve", estimateSnapshot: source };
+      status: "approved", decision: "approve", recipientEmailNormalized: actor.email,
+      estimateSnapshot: { ...source, gst: 0.01, total: 0.13, gstPaise: 1, totalPaise: 13 } };
     const round = { ...pre, _id: "post", estimateVersion: 4, version: 1, sendGeneration: 2, status: "pending", decision: null,
       createdAt: new Date("2026-10-30T12:00:00Z"), recipientEmailNormalized: actor.email,
       estimateSnapshot: { ...source, lineItems: source.lineItems.map(row => row.id === "newly-hidden" ? { ...row, mainLineName: "Private changed name" } : row) } };
@@ -130,6 +175,16 @@ describe("client quotation current visibility", () => {
       { _id: "lead", projectId: "project", clientEmail: actor.email }, round, { id: "project", clientId: actor.id }, pre);
     expect(output?.changesFromPre).toMatchObject({ changedLineIds: [], addedLineIds: [], removedLineIds: [] });
     expect(output?.publishedReview).toMatchObject({ workflowVersion: 3, canDecide: true });
+    const visiblePayables = [
+      { id: "shown", taxInclusiveAmountPaise: 4, taxInclusiveRatePaise: 118 },
+      { id: "historical", taxInclusiveAmountPaise: 3, taxInclusiveRatePaise: 118 }
+    ];
+    expect(output?.publishedReview.snapshot.lineItems).toMatchObject(visiblePayables);
+    expect(output?.preApprovedReview.snapshot.lineItems).toMatchObject([
+      { id: "shown", taxInclusiveAmountPaise: 3, taxInclusiveRatePaise: 108 },
+      { id: "historical", taxInclusiveAmountPaise: 3, taxInclusiveRatePaise: 108 }
+    ]);
+    expect(output?.lineItems).toMatchObject(visiblePayables);
     expect(JSON.stringify(output)).not.toContain("Private changed name");
     expect(JSON.stringify(output)).not.toContain("newly-hidden");
   });

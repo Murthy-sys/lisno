@@ -2585,10 +2585,11 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     },
     EstimatePmcPaymentSplit: {
       type: "object", additionalProperties: false, readOnly: true,
-      description: "Frozen PMC recipient amounts. The configured gross margin applies to the estimated value before tax; payable fields include allocated recorded tax. Existing line amount remains the vendor amount.",
+      description: "Frozen PMC recipient amounts. Version 2 records the direct vendor price without GST and uses the Lisno fee as the estimate line amount. Version 1 retains its original vendor-based line amount and tax allocation.",
       required: ["version", "marginBps", "vendorAmountPaise", "lisnoAmountPaise", "estimatedValuePaise", "vendorPayablePaise", "lisnoPayablePaise", "totalPayablePaise", "taxBasis"],
       properties: {
-        version: { type: "integer", enum: [1] }, marginBps: { type: "integer", minimum: 1000, maximum: 2000 },
+        version: { type: "integer", enum: [1, 2] }, marginBps: { type: "integer", minimum: 1000, maximum: 2000 },
+        discountAmountPaise: { type: "integer", minimum: 0, description: "Recorded fee discount on version 2 splits, when applicable." },
         ...Object.fromEntries(["vendorAmountPaise", "lisnoAmountPaise", "estimatedValuePaise", "vendorPayablePaise", "lisnoPayablePaise", "totalPayablePaise"].map(key => [key, { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }])),
         taxBasis: { type: "object", additionalProperties: false, required: ["subtotalPaise", "gstPaise"], properties: {
           subtotalPaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }, gstPaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
@@ -2597,10 +2598,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     },
     EstimatePmcPaymentSummary: {
       type: "object", additionalProperties: false, readOnly: true,
-      description: "Full-estimate recipient totals, preserved when detail rows are hidden. customerTotalPayablePaise includes the added PMC Lisno fee; existing totalPaise keeps its vendor/non-PMC meaning. Absent historical fields are never inferred.",
+      description: "Full-estimate payment evidence including hidden rows. Version 2 quotation totals contain Lisno fees and other work. Direct vendor prices are separate. customerTotalPayablePaise includes both recipients.",
       required: ["version", "vendorPayablePaise", "lisnoPayablePaise", "pmcTotalPayablePaise", "otherWorkPayablePaise", "roundOffPaise", "customerTotalPayablePaise", "nonPmcMilestoneBasisPaise"],
       properties: {
-        version: { type: "integer", enum: [1] },
+        version: { type: "integer", enum: [1, 2] },
         ...Object.fromEntries(["vendorPayablePaise", "lisnoPayablePaise", "pmcTotalPayablePaise", "otherWorkPayablePaise", "customerTotalPayablePaise", "nonPmcMilestoneBasisPaise"].map(key => [key, { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }])),
         roundOffPaise: { type: "integer", minimum: -50, maximum: 49 }
       }
@@ -2627,6 +2628,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             componentPricing: { $ref: "#/components/schemas/EstimateComponentPricing" },
             quantity: { type: "number", minimum: 0 }, included: { type: "boolean" },
             amount: { type: "number", minimum: 0, nullable: true }, amountPaise: { type: "integer", minimum: 0, nullable: true },
+            taxInclusiveAmountPaise: { type: "integer", minimum: 0, readOnly: true, description: "Included line amount with its GST share allocated over the full saved estimate before visibility filtering." },
+            taxInclusiveRatePaise: { type: "integer", minimum: 0, readOnly: true, description: "Saved unit rate including GST on the recorded estimate tax basis." },
             mainBasketId: { type: "string" }, subBasketId: { type: "string", nullable: true }, mainLineId: { type: "string" },
             itemType: { type: "string", enum: ["main_line", "temporary"], description: "Absent on historical configured lines, which are Main Lines." },
             dimensionsMandatory: { type: "boolean", default: false },
@@ -2739,13 +2742,21 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         } }
       }
     },
+    EstimateProfitPricing: {
+      type: "object", additionalProperties: false, readOnly: true,
+      properties: Object.fromEntries(["sub_vendor", "in_house"].map(mode => [mode, { type: "array", maxItems: 2,
+        items: { type: "object", additionalProperties: false, required: ["baseRatePaise", "profitBps"],
+          properties: { baseRatePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            profitBps: { type: "integer", minimum: 0, maximum: 9999 } } } }])),
+      description: "Internal estimate inputs used to calculate the pre-tax profit for a configured quantity."
+    },
     EstimatePmcPricing: {
       type: "object", additionalProperties: false, readOnly: true,
       required: ["baseRatePaise", "lowQuantityLimit", "impactBps", "pmcMarginBps"],
       properties: { baseRatePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
         lowQuantityLimit: { type: "string" }, impactBps: { type: "integer", minimum: 0 },
         pmcMarginBps: { type: "integer", minimum: 1000, maximum: 2000 } },
-      description: "Internal Sales-only inputs for the quantity-adjusted vendor payable and maximum pre-tax Lisno margin."
+      description: "Internal Sales-only inputs for the configured vendor base and maximum pre-tax Lisno margin."
     },
     EstimatorCatalogueLine: {
       type: "object", additionalProperties: false,
@@ -2768,6 +2779,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
           description: "Positive raw-base availability for each current Configuration scope and pricing method. Standard requires Sub-vendor; another method cannot establish its eligibility. Default may establish discovery but is not a financial estimation tier. No raw private costs or price fallback are exposed."
         },
         pmcPricing: { $ref: "#/components/schemas/EstimatePmcPricing" },
+        profitPricing: { $ref: "#/components/schemas/EstimateProfitPricing" },
         name: { type: "string" },
         displayOrder: { type: "integer" }, revisionId: { type: "string" },
         itemStatus: { type: "string", enum: ["draft", "active", "inactive"] },
@@ -2788,13 +2800,13 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         },
         tierPricing: { type: "object", additionalProperties: false, properties: Object.fromEntries(KNOWLEDGE_MODE_TIERS.map(tier => [tier, {
           type: "object", additionalProperties: false, required: ["modeBaseRatesPaise"],
-          properties: { modeBaseRatesPaise: tierBaseRates, inHouseComponents: tierComponents, pmcPricing: { $ref: "#/components/schemas/EstimatePmcPricing" } }
+          properties: { modeBaseRatesPaise: tierBaseRates, inHouseComponents: tierComponents, profitPricing: { $ref: "#/components/schemas/EstimateProfitPricing" }, pmcPricing: { $ref: "#/components/schemas/EstimatePmcPricing" } }
         }])), description: "Pricing and component selection belong to this tier only. Missing entries cannot fall back to Signature. Root pricing fields retain legacy Signature values." },
         inHouseBaseRatePaise: { type: "integer", minimum: 0, nullable: true,
-          description: "Legacy field name: In-house selling unit rate including configured maximum profit for the selected source revision, in paise; null when unavailable or priced through components." },
+          description: "Legacy field name: In-house maximum profit per unit for the selected source revision, in paise; null when unavailable or priced through components." },
         modeBaseRatesPaise: {
           type: "object", additionalProperties: false, required: ["pmc", "sub_vendor", "in_house"],
-          description: "Current pre-tax unit rates in paise. PMC contains the vendor base before quantity impact. Sub-Vendor and legacy In-house contain their configured selling rates. Unavailable rates are null.",
+          description: "Current pre-tax unit rates in paise. PMC contains the configured vendor base. Sub-Vendor and legacy In-house contain the maximum profit per unit. Unavailable rates are null.",
           properties: {
             pmc: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, nullable: true },
             sub_vendor: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, nullable: true },

@@ -281,7 +281,7 @@ describe("configured estimate line state", () => {
     expect(configuredQuantityUnits(0, 2, true)).toBeNull();
   });
 
-  it("refreshes editable PMC vendor charges across room rebuilds, deselection and reselection", () => {
+  it("refreshes editable PMC fees across room rebuilds, deselection and reselection", () => {
     const rooms = [{ id: "room-a", label: "Bedroom" }, { id: "room-b", label: "Living" }];
     const selected = new Set(["basket-a"]);
     const priced: EstimationCatalogue = { ...catalogue, items: [{ ...catalogue.items[0]!, subBaskets: [{
@@ -292,16 +292,16 @@ describe("configured estimate line state", () => {
     const special = updateConfiguredLinePricing(first[0]!, { included: true, classification: "special" });
     expect(special).toMatchObject({ pricingMode: "sub_vendor", rateInput: "105", rateSource: "configuration" });
     const pmc = updateConfiguredLinePricing(special, { pricingMode: "pmc", quantity: 1.25 });
-    expect(configuredLineAmountPaise(pmc)).toBe(10006);
+    expect(configuredLineAmountPaise(pmc)).toBe(2001);
     const manual = { ...pmc, rateInput: "91.17", rateSource: "manual" as const };
-    expect(updateConfiguredLinePricing(manual, { pricingMode: "pmc" })).toMatchObject({ rateInput: "80.05", rateSource: "configuration" });
+    expect(updateConfiguredLinePricing(manual, { pricingMode: "pmc" })).toMatchObject({ rateInput: "16.01", rateSource: "configuration" });
     const rebuilt = buildConfiguredLines(priced, rooms, selected, [manual, { ...first[1]!, included: true, quantity: 3 }]);
-    expect(rebuilt[0]).toMatchObject({ pricingMode: "pmc", rateSource: "configuration", rateInput: "80.05" });
+    expect(rebuilt[0]).toMatchObject({ pricingMode: "pmc", rateSource: "configuration", rateInput: "16.01" });
     expect(rebuilt[1]).toMatchObject({ pricingMode: "sub_vendor", rateInput: "105" });
-    expect(configuredLineAmountPaise(rebuilt[0]!)).toBe(10006);
+    expect(configuredLineAmountPaise(rebuilt[0]!)).toBe(2001);
     expect(configuredLineAmountPaise(rebuilt[1]!)).toBe(31500);
     const deselected = buildConfiguredLines(priced, rooms, new Set(), [{ ...rebuilt[0]!, included: false }]);
-    expect(buildConfiguredLines(priced, rooms, selected, deselected)[0]).toMatchObject({ pricingMode: "pmc", rateSource: "configuration", rateInput: "80.05" });
+    expect(buildConfiguredLines(priced, rooms, selected, deselected)[0]).toMatchObject({ pricingMode: "pmc", rateSource: "configuration", rateInput: "16.01" });
     expect(updateConfiguredLinePricing(manual, { pricingMode: "in_house" })).toMatchObject({ rateInput: "120", rateSource: "configuration" });
     expect(updateConfiguredLinePricing(manual, { classification: "standard" })).toMatchObject({ pricingMode: "sub_vendor", rateInput: "105", rateSource: "configuration" });
   });
@@ -323,10 +323,10 @@ describe("configured estimate line state", () => {
     const quantityOnly = updateConfiguredLinePricing(line, { quantity: 2 }, "special");
     expect(quantityOnly.classification).toBeUndefined();
     const pmc = updateConfiguredLinePricing(quantityOnly, { pricingMode: "pmc" }, "special");
-    expect(pmc).toMatchObject({ included: false, classification: "special", pricingMode: "pmc", rateInput: "80.05", rateSource: "configuration" });
+    expect(pmc).toMatchObject({ included: false, classification: "special", pricingMode: "pmc", rateInput: "16.01", rateSource: "configuration" });
     const manual = { ...pmc, rateInput: "91.17", rateSource: "manual" as const };
     expect(updateConfiguredLinePricing(manual, { included: true }, "standard"))
-      .toMatchObject({ classification: "special", pricingMode: "pmc", rateSource: "configuration", rateInput: "80.05", included: true });
+      .toMatchObject({ classification: "special", pricingMode: "pmc", rateSource: "configuration", rateInput: "16.01", included: true });
     const inheritedManual = updateConfiguredLinePricing(line, { rateInput: "177.35" }, "special");
     expect(inheritedManual.classification).toBeUndefined();
     expect(updateConfiguredLinePricing(inheritedManual, { classification: "standard" }, "special"))
@@ -342,7 +342,7 @@ describe("configured estimate line state", () => {
       ...catalogue.items[0]!.subBaskets[0]!, mainLines: [{ ...catalogue.items[0]!.subBaskets[0]!.mainLines[0]!,
         pmcPricing: pmcPricingFixture(10101), modeBaseRatesPaise: { pmc: 10101, sub_vendor: null, in_house: 0 } }]
     }] }] };
-    expect(buildConfiguredLines(next, rooms, selected, [saved])[0]).toMatchObject({ rateInput: "101.01", pricingMode: "pmc", rateSource: "configuration" });
+    expect(buildConfiguredLines(next, rooms, selected, [saved])[0]).toMatchObject({ rateInput: "20.2", pricingMode: "pmc", rateSource: "configuration" });
     const manual = { ...saved, rateInput: "107", rateSource: "manual" as const };
     expect(buildConfiguredLines(next, rooms, selected, [manual])[0]).toMatchObject({ rateInput: "107", modeBaseRatesPaise: { pmc: 10101 } });
     expect(buildConfiguredLines(next, rooms, selected, [saved], true)[0]).toMatchObject({ rateInput: "90", modeBaseRatesPaise: { pmc: 10101 } });
@@ -560,7 +560,7 @@ describe("configured estimate tiers", () => {
     expect(configuredLineAmountPaise(premium)).toBeNull();
     expect(buildConfiguredLines(current, rooms, selected, [premium])[0]).toMatchObject({ modeTier: "premium", pricingMode, rateInput: "" });
     expect(updateConfiguredLinePricing(premium, { modeTier: "signature", rateSource: "configuration" })).toMatchObject({
-      modeTier: "signature", pricingMode, rateInput: pricingMode === "pmc" ? "10" : "20"
+      modeTier: "signature", pricingMode, rateInput: pricingMode === "pmc" ? "2" : "20"
     });
     const missing = { ...original, sourceMissing: true };
     expect(updateConfiguredLinePricing(missing, { modeTier: "premium" })).toBe(missing);
