@@ -174,10 +174,27 @@ export interface KnowledgeItemListItem extends KnowledgeVersionedResource {
   allowedActions: string[];
 }
 
+export interface KnowledgeMaterialConfiguration {
+  description?: string;
+  brandId?: KnowledgeStableId;
+  packSize?: string;
+  minimumOrderQuantity?: number;
+  verificationBeforeDelivery?: boolean;
+  verificationAfterDelivery?: boolean;
+  leadTime?: "under_1_day" | "under_3_days" | "under_7_days" | "15_days";
+  stockCheckRequired?: boolean;
+  materialTypeId?: KnowledgeStableId;
+  pricePaise?: KnowledgePaise;
+}
+
+export interface KnowledgeMaterialItem extends KnowledgeMaterialConfiguration {
+  id: KnowledgeStableId;
+}
+
 export interface KnowledgeRevision extends KnowledgeVersionedResource {
   category?: "work" | "material";
-  material?: import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialConfiguration | null;
-  materialItems?: import("../domain/ai-estimator-knowledge-material.js").KnowledgeMaterialItem[];
+  material?: KnowledgeMaterialConfiguration | null;
+  materialItems?: KnowledgeMaterialItem[];
   mainLineId: KnowledgeStableId;
   revisionNumber: number;
   status: KnowledgeRevisionStatus;
