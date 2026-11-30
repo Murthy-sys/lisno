@@ -217,7 +217,7 @@ describe("estimate client review assignee resolution", () => {
     const service = createEstimateClientReviewService({ storage: storageDouble() });
 
     await expect(service.resolveReviewAssignee("project-1", session)).resolves.toEqual({
-      assignedAdminId: "super-1",
+      assignedAdminId: null,
       source: "super_admin_fallback"
     });
 
@@ -235,14 +235,14 @@ describe("estimate client review assignee resolution", () => {
     expect(superAggregate.session).toHaveBeenCalledWith(session);
   });
 
-  it("uses the sole active Super Admin for a projectless estimate", async () => {
+  it("routes a projectless estimate to the Super Admin team", async () => {
     const grantSpy = vi.spyOn(ProjectAccessGrantModel, "aggregate");
     const superAggregate = aggregateResult([{ assignedAdminId: "super-1" }]);
     vi.spyOn(UserModel, "aggregate").mockReturnValue(superAggregate as never);
     const service = createEstimateClientReviewService({ storage: storageDouble() });
 
     await expect(service.resolveReviewAssignee(null, session)).resolves.toEqual({
-      assignedAdminId: "super-1",
+      assignedAdminId: null,
       source: "super_admin_fallback"
     });
     expect(grantSpy).not.toHaveBeenCalled();
@@ -265,30 +265,13 @@ describe("estimate client review assignee resolution", () => {
     expect(userSpy).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { label: "absent", rows: [] },
-    {
-      label: "ambiguous",
-      rows: [{ assignedAdminId: "super-1" }, { assignedAdminId: "super-2" }]
-    }
-  ])(
-    "fails safely when the active Super Admin invariant is $label",
-    async ({ rows }) => {
-      vi.spyOn(ProjectAccessGrantModel, "aggregate").mockReturnValue(
-        aggregateResult([]) as never
-      );
-      vi.spyOn(UserModel, "aggregate").mockReturnValue(
-        aggregateResult(rows) as never
-      );
-      const service = createEstimateClientReviewService({ storage: storageDouble() });
-
-      await expect(service.resolveReviewAssignee("project-1", session)).rejects.toMatchObject({
-        status: 500,
-        code: "REVIEW_ASSIGNMENT_INVARIANT",
-        message: "A review assignee could not be resolved."
-      });
-    }
-  );
+  it("rejects publication if the fallback role has no available member", async () => {
+    vi.spyOn(UserModel, "aggregate").mockReturnValue(aggregateResult([]) as never);
+    const service = createEstimateClientReviewService({ storage: storageDouble() });
+    await expect(service.resolveReviewAssignee(null, session)).rejects.toMatchObject({
+      status: 500, code: "REVIEW_ASSIGNMENT_INVARIANT"
+    });
+  });
 });
 
 describe("estimate client review scoped queries", () => {
@@ -676,6 +659,7 @@ async function seedMongoUser(input: {
   active?: boolean;
   email?: string;
   name?: string;
+  superAdminSeat?: number;
 }): Promise<PublicUser> {
   const email = input.email ?? `${input.id}@review.test`;
   const user = {
@@ -691,6 +675,7 @@ async function seedMongoUser(input: {
     emailNormalized: user.email.trim().toLowerCase(),
     passwordHash: "unused",
     role: user.role,
+    superAdminSeat: input.superAdminSeat,
     active: input.active ?? true,
     accountKind: "standard",
     version: 1,
@@ -843,7 +828,7 @@ async function seedMongoRound(input: {
   estimateId?: string;
   leadId?: string;
   projectId?: string | null;
-  assignedAdminId: string;
+  assignedAdminId: string | null;
   recipientEmail?: string;
   sendGeneration?: number;
   createdAt?: Date;
@@ -994,7 +979,7 @@ describe.sequential("estimate client review Mongo-backed scope behavior", () => 
       "project-wrong-role"
     ]) {
       await expect(resolveMongoAssignee(service, projectId)).resolves.toEqual({
-        assignedAdminId: "mongo-super",
+        assignedAdminId: null,
         source: "super_admin_fallback"
       });
     }
@@ -1025,6 +1010,24 @@ describe.sequential("estimate client review Mongo-backed scope behavior", () => 
       status: 409,
       code: "REVIEW_ASSIGNMENT_CONFLICT"
     });
+  });
+
+  it("shows historical and team-owned rounds for different projects to all three administrators", async () => {
+    const admins = await Promise.all([1, 2, 3].map(seat => seedMongoUser({
+      id: "admin-seat-" + seat, role: "super_admin", superAdminSeat: seat
+    })));
+    await Promise.all([seedMongoProject("legacy-project"), seedMongoProject("team-project")]);
+    await seedMongoRound({ id: "legacy", projectId: "legacy-project", assignedAdminId: admins[0]!.id });
+    await seedMongoRound({ id: "team", projectId: "team-project", assignedAdminId: null });
+    const service = createEstimateClientReviewService({ storage: storageDouble() });
+    for (const actor of admins) {
+      const page = await service.list(actor, {}, { limit: 10, offset: 0 });
+      expect(page.total).toBe(2);
+      expect(page.items.find(row => row.id === "legacy")?.assignedAdmin?.id).toBe(admins[0]!.id);
+      expect(page.items.find(row => row.id === "team")?.assignedAdmin).toBeNull();
+      await expect(service.detail(actor, "team")).resolves.toMatchObject({ id: "team", assignedAdmin: null });
+      await expect(service.requireDecisionScope(actor, "legacy")).resolves.toBeUndefined();
+    }
   });
 
   it("counts every scoped Admin row before returning one deterministic page item", async () => {

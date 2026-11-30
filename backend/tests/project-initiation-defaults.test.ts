@@ -143,14 +143,13 @@ describe("Project initiation default settings", () => {
     expect(await repository.findProjectInitiationDefaults()).toBeNull();
   });
 
-  it.each([0, 2])("rejects a noncanonical active Super Admin count of %s before writes", async count => {
-    const { repository, audit } = setup();
-    const guarded: AppRepository = { ...repository,
-      runInTransaction: operation => repository.runInTransaction(transaction => operation({ ...transaction, countActiveUsersByRole: async () => count })) };
-    const service = createProjectInitiationDefaultsService(guarded, audit, clock);
-    await expect(service.update(superAdmin, initial)).rejects.toMatchObject({ status: 403 });
-    expect(await repository.findProjectInitiationDefaults()).toBeNull();
-    expect((await repository.pageAuditEvents({}, { limit: 10, offset: 0 })).total).toBe(0);
+  it("shares the initiation default saved by another Super Admin", async () => {
+    const second = user("super_admin", "second-admin");
+    const data = seed();
+    data.users.push(second);
+    const { service } = setup(data);
+    await service.update(second, initial);
+    expect(await service.read(superAdmin)).toMatchObject({ version: 1, projectManager: { id: initial.projectManagerId } });
   });
 
   it("returns unavailable without the old person's details and refuses an inactive no-op", async () => {

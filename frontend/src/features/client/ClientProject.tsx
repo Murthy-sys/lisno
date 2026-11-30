@@ -21,7 +21,6 @@ import { DesignSectionReview } from "./DesignSectionReview";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
 import { ClientVendorWorkReview } from "./ClientVendorWorkReview";
 import { ClientSiteCompletionReview } from "./ClientSiteCompletionReview";
-import { ClientEstimateTiers } from "./ClientEstimateTiers";
 import { ClientEstimationWorkspace } from "./ClientEstimationWorkspace";
 import { ClientProjectPhasePanel } from "./ClientProjectPhasePanel";
 import { useDesignWorkflowQuery } from "../workflow/useDesignWorkflowQuery";
@@ -35,7 +34,6 @@ function ProjectContent() {
   const { projectId = "" } = useParams();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const [timelineContainer, setTimelineContainer] = useState<HTMLDivElement | null>(null);
   const projectQuery = useQuery({ queryKey: clientKeys.project(projectId), queryFn: () => getClientProject(projectId), enabled: Boolean(projectId) });
   const versionsQuery = useQuery({ queryKey: clientKeys.versions(projectId), queryFn: () => getClientVersions(projectId), enabled: Boolean(projectId) });
   const requiresPublication = projectQuery.data?.estimationWorkflowVersion === 2 || projectQuery.data?.estimationWorkflowVersion === 3;
@@ -65,20 +63,18 @@ function ProjectContent() {
     <PageHeader id="client-project-title" title={project.name} description={project.location} breadcrumb={<Link className="client-project-back" to="/client">Back to projects</Link>} metadata={<><ProjectId projectNumber={project.projectNumber} /><span className="client-project-status">{project.status.replaceAll("_", " ")}</span></>} actions={<div className="project-status-header-actions">{sharedEstimation ? <ProjectChatNavigation projectId={projectId} overviewTo={`/client/projects/${projectId}`} presentation="client-project" showStatus={false} /> : null}<KeyCollectionHeader projectId={project.id} projectName={project.name} /><ProjectStatusButton projectId={project.id} projectName={project.name} presentation="chip" /></div>} />
     {!sharedEstimation ? <ProjectChatNavigation projectId={projectId} overviewTo={`/client/projects/${projectId}`} showStatus={false} /> : null}
     <ClientProjectPhasePanel key={`estimation-phase-${projectId}`} title="Estimation" enabled={initialApproved}>
-    {project.estimationWorkflowVersion === 2 ? <ClientEstimateTiers key={`tiers-${projectId}`} projectId={projectId} /> : null}
     {project.estimationWorkflowVersion === 3 ? <ClientEstimationWorkspace key={`quotation-${projectId}`} projectId={projectId} showDesignReview={false} />
       : <EstimateReviewPanel key={`estimate-${projectId}`} projectId={projectId} showDesignReview={false} />}
     </ClientProjectPhasePanel>
-    <ClientProjectPhasePanel key={`design-phase-${projectId}`} title="Design flow" enabled={initialApproved} initiallyOpen revealKey={["#key-collection", "#design-review"].includes(location.hash) ? location.key : undefined}>
-    <div className="client-project-workflow" ref={setTimelineContainer} />
-    <ProjectWorkflowPanel showAppointmentTimer={false} key={projectId} projectId={projectId} timelineContainer={timelineContainer} presentation="client" showDesignRequirements={showSubmittedSections} />
+    <ClientProjectPhasePanel key={`design-phase-${projectId}`} title="Design flow" enabled={initialApproved} initiallyOpen revealKey={["#key-collection", "#design-review"].includes(location.hash) || location.hash.startsWith("#material-selection") ? location.key : undefined}>
+    <ProjectWorkflowPanel showAppointmentTimer={false} key={projectId} projectId={projectId} presentation="client" showDesignRequirements={showSubmittedSections} />
     <ProjectDesignReview key={`design-review-${projectId}`} estimate={matchingReviews.length === 1 ? matchingReviews[0]! : null}
       loading={reviews.isPending} refreshing={reviews.isFetching}
       error={reviews.isError ? "Submitted design access could not be verified. Refresh before reviewing."
         : matchingReviews.length > 1 ? "The current design for this project could not be verified. Refresh or contact your Sales team." : null}
       onRefresh={() => void refreshDesignReview()} revealKey={location.hash === "#design-review" ? location.key : undefined} />
-    {project.floors.length ? <details key={`floors-${projectId}`} className="client-project-disclosure">
-      <summary>Floors <span>{project.floors.length} {project.floors.length === 1 ? "floor" : "floors"}</span></summary>
+    {project.floors.length ? <details key={`floors-${projectId}`} className="ui-expansion-panel client-project-disclosure">
+      <summary className="ui-expansion-trigger">Floors <span>{project.floors.length} {project.floors.length === 1 ? "floor" : "floors"}</span></summary>
       <section className="client-floor-progress" aria-label="Floors">
         {project.floors.slice().sort((left, right) => left.order - right.order).map((floor) => <article key={floor.id} className="client-floor-card"><div><p>Floor {floor.number}</p><h3>{floor.name}</h3></div></article>)}
       </section>
@@ -128,8 +124,8 @@ function ProjectDesignReview({ estimate, loading, refreshing, error, onRefresh, 
 
 function ApprovedDocuments({ versions }: { versions: ClientDesignVersion[] }) {
   const [open, setOpen] = useState(false);
-  return <details className="client-project-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Approved documents <span>{versions.length} {versions.length === 1 ? "document" : "documents"}</span></summary>
+  return <details className="ui-expansion-panel client-project-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="ui-expansion-trigger">Approved documents <span>{versions.length} {versions.length === 1 ? "document" : "documents"}</span></summary>
     {open ? <section className="client-approved-documents" aria-label="Approved documents">
       {versions.map((version) => <VisibleVersion key={version.id} version={version} />)}
     </section> : null}

@@ -10,8 +10,8 @@ export function EstimateRevisionNavigation({ items, selectedRevisionId, onSelect
   const selected = items.find(revision => revision.id === selectedRevisionId);
   const selectionLabel = selectedRevisionId === null ? "Current estimate" : selected ? estimateRevisionLabel(selected) : "Saved revision";
   return <nav aria-label="Estimate revisions" className="estimate-revision-nav">
-    <details className="estimate-revision-nav__disclosure">
-      <summary tabIndex={0}><span>Revisions ({items.length}{hasMore ? "+" : ""})</span><small>{selectionLabel}</small></summary>
+    <details className="ui-expansion-panel estimate-revision-nav__disclosure">
+      <summary className="ui-expansion-trigger" tabIndex={0}><span>Revisions ({items.length}{hasMore ? "+" : ""})</span><small>{selectionLabel}</small></summary>
       <div className="estimate-revision-nav__body">
         <button type="button" className="estimate-revision-nav__entry" aria-current={selectedRevisionId === null ? "true" : undefined}
           disabled={disabled} onClick={onSelectCurrent}><strong>Current estimate</strong></button>

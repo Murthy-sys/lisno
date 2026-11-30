@@ -995,7 +995,7 @@ fieldset.admin-project-form__estimator {
 
 .worker-assignment__disclosure-trigger {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
   min-block-size: 5rem;
@@ -1043,14 +1043,7 @@ fieldset.admin-project-form__estimator {
   font: var(--type-metadata);
 }
 
-.worker-assignment__chevron {
-  flex: 0 0 auto;
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
 
-[aria-expanded="true"] > .worker-assignment__chevron {
-  transform: rotate(180deg);
-}
 
 .worker-assignment__body,
 .worker-assignment__coordination,
@@ -1122,7 +1115,7 @@ fieldset.admin-project-form__estimator {
 
 .worker-assignment__section-trigger {
   display: grid;
-  grid-template-columns: minmax(12rem, 1fr) auto auto;
+  grid-template-columns: minmax(12rem, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
   min-block-size: 4.75rem;
@@ -1211,7 +1204,7 @@ fieldset.admin-project-form__estimator {
 @media (max-width: 760px) {
   .worker-assignment__disclosure-trigger,
   .worker-assignment__section-trigger {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     align-items: start;
   }
 
@@ -1229,11 +1222,5 @@ fieldset.admin-project-form__estimator {
 
   .worker-assignment__section-controls .ui-button {
     inline-size: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .worker-assignment__chevron {
-    transition: none;
   }
 }

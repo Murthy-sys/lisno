@@ -88,7 +88,7 @@ describe("ClientProject", () => {
     expect(screen.getByText("Execution will be available after design approval.")).toBeVisible();
     expect(fetch.mock.calls.some(([input]) => /vendor-work-reviews|site-completion/.test(String(input)))).toBe(false);
   });
-  it("shows the active Client task and one top countdown, then closes the task and stops its timer", async () => {
+  it("shows the active Client task without the stage tracker and removes the task after completion", async () => {
     let completed = false;
     const saved: unknown[] = [];
     const numberedProject = { ...project, projectNumber: "Lisno000031" };
@@ -97,11 +97,8 @@ describe("ClientProject", () => {
     const user = userEvent.setup();
     const complete = await screen.findByRole("button", { name: "Complete Client Kick off" });
     expect(screen.getByText("Project ID: Lisno000031")).toBeVisible();
-    const timer = screen.getByRole("timer");
-    expect(timer).toHaveAttribute("dateTime", "2026-09-15T09:00:00.000Z");
-    expect(screen.getAllByRole("timer")).toHaveLength(1);
-    expect(screen.getByRole("form", { name: "Complete Client Kick off" })).not.toContainElement(timer);
-    expect(timer.compareDocumentPosition(screen.getByText("Floors")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Client Kick off — In progress" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Design reviews" })).not.toBeInTheDocument();
     const documentCard = screen.getByRole("region", { name: "Designer’s Internal Kick off document" });
     expect(documentCard.querySelector("img, iframe")).toBeNull();
@@ -120,9 +117,8 @@ describe("ClientProject", () => {
     await user.click(complete);
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toEqual(expect.objectContaining({ action: "client_kickoff_complete", stageId: "project-villa:client_kickoff", expectedVersion: 2, data: { reviewedDocumentEventId: "internal-document-1" } }));
-    expect(await screen.findByRole("button", { name: "Key Collection — In progress" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Client Kick off — Completed" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Complete Client Kick off" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Complete Client Kick off" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Key Collection — In progress" })).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });
 
@@ -133,7 +129,7 @@ describe("ClientProject", () => {
     renderApp(["/client/projects/project-villa"]);
     try {
       expect(await screen.findByRole("button", { name: "Complete Client Kick off" })).toBeVisible();
-      expect(screen.getByRole("timer")).toBeVisible();
+      expect(screen.queryByRole("timer")).not.toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Approved documents" })).not.toBeInTheDocument();
       if (state === "failed") expect(await screen.findByRole("button", { name: "Retry approved documents" })).toBeVisible();
       else expect(screen.queryByText("Loading approved documents…")).not.toBeInTheDocument();
@@ -152,7 +148,7 @@ describe("ClientProject", () => {
     expect(screen.getByRole("dialog", { name: "Kickoff brief.pdf" })).toBeVisible();
     fireEvent.keyDown(viewDocument, { key: "Escape", code: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Kickoff brief.pdf" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Client Kick off — In progress" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: "Client Kick off — In progress" })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "I have reviewed the document submitted by the Designer" })).toBeChecked();
     expect(screen.getByRole("button", { name: "Complete Client Kick off" })).toBeEnabled();
     await waitFor(() => expect(viewDocument).toHaveFocus());
@@ -165,15 +161,16 @@ describe("ClientProject", () => {
     await waitFor(() => expect(viewDocument).toHaveFocus());
 
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("button", { name: "Client Kick off — In progress" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("form", { name: "Complete Client Kick off" })).not.toBeInTheDocument();
-    expect(screen.getByRole("timer")).toBeVisible();
+    expect(screen.getByRole("form", { name: "Complete Client Kick off" })).toBeVisible();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });
 
   it("offers no Client completion task before Internal Kick off is completed", async () => {
     installKickoffApi(() => kickoffWorkflow("internal"));
     renderApp(["/client/projects/project-villa"]);
-    expect(await screen.findByRole("button", { name: "Internal Kick off — In progress" })).toBeVisible();
+    await screen.findByRole("region", { name: "Aurora Villa" });
+    await waitFor(() => expect(screen.queryByText("Loading project stages and deadlines…")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Internal Kick off — In progress" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Complete Client Kick off" })).not.toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Complete Client Kick off" })).not.toBeInTheDocument();
   });
@@ -264,7 +261,7 @@ describe("ClientProject", () => {
     }, undefined, undefined, { ...project, floors: [] });
     renderApp(["/client/projects/project-villa"]);
     expect(await screen.findByRole("checkbox", { name: "I have reviewed the document submitted by the Designer" })).toBeVisible();
-    expect(screen.getByRole("timer")).toBeVisible();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     expect(screen.queryByText("Floors")).not.toBeInTheDocument();
     expect(screen.queryByText("Approved documents")).not.toBeInTheDocument();
     expect(screen.queryByText("No plans ready for review")).not.toBeInTheDocument();

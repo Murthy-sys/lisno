@@ -103,8 +103,7 @@
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table { display: block; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table tbody { display: block; }
-  .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px; border-bottom: 1px solid var(--color-border); }
-  .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table tr:last-child { border-bottom: 0; }
+  .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table tr.knowledge-quality-table__expandable-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px; border: 1px solid var(--color-border-default); }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table th, .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table td { border: 0; padding: 0; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table__number { display: none; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table__question { grid-row: 1; grid-column: 1; }
@@ -116,7 +115,6 @@
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table tr:not([data-expanded="true"]) .knowledge-quality-table__detail:not(.knowledge-quality-table__controls) { display: none; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-control-summary > div { grid-template-columns: 88px minmax(0, 1fr); }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table__mobile-details.ui-button { display: inline-flex; min-height: 32px; min-block-size: 32px; padding: 2px 0; border: 0; background: transparent; font-size: 11px; margin-top: 4px; }
-  .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table__mobile-details svg { width: 12px; height: 12px; margin-inline-start: 5px; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-table__question strong { font-size: 13px; }
   .ui-app-shell[data-role] .knowledge-page[data-reference-section="quality"] .knowledge-basket-quality--reference .knowledge-quality-row-menu__items { top: 100%; bottom: auto; }
 }

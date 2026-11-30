@@ -21,7 +21,7 @@ export async function requireActor(
   actor: PublicUser
 ): Promise<UserRecord> {
   const user = await repository.findUserById(actor.id);
-  if (!user || !user.active || user.role !== actor.role) {
+  if (!user || !user.active || user.deletedAt || user.role !== actor.role) {
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
   }
   return user;

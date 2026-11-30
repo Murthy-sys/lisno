@@ -8,7 +8,7 @@ export const delivery = z.enum(["queued", "sending", "sent", "failed", "disabled
 export const estimateReviewSchema = z.object({
   id, version, sendGeneration: version, project: z.object({ id, name: z.string() }).nullable(),
   client: z.object({ name: z.string(), email: z.string() }), estimate: z.object({ id, version, total: money }),
-  assignedAdmin: z.object({ id, name: z.string() }), deliveryStatus: delivery, deliveryAttemptCount: z.number().int().nonnegative(),
+  assignedAdmin: z.object({ id, name: z.string() }).nullable(), deliveryStatus: delivery, deliveryAttemptCount: z.number().int().nonnegative(),
   deliveryAttemptedAt: z.string().nullable(), deliveredAt: z.string().nullable(),
   status: z.enum(["pending", "approved", "changes_requested", "superseded"]), decision: z.enum(["approve", "request_changes"]).nullable(), proofAvailable: z.boolean(), createdAt: z.string()
 });

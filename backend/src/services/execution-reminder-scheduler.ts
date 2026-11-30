@@ -44,8 +44,8 @@ export async function executionEscalationReasons(assignment: ReportingRow, state
 async function staffRecipients(project: ReportingRow, session?: ClientSession) {
   const ownership = await resolveProjectManagerAssignment(String(project._id), session);
   const manager = ownership.state === "assigned" ? await UserModel.findOne({ _id: ownership.ownerId, role: "site_manager", active: true }).session(session ?? null).lean() : null;
-  const admins = await UserModel.find({ role: "super_admin", active: true }).limit(2).session(session ?? null).lean();
-  return { people: [manager, ...(admins.length === 1 ? admins : [])].filter(Boolean) as ReportingRow[], missing: manager ? [] : ["Project Manager assignment requires reconciliation"] };
+  const admins = await UserModel.find({ role: "super_admin", active: true, deletedAt: null }).session(session ?? null).lean();
+  return { people: [manager, ...admins].filter(Boolean) as ReportingRow[], missing: manager ? [] : ["Project Manager assignment requires reconciliation"] };
 }
 async function queueNotification(input: { recipientId: string; projectId: string; vendorId: string | null; localDate: string; timezone: string; kind: string; assignmentId: string; reasons: string[]; at: Date }, session: ClientSession, audit: AuditService) {
   const id = `execution-notification:${executionDigest([input.recipientId, input.projectId, input.localDate, input.kind])}`;

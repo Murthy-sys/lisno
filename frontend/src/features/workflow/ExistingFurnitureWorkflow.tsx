@@ -8,7 +8,7 @@ import { getFurnitureUoms, performDesignWorkflowAction, projectWorkflowKeys, typ
 import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import "./existingFurnitureWorkflow.css";
 
-const supported = new Set(["furniture_request", "furniture_choice", "furniture_upload", "furniture_dimensions_approve", "furniture_dimensions_return"]);
+const supported = new Set(["furniture_upload", "furniture_dimensions_approve", "furniture_dimensions_return"]);
 interface PersonalItem {
   id: string; name: string; uomId: string; measurementType: "dimensions" | "count";
   length: string; width: string; height: string; quantity: string;
@@ -20,21 +20,88 @@ export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = fals
 }) {
   const [selected, setSelected] = useState<DesignWorkflowAction | null>(null);
   const [notice, setNotice] = useState("");
+  const [choiceRevision, resetChoice] = useState(0);
   const operational = stage.operational;
   if (!operational) return null;
   const request = operational.clientFurnitureRequest;
+  const choice = operational.availableActions.find(action => action.id === "furniture_choice" && action.actor === "client");
   const actions = operational.availableActions.filter(action => supported.has(action.id));
   const names = request?.roomIds.map(id => operational.rooms?.find(room => room.id === id)?.name ?? workflow.furnitureRooms?.find(room => room.id === id)?.name).filter(Boolean);
   return <section className="existing-furniture" aria-label="Existing furniture collection">
     {notice ? <p role="status">{notice}</p> : null}
-    {request ? <div><p>Requested rooms: {names?.join(", ") || "Room details unavailable"}</p>
-      <p>{request.hasFurniture === null ? "Awaiting the Client's furniture details." : request.hasFurniture === false ? "The Client confirmed there is no existing furniture." : request.needsAssistance ? "Lisno assistance requested. Additional charges: to be determined." : "The Client will provide the existing furniture dimensions."}</p></div> : <p>No furniture collection has been requested.</p>}
+    {choice ? <FurnitureChoiceForm key={`${workflow.projectId}:${stage.id}:${request?.responseEventId ?? request?.requestEventId ?? ""}:${choiceRevision}`} workflow={workflow} stage={stage} action={choice} onReset={() => resetChoice(value => value + 1)}
+      blocked={refreshing || refreshError} /> : request?.hasFurniture == null ? <p>Awaiting the Client’s furniture confirmation.</p> : null}
+    {request?.hasFurniture === false ? <p>The Client confirmed there is no existing furniture.</p> : request?.hasFurniture === true ? <div>
+      <p>Rooms: {names?.join(", ") || "Room details unavailable"}</p>
+      <p>{request.needsAssistance ? "Lisno assistance requested. Additional charges: to be determined." : "The Client will provide the existing furniture dimensions."}</p>
+    </div> : null}
     {operational.rooms?.some(room => room.dimensions) ? <FurnitureRequirementsReview key={`${workflow.projectId}:${stage.id}:${operational.version}`} projectId={workflow.projectId} operational={operational} /> : null}
     <div className="existing-furniture__actions">{actions.map(action => <div key={action.id}><Button variant="secondary" disabled={Boolean(action.disabledReason) || refreshError || refreshing} onClick={() => { setNotice(""); setSelected(action); }}>{action.label}</Button>{action.disabledReason ? <p>{action.disabledReason}</p> : null}</div>)}</div>
     {refreshError ? <p role="alert">Refresh the project workflow before changing furniture details.</p> : null}
     {selected ? <FurnitureActionForm key={selected.id} action={selected} workflow={workflow} stage={stage} blocked={refreshError || refreshing}
-      onClose={() => setSelected(null)} onSaved={() => { setSelected(null); setNotice(selected.id === "furniture_choice" ? "Furniture preference saved." : selected.id === "furniture_request" ? "Furniture collection requested from the Client." : selected.id === "furniture_upload" && selected.actor === "client" ? "Furniture dimensions saved and confirmed." : selected.id === "furniture_upload" ? "Dimensions submitted for Client approval." : "Furniture review saved."); }} /> : null}
+      onClose={() => setSelected(null)} onSaved={() => { setSelected(null); setNotice(selected.id === "furniture_upload" && selected.actor === "client" ? "Furniture dimensions saved and confirmed." : selected.id === "furniture_upload" ? "Dimensions submitted for Client approval." : "Furniture review saved."); }} /> : null}
   </section>;
+}
+
+function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
+  workflow: DesignWorkflowView; stage: DesignWorkflowStage; action: DesignWorkflowAction; blocked: boolean; onReset: () => void;
+}) {
+  const id = useId();
+  const refresh = useRefreshDesignWorkflow();
+  const operational = stage.operational!;
+  const request = operational.clientFurnitureRequest;
+  const rooms = workflow.furnitureRooms ?? [];
+  const [hasFurniture, setHasFurniture] = useState(request?.hasFurniture == null ? "" : String(request.hasFurniture));
+  const [assistance, setAssistance] = useState(request?.needsAssistance == null ? "" : String(request.needsAssistance));
+  const [roomIds, setRoomIds] = useState(() => rooms.filter(room => request?.roomIds.includes(room.id)).map(room => room.id));
+  const [draftVersion, setDraftVersion] = useState<number | null>(null);
+  const stale = draftVersion !== null && draftVersion !== operational.version;
+  const command = useRef<{ signature: string; key: string } | null>(null);
+  const [error, setError] = useState("");
+  const submitting = useRef(false);
+  const mutation = useMutation({
+    mutationFn: ({ data, idempotencyKey }: { data: Record<string, unknown>; idempotencyKey: string }) => performDesignWorkflowAction({ projectId: workflow.projectId,
+      stageId: stage.id, expectedVersion: draftVersion ?? operational.version, action: "furniture_choice", data, idempotencyKey, note: "" }),
+    onSuccess: refresh,
+    onError: refresh,
+    onSettled: () => { submitting.current = false; }
+  });
+  const disabled = blocked || stale || Boolean(action.disabledReason) || mutation.isPending || mutation.isSuccess;
+  return <form className="existing-furniture__form" aria-label={action.label} noValidate onSubmit={event => {
+    event.preventDefault();
+    if (disabled || submitting.current) return;
+    if (!hasFurniture) { setError("Choose Yes or No."); return; }
+    if (hasFurniture === "true" && !roomIds.length) { setError("Select at least one room."); return; }
+    if (hasFurniture === "true" && !assistance) { setError("Choose whether you need assistance."); return; }
+    setError(""); submitting.current = true;
+    const data = hasFurniture === "true" ? { hasFurniture: true, roomIds, needsAssistance: assistance === "true" } : { hasFurniture: false };
+    const signature = JSON.stringify(data);
+    if (command.current?.signature !== signature) command.current = { signature, key: crypto.randomUUID() };
+    mutation.mutate({ data, idempotencyKey: command.current.key });
+  }}>
+    <fieldset disabled={disabled}>
+      <Field id={`${id}-furniture`} label="Do you have existing furniture?" required>{props => <Select {...props} value={hasFurniture} onChange={event => { setDraftVersion(operational.version); setHasFurniture(event.target.value); setError(""); }}>
+        <option value="">Select</option><option value="true">Yes</option><option value="false">No</option>
+      </Select>}</Field>
+      {hasFurniture === "true" ? <>
+        <fieldset><legend>Rooms with existing furniture</legend>{rooms.map(room => <label key={room.id}>
+          <Checkbox checked={roomIds.includes(room.id)} onChange={event => {
+            setDraftVersion(operational.version);
+            const checked = event.currentTarget.checked;
+            setRoomIds(previous => checked ? [...previous, room.id] : previous.filter(id => id !== room.id)); setError("");
+          }} />{room.name}</label>)}{!rooms.length ? <p>No approved project rooms are available.</p> : null}</fieldset>
+        <Field id={`${id}-assistance`} label="Need Lisno assistance?" required>{props => <Select {...props} value={assistance} onChange={event => { setDraftVersion(operational.version); setAssistance(event.target.value); setError(""); }}>
+          <option value="">Select</option><option value="true">Yes</option><option value="false">No, I will provide the dimensions</option>
+        </Select>}</Field>
+        {assistance === "true" ? <p>Additional fee 3000 will charge per visit and this will be updated in invoice/quotaion.</p> : null}
+      </> : null}
+      <div><Button type="submit" busy={mutation.isPending} disabled={disabled}>{action.label}</Button></div>
+    </fieldset>
+    {stale ? <p role="alert">The project workflow changed. <Button variant="quiet" onClick={onReset}>Review current furniture details</Button></p> : null}
+    {action.disabledReason ? <p>{action.disabledReason}</p> : null}
+    {error ? <p role="alert">{error}</p> : null}
+    {mutation.isError ? <p role="alert">{mutation.error instanceof Error ? mutation.error.message : "The furniture choice could not be saved."}</p> : null}
+  </form>;
 }
 
 function FurnitureActionForm({ action, workflow, stage, blocked, onClose, onSaved }: {
@@ -47,15 +114,13 @@ function FurnitureActionForm({ action, workflow, stage, blocked, onClose, onSave
   const upload = action.id === "furniture_upload";
   const review = action.id === "furniture_dimensions_approve" || action.id === "furniture_dimensions_return";
   const selfEntry = upload && action.actor === "client";
-  const rooms = action.id === "furniture_request" ? workflow.furnitureRooms ?? [] : (operational.rooms ?? []).filter(room =>
+  const rooms = (operational.rooms ?? []).filter(room =>
     request?.roomIds.includes(room.id) && (upload ? !room.dimensions || room.dimensions.status === "changes_requested" : !review || room.dimensions && (
       action.actor === "client" ? room.dimensions.provenance === "designer_assisted" && room.dimensions.status === "pending"
         : action.id === "furniture_dimensions_return" && room.dimensions.provenance === "client_self" && room.dimensions.status === "approved")));
   const [version] = useState(operational.version);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [roomIds, setRoomIds] = useState(() => rooms.map(room => room.id));
-  const [hasFurniture, setHasFurniture] = useState<string>(request?.hasFurniture == null ? "" : String(request.hasFurniture));
-  const [assistance, setAssistance] = useState<string>(request?.needsAssistance == null ? "" : String(request.needsAssistance));
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -84,36 +149,30 @@ function FurnitureActionForm({ action, workflow, stage, blocked, onClose, onSave
   const submit = () => {
     if (disabled || submitting.current) return;
     let data: Record<string, unknown>;
-    if (action.id === "furniture_choice") {
-      if (!hasFurniture || hasFurniture === "true" && !assistance) { setError("Choose whether you have existing furniture and need assistance."); return; }
-      data = { hasFurniture: hasFurniture === "true", ...(hasFurniture === "true" ? { needsAssistance: assistance === "true" } : {}) };
+    if (!roomIds.length) { setError("Select at least one room."); return; }
+    if (review) {
+      if (action.id === "furniture_dimensions_return" && !note.trim()) { setError("Explain which measurements need correction."); return; }
+      data = { submissions: roomIds.map(roomId => ({ roomId, submissionEventId: submissions.get(roomId) })) };
     } else {
-      if (!roomIds.length && !(action.id === "furniture_request" && rooms.length === 0)) { setError("Select at least one room."); return; }
-      if (action.id === "furniture_request") data = { roomIds };
-      else if (review) {
-        if (action.id === "furniture_dimensions_return" && !note.trim()) { setError("Explain which measurements need correction."); return; }
-        data = { submissions: roomIds.map(roomId => ({ roomId, submissionEventId: submissions.get(roomId) })) };
-      } else {
-        if (!uoms.data || uoms.isError) { setError("Load the configured units before submitting dimensions."); return; }
-        if (selfEntry && !confirmed) { setError("Confirm that you have checked the measurements."); return; }
-        const parsed = [];
-        for (const roomId of roomIds) {
-          if (!items[roomId]?.length) { setError("Add at least one furniture item for each selected room."); return; }
-          const rowItems = [];
-          for (const item of items[roomId]!) {
-            if (!item.name.trim() || !uoms.data.some(unit => unit.id === item.uomId)) { setError("Enter an item name and select a configured unit for each item."); return; }
-            if (item.measurementType === "count") {
-              if (!/^\d+$/.test(item.quantity.trim()) || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) <= 0) { setError("Enter a positive whole-number count for each count item."); return; }
-              rowItems.push({ id: item.id, name: item.name.trim(), uomId: item.uomId, measurementType: "count", quantity: Number(item.quantity) });
-            } else {
-              if ([item.length, item.width, ...(item.height.trim() ? [item.height] : [])].some(value => !value.trim() || !Number.isFinite(Number(value)) || Number(value) <= 0)) { setError("Enter positive length and width, and a positive height when provided."); return; }
-              rowItems.push({ id: item.id, name: item.name.trim(), uomId: item.uomId, measurementType: "dimensions", length: Number(item.length), width: Number(item.width), ...(item.height.trim() ? { height: Number(item.height) } : {}) });
-            }
+      if (!uoms.data || uoms.isError) { setError("Load the configured units before submitting dimensions."); return; }
+      if (selfEntry && !confirmed) { setError("Confirm that you have checked the measurements."); return; }
+      const parsed = [];
+      for (const roomId of roomIds) {
+        if (!items[roomId]?.length) { setError("Add at least one furniture item for each selected room."); return; }
+        const rowItems = [];
+        for (const item of items[roomId]!) {
+          if (!item.name.trim() || !uoms.data.some(unit => unit.id === item.uomId)) { setError("Enter an item name and select a configured unit for each item."); return; }
+          if (item.measurementType === "count") {
+            if (!/^\d+$/.test(item.quantity.trim()) || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) <= 0) { setError("Enter a positive whole-number count for each count item."); return; }
+            rowItems.push({ id: item.id, name: item.name.trim(), uomId: item.uomId, measurementType: "count", quantity: Number(item.quantity) });
+          } else {
+            if ([item.length, item.width, ...(item.height.trim() ? [item.height] : [])].some(value => !value.trim() || !Number.isFinite(Number(value)) || Number(value) <= 0)) { setError("Enter positive length and width, and a positive height when provided."); return; }
+            rowItems.push({ id: item.id, name: item.name.trim(), uomId: item.uomId, measurementType: "dimensions", length: Number(item.length), width: Number(item.width), ...(item.height.trim() ? { height: Number(item.height) } : {}) });
           }
-          parsed.push({ roomId, items: rowItems });
         }
-        data = { rooms: parsed, ...(selfEntry ? { confirmed: true } : {}) };
+        parsed.push({ roomId, items: rowItems });
       }
+      data = { rooms: parsed, ...(selfEntry ? { confirmed: true } : {}) };
     }
     if (action.requiresProof && !file) { setError("Attach the required evidence document."); return; }
     if (file && !/\.(pdf|png|jpe?g|webp)$/iu.test(file.name)) { setError("Choose a PDF, JPG, PNG or WebP file."); return; }
@@ -123,11 +182,7 @@ function FurnitureActionForm({ action, workflow, stage, blocked, onClose, onSave
     footer={({ requestClose }) => <div className="existing-furniture__actions"><Button type="submit" form={`${id}-form`} busy={mutation.isPending} disabled={disabled || upload && (uoms.isPending || uoms.isError)}>{action.label}</Button><Button variant="secondary" disabled={mutation.isPending} onClick={requestClose}>Cancel</Button></div>}>
     <form id={`${id}-form`} className="existing-furniture__form" noValidate aria-label={action.label} onSubmit={event => { event.preventDefault(); submit(); }}>
       <fieldset disabled={disabled}>
-        {action.id === "furniture_choice" ? <>
-          <Field id={`${id}-has-furniture`} label="Do you have existing furniture?" required>{props => <Select {...props} value={hasFurniture} onChange={event => { setHasFurniture(event.target.value); setAssistance(""); setDirty(true); }}><option value="">Select</option><option value="true">Yes</option><option value="false">No</option></Select>}</Field>
-          {hasFurniture === "true" ? <Field id={`${id}-assistance`} label="Need Lisno assistance?" required>{props => <Select {...props} value={assistance} onChange={event => { setAssistance(event.target.value); setDirty(true); }}><option value="">Select</option><option value="true">Yes</option><option value="false">No, I will provide the dimensions</option></Select>}</Field> : null}
-          {hasFurniture === "true" && assistance === "true" ? <p>Additional charges: to be determined. Your team will confirm the fee separately.</p> : null}
-        </> : <fieldset><legend>{review ? "Rooms to review" : "Rooms"}</legend>{rooms.map(room => <label key={room.id}><Checkbox checked={roomIds.includes(room.id)} onChange={event => { setRoomIds(previous => event.target.checked ? [...previous, room.id] : previous.filter(value => value !== room.id)); setDirty(true); }} />{room.name}</label>)}{!rooms.length ? <p>No applicable project rooms are available.</p> : null}</fieldset>}
+        <fieldset><legend>{review ? "Rooms to review" : "Rooms"}</legend>{rooms.map(room => <label key={room.id}><Checkbox checked={roomIds.includes(room.id)} onChange={event => { setRoomIds(previous => event.target.checked ? [...previous, room.id] : previous.filter(value => value !== room.id)); setDirty(true); }} />{room.name}</label>)}{!rooms.length ? <p>No applicable project rooms are available.</p> : null}</fieldset>
         {upload ? <>
           {uoms.isPending ? <p role="status">Loading configured units…</p> : uoms.isError ? <p role="alert">Units could not be loaded. <Button variant="secondary" onClick={() => void uoms.refetch()}>Retry units</Button></p> : null}
           {rooms.filter(room => roomIds.includes(room.id)).map(room => <section className="existing-furniture__room" key={room.id} aria-label={`Furniture in ${room.name}`}><h3>{room.name}</h3>

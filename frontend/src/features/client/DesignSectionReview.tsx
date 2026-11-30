@@ -215,8 +215,8 @@ export function DesignSectionReview({ projectId, mode, hideWhenEmpty = false, co
       </Dialog> : null}
     </section>
   );
-  return collapsible ? <details className="client-project-disclosure" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary>Design review <span>{progress.awaitingReview ? `${progress.awaitingReview} awaiting review` : `${sections.length} reviewed ${sections.length === 1 ? "plan" : "plans"}`}</span></summary>
+  return collapsible ? <details className="ui-expansion-panel client-project-disclosure" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary className="ui-expansion-trigger">Design review <span>{progress.awaitingReview ? `${progress.awaitingReview} awaiting review` : `${sections.length} reviewed ${sections.length === 1 ? "plan" : "plans"}`}</span></summary>
     {expanded ? content : null}
   </details> : content;
 }

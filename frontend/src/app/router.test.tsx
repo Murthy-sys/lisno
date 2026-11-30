@@ -715,7 +715,7 @@ describe("project quotation route", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
       const path = apiRequestPath(input);
       if (path === "/api/v1/auth/me") return Response.json({ data: { id: `${role}-one`, name: "Quotation viewer", email: "quotation@example.test", role } });
-      if (path === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(role, ["estimation.quotation.read"]) });
+      if (path === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(role, [role === "client" ? "estimation.client_estimate.list" : "estimation.quotation.read"]) });
       if (path === "/api/v1/projects/project-one/quotation") return Response.json({ data: {
         projectId: "project-one", estimateId: "estimate-one", estimateVersion: 3, workflowVersion: 3,
         pricedRevision: 1, phase: "pre", status: "sent_to_client", reviewState: "ready_for_approval",
@@ -727,8 +727,13 @@ describe("project quotation route", () => {
       throw new Error(`Unhandled request: ${path}`);
     });
     const { router } = renderApp(["/projects/project-one/quotation"]);
-    expect(await screen.findByRole("heading", { name: "Estimation", level: 1 })).toBeVisible();
-    expect(await screen.findByText("₹6,280.00")).toBeVisible();
+    if (role === "client") {
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => apiRequestPath(input) === "/api/v1/client/estimates")).toBe(true));
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => apiRequestPath(input).includes("/project-one/quotation"))).toBe(false);
+      expect(screen.queryByText("₹6,280.00")).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByText("₹6,280.00")).toBeVisible();
+    }
     expect(router.state.location.pathname).toBe("/projects/project-one/quotation");
     expect(screen.getByRole("link", { name: role === "client" ? "Back to project" : "Back to design plans" }))
       .toHaveAttribute("href", role === "client" ? "/client/projects/project-one" : "/designer/design-plans");

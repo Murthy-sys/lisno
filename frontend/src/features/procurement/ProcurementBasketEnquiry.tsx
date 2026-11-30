@@ -380,7 +380,7 @@ function BasketWhatsAppInvitation({ projectId, basketId, enquiryId, vendorId, ve
 
 function EarlierEnquiry({ projectId, basketId, enquiry }: { projectId: string; basketId: string; enquiry: BasketEnquiry }) {
   const [open, setOpen] = useState(false);
-  return <li><details onToggle={(event) => setOpen(event.currentTarget.open)}><summary>Enquiry {enquiry.id.slice(0, 8)} · {enquiry.status.replaceAll("_", " ")} · {enquiry.lines.length} lines</summary>
+  return <li><details className="ui-expansion-panel" onToggle={(event) => setOpen(event.currentTarget.open)}><summary className="ui-expansion-trigger">Enquiry {enquiry.id.slice(0, 8)} · {enquiry.status.replaceAll("_", " ")} · {enquiry.lines.length} lines</summary>
     {open ? <div className="procurement-basket__earlier-content">{enquiry.status === "issued"
       ? <ProcurementBasketMonitor projectId={projectId} basketId={basketId} enquiry={enquiry} readOnly />
       : <p>No issued work order is available for this earlier enquiry.</p>}</div> : null}
@@ -476,7 +476,7 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
       {preparation.isError ? <p role="alert" className="procurement-basket__error">{procurementError(preparation.error, "The approved estimate could not be checked.")} <button type="button" onClick={() => void preparation.refetch()}>Retry estimate check</button></p> : preparation.isPending ? <p role="status" className="procurement-basket__directory-status">Checking the current approved estimate…</p> : null}
       {enquiry ? <BasketSourceReconciliation enquiry={enquiry} target={basket.preparationSource} disabled={paused} /> : null}
       <div id={stageTargets[0]} className="procurement-basket__stage-content" tabIndex={-1}>
-        {enquiry?.boqRevisionId && (enquiry.status === "sent" || enquiry.status === "draft") ? <details className="procurement-basket__revision"><summary>{enquiry.status === "draft" ? "Revise saved BOQ" : "Revise sent BOQ"}</summary><section className="procurement-basket__notice procurement-basket__section-head" aria-label="Sent BOQ revision"><p>{enquiry.status === "draft"
+        {enquiry?.boqRevisionId && (enquiry.status === "sent" || enquiry.status === "draft") ? <details className="procurement-basket__revision ui-expansion-panel"><summary className="ui-expansion-trigger">{enquiry.status === "draft" ? "Revise saved BOQ" : "Revise sent BOQ"}</summary><section className="procurement-basket__notice procurement-basket__section-head" aria-label="Sent BOQ revision"><p>{enquiry.status === "draft"
           ? "The saved BOQ has undelivered invitations. Retry them below, or revise and resend the BOQ."
           : staleSentBoq
           ? enquiry.vendorScopeCurrent
@@ -485,14 +485,14 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
           : revisionRequested ? "Sending this revised BOQ will supersede current vendor links and bids for the sent revision." : "Revising this BOQ supersedes current vendor links and bids for that revision."}</p><button type="button" disabled={paused} onClick={() => setRevisionRequested((current) => !current)}>{revisionRequested ? "Cancel revision" : "Start BOQ revision"}</button></section></details> : null}
         {preparation.isPending ? null : <BasketBoqEditor key={`${basket.id}:${enquiry?.id ?? "new"}:${revisionRequested ? "revise" : "view"}`} projectId={projectId} basket={basket} enquiry={enquiry} frozen={paused} reviseSent={revisionRequested} preparationDigest={basket.preparationDigest} vendorFrozenReason={vendorFrozenReason} afterChange={async () => { await refresh(); setRevisionRequested(false); }} />}
       </div>
-      {enquiry && hasDelivery ? <div id={stageTargets[1]} className="procurement-basket__stage-content" tabIndex={-1}><details className="procurement-basket__delivery"><summary>Invitation status and WhatsApp</summary><BasketInvitationDelivery projectId={projectId} basketId={basket.id} enquiry={enquiry} frozen={paused || enquiry.vendorScopeCurrent === false} readinessReason={staleActionReason || readinessReason} afterResend={refresh} /></details></div> : null}
+      {enquiry && hasDelivery ? <div id={stageTargets[1]} className="procurement-basket__stage-content" tabIndex={-1}><details className="procurement-basket__delivery ui-expansion-panel"><summary className="ui-expansion-trigger">Invitation status and WhatsApp</summary><BasketInvitationDelivery projectId={projectId} basketId={basket.id} enquiry={enquiry} frozen={paused || enquiry.vendorScopeCurrent === false} readinessReason={staleActionReason || readinessReason} afterResend={refresh} /></details></div> : null}
       {enquiry && hasComparison ? <div id={stageTargets[2]} className="procurement-basket__stage-content" tabIndex={-1}>
         {staleSentBoq ? <p role="status" className="procurement-basket__notice">These responses belong to the previous frozen BOQ. Revise and resend before awarding.</p> : null}
         <ProcurementBasketComparison projectId={projectId} basketId={basket.id} enquiry={enquiry} frozen={paused || staleSentBoq} collaborative={Boolean(basket.preparationSource)} issueReadiness={issueReadiness} invitationBlocker={staleActionReason || readinessReason} afterChange={refresh} />
       </div> : null}
       </div>
       {enquiry?.status === "issued" ? <div id={stageTargets[3]} className="procurement-basket__stage-content procurement-basket__issued-stage" tabIndex={-1}><ProcurementBasketMonitor projectId={projectId} basketId={basket.id} enquiry={enquiry} /></div> : null}
-      {earlierEnquiries.length ? <details className="procurement-basket__old-enquiries"><summary>Earlier enquiries ({earlierEnquiries.length})</summary><ul>{earlierEnquiries.map((item) => <EarlierEnquiry key={item.id} projectId={projectId} basketId={basket.id} enquiry={item} />)}</ul></details> : null}
+      {earlierEnquiries.length ? <details className="procurement-basket__old-enquiries ui-expansion-panel"><summary className="ui-expansion-trigger">Earlier enquiries ({earlierEnquiries.length})</summary><ul>{earlierEnquiries.map((item) => <EarlierEnquiry key={item.id} projectId={projectId} basketId={basket.id} enquiry={item} />)}</ul></details> : null}
     </>}
   </section>;
 }

@@ -51,12 +51,10 @@
 .management-review__list li > span { color: var(--color-text-muted); font: var(--type-metadata); }
 .management-review__note { font: var(--type-metadata); color: var(--color-text-muted); }
 .management-team { border: 1px solid var(--color-border); border-radius: var(--radius-surface); background: var(--color-surface); min-inline-size: 0; }
-.management-team__toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); inline-size: 100%; padding: var(--space-4); text-align: start; border: 0; border-radius: var(--radius-surface); color: var(--color-text); background: transparent; cursor: pointer; }
+.management-team__toggle { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); inline-size: 100%; padding: var(--space-4); text-align: start; border: 0; border-radius: var(--radius-surface); color: var(--color-text); background: transparent; cursor: pointer; }
 .management-team__toggle > span { display: grid; gap: var(--space-1); min-inline-size: 0; }
 .management-team__toggle strong { font: var(--type-heading-3); }
 .management-team__toggle span span { font: var(--type-metadata); color: var(--color-text-muted); }
-.management-team__toggle svg { inline-size: 1rem; flex-shrink: 0; }
-.management-team__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .management-team__toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .management-team__body { padding: 0 var(--space-4) var(--space-4); }
 .management-team__projects { display: flex; flex-wrap: wrap; list-style: none; margin: 0; padding: var(--space-2) 0; gap: var(--space-3); }

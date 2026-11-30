@@ -382,6 +382,7 @@ function registeredElement(path: RegisteredFrontendPath, children: ReactNode) {
   return (
     <PermissionRoute
       permission={route.permission}
+      rolePermissions={"rolePermissions" in route ? route.rolePermissions : undefined}
       presentationRoles={route.presentationRoles}
     >
       {children}

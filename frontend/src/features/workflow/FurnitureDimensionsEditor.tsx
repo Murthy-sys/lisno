@@ -121,15 +121,14 @@ export function FurnitureDimensionsEditor({ projectId, rooms, draft, onChange, u
       const roomOpen = openRoomIds.includes(room.id);
       const approvedSize = formatApprovedRoomSize(room.estimateDimensions);
       const roomPanelId = `${id}-${room.id}-items`;
-      return <fieldset className="furniture-dimensions-editor__room" key={room.id}>
+      return <fieldset className="ui-expansion-panel furniture-dimensions-editor__room" key={room.id}>
       <legend className="sr-only">{room.name} dimensions</legend>
-      <button type="button" className="furniture-dimensions-editor__room-toggle" aria-expanded={roomOpen} aria-controls={roomPanelId} onClick={() => {
+      <button type="button" className="ui-expansion-trigger furniture-dimensions-editor__room-toggle" aria-expanded={roomOpen} aria-controls={roomPanelId} onClick={() => {
         setOpenRoomIds((current) => roomOpen ? current.filter((candidate) => candidate !== room.id) : [...current, room.id]);
         if (!roomOpen && room.estimateItems[0]) setOpenItems((current) => current[room.id] === undefined ? { ...current, [room.id]: [room.estimateItems[0]!.id] } : current);
       }}>
         <span className="furniture-dimensions-editor__room-summary"><strong>{room.name}</strong><span>{room.estimateItems.length} selected {room.estimateItems.length === 1 ? "item" : "items"}</span></span>
         <span className="furniture-dimensions-editor__room-reference">{approvedSize ? <>Approved estimate room size <strong>{approvedSize}</strong></> : "Approved estimate room size unavailable"}</span>
-        <span className="furniture-dimensions-editor__disclosure" aria-hidden="true" />
       </button>
       <div id={roomPanelId} className="furniture-dimensions-editor__room-content" hidden={!roomOpen}>
       {room.dimensions?.returnReason ? <p className="furniture-dimensions-editor__feedback"><strong>Client requested changes:</strong> {room.dimensions.returnReason}</p> : null}
@@ -143,12 +142,11 @@ export function FurnitureDimensionsEditor({ projectId, rooms, draft, onChange, u
         const itemOpen = openItems[room.id]?.includes(source.id) ?? false;
         const itemPanelId = `${id}-${room.id}-${index}-fields`;
         const itemError = validationTarget?.roomId === room.id && validationTarget.estimateItemId === source.id ? validationError : undefined;
-        return <fieldset className={`furniture-dimensions-editor__item${item.measurementType === "count" ? " furniture-dimensions-editor__item--count" : ""}`} key={source.id}>
+        return <fieldset className={`ui-expansion-panel furniture-dimensions-editor__item${item.measurementType === "count" ? " furniture-dimensions-editor__item--count" : ""}`} key={source.id}>
           <legend className="sr-only">{source.name} measurements</legend>
-          <button type="button" className="furniture-dimensions-editor__item-toggle" aria-expanded={itemOpen} aria-controls={itemPanelId} onClick={() => setOpenItems((current) => ({ ...current, [room.id]: itemOpen ? (current[room.id] ?? []).filter((candidate) => candidate !== source.id) : [...(current[room.id] ?? []), source.id] }))}>
+          <button type="button" className="ui-expansion-trigger furniture-dimensions-editor__item-toggle" aria-expanded={itemOpen} aria-controls={itemPanelId} onClick={() => setOpenItems((current) => ({ ...current, [room.id]: itemOpen ? (current[room.id] ?? []).filter((candidate) => candidate !== source.id) : [...(current[room.id] ?? []), source.id] }))}>
             <span className="furniture-dimensions-editor__item-summary"><strong>{source.name}</strong>{source.specification && source.specification !== source.name ? <span>{source.specification}</span> : null}</span>
             <span className="furniture-dimensions-editor__quantity">Estimate <strong>{source.quantity.toLocaleString("en-IN")} {source.uom}</strong></span>
-            <span className="furniture-dimensions-editor__disclosure" aria-hidden="true" />
           </button>
           <div id={itemPanelId} className="furniture-dimensions-editor__item-content" hidden={!itemOpen}>
           <p className="furniture-dimensions-editor__actual-label">Actual site measurements</p>

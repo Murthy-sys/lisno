@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
 import { InlineMessage } from "../../components/ui/InlineMessage";
@@ -131,9 +131,9 @@ export const KnowledgeQualityChecklistEditor = forwardRef<KnowledgeQualityCheckl
           const invalid = validationAttempt > 0 && issues.some(issue => issue.path.startsWith(`parameters.${index}.`));
           const evidence = value.evidence && typeof value.evidence === "object" && !Array.isArray(value.evidence) ? value.evidence as KnowledgeJsonObject : {};
           const rowName = qualityText(value.label) || "New quality check";
-          return <tr key={key} data-expanded={expanded.has(key)} data-invalid={invalid || undefined}>
+          return <tr key={key} className="knowledge-quality-table__expandable-row" data-expanded={expanded.has(key)} data-invalid={invalid || undefined}>
             <td className="knowledge-quality-table__number" data-label="Number">{index + 1}</td>
-            <th scope="row" className="knowledge-quality-table__question"><strong>{rowName}</strong>{qualityText(value.instructions) ? <span>{qualityText(value.instructions)}</span> : null}<Button className="knowledge-quality-table__mobile-details" variant="quiet" size="compact" aria-expanded={expanded.has(key)} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next; })}>{expanded.has(key) ? "Hide details" : "Show details"}<ChevronDown aria-hidden="true" /></Button></th>
+            <th scope="row" className="knowledge-quality-table__question"><strong>{rowName}</strong>{qualityText(value.instructions) ? <span>{qualityText(value.instructions)}</span> : null}<Button className="knowledge-quality-table__mobile-details ui-expansion-trigger" variant="quiet" size="compact" aria-expanded={expanded.has(key)} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next; })}>{expanded.has(key) ? "Hide details" : "Show details"}</Button></th>
             <td className="knowledge-quality-table__stage" data-label="Stage"><span className={`knowledge-quality-stage knowledge-quality-stage--${stage.key}`}>{stage.label}</span></td>
             <td className="knowledge-quality-table__detail" data-label="Type"><span>{QUALITY_TYPE_LABELS[qualityText(value.type)] ?? (qualityText(value.type) || "Not selected")}</span>{qualityText(value.checkMethod) ? <small>{QUALITY_METHOD_LABELS[qualityText(value.checkMethod)] ?? qualityText(value.checkMethod)}</small> : null}</td>
             <td className="knowledge-quality-table__detail knowledge-quality-table__controls" data-label="Controls"><QualityControlsSummary parameter={value} qualityOptions={qualityOptions} /></td>

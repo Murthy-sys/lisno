@@ -258,15 +258,14 @@ describe("Super Admin dashboard routes", () => {
     }
   });
 
-  it("rechecks the sole-active invariant before aggregation", async () => {
-    const repository = createMemoryRepository();
-    vi.spyOn(repository, "countActiveUsersByRole").mockResolvedValue(2);
-    const aggregate = vi.spyOn(repository, "readSuperAdminDashboardOverview");
-    const response = await request(createApp(repository))
-      .get("/api/v1/admin/dashboard/overview")
-      .set("Authorization", bearer("user-super-admin", "super_admin"))
-      .expect(401);
-    expect(response.body.error.code).toBe("INVALID_TOKEN");
-    expect(aggregate).not.toHaveBeenCalled();
+  it("returns the same portfolio to three signed-in Super Admins", async () => {
+    const data = structuredClone(demoSeedData);
+    const original = data.users.find(user => user.role === "super_admin")!;
+    const ids = [original.id, "peer-a", "peer-b"];
+    for (const [index, id] of ids.slice(1).entries()) data.users.push({ ...original, superAdminSeat: index + 2, id, name: id, email: id + "@example.test", emailNormalized: id + "@example.test" });
+    const app = createApp(createMemoryRepository(data));
+    const responses = await Promise.all(ids.map(id => request(app).get("/api/v1/admin/dashboard/overview").set("Authorization", bearer(id, "super_admin")).expect(200)));
+    expect(responses[1]!.body.data).toEqual(responses[0]!.body.data);
+    expect(responses[2]!.body.data).toEqual(responses[0]!.body.data);
   });
 });

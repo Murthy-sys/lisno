@@ -8,6 +8,7 @@ export interface ProjectDesignRequirement {
   note: string | null; details: string | null; checklist: Array<{ id: string; text: string }>;
   checkedPointIds: string[]; completedAt: string | null; completedById: string | null;
   deferredReason: string | null; dueAt: string | null; availableActions: DesignRequirementAction[];
+  materialSelectionId?: string;
 }
 export interface ProjectDesignRequirements {
   version: number; sourceToken: string; entries: ProjectDesignRequirement[]; blockers: string[]; canReadInternal: boolean;

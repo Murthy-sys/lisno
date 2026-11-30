@@ -3,7 +3,7 @@ import { projectExecutionChoice } from "../src/domain/project-execution-choice.j
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { RepositoryConflictError } from "../src/repositories/types.js";
 import { createDesignWorkflowStateService, workflowActionSchema } from "../src/services/design-workflow-state.service.js";
-import { executionChoiceFixture, CHOICE_NOW, KEYS_AT } from "./fixtures/execution-choice.js";
+import { approvedChoiceEstimate, executionChoiceFixture, CHOICE_NOW, KEYS_AT } from "./fixtures/execution-choice.js";
 
 describe("Permanent project execution choice", () => {
   it.each(["option_1", "option_2"])("saves %s once with server identity, sequence and immutable audit, without changing workflow business state", async optionId => {
@@ -34,22 +34,28 @@ describe("Permanent project execution choice", () => {
     }
   });
 
-  it.each([{}, { handedOverAt: KEYS_AT }, { receivedAt: KEYS_AT }, { handedOverAt: KEYS_AT, receivedAt: KEYS_AT }])("requires complete keys: %j", async keys => {
+  it.each([{}, { handedOverAt: KEYS_AT }, { receivedAt: KEYS_AT }])("allows selection independently of key confirmations: %j", async keys => {
     const f = executionChoiceFixture(seed => { seed.designWorkflowStates![0]!.stages.key_collection = keys; });
-    const before = await f.state(), auditBefore = await f.repository.listAuditEvents({});
-    expect(await f.view()).toMatchObject({ status: "waiting_for_keys", canSelect: false });
-    await expect(f.service.act(f.users.client!, f.project.id, f.command, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    expect(await f.state()).toEqual(before); expect(await f.repository.listAuditEvents({})).toEqual(auditBefore);
+    expect(await f.view()).toMatchObject({ status: "available", canSelect: true });
+    expect(await f.view(f.users.designer!)).toMatchObject({ status: "available", canSelect: false });
+    await f.service.act(f.users.client!, f.project.id, f.command, null);
+    expect((await f.state())!.stages.key_collection).toEqual(keys);
   });
 
-  it.each(["invalid-date", "future-date", "missing-confirmation", "premature-completion", "duplicate-stage"])("fails closed for %s", async corruption => {
+  it("waits for the approved estimate even when keys were collected", async () => {
     const f = executionChoiceFixture(seed => {
-      const keys = seed.designWorkflowStates![0]!.stages.key_collection!;
-      if (corruption === "invalid-date") keys.receivedAt = "bad-date";
-      if (corruption === "future-date") keys.receivedAt = "2030-01-01T00:00:00.000Z";
-      if (corruption === "missing-confirmation") delete keys.handedOverAt;
-      if (corruption === "premature-completion") keys.completedAt = "2026-11-25T00:00:00.000Z";
-      if (corruption === "duplicate-stage") seed.projects[0]!.designWorkflowStages!.push({ ...seed.projects[0]!.designWorkflowStages![2]!, id: "duplicate-keys" });
+      seed.estimateSummaries = [];
+      seed.designWorkflowStates![0]!.stages.key_collection = { completedAt: KEYS_AT, receivedAt: KEYS_AT, handedOverAt: KEYS_AT };
+    });
+    const before = await f.state();
+    expect(await f.view()).toMatchObject({ status: "waiting_for_estimate_approval", canSelect: false });
+    await expect(f.service.act(f.users.client!, f.project.id, f.command, null)).rejects.toMatchObject({ status: 409 });
+    expect(await f.state()).toEqual(before);
+  });
+
+  it("fails closed for an ambiguous stage reference", async () => {
+    const f = executionChoiceFixture(seed => {
+      seed.projects[0]!.designWorkflowStages!.push({ ...seed.projects[0]!.designWorkflowStages![2]!, id: "duplicate-keys" });
     });
     expect(await f.view()).toMatchObject({ status: "unavailable", canSelect: false });
     await expect(f.service.act(f.users.client!, f.project.id, f.command, null)).rejects.toMatchObject({ status: expect.any(Number) });
@@ -111,9 +117,14 @@ describe("Permanent project execution choice", () => {
   });
 
   it("preserves a choice during unrelated writes and replays without another version increment", async () => {
-    const f = executionChoiceFixture();
+    const f = executionChoiceFixture(seed => {
+      seed.designWorkflowStates![0]!.stages = { internal_kickoff: { completedAt: KEYS_AT }, client_kickoff: { completedAt: KEYS_AT },
+        key_collection: { handedOverAt: KEYS_AT, receivedAt: KEYS_AT, completedAt: KEYS_AT } };
+    });
+    const stages = (await f.state())!.stages;
     await f.service.act(f.users.client!, f.project.id, f.command, null);
     const saved = (await f.state())!;
+    expect(saved.stages).toEqual(stages);
     await f.service.act(f.users.client!, f.project.id, { action: "measurement_access_block", expectedVersion: saved.version, idempotencyKey: "site-access-block-later", stageId: `${f.project.id}:design-stage:site_measurement`, data: {}, note: "Site closed temporarily" }, null);
     const later = (await f.state())!;
     expect(later.executionChoice).toEqual(saved.executionChoice); expect(later.history[0]).toEqual(saved.history[0]);
@@ -139,7 +150,7 @@ describe("Permanent project execution choice", () => {
     const saved = (await f.state())!; saved.history = [];
     const seed = { ...f.seed, designWorkflowStates: [saved] }, repository = createMemoryRepository(seed);
     const service = createDesignWorkflowStateService(repository, f.audit, () => CHOICE_NOW);
-    expect(projectExecutionChoice(f.project, saved, f.users.client!, CHOICE_NOW)).toMatchObject({ status: "unavailable", canSelect: false });
+    expect(projectExecutionChoice(f.project, saved, f.users.client!, "awaiting_approval")).toMatchObject({ status: "unavailable", canSelect: false });
     await expect(service.act(f.users.client!, f.project.id, { ...f.command, expectedVersion: 4, idempotencyKey: "corrupt-replacement" }, null)).rejects.toMatchObject({ code: "EXECUTION_CHOICE_UNAVAILABLE" });
   });
 
@@ -149,7 +160,12 @@ describe("Permanent project execution choice", () => {
       const state = seed.designWorkflowStates![0]!; state.estimationWorkflowVersion = 3;
       state.stages.site_measurement = { completedAt: KEYS_AT };
       state.stages.existing_furniture_dimensions = { acceptedAt: KEYS_AT, noExistingFurniture: true, rooms: [] };
-      seed.estimateSummaries = []; seed.projectWorkflowAssignments = [];
+      const project = seed.projects[0]!;
+      const { estimate, estimation, round } = approvedChoiceEstimate(project.id, project.clientId!);
+      seed.estimateSummaries = [{ ...estimate, estimation }];
+      seed.estimateReviewRounds = [{ ...round, lineItems: [] }];
+      seed.projectStatusEstimateEvidence = [{ projectId: project.id, estimates: [{ ...estimate, estimation }], rounds: [round], financeSource: null }];
+      seed.projectWorkflowAssignments = [];
     });
     const before = (await f.state())!;
     await f.service.act(f.users.client!, f.project.id, f.command, null);
@@ -157,6 +173,6 @@ describe("Permanent project execution choice", () => {
     expect(saved.stages).toEqual(before.stages);
     expect(saved.designStartedAt).toBeUndefined(); expect(saved.quotationLocked).toBeUndefined();
     await expect(f.service.act(f.users.client!, f.project.id, f.command, null)).resolves.toMatchObject({ replayed: true });
-    expect(projectExecutionChoice(f.project, saved, f.users.client!, CHOICE_NOW).status).toBe("locked");
+    expect(projectExecutionChoice(f.project, saved, f.users.client!, "awaiting_approval").status).toBe("locked");
   });
 });

@@ -1,3 +1,4 @@
+import { userInvitationKeys } from "./userInvitationsApi";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type RefObject } from "react";
 
@@ -53,6 +54,7 @@ export function UserDeletionDialog({
       // separately from the successful deletion, and cannot become a delete error.
       await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: adminUserKeys.all }),
+        queryClient.invalidateQueries({ queryKey: userInvitationKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: adminProjectKeys.all }),
         queryClient.invalidateQueries({ queryKey: ownAccessRequestKeys.all }),
@@ -82,15 +84,12 @@ export function UserDeletionDialog({
     }
   });
 
-  const protectedUser = currentUser?.role === "super_admin";
-  const blocked = mutation.isPending || !directoryReady || !currentUser || protectedUser || needsReview;
+  const blocked = mutation.isPending || !directoryReady || !currentUser || needsReview;
   const message = !directoryReady
     ? "Refresh the directory before deleting this user."
     : !currentUser
       ? "This user is no longer in the current directory view. Close this dialog and locate the account again."
-      : protectedUser
-        ? "The Super Admin account cannot be deleted."
-        : needsReview
+      : needsReview
           ? "The user changed elsewhere. Review the latest details before confirming deletion again."
           : error;
 

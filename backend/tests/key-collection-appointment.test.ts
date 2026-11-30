@@ -55,6 +55,7 @@ function setup(configure?: (seed: SeedData) => void) {
   }, evidence);
   const kickoffs = async () => {
     await act(designer, "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: new Date(now).toISOString() }, proof);
+    await act(client, "execution_path_select", { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true });
     await act(client, "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(row => row.action === "internal_kickoff_complete")!.id });
   };
   return { seed, project, client, designer, admin, repository, service, state, view, schedule, act, kickoffs, advance: (ms: number) => { now += ms; } };

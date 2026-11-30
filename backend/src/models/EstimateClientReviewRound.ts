@@ -323,7 +323,7 @@ const estimateClientReviewRoundSchema = new Schema(
       maxlength: 64,
       match: ESTIMATE_DELIVERY_FAILURE_CODE
     },
-    assignedAdminId: { type: String, ref: "User", required: true },
+    assignedAdminId: { type: String, ref: "User", default: null },
     status: {
       type: String,
       enum: ESTIMATE_CLIENT_REVIEW_STATUSES,

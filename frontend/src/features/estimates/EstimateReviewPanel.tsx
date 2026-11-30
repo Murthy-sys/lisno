@@ -7,7 +7,6 @@ import { useAuth } from "../../auth/AuthProvider";
 import { Button } from "../../components/ui/Button";
 import { Select, Textarea } from "../../components/ui/Field";
 import { DownloadButton } from "../../components/ui/DownloadButton";
-import { ClientSubmittedQuotationPdf } from "../client/ClientSubmittedQuotationPdf";
 import {
   assignEstimateDesigner,
   decideEstimateAsDesigner,
@@ -65,13 +64,14 @@ export function EstimateReviewPanel({ selectedEstimateId, projectId, decisionBlo
   const estimates = projectId ? visibleEstimates.filter((estimate) => estimate.projectId === projectId) : visibleEstimates;
   if (projectId && estimates.length > 1) return <section className={panelClass}><h2>{panelTitle}</h2><p role="alert">The current estimate for this project could not be verified. Please contact your Sales team.</p></section>;
   if (!estimates.length) return <section className={panelClass}><p className="eyebrow">Estimate review</p><h2>{panelTitle}</h2><p className="inline-empty">{projectId ? "No submitted estimate is linked to this project yet. Your Sales team will share it here when it is ready." : "Nothing needs your action right now."}</p></section>;
+  const isClientQueueRefreshing = role === "client" && queue.isFetching;
   const actionableCount = estimates.filter((estimate) => role === "client" ? estimate.publishedReview?.canDecide : canActOnEstimate(role, estimate.status)).length;
 
   return <section className={panelClass} aria-labelledby="estimate-review-title">
-    <header><div><p className="eyebrow">Estimate review</p><h2 id="estimate-review-title">{panelTitle}</h2><p>{projectId ? "Review the submitted scope and pricing, then share your decision." : "Review your submitted estimates and respond to Sales."}</p></div><strong>{actionableCount} awaiting action</strong></header>
+    <header><div><p className="eyebrow">Estimate review</p><h2 id="estimate-review-title">{panelTitle}</h2><p>{projectId ? "Review the submitted scope and pricing, then share your decision." : "Review your submitted estimates."}</p></div><strong>{actionableCount} awaiting action</strong></header>
     <div className="estimate-review-grid">{estimates.map((estimate) => <EstimateReviewCard
       actionable={canActOnEstimate(role, estimate.status)}
-      decisionBlocked={decisionBlocked}
+      decisionBlocked={decisionBlocked || isClientQueueRefreshing}
       showDesignReview={showDesignReview}
       actionError={action.isError && action.variables?.id === estimate.id
         ? action.error
@@ -150,7 +150,7 @@ function EstimateReviewCard({
   </> : null;
 
   if (isClient) {
-    return <article className="estimate-review-card estimate-review-card--client">
+    return <article className="ui-expansion-panel estimate-review-card estimate-review-card--client">
       <div className={`estimate-review-card__client-header${clientExpanded ? " estimate-review-card__client-header--expanded" : ""}`}>
         <h3 id={headingId}>{clientTitle}</h3>
         <strong className="estimate-review-card__total">{publishedReview ? clientEstimateMoney(clientEstimateTotal(publishedReview.snapshot)) : "Estimate unavailable"}</strong>
@@ -165,13 +165,11 @@ function EstimateReviewCard({
             catch (error) { setPdfNeedsRefresh(true); throw error; }
           }}
         /> : null}
-        <button className="estimate-review-card__toggle" type="button" aria-labelledby={headingId} aria-expanded={clientExpanded} aria-controls={detailsId} onClick={() => setClientExpanded((current) => !current)}><span aria-hidden="true">{clientExpanded ? "Hide details" : "View estimate"}</span><span aria-hidden="true">{clientExpanded ? "−" : "+"}</span></button>
+        <button className="ui-expansion-trigger estimate-review-card__toggle" type="button" aria-labelledby={headingId} aria-expanded={clientExpanded} aria-controls={detailsId} onClick={() => setClientExpanded((current) => !current)}><span aria-hidden="true">{clientExpanded ? "Hide details" : "View estimate"}</span></button>
       </div>
       {clientExpanded ? <div className="estimate-review-card__client-content" id={detailsId}>
-        {publishedReview ? <ClientSubmittedQuotationPdf estimate={estimate} onVerificationError={() => setPdfNeedsRefresh(true)} /> : null}
         {pdfNeedsRefresh ? <div className="client-commercial-state" role="status"><p>Refresh the submitted estimate before trying the PDF or making a decision.</p><Button variant="secondary" onClick={async () => { await queryClient.invalidateQueries({ queryKey: estimateWorkflowKeys.client }); setPdfNeedsRefresh(false); }}>Refresh estimate</Button></div> : null}
-        {decisionBlocked ? <p role="status">Save or discard your quotation changes before approving a submitted version.</p> : null}
-        <ClientPublishedEstimate estimate={estimate} decisionBlocked={pdfNeedsRefresh || decisionBlocked} />
+        <ClientPublishedEstimate estimate={estimate} onPdfVerificationError={() => setPdfNeedsRefresh(true)} decisionBlocked={pdfNeedsRefresh || decisionBlocked} />
         {showDesignReview ? <ClientEstimateDesignReview estimate={estimate} /> : null}
       </div> : null}
     </article>;

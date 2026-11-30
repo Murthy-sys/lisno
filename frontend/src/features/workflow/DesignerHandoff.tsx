@@ -11,6 +11,7 @@ import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import "../designer/designerHandoff.css";
 import { collectionCountdown, useServerAdjustedClock } from "./keyCollectionClock";
 import { designWorkflowQueryKey } from "./useDesignWorkflowQuery";
+import { ClientDesignerCard } from "./ClientDesignerCard";
 
 const indiaOffsetMs = 330 * 60_000;
 const appointmentDate = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
@@ -30,6 +31,10 @@ export function DesignerHandoff({ workflow, presentation, refreshing = false, re
   if (!handoff) return presentation === "client" && workflow.estimateApprovalStatus === "approved"
     ? <section className="designer-handoff" aria-label="Designer handoff"><p role="status">Designer assignment details are unavailable. Refresh the project to try again.</p></section> : null;
   if (handoff.state === "awaiting_approval") return null;
+  // Annotated boolean keeps `presentation` un-narrowed so the shared designer/full markup below compiles unchanged.
+  const clientCard: boolean = presentation === "client";
+  if (clientCard) return <ClientDesignerCard handoff={handoff} now={now} showTimer={showTimer}
+    schedule={handoff.state === "awaiting_client_schedule" && handoff.canSchedule ? <KeyCollectionSchedule key={workflow.projectId} workflow={workflow} handoff={handoff} now={now} refreshing={refreshing} refreshError={refreshError} /> : null} />;
   const appointment = handoff.appointment;
   const received = appointment?.receivedAt;
   const complete = handoff.state === "completed" || Boolean(appointment?.completedAt);

@@ -194,8 +194,8 @@ const KnowledgeBasketQualityEditor = forwardRef<KnowledgeBasketQualityPanelHandl
     {conflict ? <Button variant={query.isError ? "secondary" : "destructive-outline"} onClick={() => { if (query.isError) void query.refetch(); else discard(); }} disabled={query.isFetching}>{query.isError ? "Retry loading saved checklist" : "Discard edits and reload saved checklist"}</Button> : null}
     {announcement ? <InlineMessage tone="success" role="status">{announcement}</InlineMessage> : null}
     <KnowledgeQualityChecklistEditor ref={editorRef} parameters={parameters} savedParameters={saved.parameters} basketName={saved.basketName} disabled={!editable || saving || conflict} readOnly={!editable} validationAttempt={validationAttempt} qualityOptions={qualityOptions} qualityOptionsLoading={{ frequency: frequencyOptionsQuery.isPending, performer: performerOptionsQuery.isPending }} canCreateQualityOptions={editable && canCreateQualityOptions} onAnnouncement={setAnnouncement} onChange={next => change({ parameters: next })} />
-    {dataSource.supportsLegacyQuality && revisionId ? <details className="knowledge-quality-details" onToggle={(event) => setShowLegacy(event.currentTarget.open)}>
-      <summary>Previous item-specific quality parameters</summary>
+    {dataSource.supportsLegacyQuality && revisionId ? <details className="knowledge-quality-details ui-expansion-panel" onToggle={(event) => setShowLegacy(event.currentTarget.open)}>
+      <summary className="ui-expansion-trigger">Previous item-specific quality parameters</summary>
       <p className="knowledge-help-text">Saved item history is retained. A saved basket checklist takes precedence for future AI analysis; these older rows do not change the shared checklist.</p>
       {showLegacy && (legacy.isPending ? <p role="status">Loading previous parameters…</p> : legacy.isError ? <InlineMessage tone="error">Previous parameters could not be loaded. <Button variant="quiet" onClick={() => void legacy.refetch()}>Retry</Button></InlineMessage> : legacy.data ? <LegacyQualityParameters payload={legacy.data.payload} qualityOptions={qualityOptions} /> : null)}
     </details> : null}

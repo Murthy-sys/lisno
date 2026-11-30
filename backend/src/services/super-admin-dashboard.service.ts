@@ -33,7 +33,7 @@ export function createSuperAdminDashboardService(
 ): SuperAdminDashboardService {
   return {
     async overview(actor, periodDays) {
-      await requireSoleActiveSuperAdmin(repository, actor);
+      await requireActiveSuperAdmin(repository, actor);
       const observedAt = clock();
       const comparisonWindow = dashboardComparisonWindow(observedAt, periodDays);
       const overview = await repository.readSuperAdminDashboardOverview({
@@ -51,7 +51,7 @@ export function createSuperAdminDashboardService(
     },
 
     async projects(actor, periodDays, filters) {
-      await requireSoleActiveSuperAdmin(repository, actor);
+      await requireActiveSuperAdmin(repository, actor);
       const observedAt = clock();
       const reportingPeriod = dashboardPeriod(observedAt, periodDays);
       const page = await repository.pageSuperAdminDashboardProjects(
@@ -68,7 +68,7 @@ export function createSuperAdminDashboardService(
     },
 
     async workforce(actor, periodDays, filters) {
-      await requireSoleActiveSuperAdmin(repository, actor);
+      await requireActiveSuperAdmin(repository, actor);
       const observedAt = clock();
       const reportingPeriod = dashboardPeriod(observedAt, periodDays);
       const page = await repository.pageSuperAdminDashboardWorkforce({
@@ -88,7 +88,7 @@ export function createSuperAdminDashboardService(
   };
 }
 
-async function requireSoleActiveSuperAdmin(
+async function requireActiveSuperAdmin(
   repository: AppRepository,
   actor: PublicUser
 ): Promise<void> {
@@ -96,8 +96,8 @@ async function requireSoleActiveSuperAdmin(
   if (
     !stored ||
     !stored.active ||
-    stored.role !== "super_admin" ||
-    await repository.countActiveUsersByRole("super_admin") !== 1
+    stored.deletedAt ||
+    stored.role !== actor.role || stored.role !== "super_admin"
   ) {
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
   }

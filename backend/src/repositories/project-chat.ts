@@ -217,7 +217,7 @@ export interface ChatTransaction extends ChatAttachmentTransactions, Notificatio
     session?: ClientSession;
     sources(projectId: string): Promise<ChatSources | null>;
     candidateProjectIds(user: UserRecord): Promise<string[]>;
-    /** Lightweight global page, consumed only after verifying the sole active Super Admin. */
+    /** Lightweight global page, consumed only after verifying the active Super Admin actor. */
     projectPage(input: {limit: number; offset: number}): Promise<{
         items: Array<{id: string; name: string; lastMessageAt: string | null}>;
         total: number;

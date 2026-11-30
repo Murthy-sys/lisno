@@ -189,7 +189,7 @@ export interface EstimateClientReviewRoundRecord {
   deliveryLeaseExpiresAt: Date | null;
   deliveredAt: Date | null;
   deliveryFailureCode: string | null;
-  assignedAdminId: string;
+  assignedAdminId: string | null;
   status: EstimateClientReviewStatus;
   decision: EstimateClientDecision | null;
   decisionSource: EstimateClientDecisionSource | null;
@@ -232,7 +232,7 @@ export interface EstimateClientReviewListItem {
   project: { id: string; name: string } | null;
   client: { name: string; email: string };
   estimate: { id: string; version: number; total: number };
-  assignedAdmin: { id: string; name: string };
+  assignedAdmin: { id: string; name: string } | null;
   deliveryStatus: EstimateDeliveryStatus;
   deliveryAttemptCount: number;
   deliveryAttemptedAt: string | null;
@@ -266,7 +266,7 @@ export interface StoredEstimateClientResponseProof {
 }
 
 export interface ReviewAssignee {
-  assignedAdminId: string;
+  assignedAdminId: string | null;
   source: "admin_initiator" | "super_admin_fallback";
 }
 

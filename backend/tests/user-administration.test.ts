@@ -162,7 +162,7 @@ describe("user administration service", () => {
     expect(new Set(superPage.items.map(({ role }) => role))).toEqual(new Set(ROLE_CODES));
     expect(superPage.filterRoles).toEqual(ROLE_CODES);
     expect(superPage.manageableRoles).toEqual(
-      ACTIVE_ROLE_CODES.filter((role) => role !== "super_admin" && role !== "vendor")
+      ACTIVE_ROLE_CODES.filter((role) => role !== "vendor")
     );
 
     expect(JSON.stringify(superPage)).not.toMatch(/password|hash|token|secret/i);
@@ -336,7 +336,7 @@ describe("user administration service", () => {
     });
   });
 
-  it("rejects a Super Admin destination before responsibility checks or writes", async () => {
+  it("blocks promotion while incompatible responsibilities are assigned", async () => {
     const seed = emptyAdministrationSeed();
     const superAdmin = canonicalSuperAdmin(seed);
     const designer = addUser(seed, "user-designer", "designer");
@@ -355,9 +355,8 @@ describe("user administration service", () => {
         role: "super_admin"
       })
     ).rejects.toMatchObject({
-      status: 400,
-      code: "ROLE_NOT_MANAGEABLE",
-      message: "This role cannot be assigned."
+      status: 409,
+      code: "RESPONSIBILITY_REASSIGNMENT_REQUIRED"
     });
     await expect(repository.findUserById(designer.id)).resolves.toMatchObject({
       role: "designer",
@@ -591,30 +590,16 @@ describe("user administration service", () => {
     await expect(repository.listAuditEvents({})).resolves.toEqual([]);
   });
 
-  it("rejects every sole Super Admin mutation before version checks and writes", async () => {
+  it("preserves the last active Super Admin on demotion and deactivation", async () => {
     const seed = emptyAdministrationSeed();
     const onlySuper = canonicalSuperAdmin(seed);
     seed.projectAccessGrants.push(grant("grant-super-immutable", onlySuper.id));
     const { repository, service } = setup(seed);
-    const attempts = [
-      { version: onlySuper.version, role: "admin" as const },
-      { version: onlySuper.version, role: "super_admin" as const },
-      { version: onlySuper.version, active: false },
-      { version: onlySuper.version, active: true },
-      { version: onlySuper.version + 99, active: false }
-    ];
-
-    for (const input of attempts) {
-      await expect(
-        service.update(publicUser(onlySuper), onlySuper.id, input)
-      ).rejects.toMatchObject({
-        status: 409,
-        code: "SOLE_SUPER_ADMIN_IMMUTABLE",
-        message: "The sole Super Admin account cannot be changed."
-      });
+    for (const input of [{ role: "admin" as const }, { active: false }]) {
+      await expect(service.update(publicUser(onlySuper), onlySuper.id, {version: onlySuper.version, ...input}))
+        .rejects.toMatchObject({ status: 409, code: "LAST_SUPER_ADMIN_REQUIRED" });
     }
-
-    await expect(repository.findUserById(onlySuper.id)).resolves.toEqual(onlySuper);
+    await expect(repository.findUserById(onlySuper.id)).resolves.toMatchObject(onlySuper);
     await expect(
       repository.listActiveProjectAccessGrants(onlySuper.id, "design")
     ).resolves.toHaveLength(1);
@@ -678,7 +663,7 @@ describe("user administration routes", () => {
         // request above is filtered down to a single designer.
         summary: { total: 4, active: 4, inactive: 0, roleCount: 4 },
         filterRoles: ROLE_CODES,
-        manageableRoles: ACTIVE_ROLE_CODES.filter((role) => role !== "super_admin" && role !== "vendor")
+        manageableRoles: ACTIVE_ROLE_CODES.filter((role) => role !== "vendor")
       }
     });
     expect(JSON.stringify(directory.body)).not.toMatch(/password|hash|token|secret/i);
@@ -933,13 +918,13 @@ describe("user deletion", () => {
     await expect(repository.summarizeUsers(ROLE_CODES)).resolves.toEqual({ total: 1, active: 1, inactive: 0, roleCount: 1 });
   });
 
-  it("protects Super Admin before version checks and denies non-admin service callers without mutation", async () => {
+  it("protects the last Super Admin and denies non-admin service callers without mutation", async () => {
     const seed = emptyAdministrationSeed();
     const actor = publicUser(canonicalSuperAdmin(seed));
     const target = addUser(seed, "delete-protected-target", "designer");
     const otherUsers = ROLE_CODES.filter(role => role !== "super_admin").map(role => addUser(seed, `delete-actor-${role}`, role));
     const { repository, service } = setup(seed);
-    for (const version of [1, 99]) await expect(service.delete(actor, actor.id, { version })).rejects.toMatchObject({ status: 409, code: "SOLE_SUPER_ADMIN_IMMUTABLE" });
+    await expect(service.delete(actor, actor.id, {version: 1})).rejects.toMatchObject({ status: 409, code: "LAST_SUPER_ADMIN_REQUIRED" });
     for (const other of otherUsers) for (const id of [target.id, "missing", actor.id]) {
       await expect(service.delete(publicUser(other), id, { version: 1 })).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
     }
@@ -1052,7 +1037,7 @@ describe("managed user location", () => {
     }
     expect((await request(app).patch(url).send({ version: 2, location: null })).status).toBe(401);
     expect((await request(app).patch(url).set("Authorization", bearer(target)).send({ version: 2, location: null })).status).toBe(403);
-    expect((await request(app).patch(`/api/v1/admin/users/${operator.id}`).set("Authorization", bearer(operator)).send({ version: operator.version, location: "Pune" })).body.error.code).toBe("SOLE_SUPER_ADMIN_IMMUTABLE");
+    expect((await request(app).patch(`/api/v1/admin/users/${operator.id}`).set("Authorization", bearer(operator)).send({ version: operator.version, location: "Pune" })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/admin/users/${deleted.id}`).set("Authorization", bearer(operator)).send({ version: 1, location: "Pune" })).status).toBe(404);
   });
 });
@@ -1116,7 +1101,7 @@ describe("managed user languages", () => {
     expect(await repository.listAuditEvents({})).toEqual([]);
     expect((await request(app).patch(`/api/v1/admin/users/${target.id}`).send(pair)).status).toBe(401);
     expect((await request(app).patch(`/api/v1/admin/users/${target.id}`).set("Authorization", bearer(target)).send(pair)).status).toBe(403);
-    expect((await request(app).patch(`/api/v1/admin/users/${operator.id}`).set("Authorization", bearer(operator)).send({ ...pair, version: operator.version })).body.error.code).toBe("SOLE_SUPER_ADMIN_IMMUTABLE");
+    expect((await request(app).patch(`/api/v1/admin/users/${operator.id}`).set("Authorization", bearer(operator)).send({ ...pair, version: operator.version })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/admin/users/${deleted.id}`).set("Authorization", bearer(operator)).send(pair)).status).toBe(404);
     const saved = await request(app).patch(`/api/v1/admin/users/${target.id}`).set("Authorization", bearer(operator)).send(pair);
     expect(saved.status).toBe(200);

@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { ROLE_CODES, type Role } from "./roles.js";
 
-export type InvitableRole = Exclude<Role, "client" | "super_admin">;
+export type InvitableRole = Exclude<Role, "client">;
 export type UserInvitationStoredStatus =
   | "pending"
   | "accepted"
@@ -75,7 +75,7 @@ export const USER_INVITATION_DELIVERY_FAILURE_CODE_PATTERN =
 export const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/u;
 
 function isInvitableRole(role: Role): role is InvitableRole {
-  return role !== "client" && role !== "super_admin";
+  return role !== "client";
 }
 
 /** Persisted invitation roles, including immutable legacy records. */

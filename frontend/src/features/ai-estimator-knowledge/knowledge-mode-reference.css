@@ -536,7 +536,7 @@
   }
 
   .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-mode-panel .knowledge-mode-configuration .knowledge-mode-configuration__section-header .knowledge-mode-configuration__section-toggle {
-    grid-template-columns: 32px minmax(0, 1fr) 24px;
+    grid-template-columns: 32px minmax(0, 1fr);
     gap: 6px 8px;
     min-block-size: 64px;
     padding: 10px;
@@ -565,9 +565,7 @@
   }
 
   .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-mode-panel .knowledge-mode-configuration__section-disclosure {
-    grid-column: 3;
-    grid-row: 1;
-    padding: 0;
+    display: none;
   }
 
   .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-mode-panel .knowledge-mode-configuration__section-toggle-label {

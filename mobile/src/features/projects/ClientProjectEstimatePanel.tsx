@@ -11,7 +11,6 @@ import { Button } from "../../ui/primitives";
 import { colors, fonts, spacing } from "../../ui/tokens";
 import { clientEstimateListKey, getClientEstimates } from "../estimates/clientReviewApi";
 import { clientEstimateMoney, clientEstimateStatus, estimatesForProject } from "../estimates/clientReviewModel";
-import { EstimateRequirementsPanel } from "../estimates/EstimateRequirementsPanel";
 import { ProjectCardHeader } from "./ProjectDetailOverview";
 import { projectDetailTheme } from "./projectDetailTheme";
 
@@ -46,7 +45,7 @@ export function ClientProjectEstimatePanel({ projectId, session }: { readonly pr
       </View>
     ));
   }
-  return <View testID="client-project-estimation" style={styles.card}><ProjectCardHeader glyph="calculator" title="Estimation" subtitle="Published estimates and Client decisions" /><View style={styles.body}><EstimateRequirementsPanel projectId={projectId} session={session} />{content}</View></View>;
+  return <View testID="client-project-estimation" style={styles.card}><ProjectCardHeader glyph="calculator" title="Estimation" subtitle="Published estimates and Client decisions" /><View style={styles.body}>{content}</View></View>;
 }
 
 const styles = StyleSheet.create({

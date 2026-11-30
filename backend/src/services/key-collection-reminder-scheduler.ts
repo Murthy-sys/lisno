@@ -68,10 +68,9 @@ function mongoStore(audit: KeyCollectionReminderSchedulerOptions["audit"], now: 
 
         const ownership = await resolveProjectManagerAssignment(projectId, session);
         const manager = ownership.state === "assigned" ? await UserModel.findOne({ _id: ownership.ownerId, active: true, deletedAt: null, role: "site_manager" }).session(session).lean() : null;
-        const admins = await UserModel.find({ active: true, role: "super_admin" }).limit(2).session(session).lean();
-        const admin = admins.length === 1 && !admins[0]!.deletedAt ? admins[0]! : null;
-        result.missingRecipients = Number(!manager) + Number(!admin);
-        const recipients = [manager, admin].filter((user): user is NonNullable<typeof user> => Boolean(user));
+        const admins = await UserModel.find({ active: true, role: "super_admin", deletedAt: null }).session(session).lean();
+        result.missingRecipients = Number(!manager) + Number(!admins.length);
+        const recipients = manager ? [manager, ...admins] : admins;
         const appointmentId = pending.appointment.timing.appointmentId;
         const crossed = at.getTime() >= Date.parse(warning.transitionAt);
         const title = `${project.name}: key collection ${crossed ? "is in" : "approaches"} the ${warning.zone} zone`;

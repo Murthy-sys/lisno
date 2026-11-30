@@ -18,7 +18,7 @@ describe("execution choice contract", () => {
   it("accepts authoritative availability for the Client and read-only staff", () => {
     expect(isExecutionChoiceView(available())).toBe(true);
     expect(isExecutionChoiceView({ ...available(), canSelect: false })).toBe(true);
-    expect(isExecutionChoiceView({ ...available(), status: "waiting_for_keys", canSelect: false })).toBe(true);
+    expect(isExecutionChoiceView({ ...available(), status: "waiting_for_estimate_approval", canSelect: false })).toBe(true);
     expect(isExecutionChoiceView({ ...available(), status: "unavailable", canSelect: false, keyCollectionStageId: null })).toBe(true);
   });
 
@@ -36,7 +36,7 @@ describe("execution choice contract", () => {
   it.each([
     undefined, null, {}, { ...available(), version: -1 }, { ...available(), version: 1.5 },
     { ...available(), keyCollectionStageId: null }, { ...available(), options: [] },
-    { ...available(), status: "waiting_for_keys" }, { ...available(), status: "locked" },
+    { ...available(), status: "waiting_for_estimate_approval" }, { ...available(), status: "locked" },
     { ...available(), status: "unknown" }, { ...available(), options: [...EXECUTION_CHOICE_OPTIONS].reverse() },
     { ...available(), options: EXECUTION_CHOICE_OPTIONS.map(option => ({ ...option, definitionVersion: 2 })) }
   ])("rejects unsafe or unsupported projection %#", value => {

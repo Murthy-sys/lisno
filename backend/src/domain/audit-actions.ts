@@ -1,4 +1,5 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "material_selection_action_recorded",
   "procurement_lifecycle_action_recorded",
   "workflow_timelines_updated",
   "project_initiation_defaults_updated",

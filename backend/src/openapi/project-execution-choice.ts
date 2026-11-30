@@ -11,9 +11,9 @@ export const EXECUTION_CHOICE_SCHEMAS = {
   } },
   ExecutionChoiceView: { type: "object", additionalProperties: false,
     required: ["status", "version", "canSelect", "blockingReason", "keyCollectionStageId", "options", "selection"],
-    description: "One permanent personal Client decision after completed key collection. Describes the chosen sequence without enforcing phase progression or changing existing stage/task/finance/deadline state. Staff read within existing project scope and cannot select or override. Missing or inconsistent records are unavailable, never a default choice.",
+    description: "One permanent personal Client decision after initial estimate approval and before Client kickoff. Describes the chosen sequence without enforcing phase progression or changing existing stage/task/finance/deadline state. Staff read within existing project scope and cannot select or override. Missing or inconsistent records are unavailable, never a default choice.",
     properties: {
-      status: { type: "string", enum: ["waiting_for_keys", "available", "locked", "unavailable"] },
+      status: { type: "string", enum: ["waiting_for_estimate_approval", "available", "locked", "unavailable"] },
       version: { type: "integer", minimum: 0 }, canSelect: { type: "boolean" },
       blockingReason: { type: "string", nullable: true }, keyCollectionStageId: { type: "string", nullable: true },
       options: { type: "array", minItems: 2, maxItems: 2, items: { type: "object", additionalProperties: false,

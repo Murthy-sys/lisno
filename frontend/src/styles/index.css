@@ -7,6 +7,7 @@
 @import "./shell.css" layer(shell);
 @import "./charts.css" layer(components);
 @import "./panel-section.css" layer(components);
+@import "./expansion-panels.css";
 
 @theme {
   --color-lisno-navy: #17213f;
@@ -87,8 +88,6 @@
 .estimate-review-card__toggle { display: inline-flex; min-height: var(--control-height); align-items: center; justify-content: center; gap: .45rem; padding: .55rem .75rem; border: 1px solid #d7d1ea; border-radius: var(--radius-control); background: #fff; color: #41368a; cursor: pointer; font-weight: 800; transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease; }
 .estimate-review-card__toggle:hover { border-color: #a79bce; background: #f1effa; box-shadow: 0 4px 12px rgb(55 41 125 / 10%); }
 .estimate-review-card__toggle:focus-visible { outline: 3px solid #9d8fff; outline-offset: 2px; }
-.estimate-review-card__toggle svg { transition: transform 160ms ease; }
-.estimate-review-card__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .estimate-review-card__client-content { display: grid; min-width: 0; overflow: clip; gap: .75rem; margin-top: .85rem; padding-top: .85rem; border-top: 1px solid #dedbea; }
 .estimate-review-card__total { color: #34277d; font-family: var(--font-editorial); font-weight: 400; font-size: var(--text-3xl); }
 .estimate-review-card label { display: grid; gap: .35rem; font-size: var(--text-sm); font-weight: 800; }
@@ -1144,14 +1143,7 @@
   cursor: pointer;
 }
 
-.designer-kpi__toggle svg {
-  inline-size: var(--space-4);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
 
-.designer-kpi__toggle[aria-expanded="true"] svg {
-  transform: rotate(180deg);
-}
 
 /* The score sits inline in the summary row, so it drops the standalone
    card metrics it carried when it was the first cell of the grid. */
@@ -2054,7 +2046,7 @@
 
 .disclosure--floor {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4);
@@ -2103,14 +2095,7 @@
   text-align: right;
 }
 
-.chevron {
-  width: 1.05rem;
-  transition: transform 170ms ease;
-}
 
-.chevron--open {
-  transform: rotate(180deg);
-}
 
 .floor-card__content {
   display: grid;
@@ -2138,7 +2123,7 @@
 
 .disclosure--stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 1rem;
   padding: var(--space-3) var(--space-4);
@@ -2623,7 +2608,7 @@
   }
 
   .disclosure--floor {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     padding: var(--space-4);
     gap: var(--space-3);
   }
@@ -2954,7 +2939,7 @@
 
 .procurement-section__trigger {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-4);
   width: 100%;
@@ -3020,14 +3005,7 @@
   overflow-wrap: anywhere;
 }
 
-.procurement-section__chevron {
-  flex: 0 0 auto;
-  transition: transform 160ms ease;
-}
 
-.procurement-section__trigger[aria-expanded="true"] .procurement-section__chevron {
-  transform: rotate(180deg);
-}
 
 .procurement-section__panel {
   border-top: 1px solid var(--color-border);
@@ -3321,9 +3299,6 @@
   .procurement-section__trigger {
     transition: none;
     padding: var(--space-3) var(--space-4);
-  }
-  .procurement-section__chevron {
-    transition: none;
   }
 }
 

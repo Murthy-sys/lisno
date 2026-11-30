@@ -1,3 +1,4 @@
+import { estimateChangeRecipient, recordedEstimateRequest } from "./estimate-change-request.js";
 import { quotationSnapshotDigest } from "./quotation-digest.js";
 import { effectiveCommercialStatus, estimateCommercialStatusFilter, estimateCommercialStatusFields, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { ProjectModel } from "../models/Project.js";
@@ -134,6 +135,36 @@ export function createEstimateDecisionService(input: {
         }
         if (context.source === "client_portal") await requireEstimateClientMembership(context.actor, estimate, session);
         const collaborationProject = await fenceCollaborativeEstimate(estimate, session);
+        if (context.source === "client_portal" && decision === "request_changes" && round) {
+          const latest = asRecord(await EstimateClientReviewRoundModel.findOne({ estimateId })
+            .sort({ sendGeneration: -1, _id: 1 }).session(session).lean());
+          if (!latest || String(latest._id) !== round.id) estimateNotReviewable();
+          const visible = presentClientEstimate(context.actor, estimate, lead, latest, collaborationProject)?.publishedReview;
+          if (!visible) estimateNotReviewable();
+          const previous = recordedEstimateRequest(estimate, latest);
+          if (previous) {
+            if (previous.actorId !== context.actor.id || previous.note !== note ||
+              previous.reviewRoundVersion !== round.expectedVersion) estimateNotReviewable();
+            return { estimate: mapEstimate(estimate), clientReview: summary(latest) };
+          }
+          if (latest.version !== round.expectedVersion || latest.status === "changes_requested") estimateNotReviewable();
+          if (!visible.canDecide) {
+            const occurredAt = now();
+            const review = { actorId: context.actor.id, action: "client_changes_requested", note, occurredAt,
+              reviewRoundId: round.id, reviewRoundVersion: round.expectedVersion,
+              recipientRole: estimateChangeRecipient(estimate, latest) };
+            // A separate revision request leaves the published decision, business version and baseline intact.
+            const updated = await EstimateModel.updateOne({ _id: estimateId, version: estimate.version,
+              "reviews.reviewRoundId": { $ne: round.id } }, { $push: { reviews: review } }, { session });
+            requireMatched(updated);
+            await input.audit.appendInMongoTransaction({ actorId: context.actor.id,
+              action: "estimate_design_final_changes_requested", entityType: "estimate", entityId: estimateId,
+              occurredAt: occurredAt.toISOString(), newValues: { reviewRoundId: round.id,
+                recipientRole: review.recipientRole, noteLength: note.length } }, session);
+            return { estimate: mapEstimate({ ...estimate, reviews: [...(estimate.reviews ?? []), review] }),
+              clientReview: summary(latest) };
+          }
+        }
         if (effectiveCommercialStatus(estimate) !== "sent_to_client" || (!isCollaborativeEstimate(estimate) && estimate.designFrozenAt != null) || estimate.estimation?.editClosedAt) {
           estimateNotReviewable();
         }
@@ -190,6 +221,7 @@ export function createEstimateDecisionService(input: {
               estimate,
               note,
               actor: context.actor,
+              reviewRound,
               occurredAt,
               session,
               audit: input.audit
@@ -410,6 +442,7 @@ function validateDecisionInput(
 }
 
 async function requestChanges(input: {
+  reviewRound: Row | null;
   estimate: Row;
   note: string;
   actor: PublicUser;
@@ -421,6 +454,8 @@ async function requestChanges(input: {
   const review = {
     actorId: actor.id,
     action: "client_changes_requested",
+    ...(input.reviewRound ? { reviewRoundId: String(input.reviewRound._id),
+      reviewRoundVersion: Number(input.reviewRound.version), recipientRole: estimateChangeRecipient(estimate, input.reviewRound) } : {}),
     note,
     occurredAt
   };

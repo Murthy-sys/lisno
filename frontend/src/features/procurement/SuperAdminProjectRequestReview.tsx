@@ -82,8 +82,8 @@ function ModeSnapshotReview({ snapshot, lines }: { snapshot: PurchaseOrderReques
       {referenceIssues.map((issue, index) => <p key={`reference-${index}`}>Price or tax reference: {issue.message}</p>)}
       {manualReasons.map((reason, index) => <p key={`manual-${index}`}>Manual exception: {reason}</p>)}
     </div> : null}
-    <details className="purchase-orders__mode-evidence">
-      <summary>Calculation, source and vendor line evidence</summary>
+    <details className="purchase-orders__mode-evidence ui-expansion-panel">
+      <summary className="ui-expansion-trigger">Calculation, source and vendor line evidence</summary>
       <div className="purchase-orders__mode-evidence-body">
         <dl className="purchase-orders__mode-facts">
           <div><dt>Estimate line ID</dt><dd>{snapshot.sourceLineItemKey}</dd></div>
@@ -241,15 +241,15 @@ export function SuperAdminProjectRequestReview() {
         </section>
         <div className="purchase-orders__request-breakdown">
           <h4>Section review</h4>
-          {revision.sectionTotals.map((section) => <details key={section.sectionId} className="purchase-orders__section">
-            <summary><strong>{section.label}</strong><span className="purchase-orders__section-amounts"><small>Before GST {formatPaise(section.totals.netPaise)}</small><small>GST {formatPaise(section.totals.gstPaise)}</small><small>Total {formatPaise(section.totals.totalPaise)}</small></span></summary>
+          {revision.sectionTotals.map((section) => <details key={section.sectionId} className="purchase-orders__section ui-expansion-panel">
+            <summary className="ui-expansion-trigger"><strong>{section.label}</strong><span className="purchase-orders__section-amounts"><small>Before GST {formatPaise(section.totals.netPaise)}</small><small>GST {formatPaise(section.totals.gstPaise)}</small><small>Total {formatPaise(section.totals.totalPaise)}</small></span></summary>
             {revision.lines.some((line) => line.sourceSectionId === section.sectionId)
               ? <ul>{revision.lines.filter((line) => line.sourceSectionId === section.sectionId).map((line) => <ReviewLine key={line.id} line={line} />)}</ul>
               : <p className="purchase-orders__hint">No ordered items in this estimate section.</p>}
           </details>)}
           <h4>Vendor orders</h4>
-          {revision.vendorTotals.map((vendor) => <details key={vendor.vendorId} className="purchase-orders__section">
-            <summary><strong>{vendor.name}</strong><span className="purchase-orders__section-amounts"><small>Before GST {formatPaise(vendor.totals.netPaise)}</small><small>GST {formatPaise(vendor.totals.gstPaise)}</small><small>Total {formatPaise(vendor.totals.totalPaise)}</small></span></summary>
+          {revision.vendorTotals.map((vendor) => <details key={vendor.vendorId} className="purchase-orders__section ui-expansion-panel">
+            <summary className="ui-expansion-trigger"><strong>{vendor.name}</strong><span className="purchase-orders__section-amounts"><small>Before GST {formatPaise(vendor.totals.netPaise)}</small><small>GST {formatPaise(vendor.totals.gstPaise)}</small><small>Total {formatPaise(vendor.totals.totalPaise)}</small></span></summary>
             <p className="purchase-orders__terms"><strong>Terms:</strong> {vendor.terms}</p>
             <ul>{revision.lines.filter((line) => line.vendorId === vendor.vendorId).map((line) => <ReviewLine key={line.id} line={line} />)}</ul>
           </details>)}

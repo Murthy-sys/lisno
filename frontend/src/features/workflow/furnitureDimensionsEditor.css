@@ -45,14 +45,14 @@
 }
 
 .furniture-dimensions-editor__room-toggle {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
   padding: var(--space-4);
   background: var(--color-surface);
 }
 
 .furniture-dimensions-editor__item-toggle {
-  grid-template-columns: minmax(0, 1fr) minmax(6rem, auto) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, auto);
   gap: var(--space-1) var(--space-3);
   padding: var(--space-3) 0;
   background: transparent;
@@ -105,21 +105,6 @@
   justify-self: end;
   text-align: end;
   overflow-wrap: anywhere;
-}
-
-.furniture-dimensions-editor__disclosure {
-  grid-column: -2 / -1;
-  grid-row: 1 / span 2;
-  justify-self: end;
-  inline-size: .55rem;
-  block-size: .55rem;
-  border-inline-end: 1.5px solid currentColor;
-  border-block-end: 1.5px solid currentColor;
-  transform: rotate(45deg);
-}
-
-[aria-expanded="true"] > .furniture-dimensions-editor__disclosure {
-  transform: rotate(225deg);
 }
 
 .furniture-dimensions-editor__room-content {
@@ -195,7 +180,7 @@
   }
 
   .furniture-dimensions-editor__item-toggle {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .furniture-dimensions-editor__quantity {

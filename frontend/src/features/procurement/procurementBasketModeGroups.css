@@ -35,7 +35,7 @@
 .procurement-mode__group--pmc { --mode-header: #f0efe7; --mode-accent: #62633d; }
 .procurement-mode__group--unrecorded { --mode-header: #f3eee4; --mode-accent: #775d33; }
 .procurement-mode .procurement-mode__group-heading { font-size: inherit; line-height: 1.35; }
-.procurement-mode .procurement-mode__group-toggle { display: grid; grid-template-columns: 32px minmax(0, 1fr) 18px; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 10px 12px; border: 0; border-radius: 3px 3px 0 0; background: var(--mode-header); color: var(--basket-ink); text-align: left; font-size: 12px; font-weight: 400; }
+.procurement-mode .procurement-mode__group-toggle { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 10px 12px; border: 0; border-radius: 3px 3px 0 0; background: var(--mode-header); color: var(--basket-ink); text-align: left; font-size: 12px; font-weight: 400; }
 .procurement-mode__symbol { display: grid; place-items: center; width: 32px; height: 36px; color: var(--mode-accent); }
 .procurement-mode__symbol svg { width: 26px; height: 26px; }
 .procurement-mode__group-title { display: grid; gap: 3px; min-width: 0; }
@@ -55,9 +55,6 @@
 .procurement-mode__readiness progress::-webkit-progress-bar { background: #dce1d8; }
 .procurement-mode__readiness progress::-webkit-progress-value { background: var(--mode-accent); }
 .procurement-mode__readiness progress::-moz-progress-bar { background: var(--mode-accent); }
-.procurement-mode__disclosure { grid-column: 3; grid-row: 1; color: var(--mode-accent); }
-.procurement-mode__disclosure svg { width: 16px; height: 16px; transform: rotate(90deg); }
-.procurement-mode__group-toggle[aria-expanded="true"] .procurement-mode__disclosure svg { transform: rotate(-90deg); }
 .procurement-mode__cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
 .procurement-mode .procurement-mode__card { display: grid; grid-template-columns: 66px minmax(0, 1fr) 18px; gap: 9px; align-items: stretch; min-width: 0; min-height: 132px; width: 100%; padding: 8px; border: 1px solid #dfe3da; border-radius: 3px; background: var(--mode-surface); color: var(--basket-ink); text-align: left; }
 .procurement-mode__thumbnail { display: block; align-self: stretch; overflow: hidden; min-width: 0; min-height: 108px; border-radius: 2px; background: #e7e9e2; }
@@ -81,10 +78,9 @@
 .procurement-mode .procurement-mode__group-empty { padding: 12px; color: var(--basket-muted); font-size: 12px; }
 @container procurement-modes (min-width: 580px) {
   .procurement-mode__cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .procurement-mode .procurement-mode__group-toggle { grid-template-columns: 32px minmax(0, 1fr) minmax(150px, auto) 18px; }
+  .procurement-mode .procurement-mode__group-toggle { grid-template-columns: 32px minmax(0, 1fr) minmax(150px, auto); }
   .procurement-mode__group-money { grid-column: 3; grid-row: 1; flex-direction: column; gap: 5px; }
   .procurement-mode__readiness { grid-column: 2 / 4; max-width: 220px; }
-  .procurement-mode__disclosure { grid-column: 4; }
   .procurement-mode__groups--list .procurement-mode__cards { grid-template-columns: minmax(0, 1fr); }
   .procurement-mode__groups--list .procurement-mode__card { min-height: 88px; grid-template-columns: 64px minmax(0, 1fr) 22px; }
   .procurement-mode__groups--list .procurement-mode__thumbnail { min-height: 72px; max-height: 100px; }
@@ -93,10 +89,9 @@
 }
 @container procurement-modes (min-width: 1050px) {
   .procurement-mode__cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .procurement-mode .procurement-mode__group-toggle { grid-template-columns: 36px minmax(180px, 1fr) minmax(250px, auto) 160px 18px; gap: 12px; }
+  .procurement-mode .procurement-mode__group-toggle { grid-template-columns: 36px minmax(180px, 1fr) minmax(250px, auto) 160px; gap: 12px; }
   .procurement-mode__group-money { grid-column: 3; flex-direction: row; gap: 10px 20px; }
   .procurement-mode__readiness { grid-column: 4; grid-row: 1; }
-  .procurement-mode__disclosure { grid-column: 5; }
 }
 @container procurement-modes (max-width: 579px) {
   .procurement-mode__toolbar { align-items: stretch; gap: 10px; }

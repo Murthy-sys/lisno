@@ -138,6 +138,8 @@ function AuthorizedUserInvitationsPanel({
   const currentInvitation = selection
     ? page?.items.find((item) => item.id === selection.invitation.id) ?? null
     : null;
+  const seats = page?.superAdminSeats;
+  const seatsFull = Boolean(seats && seats.active + seats.reserved >= seats.limit);
   const canCreate = hasPermission(permissions, CREATE);
   const canResend = hasPermission(permissions, RESEND);
   const canRevoke = hasPermission(permissions, REVOKE);
@@ -210,7 +212,7 @@ function AuthorizedUserInvitationsPanel({
           >
             User invitations
           </h2>
-          <p>Review invitation history without exposing invitation links.</p>
+          {seats ? <p aria-live="polite">Super Admin seats: {seats.active} active, {seats.reserved} reserved, {seats.limit} total.{seatsFull ? " All seats are in use." : ""}</p> : null}
         </div>
         {canCreate && page ? (
           <Button onClick={() => setInviteOpen(true)}>Invite user</Button>
@@ -396,7 +398,7 @@ function AuthorizedUserInvitationsPanel({
       )}
 
       {inviteOpen && page ? (
-        <InviteUserDialog roles={page.invitableRoles} onClose={() => setInviteOpen(false)} />
+        <InviteUserDialog roles={page.invitableRoles} superAdminUnavailable={seatsFull} onClose={() => setInviteOpen(false)} />
       ) : null}
       {selection ? (
         <InvitationActionDialog

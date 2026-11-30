@@ -110,8 +110,8 @@ function HistoryPanel({ item, triggerRef, onClose }: { item: CustomCostingHistor
 
 function RevisionDecision({ revision }: { revision: CustomCostingHistoryRevision }) {
   const label = revision.action === "approved" ? "Approved" : "Changes requested";
-  return <details className="cost-approval-history__revision">
-    <summary><span><strong>{label}</strong>{revision.repeatedApproval ? <span>Repeated approval</span> : null}{revision.note ? <span>{revision.note}</span> : null}</span><time dateTime={revision.occurredAt}>{new Date(revision.occurredAt).toLocaleString()}</time></summary>
+  return <details className="ui-expansion-panel cost-approval-history__revision">
+    <summary className="ui-expansion-trigger"><span><strong>{label}</strong>{revision.repeatedApproval ? <span>Repeated approval</span> : null}{revision.note ? <span>{revision.note}</span> : null}</span><time dateTime={revision.occurredAt}>{new Date(revision.occurredAt).toLocaleString()}</time></summary>
     <RevisionEvidence revision={revision} showNote={false} />
   </details>;
 }

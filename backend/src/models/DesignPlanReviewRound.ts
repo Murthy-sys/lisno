@@ -66,7 +66,7 @@ const designPlanReviewRoundSchema = new Schema(
     },
     submittedById: { type: String, ref: "User", required: true, immutable: true },
     submittedAt: { type: Date, required: true, immutable: true },
-    assignedAdminId: { type: String, ref: "User", required: true },
+    assignedAdminId: { type: String, ref: "User", default: null },
     deliveryStatus: {
       type: String,
       enum: ["queued", "sending", "sent", "failed", "disabled"],

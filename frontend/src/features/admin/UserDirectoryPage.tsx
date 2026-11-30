@@ -314,7 +314,7 @@ export function UserDirectoryPage() {
                       <Button size="compact" variant="quiet" disabled={usersQuery.isPlaceholderData} onClick={() => setSummaryUserId(user.id)}>
                         Details <span className="sr-only">{user.name}</span>
                       </Button>
-                      {user.role === "super_admin" ? null : (
+                      {user.role === "super_admin" && !pageData?.manageableRoles.includes("super_admin") ? null : (
                         <Button
                           size="compact"
                           variant="secondary"
@@ -323,7 +323,7 @@ export function UserDirectoryPage() {
                           Manage <span className="sr-only">{user.name}</span>
                         </Button>
                       )}
-                      {canDelete && user.role !== "super_admin" ? (
+                      {canDelete && (user.role !== "super_admin" || pageData?.manageableRoles.includes("super_admin")) ? (
                         <Button size="compact" variant="destructive-outline" disabled={!directoryReady} onClick={() => setDeletingUser(user)}>
                           Delete <span className="sr-only">{user.name}</span>
                         </Button>
@@ -393,14 +393,14 @@ export function UserDirectoryPage() {
         />
       ) : null}
 
-      {selectedUser && selectedUser.role !== "super_admin" && pageData ? (
+      {selectedUser && pageData && (selectedUser.role !== "super_admin" || pageData.manageableRoles.includes("super_admin")) ? (
         <UserMutationDialog
           user={selectedUser}
           manageableRoles={pageData.manageableRoles}
           isCurrentPageUser={Boolean(currentPageUser) && !deletedUserIds.has(selectedUser.id) && !usersQuery.isError && !usersQuery.isPlaceholderData}
           deletionReady={directoryReady && currentPageUser?.version === selectedUser.version}
           onDelete={canDelete ? () => {
-            if (!directoryReady || !currentPageUser || currentPageUser.version !== selectedUser.version || currentPageUser.role === "super_admin") return;
+            if (!directoryReady || !currentPageUser || currentPageUser.version !== selectedUser.version) return;
             setSelectedUser(null);
             setSummaryUserId(null);
             setDeletingUser(currentPageUser);

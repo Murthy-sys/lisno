@@ -275,7 +275,7 @@ async function invitationAudits(repository: AppRepository) {
 }
 
 describe("Project Manager invitation cutover", () => {
-  it.each(["program_manager", "client", "super_admin", "not_a_role"])("rejects %s creation before token or delivery writes", async role => {
+  it.each(["program_manager", "client", "not_a_role"])("rejects %s creation before token or delivery writes", async role => {
     const { seed, operator } = standardSeed();
     const randomBytes = randomSource();
     const { repository, service, sendInvitation } = setup(seed, { randomBytes });
@@ -285,6 +285,30 @@ describe("Project Manager invitation cutover", () => {
     expect(sendInvitation).not.toHaveBeenCalled();
     expect(await repository.pageUserInvitations({}, { limit: 20, offset: 0 }, NOW)).toMatchObject({ total: 0 });
     expect(await invitationAudits(repository)).toEqual([]);
+  });
+
+  it("reuses reservations on resend, releases expired or revoked invitations and checks capacity on reactivation", async () => {
+    const { seed, operator } = standardSeed();
+    let now = Date.parse(NOW);
+    const actor = publicUser(operator);
+    const { service, repository } = setup(seed, {clock: () => new Date(now)});
+    const issue = (email: string) => service.create(actor, {...createInput, email, role: "super_admin"});
+    const first = await issue("one@example.test");
+    await issue("two@example.test");
+    now += MINUTE;
+    const resent = await service.resend(actor, first.id, {version: first.version});
+    await expect(issue("three@example.test")).rejects.toMatchObject({code: "SUPER_ADMIN_CAPACITY_REACHED"});
+    await service.revoke(actor, resent.id, {version: resent.version});
+    const replacement = await issue("three@example.test");
+    expect((await service.list(actor, {}, {limit: 1, offset: 0})).superAdminSeats.reserved).toBe(2);
+    now += USER_INVITATION_TTL_MS;
+    expect((await service.list(actor, {}, {limit: 1, offset: 0})).superAdminSeats.reserved).toBe(0);
+    const inactive = await repository.createUser({name: "Inactive", email: "inactive@example.test", role: "super_admin", active: false, passwordHash: "fixture"});
+    const currentTime = new Date(now).toISOString();
+    await issue("four@example.test");
+    await issue("five@example.test");
+    await expect(service.resend(actor, replacement.id, {version: replacement.version})).rejects.toMatchObject({code: "SUPER_ADMIN_CAPACITY_REACHED"});
+    await expect(repository.updateUser(inactive.id, inactive.version, {active: true, updatedAt: currentTime})).rejects.toMatchObject({code: "SUPER_ADMIN_CAPACITY_REACHED"});
   });
 
   it("creates and accepts a canonical Project Manager invitation", async () => {
@@ -530,7 +554,8 @@ describe("protected user invitation administration", () => {
     expect(page.total).toBe(6);
     expect(page.invitableRoles).toEqual(ACTIVE_INVITABLE_ROLE_CODES);
     expect(page.invitableRoles).not.toContain("client");
-    expect(page.invitableRoles).not.toContain("super_admin");
+    expect(page.invitableRoles).toContain("super_admin");
+    expect(page.superAdminSeats).toEqual({ active: 1, reserved: 0, limit: 3 });
     expect(page.items.find(({ id }) => id === "pending")).toMatchObject({
       status: "pending",
       currentLinkAvailable: true,
@@ -695,8 +720,7 @@ describe("protected user invitation administration", () => {
     { name: "Asha", email: `${"x".repeat(250)}@example.test`, mobile: "+91 90000 00000", role: "designer" },
     { name: "Asha", email: "valid@example.test", mobile: "123456", role: "designer" },
     { name: "Asha", email: "valid@example.test", mobile: `+${"1 ".repeat(15)}1`, role: "designer" },
-    { name: "Asha", email: "valid@example.test", mobile: "+91 90000 00000", role: "client" },
-    { name: "Asha", email: "valid@example.test", mobile: "+91 90000 00000", role: "super_admin" }
+    { name: "Asha", email: "valid@example.test", mobile: "+91 90000 00000", role: "client" }
   ])("rejects an out-of-contract create input %#", async (candidate) => {
     const { seed, operator } = standardSeed();
     const { service } = setup(seed);
@@ -1462,7 +1486,6 @@ describe("public user invitation inspection and acceptance", () => {
       "coordinateClientEmail",
       "findUserInvitationById",
       "findUserById",
-      "countActiveUsersByRole",
       "findUserByEmail",
       "hasUnclaimedClientProjectByEmail",
       "createUser",
@@ -1513,7 +1536,6 @@ describe("public user invitation inspection and acceptance", () => {
       "coordinateClientEmail",
       "findUserInvitationById",
       "findUserById",
-      "countActiveUsersByRole",
       "findUserByEmail",
       "hasUnclaimedClientProjectByEmail",
       "createUser",
@@ -1778,10 +1800,11 @@ describe("user invitation HTTP integration", () => {
           version: 1
         })],
         pagination: { limit: 10, offset: 0, total: 1, hasMore: false },
+        superAdminSeats: { active: 1, reserved: 0, limit: 3 },
         invitableRoles: ACTIVE_INVITABLE_ROLE_CODES
       }
     });
-    expect(JSON.stringify(listed.body)).not.toMatch(
+    expect(JSON.stringify(listed.body.data.items)).not.toMatch(
       /tokenHash|tokenGeneration|deliveryFailureCode|emailNormalized|claimed|reserved/i
     );
 
@@ -1872,7 +1895,6 @@ describe("user invitation HTTP integration", () => {
       { ...validCreateBody, mobile: "++123456789" },
       { ...validCreateBody, mobile: "+९१ ९८७६५४३२१०" },
       { ...validCreateBody, role: "client" },
-      { ...validCreateBody, role: "super_admin" },
       { ...validCreateBody, title: "Forbidden title" },
       { ...validCreateBody, unexpected: true },
       { email: validCreateBody.email, role: "designer", mobile: validCreateBody.mobile },

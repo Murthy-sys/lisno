@@ -70,7 +70,7 @@ function EstimateRequirementsContent({ projectId, estimate, disabled = false, on
   const lines = draft ? (estimate?.lineItems ?? []).filter((line) => line.source === "configuration" && line.id && line.included && line.mainBasketId === draft.request.mainBasketId && (!draft.request.mainLineId || (line.mainLineId === draft.request.mainLineId && line.catalogueId === draft.request.mainLineId)) && (!draft.request.roomId || line.roomId === draft.request.roomId)) : [];
   const locked = disabled || query.isFetching || !detail.canResolve || command.isPending;
   return <div ref={sectionRef} tabIndex={-1} className="staff-estimate-flow" aria-label="Client estimate requests">
-    <details className="staff-estimate-requests" open={expanded || openCount > 0 || undefined}><summary>Client requirements · {openCount} open · {detail.requirements.length} total</summary>
+    <details className="ui-expansion-panel staff-estimate-requests" open={expanded || openCount > 0 || undefined}><summary className="ui-expansion-trigger">Client requirements · {openCount} open · {detail.requirements.length} total</summary>
       <p>Resolve each open request against saved estimate items before submission. Save new items before linking them.</p>
       {!detail.editingAllowed ? <p role="status">{detail.editingBlockReason === "review_pending" ? "Withdraw the pending estimate review before resolving requests." : "The estimate is closed for changes. Request history remains available."}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}

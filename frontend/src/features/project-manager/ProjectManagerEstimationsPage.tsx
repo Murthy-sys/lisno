@@ -62,7 +62,7 @@ function ScopeTable({ group, estimate, disabled, onSuggest }: {
         return <tr key={`${line.sectionId}:${line.sourceLineItemKey}`}>
           <th scope="row" className="pm-estimates__item"><strong>{line.mainLineName}</strong>
             {line.itemType === "temporary" ? <div><PMBadge value="Temporary item" /></div> : null}
-            {line.specification || line.dimensions.length ? <details className="pm-estimates__spec"><summary>Specification{line.dimensions.length ? " & dimensions" : ""}</summary>
+            {line.specification || line.dimensions.length ? <details className="ui-expansion-panel pm-estimates__spec"><summary className="ui-expansion-trigger">Specification{line.dimensions.length ? " & dimensions" : ""}</summary>
               {line.specification ? <p>{line.specification}</p> : null}
               {line.dimensions.length ? <dl>{line.dimensions.map((dimension, index) => <div key={`${dimension.label}:${index}`}><dt>{dimension.label}</dt><dd>{dimension.value}{dimension.unit ? ` ${dimension.unit}` : ""}</dd></div>)}</dl> : null}
             </details> : null}

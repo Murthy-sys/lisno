@@ -119,13 +119,12 @@ export function ProcurementBasketModeGroups({ groups, preferences, onPreferences
       {visibleGroups.map(({ group, visible }) => {
         const label = procurementEstimateModeLabels[group.mode];
         const expanded = preferences.expanded[group.mode] ?? group.baskets.length > 0;
-        return <section className={`procurement-mode__group procurement-mode__group--${group.mode}`} key={group.mode} aria-label={`${label} baskets`}>
-          <h3 className="procurement-mode__group-heading"><button type="button" className="procurement-mode__group-toggle" aria-label={label} aria-expanded={expanded} aria-controls={`${id}-${group.mode}`} onClick={() => update({ expanded: { ...preferences.expanded, [group.mode]: !expanded } })}>
+        return <section className={`ui-expansion-panel procurement-mode__group procurement-mode__group--${group.mode}`} key={group.mode} aria-label={`${label} baskets`}>
+          <h3 className="procurement-mode__group-heading"><button type="button" className="procurement-mode__group-toggle ui-expansion-trigger" aria-label={label} aria-expanded={expanded} aria-controls={`${id}-${group.mode}`} onClick={() => update({ expanded: { ...preferences.expanded, [group.mode]: !expanded } })}>
             <span className="procurement-mode__symbol"><Symbol kind={group.mode} /></span>
             <span className="procurement-mode__group-title"><span><strong>{label}</strong><small>{searching ? `${visible.length} of ${group.basketCount}` : group.basketCount} basket{group.basketCount === 1 ? "" : "s"}</small></span><span>{descriptions[group.mode]}</span></span>
             <span className="procurement-mode__group-money"><span><small>Approved estimate</small><strong>{formatPaise(group.approvedEstimatePaise)}</strong></span><span><small>Current cost</small><Cost metrics={group} /></span></span>
             <span className="procurement-mode__readiness"><span>Ready for BOQ {group.readinessPercent === null ? "" : `${group.readinessPercent}%`}</span>{group.readinessPercent !== null ? <progress aria-label={`${label} ready for BOQ`} max="100" value={group.readinessPercent} /> : <small>No included lines</small>}</span>
-            <span className="procurement-mode__disclosure"><Symbol kind="chevron" /></span>
           </button></h3>
           <div id={`${id}-${group.mode}`} hidden={!expanded}>
             <ProcurementComponentBreakdown breakdown={group.inHouseComponentBreakdown} sources={new Map(group.baskets.flatMap(basket => basket.sourceLineItemKeys.map(key => [key, `Open source in ${basket.name}`] as const)))} onOpenSource={key => { const basket = group.baskets.find(entry => entry.sourceLineItemKeys.includes(key)); if (basket) onOpen(basket.id); }} />

@@ -68,6 +68,9 @@ const estimateLineSchema = new Schema({
 }, { _id: false });
 
 const estimateReviewSchema = new Schema({
+  reviewRoundId: { type: String, default: undefined },
+  reviewRoundVersion: { type: Number, min: 1, default: undefined },
+  recipientRole: { type: String, enum: ["estimator_sales", "designer"], default: undefined },
   actorId: { type: String, ref: "User", required: true },
   action: { type: String, required: true },
   note: { type: String, default: "" },

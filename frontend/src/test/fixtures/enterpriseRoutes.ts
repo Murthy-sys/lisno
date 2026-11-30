@@ -503,7 +503,7 @@ export function enterpriseDataFor(path: string, params: URLSearchParams, scenari
     return {
       ...page(users.directoryRows),
       filterRoles: ROLE_CODES,
-      manageableRoles: OPERATIONAL_ROLES,
+      manageableRoles: [...OPERATIONAL_ROLES, "super_admin"],
       summary: {
         total: visible.length,
         active: visible.filter((row) => row.active).length,
@@ -512,7 +512,7 @@ export function enterpriseDataFor(path: string, params: URLSearchParams, scenari
       }
     };
   }
-  if (path === "/admin/user-invitations") return { ...page<UserInvitationItem>([{ id: "invitation-1", email: "new-designer@lisno.example", name: "Synthetic invited designer", role: "designer", mobile: "+91 90000 00000", status: "pending", currentLinkAvailable: true, availableActions: ["resend", "revoke"], invitedBy: { id: "super_admin-1", name: "Synthetic reviewer", email: "reviewer@lisno.example", role: "super_admin" }, deliveryStatus: "sent", deliveryAttemptedAt: "2026-09-12T10:00:00.000Z", sentAt: "2026-09-12T10:00:00.000Z", issuedAt: "2026-09-12T10:00:00.000Z", expiresAt: "2026-09-20T00:00:00.000Z", version: 1, createdAt: "2026-09-12T10:00:00.000Z", updatedAt: "2026-09-12T10:00:00.000Z" }]), invitableRoles: OPERATIONAL_ROLES };
+  if (path === "/admin/user-invitations") return { ...page<UserInvitationItem>([{ id: "invitation-1", email: "new-designer@lisno.example", name: "Synthetic invited designer", role: "designer", mobile: "+91 90000 00000", status: "pending", currentLinkAvailable: true, availableActions: ["resend", "revoke"], invitedBy: { id: "super_admin-1", name: "Synthetic reviewer", email: "reviewer@lisno.example", role: "super_admin" }, deliveryStatus: "sent", deliveryAttemptedAt: "2026-09-12T10:00:00.000Z", sentAt: "2026-09-12T10:00:00.000Z", issuedAt: "2026-09-12T10:00:00.000Z", expiresAt: "2026-09-20T00:00:00.000Z", version: 1, createdAt: "2026-09-12T10:00:00.000Z", updatedAt: "2026-09-12T10:00:00.000Z" }]), invitableRoles: [...OPERATIONAL_ROLES, "super_admin"], superAdminSeats: { active: 1, reserved: 0, limit: 3 } };
   if (path === "/admin/estimators" || path === "/admin/sales-managers") return page([{ id: "estimator-1", name: "Ravi Estimator", email: "ravi@lisno.example", active: true }]);
   if (path === "/admin/designers") return list(team.map((t) => ({ ...t.user, activeProjectCount: t.activeProjectCount })));
   if (path === "/admin/workers") return list([{ id: "worker-1", name: "Aarav Electrician", email: "electrician@lisno.example", role: "worker_electrician" }]);

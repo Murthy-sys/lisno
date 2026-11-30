@@ -714,19 +714,6 @@ body:has(.ui-app-shell[data-role="super_admin"]) {
   font-size: var(--text-sm);
 }
 
-.ui-app-shell[data-role="admin"] .admin-project-detail__section-chevron,
-.ui-app-shell[data-role="super_admin"] .admin-project-detail__section-chevron {
-  flex: 0 0 auto;
-  margin-inline-start: auto;
-  color: var(--role-accent);
-  transition: transform 160ms ease;
-}
-
-.ui-app-shell[data-role="admin"] .admin-project-detail__section--open .admin-project-detail__section-chevron,
-.ui-app-shell[data-role="super_admin"] .admin-project-detail__section--open .admin-project-detail__section-chevron {
-  transform: rotate(180deg);
-}
-
 .ui-app-shell[data-role="admin"] .admin-project-detail__section-body,
 .ui-app-shell[data-role="super_admin"] .admin-project-detail__section-body {
   max-block-size: 0;

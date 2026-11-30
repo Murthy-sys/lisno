@@ -114,6 +114,7 @@ describe("Mongo key collection appointment invariants", () => {
     await action(admin, "confirm_initial_payment");
     await action(designer, "internal_kickoff_complete", "internal_kickoff", { meetingAt: NOW.toISOString(), designHandoverAcknowledged: true },
       { storageReference: "opaque-legacy-kickoff", originalFilename: "kickoff.pdf", mimeType: "application/pdf", byteSize: 1, sha256: "c".repeat(64) });
+    await action(f.actor, "execution_path_select", "key_collection", { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true });
     const kickoffEvent = (await f.repository.findDesignWorkflowState(PROJECT))!.history.find(event => event.action === "internal_kickoff_complete")!;
     await action(f.actor, "client_kickoff_complete", "client_kickoff", { reviewedDocumentEventId: kickoffEvent.id });
     await action(f.actor, "keys_handed_over", "key_collection");

@@ -32,7 +32,7 @@ export const DESIGN_RULE_QUESTIONS: Record<DesignRuleKey, string> = {
 export const DESIGN_RULE_HELP: Record<DesignRuleKey, string> = {
   vendorPreDiscussed: "Record the vendor and discussion notes. This does not appoint the vendor.",
   designerPoApproval: "The assigned Designer must sign off every checklist point before a purchase order can be raised.",
-  physicalSampleApproval: "Adds a Physical Selection Sheet approval. Complete it before docket submission or explicitly defer it to during-project selection.",
+  physicalSampleApproval: "When Selection needed? is also Yes in Overview, the Designer offers two materials saved against this Main Line, with images, at Client kickoff. The Client chooses one. Complete the selection before docket submission or explicitly defer it to during-project selection.",
   stockCheck: "Adds an availability notice to the estimate and a Procurement stock check due four days after initial payment is confirmed.",
   designerVendorSelection: "Adds a Designer confirmation task. Custom items default to Yes; you may change it.",
   installationMethod: "Adds a critical Designer task which must be completed before docket submission.",

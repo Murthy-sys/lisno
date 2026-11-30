@@ -12,6 +12,7 @@ import { procurementKeys } from "../procurement/procurementApi";
 import { projectFinanceKeys } from "../finance/projectFinanceApi";
 import { projectDesignRequirementsKeys } from "./projectDesignRequirementsApi";
 import { projectReadKeys } from "../projects/projectReadQueries";
+import { materialSelectionKeys } from "./materialSelectionsApi";
 
 export function useRefreshDesignWorkflow({ includeClientPlans = false }: { includeClientPlans?: boolean } = {}) {
   const queryClient = useQueryClient();
@@ -20,6 +21,7 @@ export function useRefreshDesignWorkflow({ includeClientPlans = false }: { inclu
     queryClient.invalidateQueries({ queryKey: pmKeys.all }),
     queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all }),
     queryClient.invalidateQueries({ queryKey: projectDesignRequirementsKeys.all }),
+    queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all }),
     queryClient.invalidateQueries({ queryKey: projectReadKeys.all }),
     queryClient.invalidateQueries({ queryKey: designerKeys.all }),
     queryClient.invalidateQueries({ queryKey: adminProjectKeys.all }),

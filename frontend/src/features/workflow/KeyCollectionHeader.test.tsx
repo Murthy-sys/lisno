@@ -48,8 +48,10 @@ describe("KeyCollectionHeader", () => {
     await user.click(button); await user.click(screen.getByRole("button", { name: "Open key collection" }));
     expect(screen.getByRole("status", { name: "Current route" })).toHaveTextContent("/client/projects/project-a#key-collection");
     expect(screen.getByRole("button", { name: "Design flow" })).toHaveAttribute("aria-expanded", "true");
-    expect(await screen.findByRole("button", { name: /Key Collection —/ })).toBeVisible();
-    await waitFor(() => expect(document.getElementById("key-collection")).toHaveFocus());
+    expect(screen.queryByRole("button", { name: /Key Collection —/ })).not.toBeInTheDocument();
+    const section = screen.getByRole("region", { name: "Key Collection" });
+    expect(within(section).getByText("Complete Internal Kickoff.")).toBeVisible();
+    await waitFor(() => expect(section).toHaveFocus());
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 

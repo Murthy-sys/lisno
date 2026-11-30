@@ -624,7 +624,7 @@ describe("ProjectWorkflowProgress", () => {
     expect(stageButton).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("shows the six saved Excel stages before any physical floor or task exists", async () => {
+  it("nests the saved furniture stage under kickoff before any physical floor or task exists", async () => {
     const names = [
       "Internal Kick off",
       "Client Kick off",
@@ -646,13 +646,13 @@ describe("ProjectWorkflowProgress", () => {
     };
     render(<ProjectWorkflowProgress workflow={data} />);
     const stages = within(screen.getByRole("list", { name: "Project workflow stages" })).getAllByRole("button");
-    expect(stages.map((button) => button.getAttribute("aria-label"))).toEqual(names.map((name) => `${name} — No tasks configured`));
+    expect(stages.map((button) => button.getAttribute("aria-label"))).toEqual(names.filter((_, index) => index !== 4).map((name) => `${name} — No tasks configured`));
     expect(screen.queryByText("No deadline set")).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ground floor" })).not.toBeInTheDocument();
-    expect(screen.getByText("stages completed").parentElement).toHaveTextContent("0 / 6");
+    expect(screen.getByText("stages completed").parentElement).toHaveTextContent("0 / 5");
     expect(screen.queryByText(/saved-workflow-/)).not.toBeInTheDocument();
-    await user().click(stages[5]);
+    await user().click(stages[4]);
     expect(screen.getByRole("region", { name: names[5] })).toHaveTextContent("Final stage in this workflow");
   });
 

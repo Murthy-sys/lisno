@@ -40,25 +40,23 @@ async function resolveOwner(tx: ChatTransaction, sources: ChatSources, message: 
   const humans = membership.participants.filter(person => person.role !== "client" && hasPermission(person.role, "chat.read"));
   const selected = (id?: string | null) => humans.find(person => person.id === id);
   const explicit = selected(message.responsible?.id);
-  if (explicit) return { owner: chatPerson(explicit), fallback: false };
+  if (explicit) return { recipients: [chatPerson(explicit)], fallback: false };
   const reply = message.replyTo ? await tx.message(message.projectId, message.replyTo.id) : null;
   const referenced = selected(reply?.responsible?.id);
-  if (referenced) return { owner: chatPerson(referenced), fallback: false };
+  if (referenced) return { recipients: [chatPerson(referenced)], fallback: false };
   const taskMatches = sources.workflowTasks.filter(task => task.title && task.title.length >= 6 && message.body.toLocaleLowerCase().includes(task.title.toLocaleLowerCase()));
   const taskOwners = humans.filter(person => taskMatches.some(task => task.assigneeUserId === person.id && person.sources.some(source => source.kind === "workflow_assignment" && source.id === task.id)));
-  if (taskOwners.length === 1) return { owner: chatPerson(taskOwners[0]!), fallback: false };
+  if (taskOwners.length === 1) return { recipients: [chatPerson(taskOwners[0]!)], fallback: false };
   const matches = topics.filter(([, pattern]) => pattern.test(message.body));
   const topic = overrideTopic ?? (matches.length === 1 ? matches[0]![0] : null);
   if (topic) {
     const assigned = humans.filter(person => topicRoles[topic].includes(person.role) && (
       person.id === sources.project.programManagerId || person.sources.some(source => !["selection", "super_admin", "client"].includes(source.kind))));
-    if (assigned.length === 1) return { owner: chatPerson(assigned[0]!), fallback: false };
+    if (assigned.length === 1) return { recipients: [chatPerson(assigned[0]!)], fallback: false };
   }
   const manager = selected(sources.project.programManagerId);
-  if (manager?.role === "site_manager") return { owner: chatPerson(manager), fallback: true };
-  const superAdmins = sources.users.filter(user => user.active && user.role === "super_admin");
-  const administrator = superAdmins.length === 1 ? selected(superAdmins[0]!.id) : undefined;
-  return { owner: administrator ? chatPerson(administrator) : null, fallback: true };
+  if (manager?.role === "site_manager") return { recipients: [chatPerson(manager)], fallback: true };
+  return { recipients: humans.filter(person => person.role === "super_admin").map(chatPerson), fallback: true };
 }
 
 export interface ProjectChatAssistantOptions {
@@ -75,24 +73,30 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
   const appendAudit = async (tx: ChatTransaction, input: AuditWrite) => tx.session ? options.audit.appendInMongoTransaction(input, tx.session) : options.audit.append(input, tx.app);
   const route = async (tx: ChatTransaction, sources: ChatSources, message: ChatStoredMessage, now: string, overrideTopic?: Topic) => {
     const resolved = await resolveOwner(tx, sources, message, overrideTopic);
-    const result = { hasOwner: Boolean(resolved.owner && !resolved.fallback), notified: null as ChatPerson | null, routing: "not_required" as AssistantRun["routing"], recipientIds: [] as string[] };
+    const result = { hasOwner: resolved.recipients.length > 0 && !resolved.fallback, notified: null as ChatPerson | null, routing: "not_required" as AssistantRun["routing"], recipientIds: [] as string[] };
     if (message.priority === "normal" || message.issueStatus !== "open") return result;
-    result.routing = resolved.owner ? "notified" : "unroutable";
-    result.notified = resolved.owner;
-    const id = chatFingerprint(["assistant-routing", message.projectId, message.id, message.version, resolved.owner?.id ?? "unroutable"]);
-    if (await tx.assistant.receipt(id)) return result;
-    await tx.assistant.saveReceipt({id, kind: "routing", projectId: message.projectId, runId: message.id, createdAt: now, fingerprint: chatFingerprint({priority: message.priority, recipientId: resolved.owner?.id ?? null}), amount: 0, settled: true});
-    if (resolved.owner) {
-      await tx.routeNotification({id: `notification-${randomUUID()}`, type: "chat.assistant.route", recipientId: resolved.owner.id,
+    result.routing = resolved.recipients.length ? "notified" : "unroutable";
+    // The legacy response names a person only for an individually routed notification.
+    result.notified = resolved.recipients.length === 1 ? resolved.recipients[0]! : null;
+    let recorded = false;
+    const targets = resolved.recipients.length ? resolved.recipients : [null];
+    for (const recipient of targets) {
+      const id = chatFingerprint(["assistant-routing", message.projectId, message.id, message.version, recipient?.id ?? "unroutable"]);
+      if (await tx.assistant.receipt(id)) continue;
+      await tx.assistant.saveReceipt({id, kind: "routing", projectId: message.projectId, runId: message.id, createdAt: now, fingerprint: chatFingerprint({priority: message.priority, recipientId: recipient?.id ?? null}), amount: 0, settled: true});
+      recorded = true;
+      if (!recipient) continue;
+      await tx.routeNotification({id: `notification-${randomUUID()}`, type: "chat.assistant.route", recipientId: recipient.id,
         projectId: message.projectId, projectName: sources.project.name, messageId: message.id,
         actor: {id: message.author.id, name: message.author.name}, excerpt: chatExcerpt(message.body), createdAt: now, readAt: null,
         routing: {priority: message.priority, messageVersion: message.version, lastAlertAt: now},
         email: {status: "pending", attempts: 0, nextAttemptAt: now, leaseToken: null, leaseExpiresAt: null, deliveredAt: null, failureCode: null}
       }, message.version > 1);
-      result.recipientIds.push(resolved.owner.id);
+      result.recipientIds.push(recipient.id);
     }
+    if (!recorded) return result;
     await appendAudit(tx, {actorId: message.author.id, action: "project_chat.assistant_routed", entityType: "project_chat_message", entityId: message.id, occurredAt: now,
-      newValues: {projectId: message.projectId, messageVersion: message.version, recipientId: resolved.owner?.id ?? null, fallback: resolved.fallback, service: LISNO_AI.id}});
+      newValues: {projectId: message.projectId, messageVersion: message.version, recipientId: result.notified?.id ?? null, recipientIds: result.recipientIds, fallback: resolved.fallback, service: LISNO_AI.id}});
     return result;
   };
   const runtime = createProjectAssistantRuntime({
@@ -174,7 +178,7 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
         const previous = await runtime.latestRun(tx, projectId, messageId);
         const resolved = await resolveOwner(tx, context.sources, question);
         const run = await runtime.enqueueAssistant(tx, {projectId, messageId, messageVersion: question.version, clientId: actor.id, sessionVersion: actor.sessionVersion,
-          hasOwner: Boolean(resolved.owner && !resolved.fallback), notified: previous?.notified ?? null, routing: previous?.routing ?? "not_required", explicit: true, idempotencyKey: value.idempotencyKey});
+          hasOwner: resolved.recipients.length > 0 && !resolved.fallback, notified: previous?.notified ?? null, routing: previous?.routing ?? "not_required", explicit: true, idempotencyKey: value.idempotencyKey});
         if (!run) throw new ApiError(503, "ASSISTANT_UNAVAILABLE", "Lisno AI is currently unavailable.");
         return assistantMessageState(run, assistantTerminal(run.status));
       });
@@ -196,7 +200,7 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
           stale: true, commercialAccess: "none"
         };
         const commercialAllowed = actor.role === "client" && actor.id === context.sources.project.clientId ||
-          actor.role === "super_admin" && await tx.app.countActiveUsersByRole("super_admin") === 1 ||
+          actor.role === "super_admin" ||
           actor.role === "estimator_sales" && hasPermission(actor.role, "estimation.estimate.read") && (
             context.sources.project.assignedEstimatorId === actor.id || context.sources.estimates.some(estimate => estimate.ownerId === actor.id && estimate.projectId === projectId) ||
             context.sources.leads.some(lead => lead.ownerId === actor.id && lead.projectId === projectId));

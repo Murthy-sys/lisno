@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chatExcerpt } from "../src/domain/project-chat.js";
-import { createProjectChatService } from "../src/services/project-chat.service.js";
 import { createAttachmentFixture } from "./helpers/project-chat-attachments.js";
-import { chatProject, chatSend, CHAT_NOW } from "./helpers/project-chat.js";
+import { chatUser, createChatFixture, chatProject, chatSend, CHAT_NOW } from "./helpers/project-chat.js";
 
 async function conversationFixture() {
     const f = createAttachmentFixture();
@@ -134,13 +133,15 @@ describe("project conversation list filters, totals and last-message preview", (
         expect((await f.service.list(f.actor("client-b"), {limit: 5, offset: 0})).totals).toEqual({unread: 1, critical: 0, important: 1});
     });
 
-    it("returns nothing for Super Admin while more than one Super Admin is active", async () => {
-        const f = await conversationFixture();
-        // The repository refuses a second active Super Admin, so simulate a drifted count inside the snapshot.
-        const service = createProjectChatService({repository: f.repository, audit: f.audit, clock: f.clock, chatRepository: {
-            ...f.chatRepository,
-            snapshot: (operation) => f.chatRepository.snapshot((tx) => operation({...tx, app: {...tx.app, countActiveUsersByRole: async () => 2}}))
-        }});
-        expect(await service.list(f.actor("super"), {limit: 5, offset: 0})).toEqual({items: [], pagination: {limit: 5, offset: 0, total: 0, hasMore: false}, totals: {unread: 0, critical: 0, important: 0}});
+    it("shares each project conversation with all three administrators while tracking reads separately", async () => {
+        const f = createChatFixture(({seed}) => seed.users.push(chatUser("peer-a", "super_admin"), chatUser("peer-b", "super_admin")));
+        const message = await f.service.send(f.actor("designer-a"), "a", chatSend("Updated plan"));
+        for (const id of ["super", "peer-a", "peer-b"]) {
+            expect(ids(await f.service.list(f.actor(id), {limit: 5, offset: 0})).sort()).toEqual(["a", "b"]);
+            expect((await f.service.messages(f.actor(id), "a", {limit: 1})).items[0]?.id).toBe(message.id);
+        }
+        await f.service.read(f.actor("peer-a"), "a", {messageId: message.id, sequence: message.sequence});
+        expect((await f.service.list(f.actor("peer-a"), {limit: 5, offset: 0})).totals.unread).toBe(0);
+        expect((await f.service.list(f.actor("peer-b"), {limit: 5, offset: 0})).totals.unread).toBe(1);
     });
 });

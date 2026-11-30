@@ -95,8 +95,8 @@ function ProjectDesignerAssignment({ project, canManage = false, actor }: Design
         <p>No accepted Designer assignment yet.</p>
         <p>The first Designer to accept will be assigned. Other pending requests will close automatically.</p>
         {data.pendingRequests.length > 0 ? <div className="designer-suggestions__pending">
-          <details>
-            <summary>{data.pendingRequests.length} pending assignment {data.pendingRequests.length === 1 ? "request" : "requests"}</summary>
+          <details className="ui-expansion-panel">
+            <summary className="ui-expansion-trigger">{data.pendingRequests.length} pending assignment {data.pendingRequests.length === 1 ? "request" : "requests"}</summary>
             <ul aria-label="Pending Designer requests">{data.pendingRequests.map(request => <li key={request.id}>
               <span>{request.designer.name}</span>
               <Button type="button" variant="secondary" disabled={busy} aria-label={`Cancel assignment request to ${request.designer.name}`} onClick={() => assignment.mutate({ kind: "cancel", requestId: request.id, designerId: request.designer.id, version: request.version })}>Cancel request</Button>

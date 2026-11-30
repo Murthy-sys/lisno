@@ -43,6 +43,11 @@ const userSchema = new Schema(
       required: true
     },
     vendorId: { type: String, ref: "AiEstimatorKnowledgeVendor", default: null, immutable: true, match: VENDOR_ID_PATTERN },
+    superAdminSeat: {
+      type: Number, enum: [1, 2, 3],
+      required: function(this: { role?: string; active?: boolean }) { return this.role === "super_admin" && this.active === true; },
+      default: function(this: { role?: string; active?: boolean }) { return this.role === "super_admin" && this.active !== false ? 1 : undefined; }
+    },
     active: { type: Boolean, required: true, default: true },
     deletedAt: { type: Date, default: null },
     deletedById: { type: String, ref: "User", default: null },
@@ -67,11 +72,11 @@ const userSchema = new Schema(
 
 userSchema.index({ emailNormalized: 1 }, { unique: true });
 userSchema.index(
-  { role: 1 },
+  { superAdminSeat: 1 },
   {
     unique: true,
-    partialFilterExpression: { role: "super_admin" },
-    name: "one_super_admin"
+    partialFilterExpression: { role: "super_admin", active: true, superAdminSeat: { $type: "number" } },
+    name: "active_super_admin_seat"
   }
 );
 userSchema.index({ role: 1, active: 1 });

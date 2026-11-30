@@ -288,7 +288,7 @@ describe("EstimateReviewPanel client disclosures", () => {
     installClientApi();
     renderApp(["/client?estimate="]);
     await userEvent.click(await screen.findByRole("button", { name: /Harbor Penthouse/i }));
-    expect(await screen.findByText("Sales is revising your estimate")).toBeVisible();
+    expect(await screen.findByText("Change request sent to Sales")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open uploaded plan client-design.pdf" })).not.toBeInTheDocument();
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("estimate-changes/design-drawings"))).toBe(false);
   });
@@ -375,8 +375,8 @@ describe("EstimateReviewPanel client disclosures", () => {
     expect(loftToggle).toHaveAttribute("aria-expanded", "false");
     expect(within(villaPanel).getByText("Aurora Homes · Bengaluru")).toBeVisible();
     expect(within(villaPanel).getByText("1 item shown · GST included")).toBeVisible();
-    expect(within(villaPanel).getByRole("button", { name: "View quotation PDF" })).toBeVisible();
-    expect(within(loftCard).queryByRole("button", { name: "View quotation PDF" })).not.toBeInTheDocument();
+    expect(within(villaPanel).getByRole("button", { name: "View quotation" })).toBeVisible();
+    expect(within(loftCard).queryByRole("button", { name: "View quotation" })).not.toBeInTheDocument();
     expect(within(villaPanel).getByText("False Ceiling")).toBeVisible();
     expect(within(villaPanel).queryByLabelText("Review note")).not.toBeInTheDocument();
     expect(within(villaPanel).getByRole("button", { name: "Approve estimate" })).toBeVisible();
@@ -394,7 +394,7 @@ describe("EstimateReviewPanel client disclosures", () => {
     expect(within(loftHeader).getByRole("button", { name: "Export as PDF" })).toBeVisible();
     expect(within(loftPanel).queryByLabelText("Review note")).not.toBeInTheDocument();
     expect(within(loftPanel).queryByRole("button", { name: "Approve estimate" })).not.toBeInTheDocument();
-    expect(within(loftPanel).queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+    expect(within(loftPanel).getByRole("button", { name: "Request changes" })).toBeEnabled();
 
     await user.click(villaToggle);
 
@@ -456,7 +456,7 @@ describe("EstimateReviewPanel client disclosures", () => {
     expect((pdfRequest?.[1]?.headers as Headers).get("Authorization")).toBe(
       "Bearer client-token"
     );
-    await user.click(within(villaCard).getByRole("button", { name: "View quotation PDF" }));
+    await user.click(within(villaCard).getByRole("button", { name: "View quotation" }));
     const preview = await screen.findByRole("dialog", { name: /Submitted quotation · Version/ });
     expect(await within(preview).findByRole("link", { name: "Download PDF" })).toBeVisible();
     expect(within(preview).getByTitle(/Submitted quotation · Version/)).toHaveAttribute("src", "blob:client-estimate");

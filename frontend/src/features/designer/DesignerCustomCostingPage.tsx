@@ -186,7 +186,7 @@ function CustomCostLine({ workspace, line, disabled, refresh }: { workspace: Cus
     {validation ? <p role="alert">{validation}</p> : null}
     {command.isError ? <div role="alert"><p>{command.error.message}</p>{command.unconfirmed ? <><p>The save response is uncertain. Retry the same action to confirm its result.</p><Button variant="secondary" disabled={command.isPending} onClick={command.retry}>Retry same costing action</Button></> : command.conflict ? <Button variant="secondary" onClick={async () => { await refresh(); command.clearFailure(); }}>Refresh current costing</Button> : null}</div> : null}
     {command.isSuccess ? <p role="status">{command.variables.kind === "save" ? "Cost draft saved. Approval is a separate action." : "Costing decision saved."}</p> : null}
-    {line.history.length ? <details className="custom-costing__history"><summary>Costing decision history ({line.history.length})</summary><ol>{line.history.map(decision => <li key={decision.id}>
+    {line.history.length ? <details className="ui-expansion-panel custom-costing__history"><summary className="ui-expansion-trigger">Costing decision history ({line.history.length})</summary><ol>{line.history.map(decision => <li key={decision.id}>
       {decision.action === "approved" ? "Approved" : "Changes requested"} by {decision.designer.name} · <time dateTime={decision.occurredAt}>{new Date(decision.occurredAt).toLocaleString()}</time>{decision.note ? <p>{decision.note}</p> : null}
     </li>)}</ol></details> : null}
   </section>;

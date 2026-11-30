@@ -1,0 +1,8 @@
+# Client quotation actions
+
+[Approved specification](../specs/2026-11-30-client-quotation-actions-design.md)
+
+1. **Reproduce the missing action.** In the Client estimation workspace tests, exercise an initially pending quotation through approval and refresh, then open an already-approved quotation directly. Check the published revision and its request metadata to distinguish missing data from a hidden or misplaced trigger.
+2. **Connect both actions to the shared quotation.** The frontend owner updates the Client workspace and published estimate components to expose one request trigger beside the PDF trigger above the details. Reuse the existing dialogs and revision identifiers. An available request opens the form for the server-provided recipient. During refresh, keep the trigger visible and disabled. For missing metadata, show the refresh action and explanation. For a recorded request, show its delivery status. Verify keyboard focus returns to the invoking button when a dialog closes.
+3. **Apply the compact layout.** The styling owner places the action group in the rightmost four of twelve desktop columns. Buttons use their label widths and can wrap on a phone. Use the Client-scoped label **View quotation**. Once the group markup is agreed, styling and test coverage can proceed in parallel with separate file ownership.
+4. **Verify the integrated screen.** Test Sales requests before approval, Designer requests immediately after approval and after reload, pending assignment, refresh and duplicate prevention. Open the PDF for the displayed revision. Check keyboard interaction and inspect desktop and phone layouts for overflow. Run focused frontend tests, typecheck, build and diff checks.

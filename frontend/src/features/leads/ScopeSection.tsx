@@ -1,5 +1,4 @@
 import type { LucideIcon } from "lucide-react";
-import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
 export function ScopeSection({
@@ -29,7 +28,7 @@ export function ScopeSection({
     <section
       ref={sectionRef as (el: HTMLElement | null) => void}
       data-section-id={id}
-      className="estimate-scope-section overflow-hidden rounded-xl border border-[var(--color-primary)]/12 bg-[var(--color-bg)]"
+      className="ui-expansion-panel estimate-scope-section overflow-hidden rounded-xl border border-[var(--color-primary)]/12 bg-[var(--color-bg)]"
     >
       <button
         type="button"
@@ -37,7 +36,7 @@ export function ScopeSection({
         aria-controls={panelId}
         aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
         onClick={onToggleExpand}
-        className="flex w-full flex-col gap-2 bg-[var(--color-primary)]/6 px-4 py-2 text-left shadow-none sm:flex-row sm:items-center sm:gap-3"
+        className="ui-expansion-trigger flex w-full flex-col gap-2 bg-[var(--color-primary)]/6 px-4 py-2 text-left shadow-none sm:flex-row sm:items-center sm:gap-3"
       >
         <div className="flex min-w-0 items-center gap-2 sm:flex-1">
           <Icon size={18} className={expanded ? "shrink-0 text-[var(--color-primary)]" : "shrink-0 text-[var(--color-primary)]/70"} aria-hidden="true" />
@@ -47,7 +46,6 @@ export function ScopeSection({
           <span className={`shrink-0 text-sm font-semibold ${subtotal > 0 ? "text-[var(--color-primary)]" : "text-[var(--color-text-muted)]"}`}>
             {money(subtotal)}
           </span>
-          <ChevronDown size={18} className={`shrink-0 text-[var(--color-primary)] transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
         </div>
       </button>
       <div

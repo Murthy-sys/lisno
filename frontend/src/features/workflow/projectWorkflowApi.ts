@@ -198,9 +198,9 @@ export interface DesignWorkflowAction {
 export interface DesignStageOperational {
   workflowVersion?: 2 | 3;
   clientFurnitureRequest?: {
-    requestEventId: string;
-    requestedById: string;
-    requestedAt: string;
+    requestEventId?: string;
+    requestedById?: string;
+    requestedAt?: string;
     roomIds: string[];
     hasFurniture: boolean | null;
     needsAssistance: boolean | null;

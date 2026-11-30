@@ -655,7 +655,7 @@ describe("Configuration Main Basket requests", { timeout: 30_000 }, () => {
     const { service } = fixture();
     if (state === "missing") await UserModel.deleteOne({ _id: ADMIN.id });
     else await UserModel.updateOne({ _id: ADMIN.id }, { $set: { active: false } });
-    await expect(service.create(PROCUREMENT, input)).rejects.toMatchObject({ code: "SOLE_SUPER_ADMIN_REQUIRED" });
+    await expect(service.create(PROCUREMENT, input)).rejects.toMatchObject({ code: "SUPER_ADMIN_REQUIRED" });
     expect(await VendorBasketRequestModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
     expect(await VendorBasketRequestNotificationModel.countDocuments()).toBe(0);

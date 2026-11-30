@@ -39,7 +39,7 @@ function SavedLine({ line, showHierarchy }: { line: RevisionLine; showHierarchy:
       <div><dt>{governed ? "Price including margin" : "Rate"}{unit ? ` (₹/${unit})` : ""} · before GST</dt><dd>{governed ? revisionMoney(aggregateRate) : line.componentPricing && line.ratePaise === null ? "Component pricing" : revisionMoney(line.ratePaise, line.rate)}</dd></div>
       <div><dt>Amount before GST</dt><dd>{revisionMoney(line.amountPaise, line.amount)}</dd></div>
     </dl>
-    {!governed && line.componentPricing ? <details className="estimate-revision-line__components"><summary>Saved component amounts for {title} · before GST</summary>
+    {!governed && line.componentPricing ? <details className="ui-expansion-panel estimate-revision-line__components"><summary className="ui-expansion-trigger">Saved component amounts for {title} · before GST</summary>
       <p>{line.componentPricing.quantity} {line.componentPricing.uom.name} · {revisionMoney(line.componentPricing.totalPaise)}</p>
       <ul>{line.componentPricing.components.map((component, index) => <li key={`${component.id}:${index}`}>
         <strong>{component.basketName}{component.subBasketName ? ` / ${component.subBasketName}` : ""}</strong>

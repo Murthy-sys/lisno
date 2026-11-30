@@ -16,7 +16,7 @@ export function DashboardTabSummary({ tab, data, showComparison }: { tab: Exclud
       {coverage && !unavailableKey ? <p className="dashboard-coverage">{coverage.eligibleProjects} eligible · {coverage.trackedProjects} tracked · {coverage.unavailableProjects} unavailable</p> : null}
     </div>
     <DashboardModuleCharts tab={tab} data={data} showComparison={showComparison} />
-    {metrics.secondary.length ? <details className="dashboard-more-metrics"><summary>More {tab} metrics <span>{metrics.secondary.length}</span></summary>
+    {metrics.secondary.length ? <details className="dashboard-more-metrics ui-expansion-panel"><summary className="ui-expansion-trigger">More {tab} metrics <span>{metrics.secondary.length}</span></summary>
       <dl className="dashboard-definition-grid">{metrics.secondary.map((metric) => <div key={metric.label}>
         <dt>{metric.label}</dt><dd>{metric.value}</dd>{metric.detail ? <dd className="dashboard-metric-note">{metric.detail}</dd> : null}
       </div>)}</dl>

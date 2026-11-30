@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/Button";
@@ -222,7 +222,7 @@ export function KnowledgeBudgetBuilder({
             const rowIssues = issues.filter(({ path }) => path === `priceEntries.${index}` || path.startsWith(`priceEntries.${index}.`));
             const rowDomId = domId(`${builderId}-${index}`);
             return (
-              <li key={row.key} className="knowledge-budget-panel" data-expanded={expanded || undefined}>
+              <li key={row.key} className="knowledge-budget-panel ui-expansion-panel" data-expanded={expanded || undefined}>
                 <button
                   ref={(element) => {
                     const focusKey = focusTargetKey(row.key, "panel");
@@ -231,7 +231,7 @@ export function KnowledgeBudgetBuilder({
                   }}
                   id={`${rowDomId}-trigger`}
                   type="button"
-                  className="knowledge-budget-panel__trigger"
+                  className="knowledge-budget-panel__trigger ui-expansion-trigger"
                   aria-expanded={expanded}
                   aria-controls={`${rowDomId}-body`}
                   disabled={saving}
@@ -241,7 +241,6 @@ export function KnowledgeBudgetBuilder({
                     <strong>{budgetSummary(values, row.value, vendors, uoms)}</strong>
                     {budgetNeedsReview(values) ? <span>Needs review</span> : null}
                   </span>
-                  <ChevronDown className="knowledge-budget-panel__chevron" aria-hidden="true" />
                 </button>
                 <div
                   id={`${rowDomId}-body`}
@@ -425,16 +424,15 @@ function BudgetForm({
           onChange={(next) => set("effectiveFrom", next || undefined)}
         />
       </div>
-      <div className="knowledge-budget-schedule">
+      <div className="knowledge-budget-schedule ui-expansion-panel">
         <button
           type="button"
-          className="knowledge-budget-schedule__trigger"
+          className="knowledge-budget-schedule__trigger ui-expansion-trigger"
           aria-expanded={scheduleExpanded || Boolean(effectiveToIssue)}
           aria-controls={`${prefix}-schedule`}
           disabled={controlsDisabled}
           onClick={onScheduleToggle}
         >
-          <ChevronDown aria-hidden="true" />
           <span>Schedule options</span>
         </button>
         <div

@@ -42,7 +42,7 @@ function quotation(projectId: string, name: string, quantity: number): Quotation
 
 function publishedEstimate(detail: QuotationDetail): EstimateQueueItem {
   const estimate = withPublishedReview({
-    id: detail.estimateId!, projectId: detail.projectId, propertyType: "Villa", rooms: [], scopes: ["FC"],
+    id: detail.estimateId!, projectId: detail.projectId, projectNumber: detail.projectNumber, propertyType: "Villa", rooms: [], scopes: ["FC"],
     status: "sent_to_client" as const, approvalRequired: true, workflowVersion: 3 as const,
     lineItems: [{ catalogueId: "storage", roomName: detail.rooms[0]!.name, specification: "Storage", unit: "unit", quantity: detail.lines[0]!.quantity,
       rate: 400, amount: detail.totalPaise! / 100, included: true }], subtotal: detail.totalPaise! / 100, gst: 0, total: detail.totalPaise! / 100,
@@ -87,66 +87,24 @@ function setup(designerTasks: DesignPlanTask[] = [], customize?: (details: Quota
 }
 
 describe("ProjectQuotationWorkspace", () => {
-  it("shows saved Client items and prevents approval until unsaved changes are discarded", async () => {
+  it("shows the shared summary and keeps estimate values read-only", async () => {
     const { container, writes } = setup();
-    const user = userEvent.setup();
-    const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" });
-    expect(quantity).toHaveValue(2);
-    const chip = await screen.findByRole("button", { name: "Project status" });
-    expect(chip).toHaveTextContent("Quotation owner one");
-    expect(chip.closest("header")).toContainElement(screen.getByRole("heading", { name: "Estimation" }));
-    expect(screen.getAllByRole("button", { name: "Project status" })).toHaveLength(1);
-    expect(screen.getByText("Project ID: Lisno000031")).toBeVisible();
-    expect(await screen.findByRole("button", { name: "Review quotation" })).toBeEnabled();
+    expect((await screen.findAllByText(/Kitchen/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save|configure/i })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "/client/projects/project-one");
     expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
-    await user.clear(quantity); await user.type(quantity, "5");
-    window.dispatchEvent(new Event("resize"));
-    expect(screen.getByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" })).toBe(quantity);
-    expect(quantity).toHaveValue(5);
-    expect(quantity).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Approve quotation" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Save or discard your quotation changes/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(quantity).toHaveValue(2);
-    expect(screen.getByRole("button", { name: "Review quotation" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Review quotation" }));
-    expect(await screen.findByRole("heading", { name: "Pre-design quotation review" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Project status" })).toBe(chip);
-    expect(screen.getAllByText("Project ID: Lisno000031")).toHaveLength(1);
     expect(writes).toEqual([]);
   });
 
-  it("does not carry a dirty draft or approval block into a different project", async () => {
-    const { writes } = setup(); const user = userEvent.setup();
-    const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" });
-    await user.clear(quantity); await user.type(quantity, "5");
-    expect(await screen.findByText(/Save or discard your quotation changes/)).toBeVisible();
-    // MemoryRouter represents an externally changed project; navigation confirmation is covered separately.
-    await user.click(screen.getByRole("link", { name: "Open second project" }));
-    expect(await screen.findByRole("spinbutton", { name: "Quantity for Storage in Bedroom Unit" })).toHaveValue(7);
-    expect(screen.getByText("Project ID: Lisno000084")).toBeVisible();
-    const chip = await screen.findByRole("button", { name: "Project status" });
-    expect(chip).toHaveTextContent("Quotation owner two");
-    expect(screen.queryByText(/Quotation owner one/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Project ID: Lisno000031")).not.toBeInTheDocument();
-    expect(screen.queryByRole("spinbutton", { name: /Kitchen/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Review quotation" })).toBeEnabled();
+  it("switches to the shared summary for the selected project", async () => {
+    setup();
+    await screen.findAllByText(/Kitchen/);
+    await userEvent.click(screen.getByRole("link", { name: "Open second project" }));
+    expect((await screen.findAllByText(/Bedroom/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Kitchen/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to project" })).toHaveAttribute("href", "/client/projects/project-two");
-    expect(screen.queryByText("Home project-one")).not.toBeInTheDocument();
-    expect(writes).toEqual([]);
-  });
-
-  it("clears the previous session's local edits and pending approval state", async () => {
-    setup(); const user = userEvent.setup();
-    const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" });
-    await user.clear(quantity); await user.type(quantity, "5");
-    expect(await screen.findByText(/Save or discard your quotation changes/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Switch session" }));
-    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" })).toHaveValue(2));
-    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Review quotation" })).toBeEnabled();
   });
 
   it("keeps the Designer presentation read-only even when the quotation response permits editing", async () => {

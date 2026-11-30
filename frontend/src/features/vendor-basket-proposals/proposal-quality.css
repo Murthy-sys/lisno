@@ -60,8 +60,7 @@
   .basket-proposal .knowledge-quality-table { display: block; }
   .basket-proposal .knowledge-quality-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
   .basket-proposal .knowledge-quality-table tbody { display: block; }
-  .basket-proposal .knowledge-quality-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px; border-bottom: 1px solid var(--color-border); }
-  .basket-proposal .knowledge-quality-table tr:last-child { border-bottom: 0; }
+  .basket-proposal .knowledge-quality-table tr.knowledge-quality-table__expandable-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px; border: 1px solid var(--color-border-default); }
   .basket-proposal .knowledge-quality-table th, .basket-proposal .knowledge-quality-table td { border: 0; padding: 0; }
   .basket-proposal .knowledge-quality-table__number { display: none; }
   .basket-proposal .knowledge-quality-table__question { grid-row: 1; grid-column: 1; }

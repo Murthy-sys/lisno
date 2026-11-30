@@ -80,23 +80,25 @@ describe("durable basket request notifications", { timeout: 30_000 }, () => {
   it.each(["missing", "inactive"] as const)("rolls back submission with a %s Super Admin", async kind => {
     if (kind === "missing") await UserModel.deleteOne({ _id: ADMIN.id });
     else await UserModel.updateOne({ _id: ADMIN.id }, { $set: { active: false } });
-    await expect(submit(requestDto(kind))).rejects.toMatchObject({ code: "SOLE_SUPER_ADMIN_REQUIRED" });
+    await expect(submit(requestDto(kind))).rejects.toMatchObject({ code: "SUPER_ADMIN_REQUIRED" });
     expect(await VendorBasketRequestModel.countDocuments()).toBe(0);
     expect(await VendorBasketRequestNotificationModel.countDocuments()).toBe(0);
   });
 
-  it("fails closed for multiple active Super Admin records even in a corrupt recipient directory", async () => {
-    await UserModel.collection.dropIndex("one_super_admin");
-    try {
-      await UserModel.create({ _id: "second-admin", name: "Duplicate Fixture", email: "duplicate@basket-alert.invalid", emailNormalized: "duplicate@basket-alert.invalid",
-        role: "super_admin", active: true, passwordHash: "fixture-only" });
-      await expect(submit(requestDto("multiple"))).rejects.toMatchObject({ code: "SOLE_SUPER_ADMIN_REQUIRED" });
-      expect(await VendorBasketRequestModel.countDocuments()).toBe(0);
-      expect(await VendorBasketRequestNotificationModel.countDocuments()).toBe(0);
-    } finally {
-      await UserModel.deleteOne({ _id: "second-admin" });
-      await UserModel.collection.createIndex({ role: 1 }, { name: "one_super_admin", unique: true, partialFilterExpression: { role: "super_admin" } });
+  it("delivers one shared request to all three administrators with independent read state", async () => {
+    const peers = ["second", "third"].map(id => ({ ...ADMIN, id, email: id + "@basket-alert.invalid" }));
+    for (const [index, peer] of peers.entries()) {
+      await UserModel.create({ _id: peer.id, name: peer.name, role: peer.role, superAdminSeat: index + 2, email: peer.email,
+        emailNormalized: peer.email, active: true, passwordHash: "fixture-only" });
     }
+    await submit(requestDto("shared"));
+    const inbox = createVendorBasketRequestNotificationService();
+    const feeds = await Promise.all([ADMIN, ...peers].map(actor => inbox.list(actor, {})));
+    expect(feeds.map(feed => feed.items.map(item => item.requestId))).toEqual([["shared"], ["shared"], ["shared"]]);
+    await inbox.read(ADMIN, feeds[0]!.items[0]!.id);
+    const unread = await Promise.all([ADMIN, ...peers].map(actor => inbox.list(actor, {})));
+    expect(unread.map(feed => feed.unreadCount)).toEqual([0, 1, 1]);
+    expect(await VendorBasketRequestModel.countDocuments()).toBe(1);
   });
 
   it("rolls back a request when notification persistence fails, then safely retries", async () => {
@@ -199,7 +201,7 @@ describe("durable basket request notifications", { timeout: 30_000 }, () => {
         await UserModel.updateOne({ _id: ADMIN.id }, { $set: { active: false } }, { session });
       });
     } finally { release(); }
-    expect(await result).toMatchObject({ code: "SOLE_SUPER_ADMIN_REQUIRED" });
+    expect(await result).toMatchObject({ code: "SUPER_ADMIN_REQUIRED" });
     expect(await VendorBasketRequestModel.countDocuments()).toBe(0);
     expect(await VendorBasketRequestNotificationModel.countDocuments()).toBe(0);
   });

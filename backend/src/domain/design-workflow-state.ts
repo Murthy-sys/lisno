@@ -15,9 +15,9 @@ export type FurnitureDimensionItem = FurnitureItemSnapshot & (
 );
 export interface FurnitureDimensions { submissionEventId: string; revision: number; status: "pending" | "changes_requested" | "approved"; items: FurnitureDimensionItem[]; submittedAt: string; reviewedAt?: string; returnReason?: string; provenance?: "client_self" | "designer_assisted"; submittedById?: string; clientConfirmedAt?: string }
 export interface ClientFurnitureRequest {
-  requestEventId: string;
-  requestedById: string;
-  requestedAt: string;
+  requestEventId?: string;
+  requestedById?: string;
+  requestedAt?: string;
   roomIds: string[];
   hasFurniture: boolean | null;
   needsAssistance: boolean | null;
@@ -272,3 +272,5 @@ export function workflowSubmissionBlockers(state: DesignWorkflowState, roomIds?:
   }
   return blockers;
 }
+
+export { workflowKickoffFurnitureBlocker } from "./client-kickoff-furniture.js";

@@ -10,6 +10,7 @@ import { renderApp, renderWithQuery } from "../../test/render";
 import { AuthProvider } from "../../auth/AuthProvider";
 import { estimateWorkflowKeys, type EstimateQueueItem } from "../estimates/estimateWorkflowApi";
 import { withPublishedReview, withQuotationApproval } from "../estimates/clientEstimateReviewTestUtils";
+import { projectDesignRequirementsKeys, type ProjectDesignRequirement } from "../workflow/projectDesignRequirementsApi";
 import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 import type { EstimateRequirementsDetail } from "./estimateRequirementsApi";
 import type { QuotationDetail } from "./quotationApi";
@@ -17,6 +18,13 @@ import { ClientProject } from "./ClientProject";
 
 const client = { id: "client-1", name: "Review Client", email: "review@example.test", role: "client" as const };
 const project = { id: "project-villa", name: "Submitted Villa", clientId: client.id, status: "active", location: "Bengaluru", floors: [], progress: 0 };
+
+const designSelection: ProjectDesignRequirement = {
+  id: "joinery-drawing-approval", lineItemId: "joinery-line", mainLineId: "joinery",
+  lineName: "Custom shelving", ruleKey: "shopDrawingApproval", label: "Shop drawing approval",
+  category: "selection", status: "pending", availableActions: ["approve"], note: null, details: null,
+  checklist: [], checkedPointIds: [], completedAt: null, completedById: null, deferredReason: null, dueAt: null
+};
 
 function estimate(id = "estimate-villa", projectId: string | null = project.id): EstimateQueueItem {
   return withPublishedReview({
@@ -28,7 +36,7 @@ function estimate(id = "estimate-villa", projectId: string | null = project.id):
   });
 }
 
-function installApi(rows: EstimateQueueItem[], options: { quotation?: QuotationDetail; requirements?: EstimateRequirementsDetail; projectPanels?: boolean; otherProject?: typeof project; decisionStatus?: number; getError?: () => number | undefined; pending?: Promise<Response>; decisionPending?: Promise<void> } = {}) {
+function installApi(rows: EstimateQueueItem[], options: { quotation?: QuotationDetail; requirements?: EstimateRequirementsDetail; projectPanels?: boolean; designSelections?: ProjectDesignRequirement[]; otherProject?: typeof project; decisionStatus?: number; getError?: () => number | undefined; pending?: Promise<Response>; decisionPending?: Promise<void> } = {}) {
   tokenStorage.set("client-token");
   const decisions: unknown[] = [];
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -57,11 +65,11 @@ function installApi(rows: EstimateQueueItem[], options: { quotation?: QuotationD
       const body = JSON.parse(String(init.body)); decisions.push(body);
       if (options.decisionPending) await options.decisionPending;
       if (options.decisionStatus) return Response.json({ error: { code: "CONFLICT", message: "A newer estimate was submitted. Refresh to review it." } }, { status: options.decisionStatus });
-      rows[0] = { ...rows[0]!, status: body.decision === "approve" ? "client_approved" : "client_changes_requested", publishedReview: { ...rows[0]!.publishedReview!, version: 2, canDecide: false, status: body.decision === "approve" ? "approved" : "changes_requested", decisionNote: body.note } };
+      rows[0] = { ...rows[0]!, changeRequest: { recipientRole: body.decision === "approve" ? "designer" : "estimator_sales", status: body.decision === "approve" ? "available" : "sent", note: body.note }, status: body.decision === "approve" ? "client_approved" : "client_changes_requested", publishedReview: { ...rows[0]!.publishedReview!, version: 2, canDecide: false, status: body.decision === "approve" ? "approved" : "changes_requested", decisionNote: body.note } };
       return Response.json({ data: rows[0] });
     }
     if (url.endsWith("/design-workflow")) return Response.json({ data: { projectId: options.otherProject && url.includes(options.otherProject.id) ? options.otherProject.id : project.id, projectName: project.name, estimateApprovalStatus: rows[0]?.status === "client_approved" ? "approved" : "awaiting_approval", serverNow: new Date().toISOString(), floors: [], projectStages: [] } });
-    if (url.endsWith("/design-requirements")) return Response.json({ data: { version: 0, sourceToken: "no-selections", entries: [], blockers: [], canReadInternal: false } });
+    if (url.endsWith("/design-requirements")) return Response.json({ data: { version: 0, sourceToken: "design-source", entries: options.designSelections ?? [designSelection], blockers: [], canReadInternal: false } });
     if (url.includes("/pm/client?")) return Response.json({ data: { tab: "client", availability: "no_data", calculatedAt: "2026-11-05T00:00:00Z", items: [], total: 0, issues: [], sources: [], people: [], actions: [] } });
     if (url.endsWith("/design-sections")) return Response.json({ data: { projectId: project.id, sections: [], progress: { total: 0, approved: 0, rejected: 0, awaitingReview: 0 } } });
     if (url.includes("/design-versions?") || url.includes("/client/project-summaries?")) return Response.json({ data: { items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false } } });
@@ -116,34 +124,30 @@ describe("Client project published estimate review", () => {
     expect(screen.getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/client");
     expectRemovedSectionsHidden();
   });
-  it("mounts the v3 quotation editor and blocks approval while unsaved item edits exist", async () => {
+  it("shows only submitted v3 values and the available Client actions", async () => {
     const selected = estimate(); selected.workflowVersion = 3; selected.publishedReview!.workflowVersion = 3; selected.publishedReview!.phase = "pre";
     const source = { revisionId: "revision-one", itemVersion: 2, revisionVersion: 3, uomId: "unit" };
     const quotation: QuotationDetail = { projectId: project.id, estimateId: selected.id, estimateVersion: 3, workflowVersion: 3, pricedRevision: 2, phase: "pre", status: "sent_to_client", reviewState: "ready_for_approval", editingAllowed: true, editingBlockReason: null, totalPaise: 88500, isIncomplete: false, rooms: [{ id: "living", name: "Living room" }], lines: [{ id: "storage", mainLineId: "storage", mainLineName: "Storage", roomId: "living", roomName: "Living room", included: true, source, quantity: 2, uomName: "Unit", pricingMode: "sub_vendor", modeTier: "signature", ratePaise: 40000, amountPaise: 75000, choices: [] }] };
     installApi([withQuotationApproval(selected, quotation)], { quotation, requirements: { projectId: project.id, requirementsVersion: 0, estimateVersion: 3, phase: "pre", editingAllowed: true, editingBlockReason: null, canResolve: false, requirements: [], mainBaskets: [], rooms: [], indicativeTotalPaise: null, pricingComplete: false } });
-    renderApp([`/client/projects/${project.id}`]); const user = userEvent.setup();
-    const quantity = await screen.findByRole("spinbutton", { name: /Quantity for Storage/ });
+    renderApp([`/client/projects/${project.id}`]);
+    await screen.findByText("Custom shelving");
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     expectRemovedSectionsHidden();
     expect(screen.queryByRole("link", { name: "Open estimation" })).not.toBeInTheDocument();
     expect(screen.queryByText("Indicative total")).not.toBeInTheDocument();
     expect(screen.queryByText(/No requirements yet/)).not.toBeInTheDocument();
-    const approve = await screen.findByRole("button", { name: "Review quotation" });
-    expect(approve).toBeEnabled();
-    await user.clear(quantity); await user.type(quantity, "4");
-    expect(screen.queryByRole("button", { name: "Approve quotation" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Save or discard your quotation changes/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(screen.getByRole("button", { name: "Review quotation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve pre-design quotation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Request changes" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Design review" })).not.toBeInTheDocument();
   });
   it("omits removed sections and unpublished design selections before the first v3 quotation exists", async () => {
     const { fetch } = installApi([], { quotation: notStartedQuotation(), requirements: projectRequirements(), projectPanels: true });
     const view = renderApp([`/client/projects/${project.id}?pm=client`]);
-    expect(await screen.findByText(/Your team has not prepared the quotation yet/)).toBeVisible();
+    expect(await screen.findByText(/Your team has not shared an estimate yet/)).toBeVisible();
     await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: estimateWorkflowKeys.client, exact: false })?.state.status).toBe("success"));
     expectDesignSelectionsHidden(fetch);
     expect(screen.getByRole("link", { name: "Back to projects" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Refresh quotation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Refresh estimate" })).toBeEnabled();
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
   it("omits removed sections and unpublished design selections immediately after v2 invited membership", async () => {
@@ -158,7 +162,7 @@ describe("Client project published estimate review", () => {
     const unpublished = { ...estimate(), status: "draft" as const, publishedReview: null };
     const { fetch, decisions } = installApi([unpublished], { quotation, requirements: projectRequirements(), projectPanels: true });
     const view = renderApp([`/client/projects/${project.id}?pm=client`]);
-    expect(await screen.findByRole("spinbutton", { name: /Quantity for Storage/ })).toHaveValue(2);
+    expect(await screen.findByText(/Your team has not shared an estimate yet/)).toBeVisible();
     await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: estimateWorkflowKeys.client, exact: false })?.state.status).toBe("success"));
     expectDesignSelectionsHidden(fetch);
     expect(decisions).toEqual([]);
@@ -175,7 +179,18 @@ describe("Client project published estimate review", () => {
     renderApp([`/client/projects/${project.id}?pm=client`]);
     expect(await screen.findByRole("heading", { name: "Selections requiring your approval" })).toBeVisible();
     expectRemovedSectionsHidden(fetch);
-    expect(screen.queryByRole("button", { name: "Review quotation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve pre-design quotation" })).not.toBeInTheDocument();
+  });
+
+  it("omits the empty selections panel after a valid quotation has been published", async () => {
+    const quotation = workingQuotation();
+    installApi([withQuotationApproval(estimate(), quotation)], { quotation, projectPanels: true, designSelections: [] });
+    const { queryClient } = renderApp([`/client/projects/${project.id}`]);
+    const key = projectDesignRequirementsKeys.detail(project.id, `${client.id}:client`);
+    await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe("success"));
+    expect(screen.queryByRole("heading", { name: "Selections requiring your approval" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No configured design requirements for the current estimate.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve pre-design quotation" })).toBeEnabled();
   });
 
   it("reveals only design selections after Sales submission through the existing quotation refresh", async () => {
@@ -183,16 +198,16 @@ describe("Client project published estimate review", () => {
     const options = { quotation: notStartedQuotation(), requirements: projectRequirements(), projectPanels: true };
     const { fetch, decisions } = installApi(rows, options);
     const view = renderApp([`/client/projects/${project.id}?pm=client`]);
-    await screen.findByText(/Your team has not prepared the quotation yet/);
+    await screen.findByText(/Your team has not shared an estimate yet/);
     expectDesignSelectionsHidden(fetch);
     const savedRequirements = structuredClone(options.requirements);
     options.quotation = workingQuotation();
     rows.push(withQuotationApproval(estimate(), options.quotation));
-    await userEvent.click(screen.getByRole("button", { name: "Refresh quotation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh estimate" }));
     expect(await screen.findByRole("heading", { name: "Selections requiring your approval" })).toBeVisible();
     expectRemovedSectionsHidden(fetch);
     expect(screen.queryByRole("region", { name: "Client follow-up" })).not.toBeInTheDocument();
-    expect(await screen.findByRole("spinbutton", { name: /Quantity for Storage/ })).toHaveValue(2);
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     expect(options.requirements).toEqual(savedRequirements);
     expect(decisions).toEqual([]);
     expect(fetch.mock.calls.filter(([input, init]) => /\/(estimate-requirements(?:\/[^/?]+)?|quotation|decision)(\?|$)/.test(String(input)) && init?.method && init.method !== "GET")).toHaveLength(0);
@@ -219,7 +234,8 @@ describe("Client project published estimate review", () => {
       : [{ ...selected, reviewSourceIssue: issue, ...(issue === "missing_snapshot" ? { publishedReview: null } : {}) }];
     const { fetch } = installApi(rows, { quotation, requirements: projectRequirements(), projectPanels: true });
     const view = renderApp([`/client/projects/${project.id}?pm=client`]);
-    await screen.findByRole("spinbutton", { name: /Quantity for Storage/ });
+    await screen.findByRole("heading", { name: "Estimate summary" });
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: estimateWorkflowKeys.client, exact: false })?.state.status).toBe("success"));
     expectDesignSelectionsHidden(fetch);
   });
@@ -230,32 +246,31 @@ describe("Client project published estimate review", () => {
     const quotation = workingQuotation(), selected = withQuotationApproval(estimate(), quotation);
     const { fetch } = installApi([selected], { quotation, requirements: projectRequirements(), projectPanels: true, pending });
     renderApp([`/client/projects/${project.id}`]);
-    await screen.findByRole("spinbutton", { name: /Quantity for Storage/ });
+    await screen.findByRole("heading", { name: "Estimate summary" });
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     expectDesignSelectionsHidden(fetch);
     await act(async () => { release(Response.json({ data: [selected] })); });
     expect(await screen.findByRole("heading", { name: "Selections requiring your approval" })).toBeVisible();
     expectRemovedSectionsHidden(fetch);
   });
 
-  it.each([403, 500])("hides design selections after a %s refresh and recovers without losing quotation edits", async status => {
+  it.each([403, 500])("hides design selections after a %s refresh and restores the shared summary after retry", async status => {
     let failure: number | undefined;
     const quotation = workingQuotation(), rows = [withQuotationApproval(estimate(), quotation)];
     const { fetch } = installApi(rows, { quotation, requirements: projectRequirements(), projectPanels: true, getError: () => failure });
     const view = renderApp([`/client/projects/${project.id}`]), user = userEvent.setup();
     await screen.findByRole("heading", { name: "Selections requiring your approval" });
-    const quantity = screen.getByRole("spinbutton", { name: /Quantity for Storage/ });
-    await user.clear(quantity); await user.type(quantity, "6");
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     failure = status;
     await act(async () => { await view.queryClient.refetchQueries({ queryKey: estimateWorkflowKeys.client }); });
     await waitFor(() => expectDesignSelectionsHidden());
-    expect(quantity).toHaveValue(6);
+    expect(screen.queryByRole("region", { name: "Submitted estimate" })).not.toBeInTheDocument();
     failure = undefined;
-    await user.click(screen.getByRole("button", { name: "Refresh available items" }));
+    await user.click(screen.getByRole("button", { name: "Refresh estimate" }));
     expect(await screen.findByRole("heading", { name: "Selections requiring your approval" })).toBeVisible();
     expectRemovedSectionsHidden(fetch);
-    expect(screen.getByRole("spinbutton", { name: /Quantity for Storage/ })).toHaveValue(6);
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Review quotation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve pre-design quotation" })).toBeEnabled();
   });
 
   it("keeps design selections mounted through a background publication check", async () => {
@@ -289,7 +304,7 @@ describe("Client project published estimate review", () => {
     await screen.findByRole("heading", { name: "Selections requiring your approval" });
     await userEvent.click(screen.getByRole("link", { name: "Open other project" }));
     expect(await screen.findByRole("heading", { name: otherProject.name })).toBeVisible();
-    await screen.findByText(/Your team has not prepared the quotation yet/);
+    await screen.findByText(/Your team has not shared an estimate yet/);
     expectDesignSelectionsHidden();
     expect(fetch.mock.calls.filter(([input]) => String(input).includes(otherProject.id) && /\/(estimate-requirements|design-requirements|pm\/client)(\?|$)/.test(String(input)))).toHaveLength(0);
   });
@@ -327,7 +342,7 @@ describe("Client project published estimate review", () => {
     expect(screen.queryByText("₹9,99,999")).not.toBeInTheDocument();
     expect(decisions).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Approve final post-estimate" }));
-    expect(screen.getByRole("dialog", { name: "Approve this final post-estimate?" })).toHaveTextContent("Final approval closes estimate changes.");
+    expect(screen.getByRole("dialog", { name: "Approve this final post-estimate?" })).toHaveTextContent("Final approval records this estimate version.");
     await userEvent.click(screen.getByRole("button", { name: "Confirm approval" }));
     expect(await screen.findByText("Final post-estimate approved")).toBeVisible();
     expect(decisions).toHaveLength(1);
@@ -432,7 +447,7 @@ describe("Client project published estimate review", () => {
     expect(decisions).toEqual([]);
     await user.type(note, "  Use oak shelving in the living room.  ");
     await user.click(within(dialog).getByRole("button", { name: "Send change request" }));
-    expect(await screen.findByText("Sales is revising your estimate")).toBeVisible();
+    expect(await screen.findByText("Change request sent to Sales")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("region", { name: "Submitted estimate" })).toHaveFocus());
     expect(screen.getByText("Use oak shelving in the living room.")).toBeVisible();
     expect(decisions).toEqual([{ decision: "request_changes", note: "Use oak shelving in the living room.", reviewRoundId: "round-estimate-villa", reviewRoundVersion: 1 }]);

@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 export function AdminDetailSection({
@@ -25,7 +24,7 @@ export function AdminDetailSection({
 
   return (
     <div
-      className={`admin-project-detail__section admin-project-detail__section--${tone}${open ? " admin-project-detail__section--open" : ""}`}
+      className={`ui-expansion-panel admin-project-detail__section admin-project-detail__section--${tone}${open ? " admin-project-detail__section--open" : ""}`}
       role="region"
       aria-labelledby={titleId}
     >
@@ -33,7 +32,7 @@ export function AdminDetailSection({
       <button
         type="button"
         id={id}
-        className="admin-project-detail__section-trigger"
+        className="admin-project-detail__section-trigger ui-expansion-trigger"
         aria-expanded={open}
         aria-controls={bodyId}
         aria-labelledby={titleId}
@@ -45,7 +44,6 @@ export function AdminDetailSection({
           <span className="admin-project-detail__section-title" aria-hidden="true">{title}</span>
           <span id={subtitleId} className="admin-project-detail__section-subtitle">{subtitle}</span>
         </span>
-        <ChevronDown className="admin-project-detail__section-chevron" aria-hidden="true" />
       </button>
       <div id={bodyId} className="admin-project-detail__section-body" inert={!open} aria-hidden={!open}>{children}</div>
     </div>

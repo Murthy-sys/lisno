@@ -1,7 +1,10 @@
 import { ClientEstimateQueryProvider, useClientEstimates } from "../estimates/clientEstimateQuery";
 import { useAuth } from "../../auth/AuthProvider";
 import { ClientEstimateDesignReview } from "../estimates/ClientEstimateDesignReview";
-import { ClientQuotation } from "./ClientQuotation";
+import { Button } from "../../components/ui/Button";
+import { ProjectId } from "../../components/projects/ProjectId";
+import { ClientPublishedEstimate } from "../estimates/ClientPublishedEstimate";
+import { useState } from "react";
 
 export function ClientEstimationWorkspace({ projectId, workspace = false, showDesignReview = true }: { projectId: string; workspace?: boolean; showDesignReview?: boolean }) {
   const { user, reviewSession } = useAuth();
@@ -12,13 +15,24 @@ function WorkspaceForProject({ projectId, workspace, showDesignReview }: { proje
   const reviews = useClientEstimates();
   const matching = reviews.isError ? [] : reviews.data?.filter(estimate => estimate.projectId === projectId) ?? [];
   const estimate = matching.length === 1 ? matching[0]! : null;
-  return <div id="estimate-review-title" className="client-estimation-workspace" tabIndex={-1}>
-    <ClientQuotation projectId={projectId} workspace={workspace} review={{ estimate,
-      loading: reviews.isPending, refreshing: reviews.isFetching,
-      error: reviews.isError ? "The submitted estimate could not be verified. Refresh before reviewing or approving."
-        : matching.length > 1 ? "The current estimate for this project could not be verified. Please contact your Sales team." : null,
-      refresh: async () => (await reviews.refetch()).isSuccess
-    }} />
-    {showDesignReview && estimate ? <ClientEstimateDesignReview estimate={estimate} /> : null}
-  </div>;
+  const [pdfErrorRound, setPdfErrorRound] = useState<string | null>(null);
+  const review = estimate?.publishedReview;
+  const error = reviews.isError ? "Your estimate could not be loaded."
+    : matching.length > 1 || estimate?.reviewSourceIssue ? "The submitted estimate could not be verified." : null;
+  const refresh = async () => {
+    if ((await reviews.refetch()).isSuccess) setPdfErrorRound(null);
+  };
+  return <section className="client-estimation-workspace" aria-labelledby="estimate-review-title">
+    <h2 id="estimate-review-title">Estimate summary</h2>
+    {workspace && !error && review ? <ProjectId projectNumber={estimate?.projectNumber} /> : null}
+    {error ? <p role="alert">{error}</p>
+      : reviews.isPending ? <p role="status">Loading your estimate…</p>
+      : !estimate || !review ? <p role="status">Your team has not shared an estimate yet.</p>
+      : <>
+        {pdfErrorRound === review.id ? <p role="status">Refresh the submitted estimate before making a decision.</p> : null}
+        <ClientPublishedEstimate estimate={estimate} onPdfVerificationError={() => setPdfErrorRound(review.id)} decisionBlocked={reviews.isFetching || pdfErrorRound === review.id} />
+        {showDesignReview ? <ClientEstimateDesignReview estimate={estimate} /> : null}
+      </>}
+    {error || !reviews.isPending && (!review || pdfErrorRound === review.id) ? <Button variant="secondary" disabled={reviews.isFetching} onClick={() => void refresh()}>Refresh estimate</Button> : null}
+  </section>;
 }

@@ -173,11 +173,11 @@ function ExecutionChoiceContent({ projectId, session, projection, refreshing = f
       <Text style={styles.copy}>Your choice was saved. Refresh to view the confirmed sequence and saved time.</Text>
       <Button label="Refresh saved choice" variant="secondary" loading={refreshBusy} disabled={busy} onPress={() => void refreshState()} />
     </> : !view ? <Text style={styles.copy}>Execution choice is unavailable. Refresh the workflow to load the current options.</Text>
-      : view.status === "waiting_for_keys" ? <Text style={styles.copy}>Available after you and your Designer confirm key collection.</Text>
+      : view.status === "waiting_for_estimate_approval" ? <Text style={styles.copy}>Available after the initial estimate is approved.</Text>
         : view.status === "unavailable" ? <Text style={styles.copy}>{view.blockingReason ?? "Execution choice is unavailable for this project."}</Text>
-          : !canSelect ? <Text style={styles.copy}>Awaiting Client selection</Text>
+          : !canSelect ? <Text style={styles.copy}>Awaiting the Client’s execution choice</Text>
             : <>
-              <Text style={styles.copy}>Choose the planned sequence for your project. Review both options before saving.</Text>
+              <Text style={styles.copy}>Choose the planned sequence for your project.</Text>
               <View accessibilityRole="radiogroup" accessibilityLabel="Execution options">
                 {view.options.map(option => <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
                   accessibilityHint={option.phases.map(phase => phase.label).join(", then ")}

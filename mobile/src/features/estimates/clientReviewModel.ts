@@ -74,7 +74,13 @@ const publishedReviewSchema = z.object({
   submittedAt: z.string(), snapshot: snapshotSchema,
   decisionNote: optionalText, decidedAt: optionalText, canDecide: z.boolean()
 });
+export const estimateChangeRequestSchema = z.object({
+  recipientRole: z.enum(["estimator_sales", "designer"]),
+  status: z.enum(["available", "sent", "awaiting_designer"]),
+  note: z.string().nullable()
+});
 const estimateSchema = z.object({
+  changeRequest: estimateChangeRequestSchema.nullish(),
   id, projectId: optionalText, version: z.number().int().positive().optional(),
   status: z.enum(["draft", "pending_manager_assignment", "pending_designer_approval", "designer_changes_requested", "ready_for_client", "sent_to_client", "client_changes_requested", "client_approved"]),
   designPlanStatus: optionalText,

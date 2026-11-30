@@ -1972,6 +1972,8 @@ describe("approved Design plan operational queues", () => {
       email: "sam@example.test",
       role: "super_admin"
     } as const;
+    await UserModel.create({ _id: superAdmin.id, name: superAdmin.name, email: superAdmin.email, emailNormalized: superAdmin.email,
+      role: "super_admin", active: true, passwordHash: "unused" });
     const proof = {
       storageReference: "design-plan-proofs/client-approval.pdf",
       originalFilename: "client-approval.pdf",
@@ -2224,8 +2226,6 @@ describe("approved Design plan operational queues", () => {
       workflow.listProjectWorkflowTasks(admin, projectId)
     ).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
 
-    await UserModel.create({ _id: superAdmin.id, name: superAdmin.name, email: superAdmin.email, emailNormalized: superAdmin.email,
-      role: "super_admin", active: true, passwordHash: "unused" });
     const siteManager = {
       id: "workflow-site-manager",
       name: "Site Manager",
@@ -3437,6 +3437,24 @@ describe("scoped Design review history and evidence", () => {
     const legacy = (await workflow.listDesignReviewTasks(client, undefined, "evidence-project"))[0]!;
     expect(legacy.decision).toMatchObject({ performedByName: null, performedByRole: null, proof: null, onBehalfOfClient: false });
   });
+
+  it.each([{ active: false }, { role: "designer" }, { deletedAt: NOW }])(
+    "rechecks the Super Admin identity after opening a shared design review (%o)", async revoked => {
+      const { workflow, proof } = await createReviewEvidenceFixture();
+      const reviewer = { id: "design-review-peer", name: "Review peer", email: "review-peer@example.test", role: "super_admin" as const };
+      await UserModel.create({ _id: reviewer.id, ...reviewer, emailNormalized: reviewer.email, passwordHash: "unused", active: true, superAdminSeat: 2 });
+      await workflow.requireDesignReviewDecisionScope(reviewer, "evidence-round");
+      await UserModel.updateOne({ _id: reviewer.id }, { $set: revoked });
+      await expect(workflow.listDesignReviewTasks(reviewer)).rejects.toMatchObject({ status: 404 });
+      await expect(workflow.decideDesignReviewAsAdmin({
+        actor: reviewer, roundId: "evidence-round", expectedVersion: 1, decision: "approve", note: "", proof
+      })).rejects.toMatchObject({ status: 404 });
+      await DesignPlanReviewRoundModel.updateOne({ _id: "evidence-round" }, { $set: { deliveryStatus: "failed" } });
+      await expect(workflow.retryDesignReviewDelivery(reviewer, "evidence-round", 1)).rejects.toMatchObject({ status: 404 });
+      expect(await DesignPlanReviewRoundModel.findById("evidence-round").lean()).toMatchObject({ status: "pending", version: 1, deliveryStatus: "failed" });
+      expect(await DesignPlanResponseProofModel.countDocuments({ reviewRoundId: "evidence-round" })).toBe(0);
+    }
+  );
 
   it("stores actual performer snapshots and immutable evidence, scopes downloads and verifies bytes", async () => {
     const { workflow, admin, client, designer, proof, read } = await createReviewEvidenceFixture();

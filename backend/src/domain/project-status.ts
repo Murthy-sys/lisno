@@ -1,9 +1,10 @@
+import { executionChoiceIntegrityIssue } from "./project-execution-choice.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { ProjectPendingAction, ProjectStatusPerson, ProjectStatusSummary } from "../contracts/project-status.js";
 import type { ProjectCompletionSummary } from "./project-completion.js";
 import type { ChatEstimateSource, ChatWorkflowSource } from "../repositories/project-chat.js";
 import type { ProjectRecord } from "../repositories/types.js";
-import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowDesignStartAt, workflowFurnitureRoomReady, workflowIsPaused, workflowStageHistoricalPrerequisiteBlockers, workflowStagePrerequisiteBlockers, workflowSubmissionBlockers, type DesignWorkflowState } from "./design-workflow-state.js";
+import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowDesignStartAt, workflowFurnitureRoomReady, workflowIsPaused, workflowKickoffFurnitureBlocker, workflowStageHistoricalPrerequisiteBlockers, workflowStagePrerequisiteBlockers, workflowSubmissionBlockers, type DesignWorkflowState } from "./design-workflow-state.js";
 import { createProjectDesignWorkflow, type DesignStageType } from "./design-workflow.js";
 import { projectWorkflowBlueprints } from "./project-workflow.js";
 import type { Role } from "./roles.js";
@@ -200,8 +201,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   if (!lifecycle && workflowEnabled && !workflow.initialPaymentAt) {
     const financeHeads = input.participants.filter(person => person.role === "finance_head");
     const superAdmins = input.participants.filter(person => person.role === "super_admin");
-    const soleSuperAdminId = superAdmins.length === 1 ? superAdmins[0]!.id : null;
-    add("initial_payment", "initial-payment", "Record confirmation that the initial payment was received.", financeHeads.length ? "finance_head" : "super_admin", [...financeHeads.map(person => person.id), soleSuperAdminId], {}, ["finance_head", "super_admin"]);
+    add("initial_payment", "initial-payment", "Record confirmation that the initial payment was received.", financeHeads.length ? "finance_head" : "super_admin", [...financeHeads, ...superAdmins].map(person => person.id), {}, ["finance_head", "super_admin"]);
     if (designAssignmentPending) {
       if (invalidDesignSource) return unavailable("space_planning_tentative_look_feel");
       addDesignAssignment();
@@ -242,17 +242,38 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   }
   result.currentStage = { key: current, label: stageLabel(current) };
 
+  function addClientFurnitureActions(stage: DesignStageType): boolean {
+    const request = furniture.clientFurnitureRequest;
+    if (request?.hasFurniture == null || furniture.scopeReturn) {
+      add(stage, "furniture:choice", "Confirm whether you have existing furniture.", "client", clientIds);
+      return true;
+    }
+    const pendingRooms = (furniture.rooms ?? []).filter(room => room.required && !workflowFurnitureRoomReady(furniture, room));
+    for (const room of pendingRooms) {
+      if (room.dimensions?.status === "pending") add(stage, `furniture:${room.id}:review`, "Review the submitted furniture dimensions.", "client", clientIds);
+      else if (!room.dimensions || room.dimensions.status === "changes_requested") add(stage, `furniture:${room.id}:submit`, "Provide or resubmit the existing-furniture dimensions.", request.needsAssistance ? "designer" : "client", request.needsAssistance ? designerIds : clientIds);
+      else return false;
+    }
+    return pendingRooms.length > 0;
+  }
+
   if (current === "internal_kickoff") {
     add(current, "internal-kickoff:complete", "Complete Internal Kick off and submit the signed checklist.", "designer", designerIds);
   } else if (current === "client_kickoff") {
-    if (!kickoff.requestedAt) add(current, "client-kickoff:request", "Request Client Kick off.", "designer", designerIds);
+    const furnitureBlocker = workflowKickoffFurnitureBlocker(workflow, project.designWorkflowStages?.find(stage => stage.type === "existing_furniture_dimensions")?.id);
+    if (executionChoiceIntegrityIssue(workflow)) return unavailable(current);
+    if (!workflow.executionChoice) {
+      if (input.designerHandoff?.initialEstimateApproved === false) return unavailable(current);
+      add(current, "client-kickoff:execution-choice", "Choose an execution option before Client kickoff.", "client", clientIds);
+    } else if (!kickoff.requestedAt) add(current, "client-kickoff:request", "Request Client Kick off.", "designer", designerIds);
     else if (!kickoff.scheduledAt) add(current, "client-kickoff:schedule", "Choose a date for Client Kick off.", "client", clientIds);
     else {
       const scheduledAt = recordedDate(kickoff.scheduledAt);
       if (!scheduledAt) return unavailable(current);
       const future = Date.parse(scheduledAt) > Date.parse(input.serverNow);
-      add(current, "client-kickoff:complete", future ? "Client Kick off is scheduled." : "Review the Internal Kick off document and confirm Client Kick off is complete.", "client", clientIds, { scheduledAt, ...(future ? { state: "scheduled" as const, blocker: null } : {}) });
+      if (future || !furnitureBlocker) add(current, "client-kickoff:complete", future ? "Client Kick off is scheduled." : "Review the Internal Kick off document and confirm Client Kick off is complete.", "client", clientIds, { scheduledAt, ...(future ? { state: "scheduled" as const, blocker: furnitureBlocker } : {}) });
     }
+    if (workflow.executionChoice && furnitureBlocker && !addClientFurnitureActions(current)) return unavailable(current);
   } else if (current === "key_collection") {
     if (!input.keyCollectionScheduleRequired || keys.appointment || keys.handedOverAt || keys.receivedAt) {
       if (!keys.handedOverAt) add(current, "keys:handover", "Confirm that the keys have been handed over.", "client", clientIds);
@@ -272,19 +293,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   } else if (current === "existing_furniture_dimensions") {
     if (input.issues?.furniture) return unavailable(current);
     if (quotation) {
-      const request = furniture.clientFurnitureRequest;
-      if (!request) add(current, "furniture:request", "Request existing-furniture information from the Client.", "designer", [project.primaryDesignerId]);
-      else if (request.hasFurniture === null || furniture.scopeReturn) add(current, "furniture:choice", furniture.scopeReturn ? "Review and resubmit the existing-furniture information." : "Confirm whether existing furniture needs to be retained and choose assistance if needed.", "client", clientIds);
-      else if (request.hasFurniture === false) return unavailable(current);
-      else {
-        for (const room of (furniture.rooms ?? []).filter(room => room.required)) {
-          if (workflowFurnitureRoomReady(furniture, room)) continue;
-          if (room.dimensions?.status === "pending") add(current, `furniture:${room.id}:review`, "Review the submitted furniture dimensions.", "client", clientIds);
-          else if (!room.dimensions || room.dimensions.status === "changes_requested") add(current, `furniture:${room.id}:submit`, "Provide or resubmit the existing-furniture dimensions.", request.needsAssistance ? "designer" : "client", request.needsAssistance ? designerIds : clientIds);
-          else return unavailable(current);
-        }
-        if (!result.pendingActions.length) return unavailable(current);
-      }
+      if (!addClientFurnitureActions(current)) return unavailable(current);
     } else if (!furniture.rooms || furniture.scopeReturn) {
       add(current, "furniture:prepare", furniture.scopeReturn ? "Revise and resubmit the existing-furniture requirements and dimensions." : "Declare existing-furniture requirements and submit the dimensions.", "designer", designerIds);
     } else if (!furniture.acceptedAt) {

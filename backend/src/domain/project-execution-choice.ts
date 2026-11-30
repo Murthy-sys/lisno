@@ -53,7 +53,7 @@ export function executionChoicePreservationIssue(current: DesignWorkflowState | 
 }
 
 type ChoiceProject = Pick<ProjectRecord, "id" | "clientId" | "designWorkflowStages">;
-export function projectExecutionChoice(project: ChoiceProject, state: DesignWorkflowState | null, actor: { id: string; role: string }, now: Date): ExecutionChoiceView {
+export function projectExecutionChoice(project: ChoiceProject, state: DesignWorkflowState | null, actor: { id: string; role: string }, approvalStatus: "approved" | "awaiting_approval" | "source_issue"): ExecutionChoiceView {
   const keyStages = project.designWorkflowStages?.filter(stage => stage.type === "key_collection") ?? [];
   const keyCollectionStageId = keyStages.length === 1 && project.designWorkflowStages!.filter(stage => stage.id === keyStages[0]!.id).length === 1 ? keyStages[0]!.id : null;
   const base = { version: Number.isSafeInteger(state?.version) && state!.version >= 0 ? state!.version : 0,
@@ -71,13 +71,8 @@ export function projectExecutionChoice(project: ChoiceProject, state: DesignWork
     }
   }
   if (!keyCollectionStageId) return unavailable("This project does not have a configured key-collection stage.");
-  const keys = state?.stages?.key_collection;
-  const fields = [keys?.handedOverAt, keys?.receivedAt, keys?.completedAt];
-  if (fields.some(value => value !== undefined && (!z.string().datetime({ offset: true }).safeParse(value).success || !Number.isFinite(Date.parse(value)) || Date.parse(value) > now.getTime())) ||
-    keys?.completedAt && (!keys.handedOverAt || !keys.receivedAt || Date.parse(keys.completedAt) < Math.max(Date.parse(keys.handedOverAt), Date.parse(keys.receivedAt)))) {
-    return unavailable("The saved key-collection confirmations need review before choosing an execution path.");
-  }
-  if (!fields.every(Boolean)) return { ...base, status: "waiting_for_keys", blockingReason: "Available after you and your Designer confirm key collection." };
+  if (approvalStatus === "source_issue") return unavailable("The initial estimate approval needs review.");
+  if (approvalStatus !== "approved") return { ...base, status: "waiting_for_estimate_approval", blockingReason: "Available after initial estimate approval." };
   const canSelect = actor.role === "client" && actor.id === project.clientId;
-  return { ...base, status: "available", canSelect, blockingReason: canSelect ? null : "Awaiting Client selection." };
+  return { ...base, status: "available", canSelect, blockingReason: canSelect ? null : "Awaiting the Client’s execution choice." };
 }

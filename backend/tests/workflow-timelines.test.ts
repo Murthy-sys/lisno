@@ -132,14 +132,14 @@ describe("Workflow timeline configuration", () => {
     expect(await repository.findWorkflowTimelineConfiguration()).toBeNull();
   });
 
-  it.each([0, 2])("rejects noncanonical Super Admin count %s", async count => {
-    const { repository, audit } = setup();
-    const guarded: AppRepository = { ...repository, countActiveUsersByRole: async () => count,
-      runInTransaction: operation => repository.runInTransaction(transaction => operation({ ...transaction, countActiveUsersByRole: async () => count })) };
-    const service = createWorkflowTimelinesService(guarded, audit, clock);
-    await expect(service.read(actor)).rejects.toMatchObject({ status: 403 });
-    await expect(service.update(actor, input())).rejects.toMatchObject({ status: 403 });
-    expect(await repository.findWorkflowTimelineConfiguration()).toBeNull();
+  it("shares the timeline version and conflict protection between Super Admins", async () => {
+    const data = seed();
+    const peer = { ...user("super_admin"), id: "second-admin", email: "second@timelines.example.test", emailNormalized: "second@timelines.example.test" };
+    data.users.push(peer);
+    const { service } = setup(data);
+    const saved = await service.update(peer, input());
+    expect(await service.read(actor)).toEqual(saved);
+    await expect(service.update(actor, input())).rejects.toMatchObject({ status: 409 });
   });
 
   it.each([0, 1])("serializes competing saves at version %s with one committed winner", async version => {

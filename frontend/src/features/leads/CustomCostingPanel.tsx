@@ -101,7 +101,7 @@ function CostingAssignment({ workspace, actor, disabled, refresh, onLockChange, 
       {line.latestDecision?.action === "changes_requested" && line.latestDecision.note ? <p>{line.latestDecision.note}</p> : null}
     </li>)}</ul> : null}
     {assignedDesigner?.id === auth.user?.id && auth.user?.role === "designer" ? <Link className="button button--secondary" to={`/designer/custom-costing/${encodeURIComponent(workspace.estimateId)}`}>Open custom item costing</Link> : null}
-    {!compact && workspace.requests.length ? <details className="custom-costing__requests"><summary>Costing requests ({workspace.requests.length})</summary>
+    {!compact && workspace.requests.length ? <details className="ui-expansion-panel custom-costing__requests"><summary className="ui-expansion-trigger">Costing requests ({workspace.requests.length})</summary>
       <ul>{workspace.requests.map(request => <li key={request.id}>
         <span>{request.designer.name} · {request.status}{request.closureReason === "reassigned" ? " · Reassigned" : ""}</span>
         {request.note ? <p>{request.note}</p> : null}
@@ -123,8 +123,8 @@ function CostingAssignment({ workspace, actor, disabled, refresh, onLockChange, 
       <p>Suggested by projects handling, project language, then saved location. Every active Designer remains available for review.</p>
       {!compact ? <p>The first Designer to accept will handle Custom item costing. Other pending costing requests will close automatically.</p> : null}
       {data ? <><p>Project language: {costingLanguageLabel(data.projectPreferredLanguage)} · Location: {data.projectLocation || data.projectCity || "Not provided"}</p>
-        {compact && data.pendingRequests.length ? <div className="designer-suggestions__pending"><details>
-          <summary>{data.pendingRequests.length} pending assignment {data.pendingRequests.length === 1 ? "request" : "requests"}</summary>
+        {compact && data.pendingRequests.length ? <div className="designer-suggestions__pending"><details className="ui-expansion-panel">
+          <summary className="ui-expansion-trigger">{data.pendingRequests.length} pending assignment {data.pendingRequests.length === 1 ? "request" : "requests"}</summary>
           <ul aria-label="Pending Designer requests">{data.pendingRequests.map(request => <li key={request.id}><span>{request.designer.name}</span>
             {request.canCancel ? <Button type="button" variant="secondary" disabled={busy} aria-label={`Cancel assignment request to ${request.designer.name}`}
               onClick={() => command.mutate({ kind: "cancel", estimateId: workspace.estimateId, requestId: request.id,

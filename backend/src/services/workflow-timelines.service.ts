@@ -29,7 +29,7 @@ async function currentActor(repository: AppRepository, actor: PublicUser): Promi
   if (!stored || !stored.active || stored.deletedAt || stored.role !== actor.role) {
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
   }
-  if (stored.role !== "super_admin" || await repository.countActiveUsersByRole("super_admin") !== 1) forbidden();
+  if (stored.role !== "super_admin") forbidden();
   return stored;
 }
 

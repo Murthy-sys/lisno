@@ -113,6 +113,7 @@ export function createUserInvitationsRouter(
               { items: result.items, total: result.total },
               pagination
             ),
+            superAdminSeats: result.superAdminSeats,
             invitableRoles: result.invitableRoles
           }
         });

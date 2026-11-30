@@ -1,3 +1,4 @@
+import type { MaterialSelectionSource, MaterialSelectionState } from "../domain/material-selections.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { WorkflowTimelineConfigurationRecord } from "../contracts/workflow-timelines.js";
 import type { ProjectLanguage } from "../contracts/project-initiation.js";
@@ -96,6 +97,7 @@ export interface UserRecord {
   address: string | null;
   passwordHash: string;
   role: Role;
+  superAdminSeat?: number | null;
   /** Stable vendor directory identity; only Vendor users may have one. */
   vendorId?: string | null;
   active: boolean;
@@ -999,6 +1001,8 @@ export interface GrantRevocation {
 }
 
 export interface SeedData {
+  materialSelectionSources?: MaterialSelectionSource[];
+  materialSelectionStates?: MaterialSelectionState[];
   designerAssignmentEvidence?: Array<DesignerAssignmentEvidence & { projectId: string }>;
   designRequirementsSources?: DesignRequirementsSource[];
   designRequirementsStates?: DesignRequirementsState[];
@@ -1089,6 +1093,9 @@ export interface AppRepository {
   findProjectInitiationDefaults(): Promise<ProjectInitiationDefaultsRecord | null>;
   saveProjectInitiationDefaults(record: ProjectInitiationDefaultsRecord, expectedVersion: number): Promise<ProjectInitiationDefaultsRecord>;
   findSalesInitiatedProject(actor: UserRecord, projectId: string): Promise<AdminProjectSummary | null>;
+  findMaterialSelectionSource(projectId: string, lock?: boolean): Promise<MaterialSelectionSource | null>;
+  listMaterialSelections(projectId: string): Promise<MaterialSelectionState[]>;
+  saveMaterialSelection(state: MaterialSelectionState, expectedVersion: number): Promise<MaterialSelectionState>;
   findDesignRequirementsSource(projectId: string, lock?: boolean): Promise<DesignRequirementsSource | null>;
   findDesignRequirementsState(projectId: string, lock?: boolean): Promise<DesignRequirementsState | null>;
   saveDesignRequirementsState(projectId: string, expectedVersion: number, state: DesignRequirementsState): Promise<DesignRequirementsState>;
@@ -1287,7 +1294,8 @@ export interface AppRepository {
     periodDays: SuperAdminDashboardPeriodDays;
     filters: DashboardWorkforceFilters;
   }): Promise<DashboardPageResult<DashboardWorkforceRow>>;
-  createUser(input: NewUser): Promise<UserRecord>;
+  readSuperAdminSeatLedger(asOf: string, excludingInvitationId?: string): Promise<import("../domain/super-admin-seats.js").SuperAdminSeatLedger>;
+  createUser(input: NewUser, reservationId?: string): Promise<UserRecord>;
   listUsers(): Promise<UserRecord[]>;
   listUsersByIds(ids: string[]): Promise<UserRecord[]>;
   pageUsers(

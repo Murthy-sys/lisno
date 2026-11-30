@@ -44,7 +44,7 @@ export function ClientFullPlanNav({
   return (
     <section className="client-plan-nav" aria-label="Full design plan">
       <header><div><p className="eyebrow">Full design</p><h4>Uploaded plan</h4></div><small>{workspace.pages.length} pages</small></header>
-      <details className="client-plan-nav__drawer" open><summary>Uploaded plan · {workspace.pages.length} pages</summary>{content}</details>
+      <details className="ui-expansion-panel client-plan-nav__drawer" open><summary className="ui-expansion-trigger">Uploaded plan · {workspace.pages.length} pages</summary>{content}</details>
     </section>
   );
 }

@@ -168,7 +168,7 @@ export function createProjectChatService(options: ProjectChatServiceOptions): Pr
             const value = parseChatInput(chatActionTypeSchema, input);
             return writableMutation(actor, async tx => {
                 const ctx = await context(tx, actor, projectId, "chat.action_types.manage");
-                if (actor.role !== "super_admin" || !ctx.membership.selectionManagers.has(actor.id) || await tx.app.countActiveUsersByRole("super_admin") !== 1) chatForbidden();
+                if (actor.role !== "super_admin" || !ctx.membership.selectionManagers.has(actor.id)) chatForbidden();
                 const catalogueId = "__chat_action_types__";
                 const existing = await replay(tx, actor, catalogueId, "action_type.create", value.idempotencyKey, value);
                 const types = await actionTypes(tx);
@@ -210,9 +210,6 @@ export function createProjectChatService(options: ProjectChatServiceOptions): Pr
                 // summaries and the last-message preview are hydrated only for the returned page.
                 const authorized: Array<{ id: string; name: string; lastMessageAt: string | null; counts: ChatCounts; ctx?: Context }> = [];
                 if (actor.role === "super_admin") {
-                    if (await tx.app.countActiveUsersByRole("super_admin") !== 1) {
-                        return { items: [], pagination: pagination(0), totals: { unread: 0, critical: 0, important: 0 } };
-                    }
                     // projectPage is already in list order; walk it to cover the whole portfolio in this snapshot.
                     for (let offset = 0, total = 1; offset < total;) {
                         const page = await tx.projectPage({ limit: 500, offset });
@@ -396,8 +393,9 @@ export function createProjectChatService(options: ProjectChatServiceOptions): Pr
                 await tx.saveMessage(message);
                 if (value.mentions.length) {
                     const recipients = new Map(value.mentions.map(mention => [mention.userId, "chat.mention" as "chat.mention" | "chat.mention.oversight"]));
-                    const superAdmins = ctx.sources.users.filter(user => user.active && user.role === "super_admin");
-                    if (superAdmins.length === 1 && !recipients.has(superAdmins[0]!.id)) recipients.set(superAdmins[0]!.id, "chat.mention.oversight");
+                    for (const person of ctx.membership.participants) {
+                        if (person.role === "super_admin" && !recipients.has(person.id)) recipients.set(person.id, "chat.mention.oversight");
+                    }
                     const excerpt = value.body.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
                     for (const [recipientId, type] of recipients) {
                         await tx.insertNotification({

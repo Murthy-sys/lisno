@@ -1,7 +1,6 @@
 import { refreshProjectManagerAssignment } from "./projectManagerAssignmentCache";
 import { projectStatusKeys } from "../project-status/projectStatusApi";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ROLE_LABELS } from "../../api/authorization-contract";
@@ -112,11 +111,11 @@ function WorkerAssignmentPanelForProject({ project, defaultExpanded, showProject
       : `${[...procurementTasks, ...siteTasks].filter(task => task.assignedWorker).length} of ${procurementTasks.length + siteTasks.length} coordination roles assigned`;
 
   return (
-    <Surface as="section" className="admin-project-detail__surface worker-assignment" aria-labelledby={outerTitleId}>
+    <Surface as="section" className={`admin-project-detail__surface worker-assignment${scoped ? "" : " ui-expansion-panel"}`} aria-labelledby={outerTitleId}>
       <h2 id={outerTitleId} className={scoped ? "worker-assignment__title" : "sr-only"}>{panelTitle}</h2>
       {!scoped ? <button
         id={outerTriggerId}
-        className="worker-assignment__disclosure-trigger"
+        className="worker-assignment__disclosure-trigger ui-expansion-trigger"
         type="button"
         aria-labelledby={outerTitleId}
         aria-describedby={summaryId}
@@ -129,7 +128,6 @@ function WorkerAssignmentPanelForProject({ project, defaultExpanded, showProject
           <span className="worker-assignment__disclosure-title">Task assignment</span>
         </span>
         <span id={summaryId} className="worker-assignment__disclosure-summary">{summary}</span>
-        <ChevronDown className="worker-assignment__chevron" aria-hidden="true" />
       </button> : null}
 
       {scoped || expanded ? (
@@ -309,11 +307,11 @@ function SectionAssignmentDisclosure({ section, workers }: {
     : section.assignmentState === "mixed" ? "Multiple assignees" : "Unassigned";
 
   return (
-    <div className="worker-assignment__section">
+    <div className="worker-assignment__section ui-expansion-panel">
       <h4 className="worker-assignment__section-heading">
         <button
           id={triggerId}
-          className="worker-assignment__section-trigger"
+          className="worker-assignment__section-trigger ui-expansion-trigger"
           type="button"
           aria-expanded={expanded}
           aria-controls={panelId}
@@ -328,7 +326,6 @@ function SectionAssignmentDisclosure({ section, workers }: {
             <span>{section.progress}% complete</span>
             <span>{section.unfinishedTaskCount} of {section.taskCount} tasks unfinished</span>
           </span>
-          <ChevronDown className="worker-assignment__chevron" aria-hidden="true" />
         </button>
       </h4>
       {expanded ? (

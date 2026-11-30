@@ -1689,7 +1689,7 @@ describe("user invitation Mongo replica-set races", () => {
     ], [RAW_TOKEN, RESENT_RAW_TOKEN, ACCEPTED_PASSWORD, ACCEPTED_PASSWORD_HASH]);
   });
 
-  it("S1: the unique index rejects concurrent second Super Admin repository inserts", async () => {
+  it("S1: concurrent repository inserts admit only the two free seats", async () => {
     await insertUser("unique-original-super-admin", "super_admin", {
       email: "unique-original-super-admin@example.test"
     });
@@ -1713,23 +1713,17 @@ describe("user invitation Mongo replica-set races", () => {
 
     const attempts = await Promise.allSettled([
       createSecond("unique-second-super-admin"),
-      createSecond("unique-third-super-admin")
+      createSecond("unique-third-super-admin"),
+      createSecond("fourth-super-admin")
     ]);
 
-    expect(attempts.every(({ status }) => status === "rejected")).toBe(true);
-    for (const attempt of attempts) {
-      if (attempt.status === "rejected") {
-        expect(attempt.reason).toBeInstanceOf(RepositoryConflictError);
-        expect(String(attempt.reason)).not.toContain("E11000");
-      }
-    }
-    expect(await UserModel.find({ role: "super_admin" }).lean().exec()).toEqual([
-      expect.objectContaining({ _id: "unique-original-super-admin" })
-    ]);
+    expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(2);
+    expect(attempts.find(result => result.status === "rejected")).toMatchObject({reason: {code: "SUPER_ADMIN_CAPACITY_REACHED"}});
+    expect(await UserModel.countDocuments({role: "super_admin", active: true})).toBe(3);
     expect(await AuditEventModel.countDocuments()).toBe(0);
   });
 
-  it("S2: concurrent promotion attempts cannot assign Super Admin through the service boundary", async () => {
+  it("S2: concurrent promotions take distinct free seats", async () => {
     const issuerId = "promotion-boundary-super-admin";
     await Promise.all([
       insertUser(issuerId, "super_admin", {
@@ -1756,26 +1750,55 @@ describe("user invitation Mongo replica-set races", () => {
       })
     ]);
 
-    expect(attempts.every(({ status }) => status === "rejected")).toBe(true);
-    for (const attempt of attempts) {
-      if (attempt.status === "rejected") {
-        expect(attempt.reason).toMatchObject({
-          status: 400,
-          code: "ROLE_NOT_MANAGEABLE"
-        });
-      }
-    }
-    expect(await UserModel.countDocuments({ role: "super_admin" })).toBe(1);
-    expect(await UserModel.findById("promotion-target-admin").lean().exec()).toMatchObject({
-      role: "admin",
-      version: 1
-    });
-    expect(await UserModel.findById("promotion-target-designer").lean().exec()).toMatchObject({
-      role: "designer",
-      version: 1
-    });
+    expect(attempts.every(result => result.status === "fulfilled")).toBe(true);
+    expect(await UserModel.countDocuments({ role: "super_admin" })).toBe(3);
+    expect(new Set(await UserModel.distinct("superAdminSeat", {role: "super_admin"})).size).toBe(3);
     expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(0);
+    expect(await AuditEventModel.countDocuments({action: "user.role_changed"})).toBe(2);
+  });
+
+  it("reserves the last seats across concurrent invitations and transfers them to separate users on acceptance", async () => {
+    const actor = publicUser("seat-owner");
+    await insertUser(actor.id, "super_admin");
+    const repository = createMongoRepository();
+    const service = createUserInvitationService({
+      repository, audit: createAuditService(repository), mailer: immediateMailer(),
+      clock: () => new Date(NOW), passwordHasher: async () => ACCEPTED_PASSWORD_HASH,
+      randomBytes: (() => { let next = 0; return (size: number) => Buffer.alloc(size, ++next); })()
+    });
+    const attempts = await Promise.allSettled([1, 2, 3].map(n => service.create(actor, {
+      name: `Peer ${n}`, email: `peer${n}@example.test`, role: "super_admin", mobile: "+91 90000 00000"
+    })));
+    expect(attempts.filter(entry => entry.status === "fulfilled")).toHaveLength(2);
+    expect(attempts.find(entry => entry.status === "rejected")).toMatchObject({reason: {code: "SUPER_ADMIN_CAPACITY_REACHED"}});
+    const usage = async () => (await service.list(actor, {}, {limit: 1, offset: 0})).superAdminSeats;
+    expect(await usage()).toEqual({ active: 1, reserved: 2, limit: 3 });
+    const acceptances = await Promise.allSettled([1, 2, 3].map(n =>
+      service.accept({rawToken: Buffer.alloc(32, n).toString("base64url"), password: ACCEPTED_PASSWORD})));
+    expect(acceptances.filter(entry => entry.status === "fulfilled")).toHaveLength(2);
+    expect(await usage()).toEqual({ active: 3, reserved: 0, limit: 3 });
+    const members = await UserModel.find({role: "super_admin", active: true}).select("_id superAdminSeat").lean();
+    expect(members.map(member => member.superAdminSeat).sort()).toEqual([1, 2, 3]);
+    const peers = members.filter(member => member._id !== actor.id);
+    for (const peer of peers) {
+      const page = await service.list(publicUser(String(peer._id)), {status: "accepted"}, {limit: 10, offset: 0});
+      expect(page.items).toHaveLength(2);
+      expect(page.items.every(item => item.status === "accepted")).toBe(true);
+    }
+  });
+
+  it("serializes membership removal so one active administrator survives concurrent peer removals", async () => {
+    const actor = publicUser("last-membership-owner");
+    await insertUser(actor.id, "super_admin");
+    const repository = createMongoRepository();
+    const second = await repository.createUser({name: "Peer", email: "peer@example.test", role: "super_admin", passwordHash: "fixture", createdAt: NOW});
+    const admin = createUserAdministrationService(repository, createAuditService(repository), () => new Date(NOW));
+    const changes = await Promise.allSettled([
+      admin.delete(actor, second.id, {version: 1}),
+      admin.update(publicUser(second.id), actor.id, {version: 1, active: false})
+    ]);
+    expect(changes.filter(entry => entry.status === "fulfilled")).toHaveLength(1);
+    expect(await repository.countActiveUsersByRole("super_admin")).toBe(1);
   });
 
   it("S3: concurrent sole-Super-Admin demote and deactivate attempts make zero writes", async () => {
@@ -1814,7 +1837,7 @@ describe("user invitation Mongo replica-set races", () => {
       if (result.status === "rejected") {
         expect(result.reason).toMatchObject({
           status: 409,
-          code: "SOLE_SUPER_ADMIN_IMMUTABLE"
+          code: "LAST_SUPER_ADMIN_REQUIRED"
         });
       }
     }

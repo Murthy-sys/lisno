@@ -151,7 +151,7 @@ describe("Main Basket shared quality checklist replica-set invariants", { timeou
     expect(await AiEstimatorKnowledgeBasketQualityRevisionModel.countDocuments({ basketId: BASKET_ID })).toBe(1);
   });
 
-  it("requires the stored, active, sole Super Admin for both reads and writes", async () => {
+  it("requires the stored active Super Admin for both reads and writes", async () => {
     const { reference } = services();
     await seedActor(ADMIN);
     const attempt = async (actor: PublicUser, expected: { status: number; code: string }) => {
@@ -164,12 +164,11 @@ describe("Main Basket shared quality checklist replica-set invariants", { timeou
     await UserModel.updateOne({ _id: SUPER_ADMIN.id }, { $set: { active: false } });
     await attempt(SUPER_ADMIN, { status: 401, code: "INVALID_TOKEN" });
     await UserModel.updateOne({ _id: SUPER_ADMIN.id }, { $set: { active: true } });
-    await seedActor({ ...SUPER_ADMIN, id: "quality-second-super-admin", email: "second@example.invalid" });
-    await attempt(SUPER_ADMIN, { status: 409, code: "SOLE_SUPER_ADMIN_REQUIRED" });
-    expect(await AiEstimatorKnowledgeBasketQualityRevisionModel.countDocuments()).toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(0);
-    expect(await AuthorizationCoordinationModel.countDocuments()).toBe(0);
-    expect(await AiEstimatorKnowledgeBasketModel.findById(BASKET_ID).lean()).toMatchObject({ version: 1, qualityRevisionId: null });
+    const peer = { ...SUPER_ADMIN, id: "quality-second-super-admin", email: "second@example.invalid" };
+    await seedActor(peer, 2);
+    const saved = await reference.updateBasketQuality(peer, BASKET_ID, { expectedVersion: 1, parameters: [electricalCheck()] });
+    expect(await reference.getBasketQuality(SUPER_ADMIN, BASKET_ID)).toEqual(saved);
+    expect(await AuditEventModel.countDocuments({ actorId: peer.id })).toBe(1);
   });
 
   it("rejects missing and archived baskets without creating orphan revisions", async () => {
@@ -716,9 +715,9 @@ function electricalCheck(overrides: Partial<KnowledgeQualityParameter> = {}): Kn
   };
 }
 
-async function seedActor(actor: PublicUser) {
+async function seedActor(actor: PublicUser, superAdminSeat?: number) {
   await UserModel.create({
-    _id: actor.id, name: actor.name, email: actor.email, emailNormalized: actor.email.toLowerCase(),
+    superAdminSeat, _id: actor.id, name: actor.name, email: actor.email, emailNormalized: actor.email.toLowerCase(),
     passwordHash: "$2b$10$qualityOnlyHashNotUsedByAuthentication", role: actor.role, active: true,
     accountKind: "standard", version: 1, sessionVersion: 1, managerId: null, authorizedClientIds: []
   });

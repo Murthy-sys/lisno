@@ -120,8 +120,8 @@ function LegacyWorkflowStageActions({ workflow, stage, expandKickoff = false, pr
           </div>
         )}</div>}
     </section> : null}
-    {presentation !== "client" && operational.history.length > 0 ? <details className="workflow-stage-actions__history">
-      <summary>Action history <span>{operational.history.length}</span></summary>
+    {presentation !== "client" && operational.history.length > 0 ? <details className="ui-expansion-panel workflow-stage-actions__history">
+      <summary className="ui-expansion-trigger">Action history <span>{operational.history.length}</span></summary>
       <ol>{[...operational.history].reverse().map((event) => <li key={event.id}>
         <strong>{actionNames[event.action as DesignWorkflowHistoricalActionId] ?? event.action}</strong>
         <p>{event.actorName} · {ROLE_LABELS[event.actorRole as keyof typeof ROLE_LABELS] ?? event.actorRole}{event.onBehalfOfClient ? " · On behalf of Client" : ""}</p>
@@ -255,7 +255,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const contextual = !isInternalKickoff && !isClientKickoff && !(presentation === "client" && inlineClientFurnitureActions.has(action.id));
   const scopeChanged = noFurniture !== initialScope.noFurniture || roomIds.length !== initialScope.roomIds.length || roomIds.some((roomId) => !initialScope.roomIds.includes(roomId));
   const dirty = Boolean(note || meetingAt || designerId || mediaFiles.length || (action.id === "furniture_scope" || action.id === "furniture_upload" ? scopeChanged : roomIds.length || noFurniture) || JSON.stringify(dimensionDraft) !== JSON.stringify(initialDimensions) || file || designHandoverAcknowledged || documentReviewed);
-  const FormHeading = presentation === "designer" ? "h5" : "h6";
+  const FormHeading = presentation === "full" ? "h6" : "h5";
   const needsRooms = action.id === "furniture_scope" || action.id === "furniture_upload" || isDimensionReview;
   const rooms = action.id === "furniture_scope" ? workflow.furnitureRooms ?? [] : stage.operational?.rooms?.filter((room) => isDimensionReview ? room.required && room.dimensions?.status === "pending" : canSubmitDimensions(room)) ?? [];
   const normalUploadUnavailable = action.id === "furniture_upload" && returnedZeroValueRooms.length > 0 && rooms.length > 0 && rooms.every((room) =>

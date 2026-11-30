@@ -77,8 +77,8 @@ export function PurchaseOrderItemRecovery({ projectId, preparation, currentEstim
     setExpanded(next);
     if (!next) setOffset(0);
   };
-  return <details className="purchase-order-recovery" open={expanded} onToggle={open}>
-    <summary><span>Items needing assignment review</span><small>{query.data ? `${query.data.total} item${query.data.total === 1 ? "" : "s"}` : "Check saved items outside current purchase lines"}</small></summary>
+  return <details className="purchase-order-recovery ui-expansion-panel" open={expanded} onToggle={open}>
+    <summary className="ui-expansion-trigger"><span>Items needing assignment review</span><small>{query.data ? `${query.data.total} item${query.data.total === 1 ? "" : "s"}` : "Check saved items outside current purchase lines"}</small></summary>
     {expanded ? <div className="purchase-order-recovery__body">
       <p>{preparation ? "Saved items outside eligible approved lines stay visible here. Review their source before ordering."
         : "Purchase line preparation is blocked by an item source conflict. Review saved items here; ordering remains paused until the conflict is resolved."}</p>

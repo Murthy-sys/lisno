@@ -52,17 +52,16 @@ describe("transactional recipient notification inbox", () => {
     expect((await f.notifications.list(f.actor("electric-a"), {})).pagination.total).toBe(0);
     await expect(f.notifications.read(f.actor("electric-a"), id)).rejects.toMatchObject({status: 404});
   });
-  it("fails closed for ambiguous Super Admin identity and validates paging/session", async () => {
-    const f = fixture();
-    const wrap = (tx: Parameters<Parameters<ProjectChatRepository["snapshot"]>[0]>[0]) => ({...tx, sources: async (id: string) => {
-      const sources = await tx.sources(id);
-      return sources ? {...sources, users: [...sources.users, chatUser("extra-super", "super_admin")]} : null;
-    }});
-    const chatRepository: ProjectChatRepository = {...f.chatRepository, snapshot: operation => f.chatRepository.snapshot(tx => operation(wrap(tx))), mutate: operation => f.chatRepository.mutate(tx => operation(wrap(tx)))};
-    const service = createProjectChatService({repository: f.repository, chatRepository, audit: f.audit, clock: f.clock});
-    await service.send(f.actor("client-a"), "a", mention());
-    const notifications = createNotificationService({repository: chatRepository, clock: f.clock});
-    expect((await notifications.list(f.actor("super"), {})).items).toEqual([]);
+  it("delivers oversight to each active Super Admin with independent read state and validates paging/session", async () => {
+    const f = createChatFixture(({ seed }) => seed.users.push(chatUser("peer-a", "super_admin"), chatUser("peer-b", "super_admin")));
+    await f.service.send(f.actor("client-a"), "a", mention());
+    const notifications = createNotificationService({repository: f.chatRepository, clock: f.clock});
+    for (const id of ["super", "peer-a", "peer-b"]) {
+      expect(await notifications.list(f.actor(id), {})).toMatchObject({unreadCount: 1, items: [{type: "chat.mention.oversight"}]});
+    }
+    const own = (await notifications.list(f.actor("peer-a"), {})).items[0]!;
+    await notifications.read(f.actor("peer-a"), own.id);
+    expect((await notifications.list(f.actor("peer-b"), {})).unreadCount).toBe(1);
     expect((await notifications.list(f.actor("electric-a"), {})).items).toHaveLength(1);
     await expect(notifications.list(f.actor("electric-a"), {limit: 51})).rejects.toMatchObject({status: 400});
     await expect(notifications.list({...f.actor("electric-a"), sessionVersion: 2}, {})).rejects.toMatchObject({status: 401});

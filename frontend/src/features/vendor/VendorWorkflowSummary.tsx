@@ -27,8 +27,8 @@ export function VendorWorkflowSummary({ work, disabled, onAction }: {
         {report.nextAction ? <p>Reported next action: {report.nextAction}</p> : null}
       </> : <p className="execution__muted">No vendor report is available for this execution round.</p>}
     </section>
-    {work.latestNote && work.latestNote !== report?.note ? <details className="vendor-workflow__activity">
-      <summary>Latest workflow activity</summary>
+    {work.latestNote && work.latestNote !== report?.note ? <details className="vendor-workflow__activity ui-expansion-panel">
+      <summary className="ui-expansion-trigger">Latest workflow activity</summary>
       <section aria-label="Latest workflow activity"><p>{work.latestNote}</p></section>
     </details> : null}
   </section>;

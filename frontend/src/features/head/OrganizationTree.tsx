@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ChevronDown } from "lucide-react";
 import type { OrganizationManager } from "../../api/types";
 import { EvaluationForm } from "../../components/ui/EvaluationForm";
 import { getEvaluations, managementKeys } from "../manager/managerApi";
@@ -20,10 +19,9 @@ export function OrganizationTree({ managers }: { managers: OrganizationManager[]
         const panelId = `manager-${manager.id}`;
         const history = histories[index];
         return (
-          <article key={manager.id} className="management-team">
-            <button className="management-team__toggle" type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpen((current) => { const next = new Set(current); next.has(manager.id) ? next.delete(manager.id) : next.add(manager.id); return next; })}>
+          <article key={manager.id} className="management-team ui-expansion-panel">
+            <button className="management-team__toggle ui-expansion-trigger" type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpen((current) => { const next = new Set(current); next.has(manager.id) ? next.delete(manager.id) : next.add(manager.id); return next; })}>
               <span><strong>{manager.name}</strong><span>Team KPI {manager.summary.teamKpi.score} · {manager.summary.workload}h workload · {manager.summary.redCount} red · {manager.summary.yellowCount} yellow · {manager.summary.evaluationCoverage}% evaluated</span></span>
-              <ChevronDown aria-hidden="true" />
             </button>
             {expanded ? (
               <div id={panelId} className="management-team__body">

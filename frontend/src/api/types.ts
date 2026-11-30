@@ -387,7 +387,7 @@ export interface EstimateClientResponseTaskListItem {
   project: { id: string; name: string } | null;
   client: { name: string; email: string };
   estimate: { id: string; version: number; total: number };
-  assignedAdmin: { id: string; name: string };
+  assignedAdmin: { id: string; name: string } | null;
   deliveryStatus: EstimateClientReviewSummary["deliveryStatus"];
   deliveryAttemptCount: number;
   deliveryAttemptedAt: string | null;
@@ -522,6 +522,7 @@ export type DesignPlanStatus =
   | "approved";
 
 export interface DesignPlanTask {
+  estimateChangeRequestNote?: string;
   designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
 
@@ -991,7 +992,7 @@ export interface PaginationInput {
   offset: number;
 }
 
-export type InvitableRole = Exclude<Role, "client" | "super_admin">;
+export type InvitableRole = Exclude<Role, "client">;
 
 export type UserInvitationPresentationStatus =
   | "pending"
@@ -1053,6 +1054,7 @@ export interface UserInvitationItem {
 
 export interface UserInvitationPage extends PageData<UserInvitationItem> {
   invitableRoles: InvitableRole[];
+  superAdminSeats?: { active: number; reserved: number; limit: 3 };
 }
 
 export interface InvitationVersionInput {
@@ -1094,7 +1096,7 @@ export interface UserDirectorySummary {
 
 export interface UserDirectoryPage extends PageData<UserDirectoryItem> {
   filterRoles: Role[];
-  manageableRoles: Exclude<Role, "super_admin">[];
+  manageableRoles: Role[];
   summary: UserDirectorySummary;
 }
 

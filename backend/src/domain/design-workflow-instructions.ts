@@ -71,8 +71,8 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
       clockRule: `${calendarRule} After the request is sent, the Designer owns time through day 4. If the Client chooses a meeting beyond day 4, time after day 4 belongs to the Client. The clock stops when kick-off is completed.`,
       pauseRule: accessPause
     },
-    dependencies: ["Internal Kick off must be complete first.", "Complete Client Kick off to open Key Collection."],
-    clientExperience: ["The Client can complete the kick-off task as soon as Internal Kick off is complete; a separate Designer request is not required to close it.", "The first checkpoint records kick-off completion and elapsed time.", "The Client can share preferred availability, such as weekends, when confirming the meeting time."],
+    dependencies: ["Internal Kick off must be complete and the Client must have chosen an execution option.", "Complete Client Kick off to open Key Collection."],
+    clientExperience: ["The Client can complete the kick-off task after Internal Kick off and execution choice; a separate Designer request is not required to close it.", "The first checkpoint records kick-off completion and elapsed time.", "The Client can share preferred availability, such as weekends, when confirming the meeting time."],
     clientMessage: "Congratulations, we have officially kick started.",
     managerReminders: ["The Line Manager sees Project Kick off progress.", ...reminderRules],
     requirements: ["The Designer can send an optional meeting request; the Client then confirms the meeting time.", "The Client verifies the submitted Internal Kick off document and confirms that review before completing the kick-off task."]
@@ -155,8 +155,12 @@ export function instructionsForStage(type: DesignStageType, workflowVersion?: 2 
     result.trigger = "The Client approves the Designer-revised quotation. Estimation is complete and operational design can begin.";
     result.start = "After Client approval of the Designer-revised quotation.";
   }
+  if (type === "client_kickoff") {
+    result.completion.unshift("Confirm whether existing furniture is present. For selected rooms, confirm self-entered dimensions or approve dimensions submitted with Designer assistance.");
+  }
   if (type === "site_measurement") {
     result.owner = "Secondary Designers";
+    result.dependencies = result.dependencies.filter(dependency => !dependency.includes("open Collection of existing furniture dimensions"));
     result.completion = ["Select the Secondary Designers in Design team; no separate measurement assignment is needed.",
       "Any assigned Secondary Designer can complete the shared measurement task and upload site photos or videos. An as-built sketch is optional.",
       "Client-reported access issues pause the workflow; restore access before completing measurement."];
@@ -164,10 +168,10 @@ export function instructionsForStage(type: DesignStageType, workflowVersion?: 2 
       "Upload at least one site photo or video to complete measurement. An as-built sketch is optional."];
   }
   if (type === "existing_furniture_dimensions") {
-    result.trigger = "After quotation approval, the primary Designer requests existing furniture details from the Client.";
-    result.start = "The Client can respond once requested; stage completion also requires the earlier design workflow confirmations.";
+    result.trigger = "The Client confirms existing furniture during Client kickoff.";
+    result.start = "Once Client kickoff opens, select the applicable rooms and confirm their furniture details.";
     result.completion = ["Client confirms whether existing furniture is present.",
-      "Client selects Lisno assistance or enters and confirms personal furniture dimensions with configured units.",
+      "If furniture is present, the Client selects rooms and confirms dimensions or requests Lisno assistance.",
       "Assisted measurements require Client approval. Returned dimensions must be corrected and resubmitted."];
     result.clientExperience = ["Choose whether Lisno assistance is needed. Additional charges are to be determined; no amount is charged by this choice.",
       "Without assistance, enter existing furniture names, dimensions or counts and confirm the details."];

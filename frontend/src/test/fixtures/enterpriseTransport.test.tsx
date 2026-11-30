@@ -654,9 +654,8 @@ describe("synthetic enterprise route harness", () => {
   });
   it("opens the protected read-only workflow document in its contextual panel", async () => {
     mount("/client/projects/project-villa", "client");
-    const stage = await screen.findByRole("button", { name: /^Client Kick off —/ });
-    if (stage.getAttribute("aria-expanded") !== "true") await userEvent.click(stage);
     const view = await screen.findByRole("button", { name: "View Aurora internal kickoff.pdf" });
+    expect(screen.queryByRole("button", { name: /^Client Kick off —/ })).not.toBeInTheDocument();
     await waitFor(() => expect(view).toBeEnabled());
     await userEvent.click(view);
     const dialog = screen.getByRole("dialog", { name: "Aurora internal kickoff.pdf" });

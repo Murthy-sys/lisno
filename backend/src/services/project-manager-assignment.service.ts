@@ -100,11 +100,8 @@ export interface SetProjectManagerAssignmentInput {
 export async function setProjectManagerAssignment(input: SetProjectManagerAssignmentInput, session: ClientSession): Promise<{ project: Row; task: Row | null }> {
   if (!session.inTransaction()) throw new Error("Project Manager assignment requires a transaction.");
   await AuthorizationCoordinationModel.updateOne({ _id: "authorization" }, { $inc: { revision: 1 }, $set: { updatedAt: input.at } }, { upsert: true, session });
-  if (!["admin", "super_admin"].includes(input.actorRole) || !await UserModel.exists({ _id: input.actorId, role: input.actorRole, active: true }).session(session)) {
+  if (!["admin", "super_admin"].includes(input.actorRole) || !await UserModel.exists({ _id: input.actorId, role: input.actorRole, active: true, deletedAt: null }).session(session)) {
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
-  }
-  if (input.actorRole === "super_admin" && await UserModel.countDocuments({ role: "super_admin", active: true }).session(session) !== 1) {
-    throw new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
   }
   const project = await ProjectModel.findById(input.projectId).session(session).lean() as Row | null;
   if (!project) throw new ApiError(404, "NOT_FOUND", "The requested resource was not found.");

@@ -18,16 +18,19 @@ export interface DesignerHandoffSource {
 const SOURCE_ISSUE = "The approved estimate or Designer assignment needs review before key collection can be scheduled.";
 const validTime = (value: string | null | undefined) => Boolean(value && Number.isFinite(Date.parse(value)));
 
-/** Uses immutable initial approval evidence, independent of a later quotation awaiting approval. */
-export async function readDesignerHandoffSource(repository: AppRepository, project: ProjectRecord, lock = false): Promise<DesignerHandoffSource> {
-  const result: DesignerHandoffSource = { approval: null, designer: null, assignmentRevision: null,
-    evidence: { pendingRequests: [], acceptedRequest: null }, executionAvailable: false, issue: null };
+interface InitialEstimateApprovalSource {
+  status: "approved" | "awaiting_approval" | "source_issue";
+  approval: InitialApproval | null;
+  context: Awaited<ReturnType<AppRepository["findProjectEstimationContext"]>>;
+}
+
+/** Uses immutable initial approval evidence, independent of Designer assignment and later quotation approval. */
+export async function readInitialEstimateApproval(repository: AppRepository, project: ProjectRecord): Promise<InitialEstimateApprovalSource> {
   try {
-    result.evidence = await repository.findDesignerAssignmentEvidence(project.id, lock);
     const evidence = await repository.findProjectStatusEstimateEvidence(project.id);
     if (evidence.projectId !== project.id || evidence.estimates.length > 1) throw new RepositoryConflictError(SOURCE_ISSUE);
     const estimate = evidence.estimates[0];
-    if (!estimate) return result;
+    if (!estimate) return { status: "awaiting_approval", approval: null, context: null };
     if (estimate.projectId && estimate.projectId !== project.id) throw new RepositoryConflictError(SOURCE_ISSUE);
     const collaborative = project.estimationWorkflowVersion === 2 || project.estimationWorkflowVersion === 3;
     const context = collaborative ? await repository.findProjectEstimationContext(project.id) : null;
@@ -41,7 +44,7 @@ export async function readDesignerHandoffSource(repository: AppRepository, proje
       reviewRoundId: evidence.rounds.filter(round => round.estimateId === estimate.id && round.estimateVersion === legacy!.estimateVersion && round.status === "approved").at(-1)?.id,
       approvedAt: estimate.clientDecisionAt
     } : null;
-    if (!reference) return result;
+    if (!reference) return { status: "awaiting_approval", approval: null, context };
     const legacyWithoutRound = !collaborative && evidence.rounds.length === 0;
     if (legacyWithoutRound && evidence.financeSource && (evidence.financeSource.estimateId !== estimate.id ||
       evidence.financeSource.estimateVersion !== reference.estimateVersion || evidence.financeSource.reviewRoundId)) throw new RepositoryConflictError(SOURCE_ISSUE);
@@ -63,9 +66,27 @@ export async function readDesignerHandoffSource(repository: AppRepository, proje
         sales.pricedRevision !== round.pricedRevision || sales.sourceDigest !== round.sourceDigest || !validTime(sales.approvedAt))
         throw new RepositoryConflictError(SOURCE_ISSUE);
     }
-    result.approval = { estimateId: estimate.id, estimateVersion: reference.estimateVersion,
+    const approval = { estimateId: estimate.id, estimateVersion: reference.estimateVersion,
       reviewRoundId: legacyWithoutRound ? null : rounds[0]!.id,
       approvedAt: legacyWithoutRound ? validTime(estimate.clientDecisionAt) ? estimate.clientDecisionAt : null : rounds[0]!.decidedAt! };
+    return { status: "approved", approval, context };
+  } catch (error) {
+    if (!(error instanceof RepositoryConflictError)) throw error;
+    return { status: "source_issue", approval: null, context: null };
+  }
+}
+
+export async function readDesignerHandoffSource(repository: AppRepository, project: ProjectRecord, lock = false,
+  initialApproval?: InitialEstimateApprovalSource): Promise<DesignerHandoffSource> {
+  const result: DesignerHandoffSource = { approval: null, designer: null, assignmentRevision: null,
+    evidence: { pendingRequests: [], acceptedRequest: null }, executionAvailable: false, issue: null };
+  try {
+    result.evidence = await repository.findDesignerAssignmentEvidence(project.id, lock);
+    const { status, approval, context } = initialApproval ?? await readInitialEstimateApproval(repository, project);
+    if (status === "source_issue") throw new RepositoryConflictError(SOURCE_ISSUE);
+    if (!approval) return result;
+    result.approval = approval;
+    const collaborative = project.estimationWorkflowVersion === 2 || project.estimationWorkflowVersion === 3;
     result.executionAvailable = project.estimationWorkflowVersion === 3
       ? Boolean(context?.currentQuotationApproved && context.designApproval &&
         context.designApproval.estimateReviewRoundId === context.currentQuotationApproval?.reviewRoundId &&

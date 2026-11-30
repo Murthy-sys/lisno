@@ -73,7 +73,9 @@ export function ClientEstimateReviewScreen({ estimateId, session, reviewContent 
   const recorded = decisionResult?.id === estimate.id && decisionResult.publishedReview.id === review?.id ? decisionResult : null;
   const status = recorded?.status ?? estimate.status;
   const projectId = recorded ? recorded.projectId : estimate.projectId;
-  const reviewEstimate: ClientEstimate = recorded ? { ...estimate, status, projectId } : estimate;
+  const reviewEstimate: ClientEstimate = recorded ? { ...estimate, status, projectId,
+    changeRequest: estimate.changeRequest?.status === "sent" ? estimate.changeRequest : recorded.changeRequest ?? estimate.changeRequest
+  } : estimate;
   const projectAllowed = Boolean(projectId) && Boolean(resolveAuthorizedFeature("projects", session.user.role, session.authorization)) &&
     canPerformOperation(session, "GET /projects/:projectId");
   const included = estimate.lineItems.filter((item) => item.included);
@@ -93,7 +95,7 @@ export function ClientEstimateReviewScreen({ estimateId, session, reviewContent 
 
       {query.isRefetchError ? <View style={styles.notice}><Text accessibilityLiveRegion="assertive" style={styles.noticeText}>The latest estimate could not be loaded. These details may be out of date.</Text><Button label="Refresh estimate" variant="quiet" onPress={() => void query.refetch()} /></View> : null}
       {query.isRefetching && !query.isRefetchError ? <Text accessibilityLiveRegion="polite" style={styles.updating}>Updating estimate…</Text> : null}
-      {recorded ? <View style={styles.notice}><Text accessibilityLiveRegion="polite" style={styles.noticeText}>{status === "client_approved" ? "Your approval was recorded." : "Your change request was recorded."}</Text></View> : null}
+      {recorded ? <View style={styles.notice}><Text accessibilityLiveRegion="polite" style={styles.noticeText}>{recorded.decision === "approve" ? "Your approval was recorded." : "Your change request was recorded."}</Text></View> : null}
 
       <View style={styles.card}>
         <View style={styles.cardHeading}>
@@ -124,10 +126,10 @@ export function ClientEstimateReviewScreen({ estimateId, session, reviewContent 
             {review.status === "superseded" ? <Text style={styles.designState}>This submitted review was withdrawn. Your team is revising the estimate; review the next submission when it is ready.</Text> : null}
             {review.status === "changes_requested" ? <Text style={styles.designState}>Sales is revising your estimate. Your last submitted estimate remains available here.</Text> : null}
             {review.decisionNote ? <Text style={styles.designState}>Your review note: {review.decisionNote}</Text> : null}
-            {review.status === "approved" ? <Text style={styles.designState}>{review.phase === "post" ? "Your final approval is recorded and estimate changes are closed. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release." : review.phase === "pre" ? "Your pre-estimate approval is recorded. Design and procurement preparation can continue while your team prepares the final estimate." : "Your approved estimate is recorded."}</Text> : null}
+            {review.status === "approved" ? <Text style={styles.designState}>{review.phase === "post" ? "Your final approval is recorded. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release." : review.phase === "pre" ? "Your pre-estimate approval is recorded. Design and procurement preparation can continue while your team prepares the final estimate." : "Your approved estimate is recorded."}</Text> : null}
             <ClientPreEstimateComparison key={`${estimate.id}:${review.id}`} estimate={estimate} session={session} />
           </> : <Text accessibilityLiveRegion="polite" style={styles.designState}>The submitted version could not be verified. Please ask your Sales team to submit the estimate again.</Text>}
-          <ClientEstimateAction key={`${scopeKey}:${estimate.id}:${review?.id}:${review?.version}`} estimate={estimate} session={session} onDecision={(result) => setDecisionState({ scopeKey, result })} onRefresh={() => query.refetch({ throwOnError: true })} decisionRecorded={recorded !== null} decisionBlocked={query.isRefetchError || query.isRefetching} />
+          <ClientEstimateAction key={`${scopeKey}:${estimate.id}:${review?.id}:${review?.version}`} estimate={reviewEstimate} session={session} onDecision={(result) => setDecisionState({ scopeKey, result })} onRefresh={() => query.refetch({ throwOnError: true })} decisionRecorded={recorded !== null && !(recorded.decision === "approve" && estimate.publishedReview?.status === "approved" && estimate.changeRequest?.status === "available")} decisionBlocked={query.isRefetchError || query.isRefetching} />
           {projectAllowed && projectId ? (
             <Button label="Open project designs" variant="secondary" onPress={() => router.push({ pathname: "/record/[featureId]/[recordId]", params: { featureId: "projects", recordId: projectId, tab: "designs" } })} />
           ) : null}

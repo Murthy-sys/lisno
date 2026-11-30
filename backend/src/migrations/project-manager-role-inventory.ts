@@ -110,15 +110,15 @@ export function buildProjectManagerRoleManifest(input: {
   const rows = (name: string) => state.rows.get(name) ?? [];
   const users = rows(COLLECTIONS.users), projects = rows(COLLECTIONS.projects), tasks = rows(COLLECTIONS.tasks);
   const conflicts: Conflict[] = [];
-  const activeSuperAdmins = users.filter(user => user.active === true && user.role === "super_admin");
-  if (activeSuperAdmins.length !== 1) conflicts.push({ entityId: "authorization", code: "SOLE_ACTIVE_SUPER_ADMIN_REQUIRED" });
+  const activeSuperAdmins = users.filter(user => user.active === true && !user.deletedAt && user.role === "super_admin");
+  if (!activeSuperAdmins.length) conflicts.push({ entityId: "authorization", code: "ACTIVE_SUPER_ADMIN_REQUIRED" });
   const assignmentSnapshots: AssignmentSnapshot[] = [];
   const resolutions = [...(input.resolutions ?? [])].sort((a, b) => a.projectId.localeCompare(b.projectId));
   const resolutionMap = new Map<string, OwnerResolution>();
   for (const resolution of resolutions) {
     const reviewer = users.find(user => user._id === resolution.reviewedById);
     if (!resolution.projectId || !resolution.ownerId || !resolution.reason?.trim() || resolution.reason.length > 1000 ||
-      resolutionMap.has(resolution.projectId) || activeSuperAdmins.length !== 1 || reviewer?.active !== true || reviewer.role !== "super_admin" ||
+      resolutionMap.has(resolution.projectId) || !activeSuperAdmins.length || reviewer?.active !== true || reviewer.deletedAt || reviewer.role !== "super_admin" ||
       !projects.some(project => project._id === resolution.projectId)) {
       conflicts.push({ entityId: resolution.projectId ?? "", code: "INVALID_REVIEWED_RESOLUTION" });
     }

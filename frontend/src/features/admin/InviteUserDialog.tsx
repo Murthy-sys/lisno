@@ -21,6 +21,7 @@ import { ProjectLanguageMultiSelect } from "./ProjectLanguageMultiSelect";
 
 interface InviteUserDialogProps {
   roles: readonly InvitableRole[];
+  superAdminUnavailable?: boolean;
   onClose(): void;
 }
 
@@ -97,14 +98,15 @@ function deliveryMessage(invitation: UserInvitationItem): string {
   return "Email delivery failed. You can resend from the invitation list.";
 }
 
-export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDialogProps) {
+export function InviteUserDialog({ roles: serverRoles, superAdminUnavailable = false, onClose }: InviteUserDialogProps) {
   const roles = useMemo(() => serverRoles.filter(isActiveFrontendRole), [serverRoles]);
+  const defaultRole = roles.find(role => role !== "super_admin" || !superAdminUnavailable) ?? "";
   const queryClient = useQueryClient();
   const feedback = useFeedback();
   const [values, setValues] = useState<InvitationForm>({
     name: "",
     email: "",
-    role: roles[0] ?? "",
+    role: defaultRole,
     mobile: "",
     location: "",
     languagesKnown: [],
@@ -130,6 +132,7 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
       onClose();
     },
     onError: (failure) => {
+      if (failure instanceof ApiError && failure.status === 409) void queryClient.invalidateQueries({ queryKey: userInvitationKeys.all });
       if (failure instanceof ApiError && failure.fields) {
         const nextErrors: FieldErrors = {};
         for (const field of fieldOrder) {
@@ -158,8 +161,8 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
 
   useEffect(() => {
     if (roles.includes(values.role as InvitableRole)) return;
-    setValues((current) => ({ ...current, role: roles[0] ?? "" }));
-  }, [roles, values.role]);
+    setValues((current) => ({ ...current, role: defaultRole }));
+  }, [roles, values.role, defaultRole]);
 
   const update = <Field extends InvitationField>(field: Field, value: InvitationForm[Field]) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -169,7 +172,7 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (mutation.isPending || (values.role === "super_admin" && superAdminUnavailable)) return;
     const result = validate(values, roles);
     setErrors(result.errors);
     setRequestError("");
@@ -187,7 +190,7 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
       description="Send a secure invitation to a staff member."
       busy={mutation.isPending}
       width="medium"
-      dirty={Boolean(values.name || values.email || values.mobile || values.location || values.languagesKnown.length || values.preferredLanguage || values.role !== (roles[0] ?? ""))}
+      dirty={Boolean(values.name || values.email || values.mobile || values.location || values.languagesKnown.length || values.preferredLanguage || values.role !== defaultRole)}
       className="administration-context-panel"
       footer={({ requestClose }) => (
         <div className="user-invitation-dialog__actions">
@@ -201,7 +204,7 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
           <Button
             type="submit" form="admin-user-invitation-form"
             busy={mutation.isPending}
-            busyLabel="Sending…"
+            busyLabel="Sending…" disabled={values.role === "super_admin" && superAdminUnavailable}
           >
             Send invitation
           </Button>
@@ -260,7 +263,7 @@ export function InviteUserDialog({ roles: serverRoles, onClose }: InviteUserDial
               onChange={(event) => update("role", event.target.value)}
             >
               {roles.map((role) => (
-                <option key={role} value={role}>{ROLE_LABELS[role]}</option>
+                <option key={role} value={role} disabled={role === "super_admin" && superAdminUnavailable}>{ROLE_LABELS[role]}{role === "super_admin" && superAdminUnavailable ? " (all seats in use)" : ""}</option>
               ))}
             </Select>
           )}

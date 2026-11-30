@@ -46,6 +46,7 @@ const ACTORS = {
   client: actor("task12-client", "client", "client@example.test"),
   admin: actor("task12-admin", "admin"),
   superAdmin: actor("task12-super-admin", "super_admin"),
+  secondSuperAdmin: actor("task12-second-super-admin", "super_admin"),
   estimator: actor("task12-estimator", "estimator_sales"),
   designer: actor("task12-designer", "designer"),
   manager: actor("task12-manager", "design_manager")
@@ -99,7 +100,7 @@ function actor(
   return { id, name: id, email, role };
 }
 
-async function insertUser(value: PublicUser, managerId: string | null = null) {
+async function insertUser(value: PublicUser, managerId: string | null = null, superAdminSeat?: number) {
   await UserModel.create({
     _id: value.id,
     name: value.name,
@@ -107,6 +108,7 @@ async function insertUser(value: PublicUser, managerId: string | null = null) {
     emailNormalized: value.email.toLowerCase(),
     passwordHash: "not-used-by-task12",
     role: value.role,
+    superAdminSeat,
     active: true,
     accountKind: "standard",
     version: 1,
@@ -515,6 +517,8 @@ async function assertSingleDecision(
       ? "client_approved"
       : "client_changes_requested",
     note: round!.decisionNote,
+    ...(decision === "request_changes" ? { recipientRole: "estimator_sales", reviewRoundId: fixture.roundId,
+      reviewRoundVersion: fixture.roundVersion } : {}),
     occurredAt: NOW
   };
   expect(estimate!.reviews).toEqual([expectedReview]);
@@ -723,6 +727,21 @@ async function assertWinningProofIsOnlyReadableObject(
 }
 
 describe("Estimate decision races on a Mongo replica set", () => {
+  it("routes a legacy approved estimate request to its Designer without reopening approval", async () => {
+    const fixture = await seedDecisionFixture();
+    const harness = createDecisionHarness({ storage: createProofStorage().storage });
+    await clientDecision(harness.decisions, fixture, "approve");
+    const approved = await EstimateClientReviewRoundModel.findById(fixture.roundId).lean();
+    await clientDecision(harness.decisions, { ...fixture, roundVersion: approved!.version }, "request_changes");
+    const read = async () => (await harness.reviews.listClientEstimates(ACTORS.client, fixture.estimateId))[0];
+    expect(await read()).toMatchObject({ changeRequest: { recipientRole: "designer", status: "awaiting_designer" } });
+    await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: { designPlanDesignerId: ACTORS.designer.id, designPlanStatus: "assigned" } });
+    await ProjectModel.updateOne({ _id: fixture.projectId }, { $set: { assignedDesignerIds: [ACTORS.designer.id] } });
+    expect(await read()).toMatchObject({ changeRequest: { recipientRole: "designer", status: "sent" },
+      publishedReview: { id: fixture.roundId, status: "approved", canDecide: false } });
+    expect(await EstimateClientReviewRoundModel.findById(fixture.roundId).lean()).toEqual(approved);
+  });
+
   it("retains an issued project number when approval creates the legacy Lead's Project", async () => {
     await insertProjectInitiationDefault();
     const fixture = await seedDecisionFixture({ projectLink: "unlinked" });
@@ -746,14 +765,14 @@ describe("Estimate decision races on a Mongo replica set", () => {
     const harness = createDecisionHarness({ storage: storage.storage });
     const pdfBytes = Buffer.alloc(32, fixture.estimateVersion);
     storage.objects.set(`task12-pdf-${fixture.roundId}`, pdfBytes);
-    const submittedRooms = [{ id: "submitted-room", name: "Living Room", length: 12 }];
+    const workingRooms = [{ id: "working-room", name: "Living Room", length: 12 }];
     // The preapproval plan-review service changes this status without deciding the commercial round.
     await EstimateModel.updateOne({ _id: fixture.estimateId }, {
-      $set: { status: "client_changes_requested", rooms: submittedRooms }
+      $set: { status: "client_changes_requested", rooms: workingRooms }
     });
     const [afterDesignRequest] = await harness.reviews.listClientEstimates(ACTORS.client, fixture.estimateId);
     expect(afterDesignRequest).toMatchObject({
-      status: "client_changes_requested", total: 14750, rooms: submittedRooms, scopes: ["interiors"], reviewSourceIssue: null,
+      status: "client_changes_requested", total: 14750, rooms: [], scopes: [], reviewSourceIssue: null,
       publishedReview: { id: fixture.roundId, status: "pending", canDecide: false, estimateVersion: fixture.estimateVersion }
     });
     await expect(harness.reviews.readClientPdf(ACTORS.client, fixture.roundId)).resolves.toMatchObject({ bytes: pdfBytes });
@@ -789,6 +808,12 @@ describe("Estimate decision races on a Mongo replica set", () => {
     expect(second.map((item) => [item.id, item.projectId, item.total])).toEqual([["second-review-estimate", "second-review-project", 23600]]);
     await expect(harness.reviews.listClientEstimates(ACTORS.client, "second-review-estimate")).resolves.toEqual([]);
     await expect(harness.reviews.readClientPdf(ACTORS.client, "second-review-round")).rejects.toMatchObject({ status: 404 });
+
+    // A historical recipient email alone cannot override the current linked Client.
+    await ProjectModel.updateOne({ _id: fixture.projectId }, { $set: { clientId: secondClient.id } });
+    await expect(harness.reviews.listClientEstimates(ACTORS.client, fixture.estimateId)).resolves.toEqual([]);
+    await expect(harness.reviews.readClientPdf(ACTORS.client, fixture.roundId)).rejects.toMatchObject({ status: 404 });
+    await expect(clientDecision(harness.decisions, fixture, "approve")).rejects.toMatchObject({ status: 404 });
   });
   it.each(["approve", "request_changes"] as const)(
     "commits exactly one %s across a simultaneous Client and Admin submission",
@@ -877,9 +902,18 @@ describe("Estimate decision races on a Mongo replica set", () => {
       roundId: "task12-unlinked-round",
       projectLink: "unlinked"
     });
+    const observer = actor("third-review-admin", "super_admin");
+    await insertUser(ACTORS.secondSuperAdmin, null, 2);
+    await insertUser(observer, null, 3);
+    await EstimateClientReviewRoundModel.updateOne({ _id: fixture.roundId }, { $set: { assignedAdminId: null } });
     const storage = createProofStorage(2);
     const harness = createDecisionHarness({ storage: storage.storage });
     const app = createRouter({ ...harness, storage: storage.storage });
+    const administrators = [ACTORS.superAdmin, ACTORS.secondSuperAdmin, observer];
+    for (const administrator of administrators) {
+      expect(await harness.reviews.list(administrator, { status: "pending" }, { offset: 0, limit: 10 }))
+        .toMatchObject({ total: 1, items: [{ id: fixture.roundId, assignedAdmin: null }] });
+    }
     const requests = [
       adminDecisionRequest(
         app,
@@ -891,7 +925,7 @@ describe("Estimate decision races on a Mongo replica set", () => {
       ),
       adminDecisionRequest(
         app,
-        ACTORS.superAdmin,
+        ACTORS.secondSuperAdmin,
         fixture,
         "approve",
         "second-unlinked-approval.jpg",
@@ -908,13 +942,18 @@ describe("Estimate decision races on a Mongo replica set", () => {
       result.status === "fulfilled" ? result.value.status : -1
     ).sort();
     expect(statuses).toEqual([200, 409]);
+    const winningAdmin = settled[0]?.status === "fulfilled" && settled[0].value.status === 200 ? ACTORS.superAdmin : ACTORS.secondSuperAdmin;
     await assertSingleDecision(fixture, "approve", storage, {
-      expectedAdminActorId: ACTORS.superAdmin.id,
+      expectedAdminActorId: winningAdmin.id,
       expectedAdminNotes: [
         "First unlinked signed approval.",
         "Second unlinked signed approval."
       ]
     });
+    for (const administrator of administrators) {
+      expect(await harness.reviews.list(administrator, { status: "pending" }, { offset: 0, limit: 10 })).toMatchObject({ total: 0 });
+      expect(await harness.reviews.detail(administrator, fixture.roundId)).toMatchObject({ id: fixture.roundId, status: "approved" });
+    }
     await assertWinningProofIsOnlyReadableObject(storage);
   });
 

@@ -29,7 +29,7 @@ export const DESIGN_REQUIREMENTS_SCHEMAS = {
     type: "object", additionalProperties: false,
     required: ["id", "lineItemId", "mainLineId", "lineName", "ruleKey", "label", "category", "status", "availableActions"],
     properties: {
-      id: string, lineItemId: string, mainLineId: string, lineName: string, ruleKey: string, label: string,
+      id: string, lineItemId: string, mainLineId: string, lineName: string, ruleKey: string, label: string, materialSelectionId: string,
       category: { type: "string", enum: ["selection", "critical", "stock", "po_approval"] },
       status: { type: "string", enum: ["pending", "approved", "completed", "deferred"] },
       note: string, details: string, checkedPointIds: { type: "array", items: string },

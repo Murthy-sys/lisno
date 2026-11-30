@@ -27,7 +27,7 @@ function PendingChangesContent({ snapshot, sectionLabel, saving = false }: Props
   if (!total) return null;
   let remaining = expanded ? total : 4;
 
-  return <Surface as="section" className="knowledge-pending-changes" aria-labelledby={`${id}-title`}>
+  return <Surface as="section" className={`knowledge-pending-changes${total > 4 ? " ui-expansion-panel" : ""}`} aria-labelledby={`${id}-title`}>
     <div className="knowledge-pending-changes__heading">
       <h2 id={`${id}-title`}>Now requesting</h2>
       <StatusBadge label={saving ? "Saving…" : "Unsaved"} tone="warning" />
@@ -60,7 +60,7 @@ function PendingChangesContent({ snapshot, sectionLabel, saving = false }: Props
         </div>;
       })}
     </div>
-    {total > 4 ? <Button type="button" variant="quiet" size="compact" className="knowledge-pending-changes__disclosure"
+    {total > 4 ? <Button type="button" variant="quiet" size="compact" className="knowledge-pending-changes__disclosure ui-expansion-trigger"
       aria-expanded={expanded} aria-controls={`${id}-entries`} onClick={() => setExpanded((value) => !value)}>
       {expanded ? "Show fewer changes" : `Show all ${total} changes`}
     </Button> : null}

@@ -711,7 +711,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
           <div><p className="eyebrow">Server calculated</p><h4 id="purchase-order-quote-title">Vendor payable quote</h4><p>Actual agreed item rates and explicit GST only. Configured selling margin is not added to the purchase order.</p></div>
           <dl className="purchase-orders__request-amounts"><div><dt>Net before GST</dt><dd>{formatPaise(currentQuote.totals.netPaise)}</dd></div>
             <div><dt>GST</dt><dd>{formatPaise(currentQuote.totals.gstPaise)}</dd></div><div><dt>Payable total</dt><dd>{formatPaise(currentQuote.totals.totalPaise)}</dd></div></dl>
-          {currentQuote.modeSnapshots?.length ? <details><summary>Compare configured cost and actual order</summary>
+          {currentQuote.modeSnapshots?.length ? <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">Compare configured cost and actual order</summary>
             <div className="purchase-orders__mode-comparison">{currentQuote.modeSnapshots.map((snapshot) => <div key={snapshot.sourceLineItemKey}>
               <strong>{snapshot.mainLineName || snapshot.sourceLineItemKey}</strong>
               {snapshot.mode.decision?.integrityBasis ? <p className="purchase-orders__unverified-source">Unverified saved values · Buyer reason: {snapshot.mode.decision.integrityBasis.reason}</p> : null}
@@ -722,7 +722,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
               </dl>
             </div>)}</div>
           </details> : null}
-          <details><summary>Review quoted items and vendors</summary>
+          <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">Review quoted items and vendors</summary>
             <div className="purchase-orders__quote-lines">{currentQuote.lines.map((line) => <p key={line.procurementItemId}>
               <span>{line.itemName} · {line.vendorName}</span><strong>{formatPaise(line.netPaise)} + {formatPaise(line.gstPaise)} GST = {formatPaise(line.totalPaise)}</strong>
             </p>)}
@@ -740,14 +740,14 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
           <small>{latest.status === "pending_approval" ? "Pending with Super Admin" : latest.status === "changes_requested" ? "Pending with Procurement" : latest.status === "approved" ? "Vendor orders released" : latest.status === "ready_to_issue" ? "Internally approved; vendor orders have not been issued" : "Decision recorded"}</small></div>
         <dl className="purchase-orders__request-amounts"><div><dt>Before GST</dt><dd>{formatPaise(latest.totals.netPaise)}</dd></div><div><dt>GST</dt><dd>{formatPaise(latest.totals.gstPaise)}</dd></div><div><dt>Total</dt><dd>{formatPaise(latest.totals.totalPaise)}</dd></div></dl>
         <PreparedOrderActions source={latest} kind="request" canManage={canManage} disabled={projectSourceMismatch || preparation.isFetching || preparation.isError || requests.isFetching} reconcileAllowed={latest.approvedOrderIds?.length === 0} />
-        <details><summary>Sections, vendors and decision history</summary>
+        <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">Sections, vendors and decision history</summary>
           <div className="purchase-orders__request-history-detail">
             {latest.sectionTotals.map((section) => <p key={section.sectionId}><span>{section.label}</span><strong>{formatPaise(section.totals.netPaise)} before GST · {formatPaise(section.totals.gstPaise)} GST · {formatPaise(section.totals.totalPaise)} total</strong></p>)}
             {latest.vendorTotals.map((vendor) => <p key={vendor.vendorId}><span>{vendor.name}</span><strong>{formatPaise(vendor.totals.netPaise)} before GST · {formatPaise(vendor.totals.gstPaise)} GST · {formatPaise(vendor.totals.totalPaise)} total</strong></p>)}
             {latest.decisions.map((decision) => <p key={decision.id}><span>{decision.decision.replaceAll("_", " ")} · {new Date(decision.decidedAt).toLocaleDateString()}</span><strong>{decision.reason ?? decision.budgetOverrideReason ?? ""}</strong></p>)}
           </div>
           {latest.revisions.length ? <div className="purchase-orders__revision-history"><h4>Submitted revisions</h4>
-            {latest.revisions.map((revision) => <details key={revision.id}><summary>Revision {revision.revision} · {new Date(revision.submittedAt).toLocaleDateString()} · {formatPaise(revision.totals.totalPaise)} total</summary>
+            {latest.revisions.map((revision) => <details className="ui-expansion-panel" key={revision.id}><summary className="ui-expansion-trigger">Revision {revision.revision} · {new Date(revision.submittedAt).toLocaleDateString()} · {formatPaise(revision.totals.totalPaise)} total</summary>
               <dl className="purchase-orders__request-amounts"><div><dt>Before GST</dt><dd>{formatPaise(revision.totals.netPaise)}</dd></div><div><dt>GST</dt><dd>{formatPaise(revision.totals.gstPaise)}</dd></div><div><dt>Total</dt><dd>{formatPaise(revision.totals.totalPaise)}</dd></div></dl>
               <ul>{revision.lines.map((line) => <li key={line.id}>{line.sectionLabel} · {line.itemName} · {line.vendorName} · {formatPaise(line.totalPaise)}</li>)}</ul>
               {revision.modeSnapshotStatus === "historical_unavailable" ? <p className="purchase-orders__hint">Configured mode snapshots were not recorded for this historical revision.</p> : null}

@@ -170,12 +170,12 @@ export function EstimateBuilderShell({ rooms, activeRoomId, onSelectRoom, select
           {refreshing ? <p role="status" className="configured-estimate-builder__status">Refreshing available items…</p> : null}
           {beforeGroups}
           <div className="configured-estimate-builder__baskets">
-            {groups.map(basket => <section key={basket.id} className="configured-estimate-basket" aria-label={basket.name}
+            {groups.map(basket => <section key={basket.id} className="ui-expansion-panel configured-estimate-basket" aria-label={basket.name}
               ref={element => { if (element) mainBasketRefs.current.set(basket.id, element); else mainBasketRefs.current.delete(basket.id); }}>
-              <header><h2><button type="button" className="configured-estimate-basket__toggle"
+              <header><h2><button type="button" className="ui-expansion-trigger configured-estimate-basket__toggle"
                 aria-label={`${collapsedBasketIds.has(basket.id) ? "Expand" : "Collapse"} ${basket.name}, subtotal ${basket.subtotalLabel}`}
                 aria-expanded={!collapsedBasketIds.has(basket.id)} aria-controls={`configured-basket-${encodeURIComponent(basket.id)}`} onClick={() => toggleBasket(basket.id)}>
-                <EstimateBuilderGlyph name={basketGlyph(basket.name)} /><span>{basket.name}</span><small>{basket.countLabel ?? itemCount(basket.count)}</small><strong>{basket.subtotalLabel}</strong><EstimateBuilderGlyph name="chevron" />
+                <EstimateBuilderGlyph name={basketGlyph(basket.name)} /><span>{basket.name}</span><small>{basket.countLabel ?? itemCount(basket.count)}</small><strong>{basket.subtotalLabel}</strong>
               </button></h2></header>
               <div id={`configured-basket-${encodeURIComponent(basket.id)}`} hidden={collapsedBasketIds.has(basket.id)}>
                 {basket.beforeLines}
@@ -187,17 +187,17 @@ export function EstimateBuilderShell({ rooms, activeRoomId, onSelectRoom, select
                 </section> : null}
                 {basket.subBaskets.map(subBasket => {
                   const subId = `${basket.id}:${subBasket.id}`;
-                  return <section className="configured-estimate-sub-basket" key={subBasket.id} aria-label={subBasket.name}>
+                  return <section className="ui-expansion-panel configured-estimate-sub-basket" key={subBasket.id} aria-label={subBasket.name}>
                     <div className={`configured-estimate-sub-basket__header${subBasket.headingActions ? " configured-estimate-sub-basket__header--with-heading-actions" : ""}`}>
                     {subBasket.headingActions ? <>
-                      <h3 className="configured-estimate-sub-basket__title-actions"><button type="button" className="configured-estimate-sub-basket__toggle"
+                      <h3 className="configured-estimate-sub-basket__title-actions"><button type="button" className="ui-expansion-trigger configured-estimate-sub-basket__toggle"
                         aria-label={`${subBasket.name}, ${subBasket.countLabel ?? itemCount(subBasket.count)}, subtotal ${subBasket.subtotalLabel}`}
                         aria-expanded={!collapsedSubBasketIds.has(subId)} aria-controls={`configured-sub-basket-${encodeURIComponent(subId)}`} onClick={() => toggleSubBasket(subId)}>
                         <EstimateBuilderGlyph name="section" /><span>{subBasket.name}</span>
                       </button>{subBasket.headingActions}</h3>
-                      <small>{subBasket.countLabel ?? itemCount(subBasket.count)}</small><strong>{subBasket.subtotalLabel}</strong><EstimateBuilderGlyph name="chevron" />
-                    </> : <h3><button type="button" className="configured-estimate-sub-basket__toggle" aria-expanded={!collapsedSubBasketIds.has(subId)} aria-controls={`configured-sub-basket-${encodeURIComponent(subId)}`} onClick={() => toggleSubBasket(subId)}>
-                      <EstimateBuilderGlyph name="section" /><span>{subBasket.name}</span><small>{subBasket.countLabel ?? itemCount(subBasket.count)}</small><strong>{subBasket.subtotalLabel}</strong><EstimateBuilderGlyph name="chevron" />
+                      <small>{subBasket.countLabel ?? itemCount(subBasket.count)}</small><strong>{subBasket.subtotalLabel}</strong>
+                    </> : <h3><button type="button" className="ui-expansion-trigger configured-estimate-sub-basket__toggle" aria-expanded={!collapsedSubBasketIds.has(subId)} aria-controls={`configured-sub-basket-${encodeURIComponent(subId)}`} onClick={() => toggleSubBasket(subId)}>
+                      <EstimateBuilderGlyph name="section" /><span>{subBasket.name}</span><small>{subBasket.countLabel ?? itemCount(subBasket.count)}</small><strong>{subBasket.subtotalLabel}</strong>
                     </button></h3>}{subBasket.removal ? <button type="button" className="button button--secondary configured-estimate-sub-basket__remove" aria-label={subBasket.removal.label} disabled={subBasket.removal.disabled} onClick={subBasket.removal.onRemove}>Remove Sub Basket</button> : null}</div>
                     {subBasket.headerActions}
                     <div id={`configured-sub-basket-${encodeURIComponent(subId)}`} hidden={collapsedSubBasketIds.has(subId)}>{subBasket.lines.length ? subBasket.lines.map(line => <Fragment key={line.id}>{renderLine(line.id)}</Fragment>) : <p className="configured-estimate-sub-basket__empty">{subBasket.emptyMessage ?? "No available items in this Sub Basket."}</p>}{subBasket.afterLines}</div>

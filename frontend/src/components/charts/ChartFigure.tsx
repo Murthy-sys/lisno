@@ -1,5 +1,4 @@
 import { useId, useState, type ReactNode } from "react";
-import { Table2 } from "lucide-react";
 
 /*
  * The frame every chart is mounted in.
@@ -67,7 +66,7 @@ export function ChartFigure({
 
   return (
     <figure
-      className={["chart-figure", className].filter(Boolean).join(" ")}
+      className={["chart-figure", !suppressed && "ui-expansion-panel", className].filter(Boolean).join(" ")}
       aria-labelledby={headingId}
     >
       <div className="chart-figure__head">
@@ -81,12 +80,11 @@ export function ChartFigure({
           {suppressed ? null : (
             <button
               type="button"
-              className="chart-figure__table-toggle"
+              className="chart-figure__table-toggle ui-expansion-trigger"
               aria-expanded={showTable}
               aria-controls={tableId}
               onClick={() => setShowTable((open) => !open)}
             >
-              <Table2 aria-hidden="true" />
               {showTable ? "Hide values" : "Show values"}
             </button>
           )}

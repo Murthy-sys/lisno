@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstac
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { Link } from "react-router-dom";
 import { useOpenBasketVendor } from "./basketDeletionNavigation";
-import { ChevronDown, CircleHelp, LockKeyhole, MoreVertical, Pencil, Plus, ShieldCheck, ShieldMinus, ShieldPlus, Trash2 } from "lucide-react";
+import { CircleHelp, LockKeyhole, MoreVertical, Pencil, Plus, ShieldCheck, ShieldMinus, ShieldPlus, Trash2 } from "lucide-react";
 import { ADD_MAIN_BASKET, CreateKnowledgeBasketFields } from "./CreateKnowledgeBasketFields";
 import { CreateKnowledgeItemDialog } from "./CreateKnowledgeItemDialog";
 import { CreateKnowledgeSubBasketDialog } from "./CreateKnowledgeSubBasketDialog";
@@ -384,8 +384,8 @@ export function KnowledgeBudgetAlterationBuilder({ value, mainLineName, catalogS
     </InlineMessage> : null}
     {invalidShape && <InlineMessage tone="error">Saved rules contain unsupported data. Reload the configuration before editing these rules.</InlineMessage>}
     {RECOMMENDATION_GROUPS.slice(0, 3).map(renderGroup)}
-    <details className="knowledge-recommendations__other" open={otherOpen} onToggle={(event) => setOtherOpen(event.currentTarget.open)}>
-      <summary className={draggingRow && dropTarget === "other" ? "knowledge-recommendations__drop-target" : undefined} {...dropEvents("other")}>Other scope rules <span className="knowledge-recommendations__count">{rows.filter((row) => recommendationGroup(row) === "other").length}</span><ChevronDown aria-hidden="true" />{draggingRow && dropTarget === "other" && recommendationGroup(draggingRow) !== "other" && !otherOpen && <span className="knowledge-recommendations__drop-hint">{moveHint("other")}</span>}</summary>
+    <details className="knowledge-recommendations__other ui-expansion-panel" open={otherOpen} onToggle={(event) => setOtherOpen(event.currentTarget.open)}>
+      <summary className={`ui-expansion-trigger${draggingRow && dropTarget === "other" ? " knowledge-recommendations__drop-target" : ""}`} {...dropEvents("other")}>Other scope rules <span className="knowledge-recommendations__count">{rows.filter((row) => recommendationGroup(row) === "other").length}</span>{draggingRow && dropTarget === "other" && recommendationGroup(draggingRow) !== "other" && !otherOpen && <span className="knowledge-recommendations__drop-hint">{moveHint("other")}</span>}</summary>
       {renderGroup(RECOMMENDATION_GROUPS[3])}
     </details>
     {editingRow && <Drawer id={`${id}-editor`} open variant="contextual" width="wide" className="knowledge-recommendations__editor" title={`${readOnly ? "View" : "Edit"} scope rule ${editingIndex + 1}`} eyebrow="Recommendations & exclusions"

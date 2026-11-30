@@ -43,6 +43,6 @@ export function SiteExecutionSummary({ counts, compact = false }: { counts: Exec
   ] as const;
   return <section aria-label="Project execution statistics" className={`site-workspace__summary${compact ? " site-workspace__summary--compact" : ""}`}>
     <dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {compact ? <details className="site-workspace__more-counts"><summary>More statistics</summary><dl><div><dt>Overdue</dt><dd>{counts.overdue}</dd></div><div><dt>Verified by Project Manager</dt><dd>{counts.verified}</dd></div></dl></details> : <p>Project-wide counts. Attention flags can overlap.</p>}
+    {compact ? <details className="ui-expansion-panel site-workspace__more-counts"><summary className="ui-expansion-trigger">More statistics</summary><dl><div><dt>Overdue</dt><dd>{counts.overdue}</dd></div><div><dt>Verified by Project Manager</dt><dd>{counts.verified}</dd></div></dl></details> : <p>Project-wide counts. Attention flags can overlap.</p>}
   </section>;
 }

@@ -86,7 +86,6 @@
     color: var(--color-text);
   }
 
-  .chart-figure__table-toggle svg { width: .875rem; height: .875rem; }
 
   .chart-legend {
     display: flex;

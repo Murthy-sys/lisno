@@ -87,12 +87,11 @@ describe("Project Manager role migration inventory", () => {
     row(state, C.tasks).status = "completed";
     expect(manifest(state, [resolution]).conflicts.map(value => value.code)).toContain("RESOLUTION_NOT_APPLICABLE");
   });
-  it("blocks duplicate active Super Admin identities and their reviewed resolutions", () => {
+  it("accepts reviewed resolutions from either active Super Admin", () => {
     const state = fixture(); row(state, C.tasks).assigneeUserId = "site";
     state.rows.get(C.users)!.push({ _id: "second-admin", role: "super_admin", active: true, version: 1, sessionVersion: 1 });
-    const result = manifest(state, [{ projectId: "p", ownerId: "site", reviewedById: "admin", reason: "Reviewed" }]);
-    expect(result.conflicts.map(conflict => conflict.code)).toContain("SOLE_ACTIVE_SUPER_ADMIN_REQUIRED");
-    expect(result.conflicts.map(conflict => conflict.code)).toContain("INVALID_REVIEWED_RESOLUTION");
+    const result = manifest(state, [{ projectId: "p", ownerId: "site", reviewedById: "second-admin", reason: "Reviewed" }]);
+    expect(result.conflicts).toEqual([]);
     state.rows.get(C.users)!.find(user => user._id === "second-admin")!.active = false;
     expect(manifest(state, [{ projectId: "p", ownerId: "site", reviewedById: "admin", reason: "Reviewed" }]).conflicts).toEqual([]);
   });

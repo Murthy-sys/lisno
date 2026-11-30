@@ -32,6 +32,17 @@ export function collectionZone(appointment: KeyCollectionAppointmentView, now: n
   return now >= red ? "red" : now >= orange ? "orange" : "green";
 }
 
+export type KeyCollectionStatusLabel = "Overdue" | "Due now" | "Urgent" | "Attention" | "On track";
+
+/** Single source for the key-collection status label shown by the header chip and the Client designer card. */
+export function collectionStatus(appointment: KeyCollectionAppointmentView, now: number): { zone: "green" | "orange" | "red"; label: KeyCollectionStatusLabel } | null {
+  const zone = collectionZone(appointment, now);
+  if (!zone) return null;
+  const deadline = Date.parse(appointment.deadlineAt);
+  const label = now > deadline ? "Overdue" : now === deadline ? "Due now" : zone === "red" ? "Urgent" : zone === "orange" ? "Attention" : "On track";
+  return { zone, label };
+}
+
 export const keyCollectionDate = (value: string) => Number.isFinite(Date.parse(value))
   ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(value))
   : "Unavailable";

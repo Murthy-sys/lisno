@@ -55,7 +55,7 @@ function SavedGroup({ group }: { readonly group: SavedSummaryGroup }) {
   const hasDetails = group.details.length > 0 && (JSON.stringify(preview) !== JSON.stringify(group.details)
     || (!mode && preview.some((row) => row.value.length > 120)));
   const rows = expanded ? group.details : preview;
-  return <section className={`knowledge-saved-summary__group${mode ? " knowledge-saved-summary__group--mode" : ""}`} aria-label={`${group.label} saved summary`}>
+  return <section className={`knowledge-saved-summary__group${hasDetails ? " ui-expansion-panel" : ""}${mode ? " knowledge-saved-summary__group--mode" : ""}`} aria-label={`${group.label} saved summary`}>
     <h3>{group.label}</h3>
     {group.key === "quality" ? <p className="knowledge-saved-summary__shared">Shared checklist</p> : null}
     {group.notices.map((notice) => <div key={notice.key} className={`knowledge-saved-summary__notice knowledge-saved-summary__notice--${notice.tone}`}
@@ -74,7 +74,7 @@ function SavedGroup({ group }: { readonly group: SavedSummaryGroup }) {
         </div>)}
       </dl> : group.emptyMessage ? <p className="knowledge-saved-summary__empty">{group.emptyMessage}</p> : null}
     </div>
-    {hasDetails ? <Button ref={toggleRef} variant="quiet" size="compact" className="knowledge-saved-summary__toggle"
+    {hasDetails ? <Button ref={toggleRef} variant="quiet" size="compact" className="knowledge-saved-summary__toggle ui-expansion-trigger"
       aria-label={`${expanded ? "Hide" : "Show"} ${group.label} details`} aria-expanded={expanded}
       aria-describedby={mode && !expanded && moreModeRows ? `${id}-count` : undefined}
       aria-controls={id} onClick={() => setExpanded((value) => !value)}>{expanded ? "Show less" : "Show details"}

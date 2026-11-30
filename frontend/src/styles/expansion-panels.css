@@ -1,0 +1,52 @@
+/* These explicit hooks also support panels whose buttons sit inside headings. */
+.ui-expansion-panel {
+  border: 1px solid var(--color-border-default) !important;
+}
+
+.ui-expansion-trigger {
+  position: relative;
+  /* Reserve the same gutter in text, flex and grid headers, including wrapped labels. */
+  padding-inline-start: 2rem !important;
+  list-style: none !important;
+}
+
+.ui-expansion-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.ui-expansion-trigger::marker {
+  content: "";
+}
+
+button.ui-expansion-trigger:empty {
+  padding-inline: 0 !important;
+  min-inline-size: 2rem;
+}
+
+button.ui-expansion-trigger:empty::before {
+  inset-inline-start: calc(50% - .25rem);
+}
+
+.ui-expansion-trigger::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: .7rem;
+  top: 50%;
+  width: .5rem;
+  height: .5rem;
+  box-sizing: border-box;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+details.ui-expansion-panel[open] > summary.ui-expansion-trigger::before,
+.ui-expansion-trigger[aria-expanded="true"]::before {
+  transform: translateY(-30%) rotate(225deg);
+}
+
+.ui-expansion-trigger:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

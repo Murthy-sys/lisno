@@ -11,14 +11,14 @@ export function ClientQuotationOptions({ children, context }: { children: ReactN
     element.open = false;
     if (containedFocus) trigger.current?.focus();
   }, [context]);
-  return <details className="client-quotation__options" ref={disclosure} onKeyDown={event => {
+  return <details className="ui-expansion-panel client-quotation__options" ref={disclosure} onKeyDown={event => {
     if (event.key !== "Escape" || !disclosure.current?.open) return;
     event.preventDefault();
     event.stopPropagation();
     disclosure.current.open = false;
     trigger.current?.focus();
   }}>
-    <summary ref={trigger} tabIndex={0}>Estimate options</summary>
+    <summary className="ui-expansion-trigger" ref={trigger} tabIndex={0}>Estimate options</summary>
     <div className="client-quotation__options-content">{children}</div>
   </details>;
 }

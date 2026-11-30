@@ -150,7 +150,7 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
           {summary.estimateStages.map(stage => <div key={stage.label}><dt>{stage.label}</dt><dd>{stage.value}</dd></div>)}
           <div><dt>Sales contact</dt><dd>{project.estimator?.name || "Unassigned"}{project.estimator?.email ? <span className="admin-project-simple__secondary">{project.estimator.email}</span> : null}</dd></div>
         </dl>
-        <details className="admin-project-simple__technical"><summary>Technical details</summary><p>System ID: {project.id}</p></details>
+        <details className="admin-project-simple__technical ui-expansion-panel"><summary className="ui-expansion-trigger">Technical details</summary><p>System ID: {project.id}</p></details>
       </section>
     </div>
     <div id="project-view-persona" hidden={view !== "persona"} inert={view !== "persona"}>
@@ -162,8 +162,8 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
         canManageProjectManager={permissions.canManageProjectManager} /> : null}
     </div>
 
-    {tools.length ? <details className="admin-project-simple__tools" open={toolsOpen} onToggle={event => setToolsOpen(event.currentTarget.open)}>
-      <summary>More project tools</summary>
+    {tools.length ? <details className="admin-project-simple__tools ui-expansion-panel" open={toolsOpen} onToggle={event => setToolsOpen(event.currentTarget.open)}>
+      <summary className="ui-expansion-trigger">More project tools</summary>
       <div role="group" aria-label="Project tools" className="admin-project-simple__tool-options">
         {tools.map(tool => <Button key={tool.id} variant="quiet" aria-pressed={activeTool === tool.id}
           aria-controls={`project-tool-${tool.id}`} onClick={() => selectTool(tool.id)}>{tool.label}</Button>)}

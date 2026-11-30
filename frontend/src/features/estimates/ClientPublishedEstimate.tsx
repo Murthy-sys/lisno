@@ -6,10 +6,11 @@ import { EstimateComponentBreakdown } from "../leads/EstimateComponentBreakdown"
 import { hasGovernedInHousePrice, lineAggregatePrice } from "./estimateAggregatePresentation";
 import { KNOWLEDGE_MODE_TIER_LABELS } from "../../../../shared/knowledge/knowledgeModeTiers";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { ApiError } from "../../api/client";
 import type { EstimateClientReviewSnapshot } from "../../api/types";
+import { ClientSubmittedQuotationPdf } from "../client/ClientSubmittedQuotationPdf";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { DownloadButton } from "../../components/ui/DownloadButton";
@@ -23,7 +24,7 @@ import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 import { decideEstimateAsClient, downloadClientEstimatePdf, estimateWorkflowKeys, type EstimateQueueItem } from "./estimateWorkflowApi";
 import { quotationApprovalNeedsClient } from "./quotationApproval";
 
-export function ClientPublishedEstimate({ estimate, decisionBlocked = false }: { estimate: EstimateQueueItem; decisionBlocked?: boolean }) {
+export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onPdfVerificationError }: { estimate: EstimateQueueItem; decisionBlocked?: boolean; onPdfVerificationError?: () => void }) {
   const reviewSectionRef = useRef<HTMLElement>(null);
   const review = estimate.publishedReview;
   const quotationWorkflow = (review?.workflowVersion ?? estimate.workflowVersion) === 3;
@@ -33,20 +34,28 @@ export function ClientPublishedEstimate({ estimate, decisionBlocked = false }: {
     <p>The submitted version could not be verified. Please ask your Sales team to submit the estimate again.</p>
   </div>;
 
-  const revisionDecisionCurrent = !quotationWorkflow || review.phase !== "post" ||
-    estimate.quotationApprovalState === "revision_pending_client" && quotationApprovalNeedsClient(estimate);
+  const lifecycle = estimate.estimation;
+  const correctRound = lifecycle?.pendingReviewRoundId === review.id && estimate.version === review.estimateVersion &&
+    lifecycle.phase === review.phase && lifecycle.status === "sent_to_client" && !lifecycle.editClosedAt &&
+    (review.requirementsVersion === undefined || review.requirementsVersion === lifecycle.requirementsVersion);
+  const revisionDecisionCurrent = !quotationWorkflow || correctRound && (
+    review.phase === "post" ? estimate.quotationApprovalState === "revision_pending_client" && quotationApprovalNeedsClient(estimate)
+      : lifecycle.salesApproval?.estimateVersion === review.estimateVersion && lifecycle.salesApproval?.pricedRevision === lifecycle.pricedRevision
+  );
   return <section className="client-commercial-review" aria-label="Submitted estimate" ref={reviewSectionRef} tabIndex={-1}>
-    <div className="client-commercial-review__metadata">
-      {review.phase ? <strong>{quotationWorkflow ? review.phase === "post" ? "Post-design approval: Designer-revised quotation" : "Pre-design approval" : review.phase === "post" ? "Final post-estimate" : "Pre-estimate"}</strong> : null}
-      <span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span>
-      <span>Submitted {formatDate(review.submittedAt)}</span>
-      <span className="client-commercial-status">{review.status === "pending" && !revisionDecisionCurrent ? "Review status unavailable" : review.status === "approved" ? "Approved" : review.status === "changes_requested" ? "Changes requested" : review.status === "superseded" ? "Review withdrawn" : "Awaiting your review"}</span>
-    </div>
-    <p>{review.snapshot.clientName} · {review.snapshot.location}</p>
-    <p className="client-commercial-review__hint">{displayedItemCount ? `${displayedItemCount} ${displayedItemCount === 1 ? "item" : "items"} shown · ` : ""}GST included</p>
-    {review.phase === "post" ? <PreEstimateComparison estimate={estimate} /> : null}
-    <PublishedEstimateDetails snapshot={review.snapshot} />
-    <ClientEstimateDecision key={`${review.id}:${review.version}`} estimate={estimate} review={review} decisionBlocked={decisionBlocked || !revisionDecisionCurrent || (review.phase === "post" && (!estimate.preApprovedReview || !estimate.changesFromPre))} fallbackRef={reviewSectionRef} />
+    <ClientEstimateDecision key={`${review.id}:${review.version}`} estimate={estimate} review={review} decisionBlocked={decisionBlocked} approvalBlocked={!revisionDecisionCurrent || (review.phase === "post" && (!estimate.preApprovedReview || !estimate.changesFromPre))} fallbackRef={reviewSectionRef}
+      pdfAction={<ClientSubmittedQuotationPdf estimate={estimate} label="View quotation" onVerificationError={onPdfVerificationError} />}>
+      <div className="client-commercial-review__metadata">
+        {review.phase ? <strong>{quotationWorkflow ? review.phase === "post" ? "Post-design approval: Designer-revised quotation" : "Pre-design approval" : review.phase === "post" ? "Final post-estimate" : "Pre-estimate"}</strong> : null}
+        <span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span>
+        <span>Submitted {formatDate(review.submittedAt)}</span>
+        <span className="client-commercial-status">{review.status === "pending" && !revisionDecisionCurrent ? "Review status unavailable" : review.status === "approved" ? "Approved" : review.status === "changes_requested" ? "Changes requested" : review.status === "superseded" ? "Review withdrawn" : "Awaiting your review"}</span>
+      </div>
+      <p>{review.snapshot.clientName} · {review.snapshot.location}</p>
+      <p className="client-commercial-review__hint">{displayedItemCount ? `${displayedItemCount} ${displayedItemCount === 1 ? "item" : "items"} shown · ` : ""}GST included</p>
+      {review.phase === "post" ? <PreEstimateComparison estimate={estimate} /> : null}
+      <PublishedEstimateDetails snapshot={review.snapshot} />
+    </ClientEstimateDecision>
   </section>;
 }
 
@@ -69,7 +78,7 @@ export function PreEstimateComparison({ estimate }: { estimate: EstimateQueueIte
       {changes.removedLineIds.map((id) => <li key={`removed-${id}`}>Removed: {describe(row(before.snapshot, id))}</li>)}
       {changes.changedLineIds.map((id) => <li key={`changed-${id}`}>Updated: {describe(row(after.snapshot, id))}. Previously: {describe(row(before.snapshot, id))}.</li>)}
     </ul> : null}
-    <details><summary>View approved pre-estimate · Version {before.estimateVersion}</summary>
+    <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">View approved pre-estimate · Version {before.estimateVersion}</summary>
       <PublishedEstimateDetails snapshot={before.snapshot} />
       <DownloadButton label="Download approved pre-estimate" loadingLabel="Preparing pre-estimate…" errorMessage="The approved pre-estimate could not be downloaded. Please try again."
         fallbackFilename="approved-pre-estimate.pdf" getFile={() => downloadClientEstimatePdf(estimate.id, before.reviewRoundId)} />
@@ -104,12 +113,12 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
   const amount = (value: typeof included[number]) => value.pmcPaymentSplit !== undefined
     ? (() => { const split = readEstimatePmcPaymentSplit(value.pmcPaymentSplit); return split ? split.estimatedValuePaise / 100 : null; })()
     : value.amountPaise === undefined ? value.amount : value.amountPaise === null ? null : value.amountPaise / 100;
-  return <details className="client-commercial-details" open>
-    <summary>Review section-wise estimate</summary>
+  return <details className="ui-expansion-panel client-commercial-details" open>
+    <summary className="ui-expansion-trigger">Review section-wise estimate</summary>
     <div className="client-commercial-details__sections">
       {snapshot.pmcPaymentSummary !== undefined ? <p>Item amounts are before GST. Payment breakdowns and the customer total include GST.</p> : null}
-      {groups.map((group) => <details className="client-commercial-section" key={group.id} open>
-        <summary><span>{group.label}</span><strong>{clientEstimateMoney(group.items.some(item => amount(item) === null) ? null : group.items.reduce((total, item) => total + amount(item)!, 0))}</strong></summary>
+      {groups.map((group) => <details className="ui-expansion-panel client-commercial-section" key={group.id} open>
+        <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(group.items.some(item => amount(item) === null) ? null : group.items.reduce((total, item) => total + amount(item)!, 0))}</strong></summary>
         <div className="client-commercial-lines">
           {group.items.map((item, index) => <div className="client-commercial-line" key={`${item.catalogueId}:${item.roomName}:${index}`}>
             <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
@@ -135,7 +144,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
   </details>;
 }
 
-export function ClientEstimateDecision({ estimate, review, decisionBlocked, fallbackRef, approvalLabel }: { estimate: EstimateQueueItem; review: NonNullable<EstimateQueueItem["publishedReview"]>; decisionBlocked: boolean; fallbackRef: RefObject<HTMLElement | null>; approvalLabel?: string }) {
+export function ClientEstimateDecision({ estimate, review, decisionBlocked, approvalBlocked = false, fallbackRef, approvalLabel, children, pdfAction }: { children?: ReactNode; pdfAction?: ReactNode; estimate: EstimateQueueItem; review: NonNullable<EstimateQueueItem["publishedReview"]>; decisionBlocked: boolean; approvalBlocked?: boolean; fallbackRef: RefObject<HTMLElement | null>; approvalLabel?: string }) {
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"approve" | "request_changes" | null>(null);
   const [note, setNote] = useState("");
@@ -148,7 +157,8 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, fall
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const quotationWorkflow = (review.workflowVersion ?? estimate.workflowVersion) === 3;
-  const revisionOwner = review.phase === "post" ? "Designer" : "Sales";
+  const request = estimate.changeRequest;
+  const revisionOwner = request?.recipientRole === "designer" ? "Designer" : "Sales";
   const phaseName = quotationWorkflow ? review.phase === "post" ? "designer-revised quotation" : "pre-design quotation" : review.phase === "post" ? "final post-estimate" : review.phase === "pre" ? "pre-estimate" : "estimate";
   const refresh = async () => {
     setRefreshing(true);
@@ -174,6 +184,7 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, fall
         queryClient.invalidateQueries({ queryKey: estimateRequirementsKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["estimate-collaboration"] })
       ]);
+      decisionSubmitted.current = false;
     },
     onError: async (error) => {
       setNeedsRefresh(true);
@@ -184,39 +195,62 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, fall
       }
     }
   });
-  const available = review.canDecide && review.status === "pending" && estimate.status === "sent_to_client" && !completed && !decisionBlocked && clientEstimateTotal(review.snapshot) !== null;
+  const canApprove = !approvalBlocked && review.canDecide && review.status === "pending" && estimate.status === "sent_to_client" && !completed && !decisionBlocked && clientEstimateTotal(review.snapshot) !== null;
+  const requestRecorded = completed === "request_changes" || review.status === "changes_requested" ||
+    request?.status === "sent" || request?.status === "awaiting_designer";
+  const requestStateMissing = Boolean(pdfAction) && !requestRecorded && !request;
+  const verifyingApproval = completed === "approve" && review.status !== "approved";
+  const canRequest = request?.status === "available" && !requestRecorded && !decisionBlocked && !verifyingApproval && !needsRefresh;
+  const formAvailable = dialog === "approve" ? canApprove : canRequest;
   const openDialog = (decision: "approve" | "request_changes", trigger: HTMLButtonElement) => {
     triggerRef.current = trigger;
     setValidation("");
     setNote("");
     setDialog(decision);
   };
-  return <div className="client-commercial-decision">
-    {review.status === "approved" || completed === "approve" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? review.phase === "post" ? "Post-design quotation approved" : "Pre-design approval recorded" : review.phase === "post" ? "Final post-estimate approved" : review.phase === "pre" ? "Pre-estimate approved" : "Estimate approved"}</strong><p>{quotationWorkflow ? review.phase === "post" ? "Your revised quotation approval is recorded. Design work can continue." : "Your approval remains current while the quotation is unchanged. Design work can begin; if the Designer revises the quotation, you will review that revision before work continues." : review.phase === "post" ? "Your final approval is recorded and estimate changes are closed. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release." : review.phase === "pre" ? "Your pre-estimate approval is recorded. Design and procurement preparation can continue while your team prepares the final estimate." : "Your approved estimate is recorded. Follow the project workflow below, or review the design plan when it is submitted."}</p></div> : null}
-    {review.status === "changes_requested" || completed === "request_changes" ? <div className="client-commercial-state" role="status"><strong>{revisionOwner} is revising your estimate</strong><p>Your last submitted estimate remains available here. You can review the revised estimate when {revisionOwner} submits it again.</p>{review.decisionNote ? <blockquote><span>Your requested changes</span><p>{review.decisionNote}</p></blockquote> : null}</div> : null}
-    {review.status === "superseded" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? "This quotation has been superseded" : "This submitted review was withdrawn"}</strong><p>{quotationWorkflow ? "A newer quotation is being prepared. You can approve it after your team submits it." : "Your team is revising the estimate. This submission remains available as history; review the next submission when it is ready."}</p></div> : null}
-    {review.status === "pending" && !available && !completed ? <p role="status">{decisionBlocked ? "The current quotation approval could not be verified. Refresh before deciding." : `This estimate is not currently available for a decision. ${revisionOwner} will share the next version when it is ready.`}</p> : null}
-    {action.isError ? <div className="client-commercial-state" role="alert"><strong>{action.error instanceof ApiError && action.error.status === 409 ? "This estimate has changed" : "Your decision could not be saved"}</strong><p>{action.error instanceof ApiError ? action.error.message : "Refresh the submitted estimate and try again."}</p></div> : null}
-    {needsRefresh ? <Button variant="secondary" busy={refreshing} onClick={() => void refresh()}>Refresh estimate</Button> : available ? <div className="client-commercial-decision__actions"><div><strong>Ready to proceed?</strong><p>Approve this {phaseName} or tell your team what needs to change.</p></div><Button variant="secondary" disabled={action.isPending} onClick={(event) => openDialog("request_changes", event.currentTarget)}>Request changes</Button><Button disabled={action.isPending} onClick={(event) => openDialog("approve", event.currentTarget)}>{approvalLabel ?? `Approve ${phaseName}`}</Button></div> : null}
-    {dialog && available && !needsRefresh ? <Dialog title={dialog === "approve" ? `Approve this ${phaseName}?` : "Request estimate changes"} eyebrow="Estimate review" onClose={() => setDialog(null)} busy={action.isPending} showCloseButton={false} initialFocusRef={dialog === "request_changes" ? noteRef : cancelRef} returnFocusRef={triggerRef} fallbackFocusRef={fallbackRef}>
-      <form className="client-estimate-decision-form ui-dialog__form" aria-label={dialog === "approve" ? "Confirm estimate approval" : "Request estimate changes"} onSubmit={(event) => {
-        event.preventDefault();
-        if (!available || needsRefresh || action.isPending || decisionSubmitted.current) return;
-        if (dialog === "request_changes" && (!note.trim() || note.trim().length > 1000)) { setValidation("Describe the changes you need in 1 to 1,000 characters."); noteRef.current?.focus(); return; }
-        decisionSubmitted.current = true;
-        action.mutate(dialog);
-      }}>
-        <div className="ui-dialog__body">
-          <div className="client-estimate-decision-form__summary"><strong>{review.snapshot.projectName}</strong><span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span><span>Total including GST</span><strong>{clientEstimateMoney(clientEstimateTotal(review.snapshot))}</strong></div>
-          <PmcPaymentSummary value={review.snapshot.pmcPaymentSummary} />
-          {dialog === "approve" && review.phase === "post" ? <p>{quotationWorkflow ? "Approval makes this revised quotation current so design work can continue. You will review the uploaded design separately before procurement." : "Final approval closes estimate changes. Work orders require design approval and the required procurement checks. Initial payment confirmation is optional for release."}</p> : null}
-          {dialog === "approve" ? <p>Confirm that you have reviewed the submitted scope and total. Your approval will be recorded for this version.</p> : <label htmlFor={`estimate-change-note-${estimate.id}`}><span>Changes needed <span aria-hidden="true">*</span></span><Textarea ref={noteRef} id={`estimate-change-note-${estimate.id}`} value={note} maxLength={1000} aria-required="true" aria-invalid={Boolean(validation)} aria-describedby={`estimate-note-hint-${estimate.id}`} disabled={action.isPending} onChange={(event) => { setNote(event.target.value); setValidation(""); }} /><span id={`estimate-note-hint-${estimate.id}`} className="client-commercial-review__hint">Tell {revisionOwner} which items, quantities, or specifications to revise. {note.length}/1,000 characters.</span></label>}
-          {validation ? <p role="alert">{validation}</p> : null}
-        </div>
-        <div className="client-estimate-decision-form__actions ui-dialog__actions"><Button ref={cancelRef} variant="secondary" disabled={action.isPending} onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" busy={action.isPending} busyLabel="Saving decision…">{dialog === "approve" ? "Confirm approval" : "Send change request"}</Button></div>
-      </form>
-    </Dialog> : null}
-  </div>;
+  const requestButton = !requestRecorded && <Button variant="secondary" disabled={!canRequest || action.isPending || refreshing}
+    aria-haspopup="dialog" onClick={(event) => openDialog("request_changes", event.currentTarget)}>Request changes</Button>;
+  return <>
+    {pdfAction && <div role="group" aria-label="Quotation actions" className="client-quotation-actions">
+      {requestButton}
+      {pdfAction}
+    </div>}
+    {requestStateMissing && <div className="client-commercial-state">
+      <p role="status">Change request availability could not be verified. Refresh the estimate to check again.</p>
+      {(!decisionBlocked || refreshing) && <div><Button variant="secondary" busy={refreshing} onClick={() => void refresh()}>Refresh estimate</Button></div>}
+    </div>}
+    {children}
+    <div className="client-commercial-decision">
+      {review.status === "approved" || completed === "approve" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? review.phase === "post" ? "Post-design quotation approved" : "Pre-design approval recorded" : review.phase === "post" ? "Final post-estimate approved" : review.phase === "pre" ? "Pre-estimate approved" : "Estimate approved"}</strong><p>{quotationWorkflow ? review.phase === "post" ? "Your revised quotation approval is recorded. Design work can continue." : "Your approval remains current while the quotation is unchanged. Design work can begin; if the Designer revises the quotation, you will review that revision before work continues." : review.phase === "post" ? "Your final approval is recorded for this estimate version. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release." : review.phase === "pre" ? "Your pre-estimate approval is recorded. Design and procurement preparation can continue while your team prepares the final estimate." : "Your approved estimate is recorded. Follow the project workflow below, or review the design plan when it is submitted."}</p></div> : null}
+      {request?.status === "awaiting_designer" || request?.status === "sent" || review.status === "changes_requested" ? <div className="client-commercial-state" role="status"><strong>{request?.status === "awaiting_designer" ? "Change request awaiting Designer assignment" : request ? `Change request sent to ${revisionOwner}` : "Changes requested"}</strong>{(request?.note || review.decisionNote) ? <blockquote><span>Your requested changes</span><p>{request?.note || review.decisionNote}</p></blockquote> : null}</div> : null}
+      {review.status === "superseded" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? "This quotation has been superseded" : "This submitted review was withdrawn"}</strong><p>{quotationWorkflow ? "A newer quotation is being prepared. You can approve it after your team submits it." : "Your team is revising the estimate. This submission remains available as history; review the next submission when it is ready."}</p></div> : null}
+      {review.status === "pending" && !canApprove && !completed ? <p role="status">{decisionBlocked ? "The current quotation approval could not be verified. Refresh before deciding." : `This estimate is not currently available for a decision. ${revisionOwner} will share the next version when it is ready.`}</p> : null}
+      {action.isError ? <div className="client-commercial-state" role="alert"><strong>{action.error instanceof ApiError && action.error.status === 409 ? "This estimate has changed" : "Your decision could not be saved"}</strong><p>{action.error instanceof ApiError ? action.error.message : "Refresh the submitted estimate and try again."}</p></div> : null}
+      {needsRefresh && !requestStateMissing ? <Button variant="secondary" busy={refreshing} disabled={decisionBlocked || refreshing} onClick={() => void refresh()}>Refresh estimate</Button> : null}
+      {!needsRefresh && (canApprove || (!pdfAction && !requestRecorded)) ? <div className="client-commercial-decision__actions">
+        {!pdfAction && requestButton}
+        {canApprove ? <Button disabled={action.isPending} onClick={(event) => openDialog("approve", event.currentTarget)}>{approvalLabel ?? `Approve ${phaseName}`}</Button> : null}
+      </div> : null}
+      {dialog && formAvailable && !needsRefresh ? <Dialog title={dialog === "approve" ? `Approve this ${phaseName}?` : "Request estimate changes"} eyebrow="Estimate review" onClose={() => setDialog(null)} busy={action.isPending} showCloseButton={false} initialFocusRef={dialog === "request_changes" ? noteRef : cancelRef} returnFocusRef={triggerRef} fallbackFocusRef={fallbackRef}>
+        <form className="client-estimate-decision-form ui-dialog__form" aria-label={dialog === "approve" ? "Confirm estimate approval" : "Request estimate changes"} onSubmit={(event) => {
+          event.preventDefault();
+          if (!formAvailable || needsRefresh || action.isPending || decisionSubmitted.current) return;
+          if (dialog === "request_changes" && (!note.trim() || note.trim().length > 1000)) { setValidation("Describe the changes you need in 1 to 1,000 characters."); noteRef.current?.focus(); return; }
+          decisionSubmitted.current = true;
+          action.mutate(dialog);
+        }}>
+          <div className="ui-dialog__body">
+            <div className="client-estimate-decision-form__summary"><strong>{review.snapshot.projectName}</strong><span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span><span>Total including GST</span><strong>{clientEstimateMoney(clientEstimateTotal(review.snapshot))}</strong></div>
+            <PmcPaymentSummary value={review.snapshot.pmcPaymentSummary} />
+            {dialog === "approve" && review.phase === "post" ? <p>{quotationWorkflow ? "Approval makes this revised quotation current so design work can continue. You will review the uploaded design separately before procurement." : "Final approval records this estimate version. Work orders require design approval and the required procurement checks. Initial payment confirmation is optional for release."}</p> : null}
+            {dialog === "approve" ? <p>Confirm that you have reviewed the submitted scope and total. Your approval will be recorded for this version.</p> : <label htmlFor={`estimate-change-note-${estimate.id}`}><span>Changes needed <span aria-hidden="true">*</span></span><Textarea ref={noteRef} id={`estimate-change-note-${estimate.id}`} value={note} maxLength={1000} aria-required="true" aria-invalid={Boolean(validation)} aria-describedby={`estimate-note-hint-${estimate.id}`} disabled={action.isPending} onChange={(event) => { setNote(event.target.value); setValidation(""); }} /><span id={`estimate-note-hint-${estimate.id}`} className="client-commercial-review__hint">Your request will go to {revisionOwner}. Describe the changes you need. {note.length}/1,000 characters.</span></label>}
+            {validation ? <p role="alert">{validation}</p> : null}
+          </div>
+          <div className="client-estimate-decision-form__actions ui-dialog__actions"><Button ref={cancelRef} variant="secondary" disabled={action.isPending} onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" busy={action.isPending} busyLabel="Saving decision…">{dialog === "approve" ? "Confirm approval" : "Send change request"}</Button></div>
+        </form>
+      </Dialog> : null}
+    </div>
+  </>;
 }
 
 function formatDate(value: string) {

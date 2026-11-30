@@ -41,7 +41,7 @@ export async function loadDesignLayoutChoice(estimate: Row, session?: ClientSess
   const project = await ProjectModel.findById(estimate.projectId).session(session ?? null).lean();
   if (!project) return unavailable("The project's execution choice is unavailable. Refresh the project.");
   const state = await DesignWorkflowStateModel.findById(estimate.projectId).select("+history").session(session ?? null).lean() as DesignWorkflowState | null;
-  const view = projectExecutionChoice({ id: String(project._id), clientId: project.clientId ?? null, designWorkflowStages: project.designWorkflowStages }, state, { id: "", role: "designer" }, new Date());
+  const view = projectExecutionChoice({ id: String(project._id), clientId: project.clientId ?? null, designWorkflowStages: project.designWorkflowStages }, state, { id: "", role: "designer" }, "approved");
   if (view.status === "unavailable") return unavailable(view.blockingReason ?? "The saved execution choice is unavailable. Refresh the project.");
   if (view.status !== "locked" || !state?.executionChoice || !view.selection) return { status: "waiting_for_choice", choice: null, record: null, reason: "Waiting for the Client to choose an execution path" };
   return { status: "selected", choice: view.selection, record: state.executionChoice, reason: null };

@@ -321,6 +321,7 @@ export async function runProductionSuperAdminBootstrap(
             address: null,
             passwordHash,
             role: "super_admin",
+            superAdminSeat: 1,
             active: true,
             accountKind: "standard",
             version: 1,

@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import express from "express";
+import request from "supertest";
+import { describe, expect, it, vi } from "vitest";
+import { errorHandler } from "../src/middleware/errors.js";
+import { createDesignWorkflowStateRouter } from "../src/routes/design-workflow-state.js";
+import type { WorkflowEvidenceStorage } from "../src/services/workflow-evidence-storage.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { emptyDesignWorkflowState, workflowSubmissionBlockers } from "../src/domain/design-workflow-state.js";
@@ -7,7 +12,7 @@ import { demoSeedData } from "../src/seed/data.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import { createDesignWorkflowStateService, hydrateDesignWorkflowState, projectOperationalStage, projectStatusWorkflowEvidence, projectInitialPayment, reconcileWorkflowRoomScope,
   requireDesignWorkflowScope, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
-import type { PublicUser } from "../src/services/auth.service.js";
+import type { AuthService, PublicUser } from "../src/services/auth.service.js";
 import { sha256Hex } from "../src/domain/estimate-client-review.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 
@@ -52,6 +57,9 @@ function setup(options: { locked?: boolean; primary?: boolean; designApproved?: 
     salesApproval: version === 2 ? { actorId: actors.estimator_sales.id, estimateVersion: 2, pricedRevision: 1, sourceDigest, approvedAt: AT } : null,
     estimateVersion: version, phase: version === 2 ? "pre" : "post", requirementsVersion: 0, designScopeRevision: 1,
     status: "approved", decision: "approve", decidedById: actors.client.id, decidedAt: AT, decisionSource: "client_portal", lineItems: lines }));
+  const pre = seed.estimateReviewRounds[0]!;
+  seed.projectStatusEstimateEvidence = [{ projectId: project.id, estimates: seed.estimateSummaries, rounds: [{ ...pre, leadId: "furniture-lead",
+    projectId: project.id, sendGeneration: 1, proofValid: false, createdAt: AT }], financeSource: null }];
   seed.designWorkflowStates = [];
   if (options.designApproved) seed.designPlanReviewSources = [{ estimateId: "furniture-estimate", projectId: project.id,
     designPlanStatus: "approved", designPlanVersion: 1, approvedAt: AT, approvedById: actors.client.id, approvalSource: "client_portal", frozenAt: AT,
@@ -67,49 +75,147 @@ function setup(options: { locked?: boolean; primary?: boolean; designApproved?: 
   const stage = (type: string) => project.designWorkflowStages!.find(stage => stage.type === type)!;
   let counter = 0;
   const input = async (action: WorkflowActionInput["action"], data: Record<string, unknown> = {}): Promise<WorkflowActionInput> => {
-    const type = action.startsWith("internal") ? "internal_kickoff" : action.startsWith("client_kickoff") ? "client_kickoff" : action.startsWith("keys") ? "key_collection" : action.startsWith("measurement") ? "site_measurement" : "existing_furniture_dimensions";
+    const type = action.startsWith("internal") ? "internal_kickoff" : action.startsWith("client_kickoff") ? "client_kickoff" : action === "execution_path_select" || action.startsWith("keys") ? "key_collection" : action.startsWith("measurement") ? "site_measurement" : "existing_furniture_dimensions";
     return { action, data, expectedVersion: (await state())?.version ?? 0, ...(action === "confirm_initial_payment" ? {} : { stageId: stage(type).id }), note: "Synthetic confirmation", idempotencyKey: `furniture-action-${++counter}` };
   };
   const act = async (actor: string, action: WorkflowActionInput["action"], data: Record<string, unknown> = {}, evidence: typeof proof | null = null) =>
     service.act(actors[actor], project.id, await input(action, data), evidence, action === "measurement_complete" ? [media] : []);
-  const prerequisites = async () => {
+  const openKickoff = async () => {
     await act("designer", "internal_kickoff_complete", { meetingAt: AT, designHandoverAcknowledged: true }, proof);
-    await act("client", "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(event => event.action === "internal_kickoff_complete")!.id });
+    await act("client", "execution_path_select", { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true });
+  };
+  const finishKickoff = async (actor = "client") => act(actor, "client_kickoff_complete", {
+    reviewedDocumentEventId: (await state())!.history.find(event => event.action === "internal_kickoff_complete")!.id
+  }, actor === "client" ? null : proof);
+  const finishMeasurements = async () => {
+    await finishKickoff();
     await act("client", "keys_handed_over"); await act("designer", "keys_received");
     await act("secondary", "measurement_complete");
   };
-  const request = () => act("designer", "furniture_request", { roomIds: ["personal-only"] });
   const upload = (confirmed = true) => ({ ...(confirmed ? { confirmed: true } : {}), rooms: [{ roomId: "personal-only", items: [
     { id: "personal-desk", name: "Existing desk", uomId: "furniture-cm", measurementType: "dimensions", length: 120, width: 60, height: 75 }
   ] }] });
-  return { repository, service, actors, project, state, act, input, prerequisites, request, upload, stage };
+  return { repository, service, actors, project, state, act, input, openKickoff, finishKickoff, finishMeasurements, upload, stage };
 }
 
 describe("Client-owned furniture in quotation workflow v3", () => {
-  it("blocks new parallel furniture writes for historical skipped kickoffs without changing the request", async () => {
-    const h = setup(); await h.request();
+  it("blocks the kickoff HTTP command until the Client records a direct furniture response", async () => {
+    const h = setup(); await h.openKickoff();
+    const app = express(); app.use(express.json());
+    const auth = { authenticate: async () => h.actors.client } as AuthService;
+    const storage = { saveProof: vi.fn(), saveMedia: vi.fn(), deleteQuietly: vi.fn() } as unknown as WorkflowEvidenceStorage;
+    app.use(createDesignWorkflowStateRouter(auth, h.service, storage, 1024 * 1024));
+    app.use(errorHandler);
+    const post = (input: WorkflowActionInput) => request(app).post(`/projects/${h.project.id}/design-workflow/actions`).set("Authorization", "Bearer fixture-client").send(input);
+    const active = (await h.state())!;
+    const document = active.history.find(event => event.action === "internal_kickoff_complete")!;
+    const complete = await h.input("client_kickoff_complete", { reviewedDocumentEventId: document.id });
+    expect((await post(complete).expect(409)).body.error.code).toBe("DESIGN_WORKFLOW_BLOCKED");
+    const choice = await h.input("furniture_choice", { hasFurniture: false });
+    const response = await post(choice).expect(200);
+    await post({ ...complete, expectedVersion: response.body.data.version }).expect(200);
+  });
+
+  it("allows selection to unblock the recovery of a previously skipped kickoff", async () => {
+    const h = setup(); await h.openKickoff();
     const old = (await h.state())!;
     old.stages.client_kickoff = { completedAt: AT, notRequired: true };
     await h.repository.saveDesignWorkflowState(h.project.id, old.version, old);
-    const before = await h.state();
-    const audits = await h.repository.listAuditEvents({});
-    await expect(h.act("client", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    expect(await h.state()).toEqual(before);
-    expect(await h.repository.listAuditEvents({})).toEqual(audits);
+    await h.act("client", "furniture_choice", { hasFurniture: false });
+    await h.finishKickoff();
+    expect((await h.state())!.stages.client_kickoff?.notRequired).toBeUndefined();
   });
+  it("keeps schedule and request available, and enforces furniture completion for Client and representative commands", async () => {
+    const h = setup(); await h.openKickoff();
+    await h.act("designer", "client_kickoff_request", { preferredAt: AT });
+    await h.act("client", "client_kickoff_schedule", { scheduledAt: AT });
+    const scheduled = await h.state();
+    await expect(h.finishKickoff()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    await expect(h.finishKickoff("super_admin")).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    expect(await h.state()).toEqual(scheduled);
+    await h.act("client", "furniture_choice", { hasFurniture: false });
+    await h.finishKickoff();
+    const final = (await h.state())!;
+    expect(final.stages.client_kickoff).toMatchObject({ scheduledAt: AT, completedAt: AT });
+    expect(final.history.some(event => event.action === "furniture_request")).toBe(false);
+  });
+
+  it("accepts a missing response on a historically completed kickoff without rewriting the meeting record", async () => {
+    const h = setup(); await h.openKickoff();
+    const state = (await h.state())!;
+    const reviewed = state.history.find(event => event.action === "internal_kickoff_complete")!;
+    const savedKickoff = { completedAt: AT, timingBasis: "sequential" as const, scheduledAt: AT };
+    state.stages.client_kickoff = savedKickoff;
+    const historical = { ...reviewed, id: "prior-client-kickoff", idempotencyKey: "prior-kickoff", action: "client_kickoff_complete" as const,
+      actorId: h.actors.client.id, actorName: h.actors.client.name, actorRole: "client" as const, stageId: h.stage("client_kickoff").id,
+      proof: null, data: { completedAt: AT, reviewedDocumentEventId: reviewed.id } };
+    state.history.push(historical);
+    await h.repository.saveDesignWorkflowState(h.project.id, state.version, state);
+    await h.act("client", "furniture_choice", { hasFurniture: false });
+    const saved = (await h.state())!;
+    expect(saved.stages.client_kickoff).toEqual(savedKickoff);
+    expect(saved.history.slice(0, -1)).toEqual(state.history);
+    expect(saved.history.at(-1)?.action).toBe("furniture_choice");
+  });
+
+  it("requires dimensions for every selected room", async () => {
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds: ["living", "personal-only"] });
+    await h.act("client", "furniture_upload", h.upload());
+    await expect(h.finishKickoff()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    const partial = await h.state();
+    await expect(h.act("client", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ status: 409 });
+    expect(await h.state()).toEqual(partial);
+    const living = h.upload();
+    living.rooms[0].roomId = "living";
+    living.rooms[0].items[0].id = "living-desk";
+    await h.act("client", "furniture_upload", living);
+    await h.finishKickoff();
+    expect((await h.state())!.stages.client_kickoff?.completedAt).toBe(AT);
+  });
+
+  it("accepts the selected room scope from a previously recorded Designer request", async () => {
+    const h = setup(); await h.openKickoff();
+    const state = (await h.state())!;
+    const source = (await h.repository.findDesignWorkflowRoomContext(h.project.id, true))!;
+    const roomIds = ["personal-only"];
+    const event = { id: "historical-room-request", idempotencyKey: "old-request", requestHash: "old-hash", action: "furniture_request" as const,
+      stageId: h.stage("existing_furniture_dimensions").id, at: AT, actorId: h.actors.designer.id, actorName: h.actors.designer.name,
+      actorRole: "designer" as const, onBehalfOfClient: false, data: { roomIds, assistanceFeePaise: null }, note: "", proof: null };
+    state.history.push(event);
+    state.stages.existing_furniture_dimensions = { clientFurnitureRequest: { requestEventId: event.id,
+      requestedById: event.actorId, requestedAt: AT, roomIds, hasFurniture: null, needsAssistance: null, assistanceFeePaise: null },
+      scopeEstimateId: source.estimateId, scopeEstimateVersion: source.estimateVersion,
+      scopeRoomFingerprints: Object.fromEntries(source.rooms.map(room => [room.id, sha256Hex(JSON.stringify({ name: room.name, dimensions: room.estimateDimensions ?? null }))])),
+      rooms: source.rooms.map(room => ({ id: room.id, name: room.name, required: roomIds.includes(room.id), uploadedAt: null, proceed: false })) };
+    await h.repository.saveDesignWorkflowState(h.project.id, state.version, state);
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
+    const answered = (await h.state())!;
+    // Earlier responses stored the selected room IDs only on the Designer request event.
+    const oldResponse = answered.history.find(row => row.action === "furniture_choice")!;
+    delete oldResponse.data!.roomIds;
+    await h.repository.saveDesignWorkflowState(h.project.id, answered.version, answered);
+    await h.act("client", "furniture_upload", h.upload());
+    await h.finishKickoff();
+    const saved = (await h.state())!;
+    expect(saved.history.filter(row => row.action === "furniture_request")).toEqual([event]);
+    expect(saved.history.find(row => row.action === "furniture_choice")!.data?.requestEventId).toBe(event.id);
+  });
+
   it("records Client No early but waits for preceding operational confirmations before completing", async () => {
-    const h = setup(); await h.request(); await h.act("client", "furniture_choice", { hasFurniture: false });
+    const h = setup(); await h.openKickoff(); await h.act("client", "furniture_choice", { hasFurniture: false });
     expect((await h.state())?.stages.existing_furniture_dimensions).toMatchObject({ noExistingFurniture: true, acceptedAt: AT,
       clientFurnitureRequest: { hasFurniture: false, needsAssistance: null, assistanceFeePaise: null } });
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBeUndefined();
-    await h.prerequisites();
+    await h.finishMeasurements();
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBe(AT);
     expect((await h.state())?.initialPaymentAt).toBeNull();
   });
   it("accepts self-confirmed personal furniture independent of quotation lines and preserves provenance", async () => {
-    const h = setup(); await h.prerequisites(); await h.request();
-    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds: ["personal-only"] });
     await h.act("client", "furniture_upload", h.upload());
+    await h.finishMeasurements();
     const state = (await h.state())!;
     const furniture = state.stages.existing_furniture_dimensions!;
     expect(furniture.completedAt).toBe(AT);
@@ -120,8 +226,8 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     expect(workflowSubmissionBlockers(state)).toEqual([]);
   });
   it("keeps assistance pending and fee unknown until Designer evidence and Client approval", async () => {
-    const h = setup(); await h.prerequisites(); await h.request();
-    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true });
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] });
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBeUndefined();
     await expect(h.act("client", "furniture_upload", h.upload())).rejects.toMatchObject({ status: 403 });
     await expect(h.act("secondary", "furniture_upload", h.upload(false))).rejects.toMatchObject({ code: "WORKFLOW_PROOF_REQUIRED" });
@@ -130,48 +236,57 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     const dimensions = pending.rooms!.find(room => room.id === "personal-only")!.dimensions!;
     expect(dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted", submittedById: h.actors.secondary.id });
     expect(pending.clientFurnitureRequest?.assistanceFeePaise).toBeNull();
+    await expect(h.finishKickoff()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     await h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId: dimensions.submissionEventId }] });
+    await h.finishMeasurements();
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBe(AT);
   });
   it("allows primary Designer to return invalid self-entry and retains old evidence on resubmission", async () => {
-    const h = setup(); await h.prerequisites(); await h.request();
-    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds: ["personal-only"] });
     await h.act("client", "furniture_upload", h.upload());
     const first = (await h.state())!.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions!;
     const review = { submissions: [{ roomId: "personal-only", submissionEventId: first.submissionEventId }] };
     await expect(h.act("secondary", "furniture_dimensions_return", review)).rejects.toMatchObject({ status: 403 });
     await h.act("designer", "furniture_dimensions_return", review);
+    await expect(h.finishKickoff()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBeUndefined();
     await h.act("client", "furniture_upload", h.upload());
     const current = (await h.state())!;
     expect(current.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions?.revision).toBe(2);
     expect(current.history.find(event => event.id === first.submissionEventId)?.data).toMatchObject({ confirmed: true, provenance: "client_self" });
   });
-  it("invalidates pending assisted submissions when the Client changes assistance choice", async () => {
-    const h = setup(); await h.request(); await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true });
+  it("keeps an assisted submission and approved dimensions when a second choice is sent", async () => {
+    const h = setup(); await h.openKickoff();
+    const choice = { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] };
+    await h.act("client", "furniture_choice", choice);
     await h.act("designer", "furniture_upload", h.upload(false), proof);
-    const old = (await h.state())!.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions!;
-    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
-    await expect(h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId: old.submissionEventId }] })).rejects.toMatchObject({ status: 409 });
-    await h.act("client", "furniture_upload", h.upload());
-    const current = (await h.state())!;
-    expect(current.history.some(event => event.id === old.submissionEventId && event.proof)).toBe(true);
-    expect(current.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions?.revision).toBe(2);
+    const before = (await h.state())!;
+    await expect(h.act("client", "furniture_choice", choice)).rejects.toMatchObject({ status: 409 });
+    expect(await h.state()).toEqual(before);
+    const dimensions = before.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions!;
+    await h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId: dimensions.submissionEventId }] });
+    await h.finishKickoff();
+    const after = await h.state();
+    await expect(h.act("client", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ status: 409 });
+    expect(await h.state()).toEqual(after);
   });
-  it("rejects foreign actors, secondary requests, fabricated fees and foreign rooms without saving", async () => {
-    const h = setup();
-    await expect(h.act("secondary", "furniture_request", { roomIds: ["personal-only"] })).rejects.toMatchObject({ status: 403 });
-    await expect(h.act("designer", "furniture_request", { roomIds: ["foreign-room"] })).rejects.toMatchObject({ status: 400 });
-    await h.request(); const before = await h.state();
+  it("retires Designer requests and rejects foreign actors, fabricated fees and invalid rooms", async () => {
+    const h = setup(); await h.openKickoff();
+    await expect(h.act("designer", "furniture_request", { roomIds: ["personal-only"] })).rejects.toMatchObject({ code: "WORKFLOW_ACTION_RETIRED" });
+    const before = await h.state();
+    for (const roomIds of [[], ["other-project"], ["living", "living"]]) {
+      await expect(h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds })).rejects.toMatchObject({ status: 400 });
+    }
     await expect(h.act("foreign", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ status: 404 });
     await expect(h.act("super_admin", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ status: 403 });
     await expect(h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, assistanceFeePaise: 0 })).rejects.toMatchObject({ status: 400 });
     expect(await h.state()).toEqual(before);
   });
   it("enforces stale-version and idempotency fences on concurrent Client choices", async () => {
-    const h = setup(); await h.request();
+    const h = setup(); await h.openKickoff();
     const first = await h.input("furniture_choice", { hasFurniture: false });
-    const second = { ...first, idempotencyKey: "second-furniture-choice", data: { hasFurniture: true, needsAssistance: false } };
+    const second = { ...first, idempotencyKey: "second-furniture-choice", data: { hasFurniture: true, needsAssistance: false, roomIds: ["personal-only"] } };
     const results = await Promise.allSettled([h.service.act(h.actors.client, h.project.id, first, null), h.service.act(h.actors.client, h.project.id, second, null)]);
     expect(results.filter(row => row.status === "fulfilled")).toHaveLength(1);
     expect((await h.state())?.history.filter(row => row.action === "furniture_choice")).toHaveLength(1);
@@ -180,19 +295,18 @@ describe("Client-owned furniture in quotation workflow v3", () => {
   });
   it("blocks operational actions when quotation is reopened and preserves the original timing anchor", async () => {
     const h = setup({ locked: false });
-    await expect(h.request()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    await expect(h.act("client", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     const state = await hydrateDesignWorkflowState(h.repository, h.project.id, { ...emptyDesignWorkflowState(h.project.id), designStartedAt: "2026-10-29T10:00:00.000Z" });
     expect(state).toMatchObject({ designStartedAt: "2026-10-29T10:00:00.000Z", quotationLocked: false });
     expect(workflowSubmissionBlockers(state)).toContain("The Client must approve the current Designer-revised quotation before design work continues.");
   });
   it("projects the Client task and assistance controls from backend capabilities", async () => {
-    const h = setup(); await h.request();
+    const h = setup(); await h.openKickoff();
     const state = (await h.state())!;
     const { capabilities } = await requireDesignWorkflowScope(h.repository, h.actors.client, h.project.id);
     const view = projectOperationalStage(h.stage("existing_furniture_dimensions"), state, capabilities, new Date(AT), h.actors.client.id,
       undefined, { projectId: h.project.id, paymentStatus: "awaiting_estimate_approval" });
-    expect(view).toMatchObject({ workflowVersion: 3, clientFurnitureRequest: { roomIds: ["personal-only"], assistanceFeePaise: null },
-      availableActions: [{ id: "furniture_choice", actor: "client", requiresProof: false }] });
+    expect(view).toMatchObject({ workflowVersion: 3, availableActions: [{ id: "furniture_choice", actor: "client", requiresProof: false }] });
   });
   it.each([
     { id: "personal-desk", name: "Desk", uomId: "furniture-cm", length: 0, width: 60 },
@@ -201,21 +315,21 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     { id: "personal-desk", name: " ", uomId: "furniture-cm", length: 120, width: 60 },
     { id: "personal-desk", name: "Desk", uomId: "foreign-uom", length: 120, width: 60 }
   ])("rejects invalid personal measurements or unknown units without changing evidence: %j", async item => {
-    const h = setup(); await h.request(); await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
+    const h = setup(); await h.openKickoff(); await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds: ["personal-only"] });
     const before = await h.state();
     await expect(h.act("client", "furniture_upload", { confirmed: true, rooms: [{ roomId: "personal-only", items: [item] }] })).rejects.toMatchObject({ status: 400 });
     expect(await h.state()).toEqual(before);
   });
   it("requires explicit self confirmation and unique personal IDs", async () => {
-    const h = setup(); await h.request(); await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false });
+    const h = setup(); await h.openKickoff(); await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: false, roomIds: ["personal-only"] });
     await expect(h.act("client", "furniture_upload", h.upload(false))).rejects.toMatchObject({ status: 403 });
     const duplicate = h.upload(); duplicate.rooms[0].items.push({ ...duplicate.rooms[0].items[0] });
     await expect(h.act("client", "furniture_upload", duplicate)).rejects.toMatchObject({ code: "INVALID_FURNITURE_DIMENSIONS" });
     expect((await h.state())?.history.some(event => event.action === "furniture_upload")).toBe(false);
   });
   it("does not accept fabricated assisted approval without its Client decision event", async () => {
-    const h = setup(); await h.prerequisites(); await h.request();
-    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true });
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] });
     await h.act("designer", "furniture_upload", h.upload(false), proof);
     const state = (await h.state())!;
     const furniture = state.stages.existing_furniture_dimensions!;
@@ -224,7 +338,7 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     expect(projectStatusWorkflowEvidence(state, h.project.designWorkflowStages!).furniture).toBe(true);
   });
   it("requires renewed Client choice when a prior no-furniture room scope changes", async () => {
-    const h = setup(); await h.request(); await h.act("client", "furniture_choice", { hasFurniture: false });
+    const h = setup(); await h.openKickoff(); await h.act("client", "furniture_choice", { hasFurniture: false });
     const state = (await h.state())!;
     const furniture = state.stages.existing_furniture_dimensions!;
     furniture.scopeEstimateVersion = furniture.scopeEstimateVersion! - 1;
@@ -235,12 +349,12 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     expect(reconciled.stages.existing_furniture_dimensions?.clientFurnitureRequest).toMatchObject({ hasFurniture: null, needsAssistance: null });
     expect(reconciled.stages.existing_furniture_dimensions?.acceptedAt).toBeUndefined();
     expect(reconciled.history).toEqual(state.history);
-    await h.request(); await h.act("client", "furniture_choice", { hasFurniture: false });
+    await h.act("client", "furniture_choice", { hasFurniture: false });
     expect(projectStatusWorkflowEvidence((await h.state())!, h.project.designWorkflowStages!).furniture).toBe(false);
   });
   it("freezes furniture mutations after approval of the current design", async () => {
     const h = setup({ designApproved: true });
-    await expect(h.request()).rejects.toMatchObject({ code: "DESIGN_APPROVAL_LOCKED" });
+    await expect(h.act("client", "furniture_choice", { hasFurniture: false })).rejects.toMatchObject({ code: "DESIGN_APPROVAL_LOCKED" });
     expect(await h.state()).toBeNull();
     const state = await hydrateDesignWorkflowState(h.repository, h.project.id, emptyDesignWorkflowState(h.project.id));
     const { capabilities } = await requireDesignWorkflowScope(h.repository, h.actors.designer, h.project.id);

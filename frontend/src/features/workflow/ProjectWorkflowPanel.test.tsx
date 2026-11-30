@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Role, AuthorizationSnapshot } from "../../api/authorization-contract";
 import type { DesignPlanReviewTask } from "../../api/types";
-import { ApiError } from "../../api/client";
+import { apiClient, ApiError } from "../../api/client";
 import { authorizationFor } from "../../test/authFixtures";
 import { server } from "../../test/server";
 import { ProjectWorkflowPanel } from "./ProjectWorkflowPanel";
@@ -16,7 +16,7 @@ import { EXECUTION_CHOICE_OPTIONS } from "../../../../shared/projects/executionC
 
 const authState = vi.hoisted(() => ({ user: { id: "viewer-one", role: "client" as Role }, authorization: null as AuthorizationSnapshot | null }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => authState }));
-beforeEach(() => { server.use(http.get("/api/v1/projects/project-ui/design-requirements", () => HttpResponse.json({ data: { version: 0, sourceToken: "empty", entries: [], blockers: [], canReadInternal: false } }))); authState.user = { id: "viewer-one", role: "client" }; authState.authorization = authorizationFor("client", ["projects.design_workflow.read"]); });
+beforeEach(() => { server.use(http.get("/api/v1/projects/:projectId/material-selections", ({ params }) => HttpResponse.json({ data: { projectId: params.projectId, kickoffAvailable: false, readOnly: false, pendingCount: 0, canPrepare: false, issues: [], items: [] } })), http.get("/api/v1/projects/project-ui/design-requirements", () => HttpResponse.json({ data: { version: 0, sourceToken: "empty", entries: [], blockers: [], canReadInternal: false } }))); authState.user = { id: "viewer-one", role: "client" }; authState.authorization = authorizationFor("client", ["projects.design_workflow.read"]); });
 vi.mock("../finance/DesignPaymentConfirmations", () => ({ ProjectInitialPaymentStatus: () => <section aria-label="Initial payment status">Initial payment kept</section> }));
 
 const workflow: DesignWorkflowView = {
@@ -37,6 +37,63 @@ function setup(presentation: "full" | "client" | "designer" = "full", timelineCo
 }
 
 describe("ProjectWorkflowPanel", () => {
+  it("shows linked Designer selection work once in Material selections while hiding its generic requirement", async () => {
+    authState.user = { id: "viewer-one", role: "designer" };
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
+    const materials = [{ id: "material-a", description: "Oak finish", brandName: "Brand A", materialTypeName: "Laminate", packSize: "Sheet" }, { id: "material-b", description: "Walnut finish", brandName: "Brand B", materialTypeName: "Laminate", packSize: "Sheet" }];
+    server.use(
+      http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })),
+      http.get("/api/v1/projects/project-ui/design-requirements", () => HttpResponse.json({ data: { version: 1, sourceToken: "current", canReadInternal: true, blockers: ["Kitchen joinery: Physical sample approval is pending."], entries: [{ id: "requirement-a", lineItemId: "line-a", mainLineId: "main-a", lineName: "Kitchen joinery", ruleKey: "physicalSampleApproval", label: "Physical sample approval", category: "selection", status: "pending", note: null, details: null, checklist: [], checkedPointIds: [], completedAt: null, completedById: null, deferredReason: null, dueAt: null, availableActions: ["defer"], materialSelectionId: "material-selection-a" }] } })),
+      http.get("/api/v1/projects/project-ui/material-selections", () => HttpResponse.json({ data: { projectId: "project-ui", kickoffAvailable: true, readOnly: false, pendingCount: 1, canPrepare: true, issues: [], items: [{ projectId: "project-ui", origin: "automatic", requiresPhysicalApproval: true, id: "material-selection-a", lineItemId: "line-a", mainLineId: "main-a", lineName: "Kitchen joinery", roomId: "room-a", roomName: "Kitchen", version: 0, sourceToken: "current", status: "needs_options", issues: [], availableMaterials: materials, configuredMaterials: [], preparationMode: "image_only" as const, preparationSourceToken: "prep-source", rounds: [], currentRoundId: null, availableActions: ["initialize_images"] }] } }))
+    );
+    const client = setup("designer");
+    expect(await screen.findByRole("heading", { name: "Material selections" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Material selections", expanded: false }));
+    await waitFor(() => expect(client.getQueryState(["project-design-requirements", "project-ui", "viewer-one:designer"])?.status).toBe("success"));
+    expect(screen.queryByRole("heading", { name: "Design requirements" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Defer to during-project selection" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Kitchen joinery", { exact: true })).toHaveLength(1);
+    await userEvent.setup().click(screen.getByText("Kitchen joinery", { exact: true }));
+    expect(screen.getByLabelText("Upload image for option 1")).toBeVisible();
+    expect(screen.getByLabelText("Upload image for option 2")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+  });
+  it("shows material selections independently of unpublished design requirements and keeps them after kickoff", async () => {
+    const readMaterials = vi.fn(() => HttpResponse.json({ data: { projectId: "project-ui", kickoffAvailable: true, readOnly: false, pendingCount: 1, canPrepare: false, issues: [], items: [{ projectId: "project-ui", origin: "automatic", requiresPhysicalApproval: true, id: "material-selection-a", lineItemId: "line-a", mainLineId: "main-a", lineName: "Kitchen joinery", roomId: "room-a", roomName: "Kitchen", version: 0, sourceToken: "current", status: "needs_options", issues: [], availableMaterials: [], configuredMaterials: [], preparationMode: "image_only", preparationSourceToken: "prep-source", rounds: [], currentRoundId: null, availableActions: [] }] } }));
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })), http.get("/api/v1/projects/project-ui/material-selections", readMaterials));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ProjectWorkflowPanel projectId="project-ui" presentation="client" showDesignRequirements={false} /></QueryClientProvider>);
+    expect(await screen.findByRole("heading", { name: "Material selections awaiting your approval" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Material selections awaiting your approval/, expanded: false }));
+    expect(await screen.findByText("Kitchen joinery")).toBeVisible(); expect(readMaterials).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("heading", { name: "Selections requiring your approval" })).not.toBeInTheDocument();
+  });
+  it("keeps material photo approval available when the Client has no separate requirements", async () => {
+    const options = ["option-1", "option-2"].map(id => ({
+      id, materialItemId: null, material: null, note: "", image: { id, filename: id + ".png", mimeType: "image/png", byteSize: 1 }
+    }));
+    const round = { id: "published-a", number: 1, status: "published", optionMode: "image_only", options, selectedOptionId: null };
+    const selection = { id: "selection-a", projectId: "project-ui", lineName: "Kitchen joinery", roomName: "Kitchen", status: "awaiting_client",
+      version: 1, sourceToken: "current", issues: [], configuredMaterials: [], availableMaterials: [], rounds: [round],
+      currentRoundId: round.id, availableActions: ["approve"] };
+    server.use(
+      http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })),
+      http.get("/api/v1/projects/project-ui/material-selections", () => HttpResponse.json({ data: {
+        projectId: "project-ui", kickoffAvailable: true, readOnly: false, pendingCount: 1, canPrepare: false, issues: [], items: [selection]
+      } }))
+    );
+    vi.spyOn(apiClient, "getBlob").mockResolvedValue({ blob: new Blob(["photo"]), filename: "material.png" });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
+    const client = setup("client");
+    await userEvent.click(await screen.findByRole("button", { name: /Material selections awaiting your approval/, expanded: false }));
+    const table = await screen.findByRole("table", { name: "Materials for Kitchen joinery" });
+    await waitFor(() => expect(within(table).getAllByRole("img")).toHaveLength(2));
+    within(table).getAllByRole("img").forEach(photo => fireEvent.load(photo));
+    await userEvent.setup().click(within(table).getByRole("radio", { name: "Select option 2" }));
+    expect(within(table).getByRole("button", { name: "Approve selected material" })).toBeEnabled();
+    await waitFor(() => expect(client.getQueryState(["project-design-requirements", "project-ui", "viewer-one:client"])?.status).toBe("success"));
+    expect(document.getElementById("design-requirements")).toBeNull();
+  });
   it("keeps a newer authorized workflow when a cancelled older read later returns not found", async () => {
     let rejectOld!: (error: Error) => void;
     const oldRead = new Promise<Awaited<ReturnType<typeof workflowApi.getDesignWorkflow>>>((_resolve, reject) => { rejectOld = reject; });
@@ -49,14 +106,14 @@ describe("ProjectWorkflowPanel", () => {
       await client.cancelQueries({ queryKey, exact: true });
       await client.refetchQueries({ queryKey, exact: true });
     });
-    expect(await screen.findByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
     expect(client.getQueryData(queryKey)).toEqual(fresh);
     await act(async () => {
       rejectOld(new ApiError(404, "NOT_FOUND", "Earlier access was unavailable"));
       await oldRead.catch(() => undefined);
     });
     expect(client.getQueryData(queryKey)).toEqual(fresh);
-    expect(screen.getByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
     expect(screen.getByText("Keys can now be handed over.")).toBeVisible();
     expect(read).toHaveBeenCalledTimes(2);
   });
@@ -106,7 +163,7 @@ describe("ProjectWorkflowPanel", () => {
     revalidated = true;
     await user.click(screen.getByRole("button", { name: "Reload workflow" }));
     expect(await screen.findByRole("region", { name: "Execution choice" })).toBeVisible();
-    expect(screen.getByText("Awaiting Client selection.")).toBeVisible();
+    expect(screen.getByText("Awaiting the Client’s execution choice.")).toBeVisible();
     expect(await screen.findByRole("region", { name: "Design reviews" })).toBeVisible();
     expect(screen.getByText("Private review client")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
@@ -115,7 +172,10 @@ describe("ProjectWorkflowPanel", () => {
 
   it("saves the dedicated execution choice and refreshes its canonical locked display", async () => {
     authState.authorization = authorizationFor("client", ["projects.design_workflow.read", "projects.design_workflow.act"]);
-    let current: DesignWorkflowView = { ...workflow, executionChoice: {
+    const stage = workflow.projectStages![0]!;
+    const kickoff = { ...stage, id: "kickoff", name: "Client Kick off", type: "client_kickoff" as const,
+      operational: { ...stage.operational!, availableActions: [] } };
+    let current: DesignWorkflowView = { ...workflow, projectStages: [kickoff], executionChoice: {
       status: "available", version: 7, canSelect: true, keyCollectionStageId: "keys", blockingReason: null, options: EXECUTION_CHOICE_OPTIONS, selection: null
     } };
     const save = vi.fn(async ({ request }: { request: Request }) => {
@@ -123,7 +183,8 @@ describe("ProjectWorkflowPanel", () => {
       expect(command).toMatchObject({ action: "execution_path_select", expectedVersion: 7, stageId: "keys", data: { optionId: "option_2", definitionVersion: 1, acknowledgedIrreversible: true } });
       expect(command.idempotencyKey).toEqual(expect.any(String));
       const option = EXECUTION_CHOICE_OPTIONS[1]!;
-      current = { ...current, executionChoice: { ...current.executionChoice!, status: "locked", version: 8, canSelect: false,
+      current = { ...current, projectStages: [{ ...kickoff, operational: { ...kickoff.operational,
+        availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }] } }], executionChoice: { ...current.executionChoice!, status: "locked", version: 8, canSelect: false,
         selection: { optionId: option.id, optionLabel: option.label, definitionVersion: 1, phases: option.phases, selectedAt: "2026-11-27T09:00:00Z" } } };
       return HttpResponse.json({ data: { version: 8 } });
     });
@@ -131,9 +192,11 @@ describe("ProjectWorkflowPanel", () => {
     setup("client");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("radio", { name: "Option 2" }));
+    expect(screen.queryByRole("region", { name: "Client Kick off available actions" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save execution choice" }));
     await user.click(screen.getByRole("button", { name: "Save permanently" }));
     expect(await screen.findByRole("list", { name: "Planned sequence" })).toHaveTextContent("3D layoutRendersSelectionsProduction");
+    expect(await screen.findByRole("region", { name: "Client Kick off available actions" })).toBeVisible();
     expect(save).toHaveBeenCalledOnce();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
@@ -159,7 +222,7 @@ describe("ProjectWorkflowPanel", () => {
     { role: "client", presentation: "full", title: "Selections requiring your approval" },
     { role: "client", presentation: "client", title: "Selections requiring your approval" },
     { role: "designer", presentation: "designer", title: "Design requirements" }
-  ] as const)("retains design requirements by default for $role in $presentation presentation", async ({ role, presentation, title }) => {
+  ] as const)("handles empty requirements for $role in $presentation presentation", async ({ role, presentation, title }) => {
     authState.user.role = role;
     server.use(
       http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })),
@@ -167,9 +230,14 @@ describe("ProjectWorkflowPanel", () => {
         version: 0, sourceToken: "empty", entries: [], blockers: [], canReadInternal: role !== "client"
       } }))
     );
-    setup(presentation);
-    expect(await screen.findByRole("heading", { name: title })).toBeVisible();
-    expect(await screen.findByText("No configured design requirements for the current estimate.")).toBeVisible();
+    const client = setup(presentation);
+    await waitFor(() => expect(client.getQueryState(["project-design-requirements", "project-ui", `viewer-one:${role}`])?.status).toBe("success"));
+    if (role === "designer") {
+      expect(await screen.findByText("No configured design requirements for the current estimate.")).toBeVisible();
+      expect(screen.getByRole("heading", { name: title })).toBeVisible();
+    } else {
+      await waitFor(() => expect(document.getElementById("design-requirements")).toBeNull());
+    }
   });
 
   it("omits hidden selections and their read while retaining workflow actions through visibility changes", async () => {
@@ -186,7 +254,7 @@ describe("ProjectWorkflowPanel", () => {
     </QueryClientProvider>;
     const view = render(content(false));
     const user = userEvent.setup();
-    expect(await screen.findByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: /Selections requiring your approval|Design requirements/ })).not.toBeInTheDocument();
     expect(screen.queryByText("No configured design requirements for the current estimate.")).not.toBeInTheDocument();
     expect(readRequirements).not.toHaveBeenCalled();
@@ -194,20 +262,21 @@ describe("ProjectWorkflowPanel", () => {
     await user.type(screen.getByRole("textbox", { name: "Note" }), "Keep this handover note");
 
     view.rerender(content(true));
-    expect(await screen.findByRole("heading", { name: "Selections requiring your approval" })).toBeVisible();
+    await waitFor(() => expect(client.getQueryState(["project-design-requirements", "project-ui", "viewer-one:client"])?.status).toBe("success"));
+    await waitFor(() => expect(document.getElementById("design-requirements")).toBeNull());
     expect(readRequirements).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Keep this handover note");
 
     view.rerender(content(false));
     expect(screen.queryByRole("heading", { name: "Selections requiring your approval" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Project progress" })).not.toBeInTheDocument();
     expect(screen.getByRole("form", { name: "Confirm keys handed over" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Keep this handover note");
     expect(readRequirements).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["designer", "procurement", "site_manager"] as const)("shows pending and source-issue progress for %s without mounting actions", async (role) => {
-    authState.user.role = role;
+  it("shows pending and source-issue progress for the Designer without mounting actions", async () => {
+    authState.user.role = "designer";
     let status: DesignWorkflowView["estimateApprovalStatus"] = "awaiting_approval";
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, estimateApprovalStatus: status } })));
     const client = setup("full");
@@ -226,7 +295,9 @@ describe("ProjectWorkflowPanel", () => {
     authState.user.role = role;
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })));
     setup();
-    expect(await screen.findByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Project notifications" })).toBeVisible();
+    expect(document.querySelector(".workflow-progress")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Key Collection — In progress" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm keys handed over" })).not.toBeInTheDocument();
   });
 
@@ -277,7 +348,7 @@ describe("ProjectWorkflowPanel", () => {
     expect(screen.queryByRole("heading", { name: "Project progress" })).not.toBeInTheDocument();
   });
 
-  it.each(["full", "client", "designer"] as const)("keeps %s portal navigation hidden until approval and mounts it after refresh", async (presentation) => {
+  it.each(["full", "client", "designer"] as const)("keeps the tracker hidden from a Client using the %s presentation after approval", async presentation => {
     let approvalStatus: DesignWorkflowView["estimateApprovalStatus"] = "awaiting_approval";
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, estimateApprovalStatus: approvalStatus } })));
     const portal = document.createElement("div");
@@ -285,14 +356,103 @@ describe("ProjectWorkflowPanel", () => {
     try {
       const client = setup(presentation, portal);
       await waitFor(() => expect(client.getQueryState(designWorkflowQueryKey("project-ui", "viewer-one", "client"))?.status).toBe("success"));
-      expect(within(portal).queryByRole("button", { name: "Key Collection — In progress" })).not.toBeInTheDocument();
+      expect(portal).toBeEmptyDOMElement();
       approvalStatus = "approved";
       await act(async () => { await client.invalidateQueries({ queryKey: projectWorkflowKeys.designWorkflow("project-ui") }); });
+      expect(await screen.findByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
+      expect(portal).toBeEmptyDOMElement();
+      expect(screen.queryByRole("button", { name: "Key Collection — In progress" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    } finally {
+      portal.remove();
+    }
+  });
+
+  it("keeps Client kickoff and handover actions reachable without navigating stages", async () => {
+    const keys = workflow.projectStages![0]!;
+    const kickoff = { ...keys, id: "kickoff", type: "client_kickoff", name: "Client Kick off", order: 1, operational: {
+      ...keys.operational!, availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }]
+    } };
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: {
+      ...workflow, projectStages: [kickoff, keys]
+    } })));
+    setup("client");
+    expect(await screen.findByRole("region", { name: "Client Kick off available actions" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
+    expect(document.querySelector(".workflow-progress__navigation")).toBeNull();
+  });
+
+  it.each([true, false])("keeps saved furniture dimensions readable with a paired kickoff stage: %s", async paired => {
+    const base = workflow.projectStages![0]!;
+    const furniture = { ...base, id: "furniture", type: "existing_furniture_dimensions", name: "Existing furniture", operational: {
+      ...base.operational!, availableActions: [], rooms: [{ id: "bedroom", name: "Bedroom", required: true, hasDimensions: true, canProceed: true,
+        dimensions: { submissionEventId: "measurement-a", revision: 1, status: "approved", submittedAt: workflow.serverNow,
+          items: [{ id: "cabinet", name: "Wardrobe", length: 2, width: 1, unit: "m" }] } }]
+    } };
+    const kickoff = { ...base, id: "kickoff", type: "client_kickoff", name: "Client Kick off",
+      operational: { ...base.operational!, status: "completed", availableActions: [] } };
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, projectStages: paired ? [kickoff, furniture] : [furniture] } })));
+    setup("client");
+    if (paired) {
+      const section = await screen.findByRole("region", { name: kickoff.name });
+      const toggle = within(section).getByText("Existing furniture", { selector: "summary" });
+      expect(toggle.parentElement).not.toHaveAttribute("open");
+      await userEvent.click(toggle);
+      expect(screen.queryByRole("heading", { name: furniture.name })).toBeNull();
+    }
+    const table = await screen.findByRole("table", { name: "Furniture measurements for Bedroom" });
+    expect(within(table).getByRole("rowheader", { name: "Wardrobe" })).toBeVisible();
+    expect(document.querySelector(".workflow-progress__navigation")).toBeNull();
+  });
+
+  it.each(["in_progress", "completed"])("saves a direct Client furniture response from a %s kickoff and refreshes in place", async status => {
+    const base = workflow.projectStages![0]!;
+    const kickoff = { ...base, id: "kickoff", type: "client_kickoff", name: "Client Kick off",
+      operational: { ...base.operational!, version: 11, status, availableActions: [] } };
+    let saved = false;
+    let payload: unknown;
+    const read = () => ({ ...base, id: "furniture", type: "existing_furniture_dimensions", name: "Collect dimensions",
+      operational: { ...base.operational!, workflowVersion: 3, version: saved ? 12 : 11,
+        clientFurnitureRequest: saved ? { roomIds: [], hasFurniture: false, needsAssistance: null, assistanceFeePaise: null,
+          responseEventId: "client-response", respondedAt: workflow.serverNow } : undefined,
+        availableActions: saved ? [] : [{ id: "furniture_choice", label: "Confirm furniture needs", actor: "client", requiresProof: false }] } });
+    server.use(
+      http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, projectStages: [{ ...kickoff, operational: { ...kickoff.operational, availableActions: status === "completed" ? [] : [{ id: "client_kickoff_complete", actor: "client", label: "Complete Client Kick off", requiresProof: false, disabledReason: saved ? undefined : "Confirm existing furniture before completing Client kickoff." }] } }, read()] } })),
+      http.post("/api/v1/projects/project-ui/design-workflow/actions", async ({ request }) => {
+        payload = await request.json(); saved = true;
+        return HttpResponse.json({ data: { version: 12 } });
+      })
+    );
+    setup("client");
+    const section = await screen.findByRole("region", { name: kickoff.name });
+    const toggle = within(section).getByText("Existing furniture", { selector: "summary" });
+    const user = userEvent.setup();
+    if (status !== "completed") expect(within(section).getByRole("button", {name: "Complete Client Kick off"})).toHaveAccessibleDescription("Confirm existing furniture before completing Client kickoff.");
+    await user.click(toggle);
+    await user.selectOptions(within(section).getByLabelText(/Do you have existing furniture/), "false");
+    await user.click(within(section).getByRole("button", { name: "Confirm furniture needs" }));
+    expect(await within(section).findByText("The Client confirmed there is no existing furniture.")).toBeVisible();
+    expect(within(section).queryByText("Confirm existing furniture before completing Client kickoff.")).toBeNull();
+    expect(toggle.parentElement).toHaveAttribute("open");
+    expect(payload).toMatchObject({ stageId: "furniture", action: "furniture_choice", expectedVersion: 11, data: { hasFurniture: false } });
+  });
+
+  it("mounts stage navigation and its countdown in the Designer’s external timeline", async () => {
+    authState.user.role = "designer";
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
+    const stage = workflow.projectStages![0]!;
+    const deadline = "2026-09-12T09:00:00.000Z";
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: {
+      ...workflow, projectStages: [{ ...stage, deadlineAt: deadline, operational: { ...stage.operational!, timing: {
+        ...stage.operational!.timing, state: "running", remainingMs: 86400000, targetAt: deadline, originalTargetAt: deadline
+      } } }]
+    } })));
+    const portal = document.createElement("div");
+    document.body.append(portal);
+    try {
+      setup("designer", portal);
       expect(await within(portal).findByRole("button", { name: "Key Collection — In progress" })).toBeVisible();
-      expect(screen.getByRole("heading", { name: "Stage actions" })).toBeInTheDocument();
-      approvalStatus = "source_issue";
-      await act(async () => { await client.invalidateQueries({ queryKey: projectWorkflowKeys.designWorkflow("project-ui") }); });
-      await waitFor(() => expect(within(portal).queryByRole("button", { name: "Key Collection — In progress" })).not.toBeInTheDocument());
+      expect(within(portal).getByRole("timer")).toBeVisible();
     } finally {
       portal.remove();
     }
@@ -314,13 +474,15 @@ describe("ProjectWorkflowPanel", () => {
     let approvalStatus: DesignWorkflowView["estimateApprovalStatus"] = "approved";
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, estimateApprovalStatus: approvalStatus } })));
     const client = setup();
-    expect(await screen.findByRole("heading", { name: "Project progress" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Confirm keys handed over" })).toBeVisible();
     approvalStatus = "source_issue";
     await act(async () => { await client.invalidateQueries({ queryKey: projectWorkflowKeys.designWorkflow("project-ui") }); });
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Project progress" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm keys handed over" })).not.toBeInTheDocument());
   });
 
   it("keeps the Designer stage blocker without separate payment, notification or SLA reminder cards", async () => {
+    authState.user.role = "designer";
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
     const designerWorkflow: DesignWorkflowView = {
       ...workflow,
       initialPayment: { confirmedAt: null, canConfirm: false, version: 2, status: "awaiting_payment" },
@@ -346,7 +508,6 @@ describe("ProjectWorkflowPanel", () => {
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })));
     const user = userEvent.setup();
     const client = setup();
-    expect(await screen.findByRole("button", { name: "Key Collection — In progress" })).toHaveAttribute("aria-expanded", "true");
     await user.click(await screen.findByRole("button", { name: "Confirm keys handed over" }));
     await user.type(screen.getByRole("textbox", { name: "Note" }), "Keep this handover note");
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Refresh unavailable" } }, { status: 503 })));
@@ -356,7 +517,9 @@ describe("ProjectWorkflowPanel", () => {
     expect(screen.getByRole("form", { name: "Confirm keys handed over" })).toBeVisible();
   });
 
-  it("keeps project notices visible when the current stage is collapsed", async () => {
+  it("keeps Designer project notices visible when the current stage is collapsed", async () => {
+    authState.user.role = "designer";
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })));
     const user = userEvent.setup();
     setup();

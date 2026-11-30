@@ -1,3 +1,5 @@
+import { createMaterialSelectionsService } from "./services/material-selections.service.js";
+import { createMaterialSelectionsRouter } from "./routes/material-selections.js";
 import { createProcurementLifecycleRouter } from "./routes/procurement-lifecycle.js";
 import { createProcurementLifecycleService } from "./services/procurement-lifecycle.service.js";
 import { createProcurementPaymentsService } from "./services/procurement-payments.service.js";
@@ -781,6 +783,7 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1", createDesignerAssignmentRouter(authService, designerAssignmentService));
   app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
+  app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
   app.use("/api/v1", createDesignWorkflowStateRouter(authService, designWorkflowStateService, createWorkflowEvidenceStorage(storage), maxUploadBytes));
   app.use(
     "/api/v1",

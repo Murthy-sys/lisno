@@ -1,0 +1,8 @@
+# Web expansion panel implementation plan
+
+[Approved specification](../specs/2026-11-30-web-expansion-panel-indicators-design.md)
+
+1. **Inventory the panels.** The integration owner records the initial worktree changes and identifies panel components, native summaries, button toggles and existing indicator styles across frontend features. Trace shared components to their callers and distinguish inline panels from menus and pickers. Record each panel's owner and existing default state.
+2. **Define the shared styling.** The integration owner establishes hooks for the panel boundary and toggle using the existing frontend stylesheet and theme tokens. Drive the chevron from the panel's own open state or the button's expanded state. Confirm one border and one chevron in a native panel and a button-controlled panel before rolling out.
+3. **Apply the treatment across features.** Once the hooks are settled, client and workflow panels, estimating and configuration panels, and remaining staff and vendor panels can be updated in parallel with disjoint file ownership. Assign each shared component to one owner. Replace previous markers at their source and check feature-specific overrides. Preserve focus, header actions, initial state and independent nested toggles.
+4. **Verify the integrated result.** Reconcile every inventoried panel with the final diff. Exercise representative client and staff panels at phone and desktop widths using pointer and keyboard. Inspect both arrow directions and the full border, including nested panels. Check label wrapping, totals, focus visibility, and an adjacent dropdown. Run affected frontend tests, typecheck, production build and diff checks.

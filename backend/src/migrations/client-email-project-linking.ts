@@ -109,7 +109,7 @@ export async function migrateClientEmailProjectLinking(
   if (projectWrites.length > 0) {
     await ProjectModel.bulkWrite(projectWrites, { timestamps: false });
   }
-  await Promise.all([UserModel.syncIndexes(), ProjectModel.syncIndexes()]);
+  await Promise.all([UserModel.createIndexes(), ProjectModel.syncIndexes()]);
   return result;
 }
 

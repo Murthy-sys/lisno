@@ -5,7 +5,7 @@ import type { WorkflowSpacePlanningSource } from "../domain/workflow-space-plann
 import type { WorkflowEstimateRoom } from "../domain/workflow-estimate-items.js";
 import { RepositoryConflictError } from "../repositories/types.js";
 import { instructionsForStage, type DesignStageInstructions } from "../domain/design-workflow-instructions.js";
-import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowStageHistoricalPrerequisiteBlockers, workflowStageStartAt, workflowIsPaused, workflowDesignStartAt } from "../domain/design-workflow-state.js";
+import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowStageHistoricalPrerequisiteBlockers, workflowStageStartAt, workflowIsPaused, workflowDesignStartAt, workflowKickoffFurnitureBlocker } from "../domain/design-workflow-state.js";
 import { projectInitialPayment, projectOperationalStage, requireDesignWorkflowReadScope, hydrateDesignWorkflowState } from "./design-workflow-state.service.js";
 import { secondaryMeasurementAssignmentReason, secondaryMeasurementDesignerIds, secondaryMeasurementDesigners } from "../domain/measurement-ownership.js";
 import { createProjectDesignWorkflow } from "../domain/design-workflow.js";
@@ -267,7 +267,8 @@ export function createProjectService(
       };
       const savedStages = hierarchy.designWorkflowStages;
       const savedOperationalState = await repository.findDesignWorkflowState(projectId);
-      const executionChoice = projectExecutionChoice(project, savedOperationalState, actor, now);
+      const initialApproval = await readInitialEstimateApproval(repository, project);
+      const executionChoice = projectExecutionChoice(project, savedOperationalState, actor, initialApproval.status);
       let operationalState = savedStages ? savedOperationalState ?? emptyDesignWorkflowState(projectId) : null;
       let workflowSourceIssue = false;
       if (operationalState) {
@@ -278,7 +279,7 @@ export function createProjectService(
           operationalState = { ...operationalState, estimationWorkflowVersion: project.estimationWorkflowVersion === 3 ? 3 : 2, quotationLocked: false, designApprovalLocked: false, designStartedAt: undefined };
         }
       }
-      const designerHandoffSource = await readDesignerHandoffSource(repository, project);
+      const designerHandoffSource = await readDesignerHandoffSource(repository, project, false, initialApproval);
       const designerHandoff = projectDesignerHandoff(designerHandoffSource, project, operationalState ?? emptyDesignWorkflowState(projectId), actor, now);
       let estimateApprovalStatus: DesignWorkflowDto["estimateApprovalStatus"];
       try {
@@ -300,12 +301,22 @@ export function createProjectService(
       const measurementAssigneeName = measurementAssigneeId ? (await repository.findUserById(measurementAssigneeId))?.name : undefined;
       let furnitureRooms: WorkflowEstimateRoom[] | undefined;
       let furnitureScopeIssue: string | undefined;
+      let kickoffFurnitureSourceIssue: string | undefined;
       if (savedStages && (capabilities.designer || capabilities.client)) {
-        try { furnitureRooms = await repository.findDesignWorkflowRoomOptions(projectId); }
+        try {
+          const source = await repository.findDesignWorkflowRoomContext(projectId, true);
+          furnitureRooms = source?.rooms ?? [];
+          const furniture = operationalState?.stages.existing_furniture_dimensions;
+          if (operationalState?.estimationWorkflowVersion === 3 && furniture?.acceptedAt &&
+              (!source || furniture.scopeEstimateId !== source.estimateId || furniture.scopeEstimateVersion !== source.estimateVersion)) {
+            kickoffFurnitureSourceIssue = "The approved estimate no longer matches this furniture confirmation. Reconcile the project approved source before continuing.";
+          }
+        }
         catch (error) {
           if (!(error instanceof RepositoryConflictError)) throw error;
           furnitureRooms = [];
           furnitureScopeIssue = "The approved estimate room source is ambiguous or unavailable. Reconcile the project approved source before confirming furniture requirements.";
+          if (operationalState?.estimationWorkflowVersion === 3) kickoffFurnitureSourceIssue = furnitureScopeIssue;
         }
       }
       let spacePlanning: WorkflowSpacePlanningSource | null = null;
@@ -317,6 +328,7 @@ export function createProjectService(
           spacePlanningIssue = "The approved Design plan source is ambiguous or unavailable. Reconcile it before continuing with this stage.";
         }
       }
+      const furnitureStageId = savedStages?.find(stage => stage.type === "existing_furniture_dimensions")?.id;
       const notices: Array<{ id: string; stageId: string; message: string }> = [];
       if (operationalState && workflowDesignStartAt(operationalState) && capabilities.client && savedStages) {
         const addNotice = (type: DesignStageType, key: string, message: string) => {
@@ -324,7 +336,7 @@ export function createProjectService(
           if (stage) notices.push({ id: `${projectId}:${key}`, stageId: stage.id, message });
         };
         if (!operationalState.stages.internal_kickoff?.completedAt) addNotice("internal_kickoff", "internal-alignment", "Thanks for confirming the order. We are aligning the internal processes, roughly a three-day process, and your Designer will request a meeting.");
-        if (workflowStageStartAt(operationalState, "client_kickoff", now.getTime()) && !workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-pending", "Internal Kick off is complete. Your Client Kick off task is ready with a four-day countdown. Complete it once the meeting is done.");
+        if (workflowStageStartAt(operationalState, "client_kickoff", now.getTime()) && !workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-pending", executionChoice.status === "locked" ? kickoffFurnitureSourceIssue ?? workflowKickoffFurnitureBlocker(operationalState, furnitureStageId) ?? "Internal Kick off is complete. Your Client Kick off task is ready with a four-day countdown. Complete it once the meeting is done." : executionChoice.blockingReason ?? "Choose an execution option before Client kickoff.");
         if (workflowStageStartAt(operationalState, "key_collection", now.getTime()) && !operationalState.stages.key_collection?.completedAt) addNotice("key_collection", "key-handover", operationalState.stages.key_collection?.handedOverAt ? "Key handover recorded; awaiting Designer receipt." : "Confirm that the keys have been handed over. Your Designer will separately confirm receipt.");
         if (workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-complete", "Congratulations, we have officially kickstarted your project.");
         if (workflowIsPaused(operationalState)) addNotice("site_measurement", "site-access-blocked", "Site access is unavailable. Measurement and workflow SLA clocks are paused; a confirmed key collection appointment keeps its deadline. Technical drawing preparation cannot proceed until access is restored.");
@@ -355,7 +367,7 @@ export function createProjectService(
           projectStages: ordered(savedStages).map((stage) => {
             const sources = linkedStages.filter(({ stage: actual }) => actual.workflowStageId === stage.id);
             const view = stageView({ ...stage, dependencyStageIds: [] }, sources.flatMap(({ stage: actual, floor }) => actual.tasks.map((task) => ({ ...task, floorName: floor.name }))));
-            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, { designerHandoffSource, spacePlanning, spacePlanningIssue, paymentStatus: initialPayment!.status, projectId: hierarchy.id, internalKickoffStageId: savedStages.find((configured) => configured.type === "internal_kickoff")?.id, measurementStageId: savedStages.find((configured) => configured.type === "site_measurement")?.id, measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project) });
+            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, { designerHandoffSource, spacePlanning, spacePlanningIssue, paymentStatus: initialPayment!.status, projectId: hierarchy.id, internalKickoffStageId: savedStages.find((configured) => configured.type === "internal_kickoff")?.id, furnitureStageId, kickoffFurnitureSourceIssue, measurementStageId: savedStages.find((configured) => configured.type === "site_measurement")?.id, measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project) });
             const instructions = instructionsForStage(stage.type, hierarchy.estimationWorkflowVersion);
             // Review-backed plans require the Client's explicit acknowledgement; legacy
             // floor-only projects keep their established task-derived progress.
@@ -921,4 +933,4 @@ function currentProjectModule() {
   return operation.scope.module;
 }
 import type { DesignerHandoffView } from "../contracts/designer-assignment.js";
-import { projectDesignerHandoff, readDesignerHandoffSource } from "./designer-handoff.service.js";
+import { projectDesignerHandoff, readDesignerHandoffSource, readInitialEstimateApproval } from "./designer-handoff.service.js";

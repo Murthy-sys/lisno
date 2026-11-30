@@ -5,6 +5,7 @@ import { projectExecutionChoice } from "../src/domain/project-execution-choice.j
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
+import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
@@ -16,7 +17,7 @@ import { createAuditService } from "../src/services/audit.service.js";
 import type { PublicUser } from "../src/services/auth.service.js";
 import { createDesignWorkflowStateService, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
-import { CHOICE_NOW, KEYS_AT } from "./fixtures/execution-choice.js";
+import { approvedChoiceEstimate, CHOICE_NOW, KEYS_AT } from "./fixtures/execution-choice.js";
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 beforeAll(async () => {
@@ -32,12 +33,17 @@ async function setup(version3 = false) {
   await UserModel.create({ ...user, _id: user.id });
   const actor: PublicUser = { id: user.id, role: "client", name: user.name, email: user.email };
   const projectId = "execution-choice-project", stages = createProjectDesignWorkflow(projectId);
-  const projectRow = { ...demoSeedData.projects[0]!, _id: projectId, clientId: user.id, clientMobile: "9000000000", clientAddress: "Synthetic address", designWorkflowStages: stages };
+  const projectRow = { ...demoSeedData.projects[0]!, _id: projectId, clientId: user.id, assignedDesignerIds: [], primaryDesignerId: null, clientMobile: "9000000000", clientAddress: "Synthetic address", designWorkflowStages: stages };
   delete projectRow.estimationWorkflowVersion;
   await ProjectModel.create({ ...projectRow, ...(version3 ? { estimationWorkflowVersion: 3 } : {}) });
+  const { estimate, estimation, round } = approvedChoiceEstimate(projectId, user.id);
+  await EstimateModel.create({ ...estimate, _id: estimate.id, ownerId: "execution-sales", ...(version3 ? { estimation } : {}) });
+  if (version3) await EstimateClientReviewRoundModel.create({ ...round, _id: round.id, decisionNote: "Approved", dedupeKey: "a".repeat(64),
+    recipientEmail: "client@example.test", recipientEmailNormalized: "client@example.test", pdfFilename: "approved.pdf",
+    pdfMimeType: "application/pdf", pdfByteSize: 1, pdfSha256: "a".repeat(64), pdfStorageReference: "opaque-sample",
+    deliveryStatus: "sent", deliveryAttemptGeneration: 1, deliveryAttemptCount: 1, assignedAdminId: "execution-admin", version: 2 });
   const state = { ...emptyDesignWorkflowState(projectId), version: 3, initialPaymentAt: KEYS_AT,
-    stages: { internal_kickoff: { completedAt: KEYS_AT }, client_kickoff: { completedAt: KEYS_AT },
-      key_collection: { handedOverAt: KEYS_AT, receivedAt: KEYS_AT, completedAt: KEYS_AT },
+    stages: {
       site_measurement: { completedAt: KEYS_AT }, existing_furniture_dimensions: { acceptedAt: KEYS_AT, rooms: [], noExistingFurniture: true } } };
   await DesignWorkflowStateModel.create({ _id: projectId, ...state, ...(version3 ? { estimationWorkflowVersion: 3 } : {}) });
   const repository = createMongoRepository(), audit = createAuditService(repository);
@@ -59,7 +65,7 @@ describe("Mongo execution-choice immutability and transactions", () => {
     const freshRepository = createMongoRepository(), freshState = (await freshRepository.findDesignWorkflowState(f.projectId))!;
     expect(freshState).toEqual(saved);
     const project = (await freshRepository.findProjectById(f.projectId))!;
-    expect(projectExecutionChoice(project, freshState, f.actor, CHOICE_NOW)).toMatchObject({ status: "locked", canSelect: false, selection: { optionId: saved.executionChoice!.optionId } });
+    expect(projectExecutionChoice(project, freshState, f.actor, "awaiting_approval")).toMatchObject({ status: "locked", canSelect: false, selection: { optionId: saved.executionChoice!.optionId } });
     const winner = saved.history[0]!.idempotencyKey === f.command.idempotencyKey ? f.command : second;
     await expect(f.service.act(f.actor, f.projectId, winner, null)).resolves.toEqual({ version: 4, replayed: true });
     expect(await AuditEventModel.countDocuments({ entityId: f.projectId })).toBe(1);
@@ -108,7 +114,7 @@ describe("Mongo execution-choice immutability and transactions", () => {
     const saved = (await f.state())!;
     expect(saved.stages).toEqual(before.stages); expect(saved.initialPaymentAt).toBe(before.initialPaymentAt);
     expect(await ProjectModel.findById(f.projectId).lean()).toEqual({ ...project, estimationFenceEpoch: Number(project!.estimationFenceEpoch ?? 0) + 1 });
-    expect(await ProjectWorkflowTaskModel.countDocuments({})).toBe(0); expect(await EstimateModel.countDocuments({})).toBe(0);
-    expect(projectExecutionChoice((await f.repository.findProjectById(f.projectId))!, saved, f.actor, CHOICE_NOW).status).toBe("locked");
+    expect(await ProjectWorkflowTaskModel.countDocuments({})).toBe(0); expect(await EstimateModel.countDocuments({})).toBe(1);
+    expect(projectExecutionChoice((await f.repository.findProjectById(f.projectId))!, saved, f.actor, "awaiting_approval").status).toBe("locked");
   });
 });

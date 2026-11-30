@@ -54,7 +54,7 @@ export interface ExecutionChoiceSelection {
 }
 
 export interface ExecutionChoiceView {
-  readonly status: "waiting_for_keys" | "available" | "locked" | "unavailable";
+  readonly status: "waiting_for_estimate_approval" | "available" | "locked" | "unavailable";
   readonly version: number;
   readonly canSelect: boolean;
   readonly blockingReason: string | null;
@@ -107,5 +107,5 @@ export function isExecutionChoiceView(value: unknown): value is ExecutionChoiceV
   }
   if (value.selection !== null) return false;
   if (value.status === "available") return typeof value.keyCollectionStageId === "string";
-  return (value.status === "waiting_for_keys" || value.status === "unavailable") && value.canSelect === false;
+  return (value.status === "waiting_for_estimate_approval" || value.status === "unavailable") && value.canSelect === false;
 }

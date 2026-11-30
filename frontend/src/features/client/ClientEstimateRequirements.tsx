@@ -261,8 +261,8 @@ export function ClientEstimateRequirements({ projectId, compact = false }: { pro
   </section>;
   if (!compact) return content;
   const open = expanded ?? (detail.estimateVersion === null || Boolean(draft));
-  return <details className="client-project-disclosure client-requirements-disclosure" open={open}>
-    <summary id={`${id}-title`} aria-disabled={mutation.isPending || undefined} onClick={event => {
+  return <details className="ui-expansion-panel client-project-disclosure client-requirements-disclosure" open={open}>
+    <summary className="ui-expansion-trigger" id={`${id}-title`} aria-disabled={mutation.isPending || undefined} onClick={event => {
       event.preventDefault();
       if (!mutation.isPending) setExpanded(!open);
     }}>Additional requirements{detail.requirements.length ? <span>{detail.requirements.length}</span> : null}{draft ? <span>Unsaved changes</span> : null}</summary>
