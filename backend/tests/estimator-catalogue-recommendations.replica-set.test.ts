@@ -427,9 +427,7 @@ describe("estimator catalogue recommendations", { timeout: 30_000 }, () => {
     await request(server).get(`${endpoint}?mainLineIds=source-ceiling`).set(bearer("superAdmin")).expect(200);
     await UserModel.collection.insertOne({ _id: "another-super-admin", name: "Another Super Admin",
       email: "another-admin@example.test", role: "super_admin", active: true } as never);
-    const conflictingAdmins = await request(server).get(`${endpoint}?mainLineIds=source-ceiling`)
-      .set(bearer("superAdmin")).expect(409);
-    expect(conflictingAdmins.body.error.code).toBe("SOLE_SUPER_ADMIN_REQUIRED");
+    await request(server).get(`${endpoint}?mainLineIds=source-ceiling`).set(bearer("superAdmin")).expect(200);
     await UserModel.collection.updateOne({ _id: "estimator" }, { $set: { active: false } });
     await request(server).get(`${endpoint}?mainLineIds=source-ceiling`).set(bearer("estimator")).expect(403);
   });

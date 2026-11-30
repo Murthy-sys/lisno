@@ -1,3 +1,4 @@
+import { userInvitationKeys } from "./userInvitationsApi";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { PROJECT_LANGUAGE_OPTIONS, type ProjectLanguage } from "../../../../shared/projects/projectInitiation";
@@ -26,14 +27,13 @@ import { ProjectLanguageMultiSelect } from "./ProjectLanguageMultiSelect";
 
 export interface UserMutationDialogProps {
   user: UserDirectoryItem;
-  manageableRoles: readonly Exclude<Role, "super_admin">[];
+  manageableRoles: readonly Role[];
   isCurrentPageUser: boolean;
   deletionReady?: boolean;
   onDelete?(): void;
   onClose(): void;
 }
 
-type ManageableRole = Exclude<Role, "super_admin">;
 type LanguageField = "languagesKnown" | "preferredLanguage";
 
 const missingCurrentPageMessage =
@@ -107,7 +107,7 @@ export function UserMutationDialog({
   onDelete,
   onClose
 }: UserMutationDialogProps) {
-  const manageableRoles = serverRoles.filter(isActiveFrontendRole);
+  const manageableRoles: readonly Role[] = serverRoles.filter(isActiveFrontendRole);
   const queryClient = useQueryClient();
   const auth = useAuth();
   const feedback = useFeedback();
@@ -150,6 +150,7 @@ export function UserMutationDialog({
     onSuccess: async (result, change) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: adminUserKeys.all }),
+        queryClient.invalidateQueries({ queryKey: userInvitationKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
       ]);
       feedback.success({
@@ -181,7 +182,8 @@ export function UserMutationDialog({
           await queryClient.invalidateQueries({ queryKey: adminUserKeys.responsibilities(user.id) });
           return;
         }
-        if (failure.code === "SOLE_SUPER_ADMIN_IMMUTABLE") {
+        if (failure.status === 409) {
+          await queryClient.invalidateQueries({ queryKey: userInvitationKeys.all });
           setError(failure.message);
           return;
         }
@@ -217,7 +219,7 @@ export function UserMutationDialog({
   }, [languageErrors, mutation.isPending]);
 
   const interactionBlocked =
-    mutation.isPending || conflictVersion !== null || unavailable || !isCurrentPageUser || user.role === "super_admin";
+    mutation.isPending || conflictVersion !== null || unavailable || !isCurrentPageUser;
   const hasRoleChanges = selectedRole !== user.role;
   const hasLocationChanges = normalizeUserLocation(location) !== normalizeUserLocation(user.location ?? "") || Boolean(userLocationError(location));
   const hasLanguageChanges = normalizeUserLanguages(languagesKnown).join(",") !== savedLanguagesKey || preferredLanguage !== (user.preferredLanguage ?? "");
@@ -234,7 +236,7 @@ export function UserMutationDialog({
       hasLocationChanges ||
       hasLanguageChanges ||
       selectedRole === user.role ||
-      !manageableRoles.includes(selectedRole as ManageableRole)
+      !manageableRoles.includes(selectedRole)
     ) {
       return;
     }
@@ -349,7 +351,7 @@ export function UserMutationDialog({
               hasLocationChanges ||
               hasLanguageChanges ||
               selectedRole === user.role ||
-              !manageableRoles.includes(selectedRole as ManageableRole)
+              !manageableRoles.includes(selectedRole)
             }
             onClick={submitRole}
           >
@@ -384,14 +386,14 @@ export function UserMutationDialog({
             <Select
               {...controlProps}
               data-dialog-initial-focus
-              value={manageableRoles.includes(selectedRole as ManageableRole) ? selectedRole : ""}
+              value={manageableRoles.includes(selectedRole) ? selectedRole : ""}
               disabled={interactionBlocked || hasLocationChanges || hasLanguageChanges}
               onChange={(event) => {
                 setError("");
-                setSelectedRole(event.target.value as ManageableRole);
+                setSelectedRole(event.target.value as Role);
               }}
             >
-              {!manageableRoles.includes(selectedRole as ManageableRole) ? <option value="" disabled>Choose an active role</option> : null}
+              {!manageableRoles.includes(selectedRole) ? <option value="" disabled>Choose an active role</option> : null}
               {manageableRoles.map((role) => (
                 <option key={role} value={role}>
                   {ROLE_LABELS[role]}
@@ -498,7 +500,7 @@ export function UserMutationDialog({
             </Button>
           )}
         </section>
-        {onDelete && user.role !== "super_admin" ? (
+        {onDelete ? (
           <section
             className="admin-user-dialog__account"
             aria-labelledby={`account-deletion-${user.id}`}

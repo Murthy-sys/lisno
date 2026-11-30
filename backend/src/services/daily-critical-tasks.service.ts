@@ -70,8 +70,6 @@ export function createDailyCriticalTasksService(options: {
 
   async function authorizedItems(tx: ChatTransaction, actor: ChatActor, at: Date): Promise<DailyCriticalTaskItem[]> {
     const user = await authenticatedChatUser(tx, actor, clock);
-    if (actor.role === "super_admin" && await tx.app.countActiveUsersByRole("super_admin") !== 1)
-      throw new ApiError(403, "FORBIDDEN", "The Super Admin identity is unavailable.");
     const result: DailyCriticalTaskItem[] = [];
     for (const projectId of await tx.candidateProjectIds(user)) {
       let context;

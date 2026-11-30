@@ -97,8 +97,8 @@ export function ProcurementBasketModeEditor({ projectId, basketId, source, line,
 
   const action = editing ? "Close mode" : current?.mode || line.mode?.integrity ? "Review mode" : policy?.intent === "pmc" ? "Confirm PMC" : "Choose mode";
 
-  return <div className={`procurement-basket__mode${compact ? " procurement-basket__mode--inline" : ""}`}>
-    {line.source === "configuration" && line.mode ? <button className="procurement-basket__mode-toggle" type="button"
+  return <div className={`procurement-basket__mode${line.source === "configuration" && line.mode ? " ui-expansion-panel" : ""}${compact ? " procurement-basket__mode--inline" : ""}`}>
+    {line.source === "configuration" && line.mode ? <button className="procurement-basket__mode-toggle ui-expansion-trigger" type="button"
       disabled={frozen || !policyReady || saveMutation.isPending} aria-label={`${action} for ${line.mainLineName}`}
       aria-expanded={editing} aria-controls={editorId}
       onClick={() => { setEditing(!editing); invalidateDraft(); }}>{action}</button> : null}

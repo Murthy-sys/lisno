@@ -43,7 +43,7 @@ async function fixture(id = "project-warning", duration = 48 * HOUR) {
     const seed = demoSeedData.users.find(user => user.role === role)!;
     return [role, { ...seed, id: `${id}-${role}`, name: `Fixture ${role}`, email: `${id}-${role}@example.test`, emailNormalized: `${id}-${role}@example.test` }];
   })) as Record<typeof roles[number], typeof demoSeedData.users[number]>;
-  // Only one active Super Admin is allowed across every project.
+  // Reuse the same Super Admin for fixtures spanning several projects.
   const existingAdmin = await UserModel.findOne({ role: "super_admin" }).lean();
   if (existingAdmin) users.super_admin = { ...users.super_admin, id: String(existingAdmin._id), email: String(existingAdmin.email), emailNormalized: String(existingAdmin.emailNormalized) };
   await UserModel.create(Object.values(users).filter(user => !existingAdmin || user.role !== "super_admin").map(user => ({ ...user, _id: user.id })));
@@ -167,13 +167,14 @@ describe("Mongo key collection advance warnings", () => {
     expect((await f.workspace.notifications(f.actors.designer)).total).toBe(0);
   });
 
-  it("requires the unique active Super Admin without blocking the assigned PM when unavailable", async () => {
+  it("delivers warnings to all active Super Admins and the assigned PM", async () => {
     const f = await fixture(); f.setTime(START + 24 * HOUR);
     const admin = demoSeedData.users.find(user => user.role === "super_admin")!;
-    await expect(UserModel.create({ ...admin, _id: "other-admin", email: "other-admin@example.test", emailNormalized: "other-admin@example.test" })).rejects.toMatchObject({ code: 11000 });
-    await UserModel.updateOne({ _id: f.actors.super_admin.id }, { $set: { active: false } });
-    expect(await f.scheduler().tick()).toMatchObject({ recorded: 1, missingRecipients: 1 });
-    expect((await ProjectManagerEventModel.find({ family: "key_collection" }).lean()).map(row => row.recipientIds)).toEqual([[f.actors.site_manager.id]]);
+    await UserModel.create({ ...admin, superAdminSeat: 2, _id: "other-admin", email: "other-admin@example.test", emailNormalized: "other-admin@example.test" });
+    expect(await f.scheduler().tick()).toMatchObject({ recorded: 3, missingRecipients: 0 });
+    const rows = await ProjectManagerEventModel.find({ family: "key_collection" }).lean();
+    expect(rows.map(row => row.recipientIds[0]).sort()).toEqual([f.actors.site_manager.id, f.actors.super_admin.id, "other-admin"].sort());
+    expect(await f.scheduler().tick()).toMatchObject({ recorded: 0, deduplicated: 3 });
   });
 
   it("skips completed/received/closed or invalid-source appointments", async () => {

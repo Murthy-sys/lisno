@@ -57,6 +57,7 @@ function SelectedPlan({ task, session, checking, onOpenProject, onOpenEstimate }
   if (denied || isDesignDenied(workflow.error)) return <KnowledgeText>This project workflow is unavailable for your current access.</KnowledgeText>;
   return <View style={styles.stack}>
     <KnowledgeCard title={task.projectName}><KnowledgeText>{task.clientName} · Design plan v{task.designPlanVersion} · {task.status.replaceAll("_", " ")}</KnowledgeText><KnowledgeText>{workflow.isError ? "Refresh the project workflow before making changes." : !fresh ? "Checking the current project workflow…" : availability?.message}</KnowledgeText>
+      {task.estimateChangeRequestNote ? <KnowledgeText>Client estimate change request: {task.estimateChangeRequestNote}</KnowledgeText> : null}
       {task.estimationWorkflowVersion === 3 ? <KnowledgeText>Design uses the current Client-approved quotation. Initial payment confirmation is optional for work-order release.</KnowledgeText> : task.estimationWorkflowVersion === 2 ? <KnowledgeText>Design begins after pre-estimate approval. Initial payment confirmation is optional for work-order release.</KnowledgeText> : null}
       {onOpenProject ? <Button label="Open project details" variant="quiet" disabled={blocked} onPress={() => onOpenProject(task.projectId)} /> : null}
       {task.estimationWorkflowVersion === 2 && task.leadId && onOpenEstimate ? <Button label="Review and edit post-estimate" variant="quiet" disabled={blocked} onPress={() => onOpenEstimate(task.leadId!)} /> : null}

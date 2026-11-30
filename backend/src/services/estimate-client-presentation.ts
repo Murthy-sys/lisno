@@ -1,3 +1,4 @@
+import { clientEstimateRequestState } from "./estimate-change-request.js";
 import { estimatePmcPaymentsAreValid, readEstimatePmcPaymentSplit, readEstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { presentEstimateInHouseResponse } from "./estimate-in-house-presentation.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
@@ -12,6 +13,7 @@ import { estimateProposalSchema } from "../domain/estimate-proposal.js";
 
 import { configuredEstimateParentIsValid, type ClientPublishedEstimateReview, type EstimateClientReviewSnapshot } from "../domain/estimate-client-review.js";
 import type { ClientQuotationProjectionService } from "./client-quotation-projection.service.js";
+import { readProjectNumber } from "../domain/project-number.js";
 import { normalizeEmail } from "../domain/email.js";
 import type { PublicUser } from "./auth.service.js";
 import { isDeepStrictEqual } from "node:util";
@@ -176,6 +178,7 @@ export function presentClientEstimate(
   projections?: { current?: EstimateClientReviewSnapshot; pre?: EstimateClientReviewSnapshot }
 ): Row | null {
   const collaborative = isCollaborativeEstimate(estimate);
+  if (actor.role === "client" && project?.clientId != null && project.clientId !== actor.id) return null;
   if ((collaborative || isEstimationWorkflowVersion(project?.estimationWorkflowVersion)) && actor.role !== "super_admin" &&
       (!project || project.clientId !== actor.id || String(project._id ?? project.id) !== estimate.projectId || lead.projectId !== estimate.projectId)) return null;
   estimate = { ...estimate, status: effectiveCommercialStatus(estimate) };
@@ -243,11 +246,13 @@ export function presentClientEstimate(
   const preApprovedReview = collaborative && preRound && preSnapshot.success && preRound.status === "approved" &&
     preRound.decision === "approve" && String(preRound._id ?? preRound.id) === estimate.estimation.preApproval?.reviewRoundId &&
     preRound.estimateVersion === estimate.estimation.preApproval?.estimateVersion &&
+    String(preRound.leadId) === String(estimate.leadId) && (actor.role === "super_admin" || preRound.recipientEmailNormalized === email) &&
     preRound.projectId === projectId && String(preRound.estimateId) === String(estimate._id ?? estimate.id)
     ? { reviewRoundId: String(preRound._id ?? preRound.id), estimateVersion: preRound.estimateVersion, snapshot: projections?.pre ?? clientScreenSnapshot(preSnapshot.data) }
     : null;
   return {
     id: String(estimate._id ?? estimate.id), leadId: String(estimate.leadId), projectId,
+    projectNumber: projectId && projectId === lead.projectId ? readProjectNumber(lead.projectNumber) : null,
     ownerId: estimate.ownerId, version, status: estimate.status,
     ...(collaborative ? { workflowVersion: estimate.estimation.workflowVersion, estimation: estimate.estimation, preApprovedReview,
       changesFromPre: preApprovedReview && snapshot ? comparePublishedEstimateSnapshots(preApprovedReview.snapshot, snapshot) : null } : {}),
@@ -260,8 +265,8 @@ export function presentClientEstimate(
     ...(snapshot?.roundOffPaise === undefined ? {} : { roundOffPaise: snapshot.roundOffPaise }),
     selectedMainBasketIds: stableDrawingMetadata ? snapshot?.selectedMainBasketIds ?? [] : [],
     selectedMainBasketClassifications: stableDrawingMetadata ? snapshot?.selectedMainBasketClassifications ?? [] : [],
-    rooms: collaborative ? snapshot?.rooms ?? [] : stableDrawingMetadata ? estimate.rooms ?? [] : [],
-    scopes: collaborative ? snapshot?.scopes ?? [] : stableDrawingMetadata ? estimate.scopes ?? [] : [],
+    rooms: snapshot?.rooms ?? [],
+    scopes: snapshot?.scopes ?? [],
     bedroomCount: snapshot?.bedroomCount ?? null,
     approvalRequired: estimate.approvalRequired ?? false,
     assignedManagerId: estimate.assignedManagerId ?? null,
@@ -286,6 +291,7 @@ export function presentClientEstimate(
       projectName: snapshot?.projectName ?? String(lead.projectName ?? ""),
       location: snapshot?.location ?? String(lead.location ?? "")
     },
+    ...(publishedReview && round ? { changeRequest: clientEstimateRequestState(estimate, round, project) } : {}),
     publishedReview, reviewSourceIssue
   };
 }

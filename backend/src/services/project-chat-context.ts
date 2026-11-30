@@ -8,7 +8,7 @@ import type { Clock } from "./workflow.js";
 export async function authenticatedChatUser(tx: ChatTransaction, actor: ChatActor, clock: Clock, permission: PermissionCode = "chat.read") {
   if (!Number.isFinite(actor.expiresAt) || actor.expiresAt * 1000 <= clock().getTime()) throw new ApiError(401, "TOKEN_EXPIRED", "Authentication token has expired.");
   const user = await tx.app.findUserById(actor.id);
-  if (!user || !user.active || user.role !== actor.role || (user.sessionVersion ?? 1) !== actor.sessionVersion) throw new ApiError(401, "INVALID_TOKEN", "Authentication token is no longer valid.");
+  if (!user || !user.active || user.deletedAt || user.role !== actor.role || (user.sessionVersion ?? 1) !== actor.sessionVersion) throw new ApiError(401, "INVALID_TOKEN", "Authentication token is no longer valid.");
   if (!hasPermission(user.role, permission)) chatForbidden();
   return user;
 }

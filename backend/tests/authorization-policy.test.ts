@@ -309,20 +309,20 @@ describe("authorization policy", () => {
 
   it("restricts estimate collaboration and project invitations to their participating roles", () => {
     const grants = {
-      "estimation.quotation.read": ["client", "designer", "estimator_sales", "super_admin"],
-      "estimation.quotation.edit": ["client", "designer", "estimator_sales", "super_admin"],
+      "estimation.quotation.read": ["designer", "estimator_sales", "super_admin"],
+      "estimation.quotation.edit": ["designer", "estimator_sales", "super_admin"],
       "estimation.quotation.unlock": ["designer", "estimator_sales", "super_admin"],
       "projects.design_team.read": ["designer", "super_admin"],
       "projects.design_team.manage": ["designer", "super_admin"],
-      "estimation.dimensions.update": ["client", "designer", "estimator_sales", "super_admin"],
-      "estimation.tiers.read": ["client", "designer", "estimator_sales", "super_admin"],
-      "estimation.tiers.select": ["client", "designer", "estimator_sales", "super_admin"],
+      "estimation.dimensions.update": ["designer", "estimator_sales", "super_admin"],
+      "estimation.tiers.read": ["designer", "estimator_sales", "super_admin"],
+      "estimation.tiers.select": ["designer", "estimator_sales", "super_admin"],
       "projects.client_invitation.read": ["admin", "estimator_sales", "super_admin"],
       "projects.client_invitation.manage": ["admin", "estimator_sales", "super_admin"],
       "identity.project_invitation.accept": ["client", "super_admin"],
-      "estimation.requirements.read": ["client", "designer", "estimator_sales", "super_admin"],
-      "estimation.requirements.create": ["client", "super_admin"],
-      "estimation.requirements.update": ["client", "super_admin"],
+      "estimation.requirements.read": ["designer", "estimator_sales", "super_admin"],
+      "estimation.requirements.create": ["super_admin"],
+      "estimation.requirements.update": ["super_admin"],
       "estimation.requirements.resolve": ["designer", "estimator_sales", "super_admin"],
       "estimation.review.withdraw": ["designer", "estimator_sales", "super_admin"],
       "estimation.preparation.release": ["designer", "estimator_sales", "super_admin"]
@@ -581,7 +581,7 @@ describe("authorization policy", () => {
       expect(hasPermission("procurement", permission)).toBe(false);
     }
   });
-  it("grants only Procurement and the sole Super Admin the three vendor KPI operations", () => {
+  it("grants only Procurement and Super Admins the three vendor KPI operations", () => {
     expect(PERMISSION_CODES.slice(-(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length), -VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_KPI_PERMISSIONS);
     for (const role of ROLE_CODES) for (const permission of VENDOR_KPI_PERMISSIONS)
       expect(hasPermission(role, permission), `${role} ${permission}`).toBe(role === "procurement" || role === "super_admin");
@@ -729,7 +729,6 @@ describe("vendor-scoped actor guard", () => {
     const store: AiEstimatorKnowledgeActorStore = {
       coordinateAuthorizationMutation: vi.fn(async received => { expect(received).toBe(session); calls.push("coordinate"); }),
       findActor: vi.fn(async (_id, received) => { expect(received).toBe(session); calls.push("actor"); return stored; }),
-      countActiveSuperAdmins: vi.fn(async () => { throw new Error("Procurement must not use the sole-Super-Admin count"); })
     };
     const guard = createAiEstimatorKnowledgeVendorActorGuard(store);
     await expect(guard.requireReadActor(procurement, session)).resolves.toEqual({ id: procurement.id, role: "procurement" });
@@ -747,21 +746,19 @@ describe("vendor-scoped actor guard", () => {
     const guard = createAiEstimatorKnowledgeVendorActorGuard({
       coordinateAuthorizationMutation: vi.fn(async () => undefined),
       findActor: vi.fn(async () => value),
-      countActiveSuperAdmins: vi.fn(async () => 1)
     });
     await expect(guard.requireMutationActor(procurement, session)).rejects.toMatchObject({ status });
   });
 
-  it("rejects other roles while retaining the sole active Super Admin check", async () => {
-    const countActiveSuperAdmins = vi.fn(async () => 2);
+  it("accepts each active Super Admin and rejects an ordinary admin", async () => {
     const guard = createAiEstimatorKnowledgeVendorActorGuard({
       coordinateAuthorizationMutation: vi.fn(async () => undefined),
-      findActor: vi.fn(async id => ({ id, role: id === "admin" ? "admin" : "super_admin", active: true })),
-      countActiveSuperAdmins
+      findActor: vi.fn(async id => ({ id, role: id === "admin" ? "admin" : "super_admin", active: true }))
     });
     await expect(guard.requireReadActor({ ...procurement, id: "admin", role: "admin" })).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
-    await expect(guard.requireReadActor({ ...procurement, id: "super", role: "super_admin" })).rejects.toMatchObject({ status: 409, code: "SOLE_SUPER_ADMIN_REQUIRED" });
-    expect(countActiveSuperAdmins).toHaveBeenCalledTimes(1);
+    for (const id of ["super-a", "super-b", "super-c"]) {
+      await expect(guard.requireReadActor({ ...procurement, id, role: "super_admin" })).resolves.toEqual({id, role: "super_admin"});
+    }
   });
 });
 
@@ -784,7 +781,6 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
         role: actor.role,
         active: true
       })),
-      countActiveSuperAdmins: vi.fn(async () => 1),
       ...overrides
     };
   }
@@ -798,16 +794,9 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
       expect(receivedSession).toBe(session);
       return { id: actor.id, role: "super_admin" as const, active: true };
     });
-    const countActiveSuperAdmins = vi.fn(async (
-      receivedSession?: ClientSession
-    ) => {
-      expect(receivedSession).toBe(session);
-      return 1;
-    });
     const guard = createAiEstimatorKnowledgeActorGuard(store({
       coordinateAuthorizationMutation: coordinate,
-      findActor,
-      countActiveSuperAdmins
+      findActor
     }));
 
     await expect(guard.requireReadActor(actor, session)).resolves.toEqual({
@@ -816,21 +805,19 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
     });
     expect(coordinate).not.toHaveBeenCalled();
     expect(findActor).toHaveBeenCalledWith(actor.id, session);
-    expect(countActiveSuperAdmins).toHaveBeenCalledWith(session);
   });
 
   it.each([
-    ["inactive", { id: actor.id, role: "super_admin" as const, active: false }, 1, 401, "INVALID_TOKEN"],
-    ["stale role", { id: actor.id, role: "admin" as const, active: true }, 1, 401, "INVALID_TOKEN"],
-    ["multiple Super Admins", { id: actor.id, role: "super_admin" as const, active: true }, 2, 409, "SOLE_SUPER_ADMIN_REQUIRED"]
+    ["inactive", { id: actor.id, role: "super_admin" as const, active: false }, 401, "INVALID_TOKEN"],
+    ["stale role", { id: actor.id, role: "admin" as const, active: true }, 401, "INVALID_TOKEN"],
+    ["wrong identity", { id: "different-admin", role: "super_admin" as const, active: true }, 401, "INVALID_TOKEN"]
   ])(
     "fails closed on reads for %s",
-    async (_label, storedActor, count, status, code) => {
+    async (_label, storedActor, status, code) => {
       const coordinate = vi.fn(async () => undefined);
       const guard = createAiEstimatorKnowledgeActorGuard(store({
         coordinateAuthorizationMutation: coordinate,
-        findActor: vi.fn(async () => storedActor),
-        countActiveSuperAdmins: vi.fn(async () => count)
+        findActor: vi.fn(async () => storedActor)
       }));
 
       await expect(guard.requireReadActor(actor)).rejects.toMatchObject({
@@ -841,7 +828,7 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
     }
   );
 
-  it("coordinates, reloads, and verifies the sole active Super Admin in order", async () => {
+  it("coordinates, reloads, and verifies the active Super Admin in order", async () => {
     const calls: string[] = [];
     const actorStore = store({
       coordinateAuthorizationMutation: vi.fn(async (receivedSession) => {
@@ -853,11 +840,6 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
         expect(receivedSession).toBe(session);
         calls.push("actor");
         return { id: actor.id, role: "super_admin", active: true };
-      }),
-      countActiveSuperAdmins: vi.fn(async (receivedSession) => {
-        expect(receivedSession).toBe(session);
-        calls.push("count");
-        return 1;
       })
     });
 
@@ -865,7 +847,7 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
       createAiEstimatorKnowledgeActorGuard(actorStore)
         .requireMutationActor(actor, session)
     ).resolves.toEqual({ id: actor.id, role: "super_admin" });
-    expect(calls).toEqual(["coordinate", "actor", "count"]);
+    expect(calls).toEqual(["coordinate", "actor"]);
   });
 
   it.each([
@@ -898,19 +880,6 @@ describe("AI Estimator Knowledge mutation actor guard", () => {
     ).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
   });
 
-  it.each([0, 2])(
-    "rejects the active Super Admin invariant when the count is %i",
-    async (count) => {
-      const guard = createAiEstimatorKnowledgeActorGuard(store({
-        countActiveSuperAdmins: vi.fn(async () => count)
-      }));
-
-      await expect(guard.requireMutationActor(actor, session)).rejects.toMatchObject({
-        status: 409,
-        code: "SOLE_SUPER_ADMIN_REQUIRED"
-      });
-    }
-  );
 });
 
 

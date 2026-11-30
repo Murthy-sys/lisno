@@ -6,35 +6,16 @@ import { RepositoryConflictError } from "../src/repositories/types.js";
 import { demoSeedData } from "../src/seed/data.js";
 
 describe("memory repository", () => {
-  it("rejects a second Super Admin in seeds and direct repository mutations", async () => {
-    const duplicateSeed = structuredClone(demoSeedData);
-    duplicateSeed.users.push({
-      ...structuredClone(duplicateSeed.users[0]!),
-      id: "user-super-admin-second",
-      email: "second-super-admin@example.test",
-      emailNormalized: "second-super-admin@example.test",
-      role: "super_admin"
-    });
-    expect(() => createMemoryRepository(duplicateSeed)).toThrow(
-      "Only one Super Admin account is allowed."
-    );
-
+  it("admits three active Super Admins and rejects a fourth account or promotion", async () => {
     const repository = createMemoryRepository(structuredClone(demoSeedData));
-    await expect(
-      repository.createUser({
-        name: "Second Super Admin",
-        email: "second-super-admin@example.test",
-        passwordHash: "hash",
-        role: "super_admin"
-      })
-    ).rejects.toThrow("Only one Super Admin account is allowed.");
-    await expect(
-      repository.updateUser("user-admin", 1, {
-        role: "super_admin",
-        updatedAt: "2026-08-23T12:00:00.000Z"
-      })
-    ).rejects.toThrow("Only one Super Admin account is allowed.");
-    await expect(repository.countActiveUsersByRole("super_admin")).resolves.toBe(1);
+    for (const number of [2, 3]) await repository.createUser({
+      name: "Additional administrator", email: `admin${number}@example.test`, passwordHash: "hash", role: "super_admin"
+    });
+    await expect(repository.createUser({ name: "Fourth", email: "fourth@example.test", passwordHash: "hash", role: "super_admin" }))
+      .rejects.toMatchObject({ code: "SUPER_ADMIN_CAPACITY_REACHED" });
+    await expect(repository.updateUser("user-admin", 1, { role: "super_admin", updatedAt: "2026-08-23T12:00:00.000Z" }))
+      .rejects.toMatchObject({ code: "SUPER_ADMIN_CAPACITY_REACHED" });
+    expect(await repository.countActiveUsersByRole("super_admin")).toBe(3);
   });
 
   it("stores nullable Admin project relationships and rejects duplicate linked leads", async () => {

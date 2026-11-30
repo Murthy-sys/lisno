@@ -1,3 +1,5 @@
+import { newQuotationLifecycle } from "../../src/domain/estimation-lifecycle.js";
+import { quotationSnapshotDigest } from "../../src/services/quotation-digest.js";
 import { createProjectDesignWorkflow } from "../../src/domain/design-workflow.js";
 import { emptyDesignWorkflowState } from "../../src/domain/design-workflow-state.js";
 import { createMemoryRepository } from "../../src/repositories/memory.js";
@@ -10,6 +12,23 @@ import { createProjectService } from "../../src/services/project.service.js";
 
 export const CHOICE_NOW = new Date("2026-11-27T12:00:00.000Z");
 export const KEYS_AT = "2026-11-26T10:00:00.000Z";
+export function approvedChoiceEstimate(projectId: string, clientId: string) {
+  const snapshot = { clientName: "Client", projectName: "Home", location: "Pune", propertyType: "residential",
+    rooms: [], scopes: [], lineItems: [], subtotal: 100, gst: 0, total: 100 };
+  const sourceDigest = quotationSnapshotDigest(snapshot);
+  const estimation = { ...newQuotationLifecycle(), phase: "post" as const,
+    preApproval: { reviewRoundId: "execution-pre-round", estimateVersion: 3, approvedAt: KEYS_AT } };
+  const estimate = { id: "execution-estimate", projectId, leadId: "execution-lead", version: 4, status: "client_approved" as const,
+    ...snapshot, clientDecisionAt: KEYS_AT, clientDecisionSource: "client_portal" as const, approvedBaseline: null,
+    clientReview: null, assignedAdminId: "execution-admin", createdAt: KEYS_AT, updatedAt: KEYS_AT };
+  const round = { id: "execution-pre-round", projectId, leadId: estimate.leadId, estimateId: estimate.id, estimateVersion: 3,
+    sendGeneration: 1, status: "approved" as const, decision: "approve" as const, decisionSource: "client_portal" as const,
+    decidedById: clientId, decidedAt: KEYS_AT, createdAt: KEYS_AT, proofValid: false, phase: "pre" as const,
+    workflowVersion: 3 as const, estimateSnapshot: snapshot, sourceDigest, submittedById: "execution-sales", pricedRevision: 1,
+    salesApproval: { actorId: "execution-sales", estimateVersion: 3, pricedRevision: 1, sourceDigest, approvedAt: KEYS_AT } };
+  return { estimate, estimation, round };
+}
+
 export function executionChoiceFixture(configure?: (seed: SeedData) => void) {
   const seed = structuredClone(demoSeedData), project = seed.projects[0]!;
   const users = Object.fromEntries(["client", "designer", "admin", "super_admin", "finance_head", "design_manager", "estimator_sales"].map(role => {
@@ -28,8 +47,7 @@ export function executionChoiceFixture(configure?: (seed: SeedData) => void) {
   seed.projectAccessGrants.push({ id: "choice-admin-scope", projectId: project.id, userId: users.admin!.id, module: "projects", source: "admin_initiator", active: true,
     grantedById: users.admin!.id, grantedAt: KEYS_AT, revokedAt: null, revokedById: null, revocationReason: null, version: 1, createdAt: KEYS_AT, updatedAt: KEYS_AT, accessRequestId: null });
   const state = { ...emptyDesignWorkflowState(project.id), version: 3, initialPaymentAt: KEYS_AT };
-  state.stages = { internal_kickoff: { completedAt: KEYS_AT }, client_kickoff: { completedAt: KEYS_AT },
-    key_collection: { handedOverAt: KEYS_AT, receivedAt: KEYS_AT, completedAt: KEYS_AT } };
+  seed.estimateSummaries = [approvedChoiceEstimate(project.id, client.id).estimate];
   seed.designWorkflowStates = [state];
   seed.projects[1]!.clientId = otherClient.id;
   seed.projects[1]!.designWorkflowStages = createProjectDesignWorkflow(seed.projects[1]!.id);

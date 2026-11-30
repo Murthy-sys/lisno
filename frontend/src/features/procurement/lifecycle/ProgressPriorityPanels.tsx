@@ -26,8 +26,8 @@ function PriorityPanel({ priority, items, round, unavailable, loading, statusMes
   const checked = round?.members.filter(member => member.item.priority === priority && member.check).length;
   const count = unavailable ? unavailable : `${items.length} ${items.length === 1 ? "item" : "items"}${round && round.version > 0 ? ` · ${checked} of ${items.length} checked` : ""}`;
   const state = loading ? "Loading project records" : unavailable ? "Refresh project records" : groupState(priority, items, round, statusMessage);
-  return <details className="lc-priority" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary aria-label={`${label}: ${count}. ${state}`}><span className="lc-priority-heading"><strong>{label}</strong><span className="lc-priority-count">{count}</span><span className="lc-priority-state">{state}</span></span></summary>
+  return <details className="lc-priority ui-expansion-panel" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="ui-expansion-trigger" aria-label={`${label}: ${count}. ${state}`}><span className="lc-priority-heading"><strong>{label}</strong><span className="lc-priority-count">{count}</span><span className="lc-priority-state">{state}</span></span></summary>
     <div className="lc-priority-content">
       {unavailable ? <p className="lc-muted">{loading ? "Loading appointed items and review checks." : "Item records are unavailable. Refresh before reviewing this priority."}</p> : items.length ? items.map(renderItem) : <p className="lc-muted">No {label} items in {round ? "this review round" : "the current appointed work"}.</p>}
     </div>

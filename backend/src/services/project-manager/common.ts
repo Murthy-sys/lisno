@@ -30,22 +30,21 @@ export function pmTransaction<T>(run: (session: ClientSession) => Promise<T>): P
 export async function requirePMProject(actor: PublicUser, projectId: string, session?: ClientSession, mutation = false, roles: readonly string[] = ["site_manager"]): Promise<PMRow> {
   if (mutation && !session?.inTransaction()) throw new Error("PM mutations require a transaction.");
   if (mutation) await AuthorizationCoordinationModel.updateOne({ _id: "authorization" }, { $inc: { revision: 1 }, $set: { updatedAt: new Date() } }, { upsert: true, session });
-  const user = await UserModel.findOne({ _id: actor.id, active: true, role: actor.role }).session(session ?? null).lean();
+  const user = await UserModel.findOne({ _id: actor.id, active: true, deletedAt: null, role: actor.role }).session(session ?? null).lean();
   if (!user || !roles.includes(actor.role)) pmMissing();
   const project = mutation
     ? await ProjectModel.findOneAndUpdate({ _id: projectId }, { $inc: { siteCompletionFenceEpoch: 1 } }, { session, returnDocument: "after", timestamps: false }).lean()
     : await ProjectModel.findById(projectId).session(session ?? null).lean();
   if (!project) pmMissing();
   const ownership = await resolveProjectManagerAssignment(projectId, session);
-  if (actor.role === "super_admin") { if (await UserModel.countDocuments({ role: "super_admin", active: true }).session(session ?? null) !== 1) pmMissing(); }
-  else if (actor.role === "site_manager") {
+  if (actor.role === "site_manager") {
     if (ownership.state !== "assigned" || ownership.ownerId !== actor.id) pmMissing();
   }
   else if (actor.role === "designer") { if (!(project.assignedDesignerIds ?? []).includes(actor.id)) pmMissing(); }
   else if (actor.role === "client") { if (project.clientId !== actor.id) pmMissing(); }
   else if (actor.role === "design_manager" || actor.role === "design_head") { if (project.managerId !== actor.id) pmMissing(); }
   else if (actor.role === "vendor") { if (!actor.vendorId || user.vendorId !== actor.vendorId) pmMissing(); }
-  else {
+  else if (actor.role !== "super_admin") {
     const kind = actor.role === "procurement" ? "procurement" : "finance";
     const tasks = await ProjectWorkflowTaskModel.find({ projectId, kind, assigneeRole: actor.role, supersededAt: null }).session(session ?? null).lean();
     if (tasks.length !== 1 || tasks[0]?.assigneeUserId !== actor.id) pmMissing();

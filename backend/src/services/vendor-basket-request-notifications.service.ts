@@ -41,36 +41,38 @@ export async function appendSubmittedBasketNotification(input: SubmittedBasketNo
   if (request.requesterId !== requester.id || request.status !== "pending") {
     throw new Error("Basket submission notification does not match its pending request.");
   }
-  const candidates = await UserModel.find({ role: "super_admin", active: true })
-    .select({ _id: 1 }).limit(2).session(session).lean().exec();
-  if (candidates.length !== 1) {
-    throw new ApiError(409, "SOLE_SUPER_ADMIN_REQUIRED", "Exactly one active Super Admin is required.");
+  const candidates = await UserModel.find({ role: "super_admin", active: true, deletedAt: null })
+    .select({ _id: 1 }).sort({ _id: 1 }).session(session).lean().exec();
+  if (!candidates.length) {
+    throw new ApiError(409, "SUPER_ADMIN_REQUIRED", "An active Super Admin is required.");
   }
-  // This uses the same authorization coordination record as identity mutations.
-  // A concurrent recipient role/status change forces the submission to retry.
-  const recipient = await aiEstimatorKnowledgeActorGuard.requireMutationActor({
-    id: String(candidates[0]!._id), role: "super_admin", name: "", email: ""
-  }, session);
   const persistedRequest = await VendorBasketRequestModel.exists({ _id: request.id, requesterId: requester.id, status: "pending" }).session(session);
   if (!persistedRequest) throw new Error("Basket submission notification requires its persisted pending request.");
   const target = request.target ?? { kind: "new_main_basket" as const };
-  await VendorBasketRequestNotificationModel.updateOne(
-    { recipientId: recipient.id, requestId: request.id },
-    { $setOnInsert: {
-      _id: `basket-request-notification-${randomUUID()}`,
-      recipientId: recipient.id, requestId: request.id, proposalId: request.proposalId ?? null,
-      ...(request.kind === "configuration_sub_basket" ? { requestKind: request.kind } : {}),
-      targetKind: target.kind,
-      targetParentBasketId: target.kind === "new_sub_basket" ? target.basketId : null,
-      targetParentName: target.kind === "new_sub_basket" ? request.targetParentName ?? null : null,
-      proposedName: request.proposedName, vendorName: request.vendorName,
-      requesterId: requester.id,
-      requesterName: requester.name.normalize("NFKC").trim().replace(/\s+/gu, " ").slice(0, 240)
-        || (request.kind === "configuration_sub_basket" ? "Configuration" : "Procurement"),
-      createdAt: new Date(request.createdAt), readAt: null
-    } },
-    { upsert: true, session, runValidators: true }
-  ).exec();
+  for (const candidate of candidates) {
+    // This uses the same authorization coordination record as identity mutations.
+    // A concurrent recipient role/status change forces the submission to retry.
+    const recipient = await aiEstimatorKnowledgeActorGuard.requireMutationActor({
+      id: String(candidate._id), role: "super_admin", name: "", email: ""
+    }, session);
+    await VendorBasketRequestNotificationModel.updateOne(
+      { recipientId: recipient.id, requestId: request.id },
+      { $setOnInsert: {
+        _id: `basket-request-notification-${randomUUID()}`,
+        recipientId: recipient.id, requestId: request.id, proposalId: request.proposalId ?? null,
+        ...(request.kind === "configuration_sub_basket" ? { requestKind: request.kind } : {}),
+        targetKind: target.kind,
+        targetParentBasketId: target.kind === "new_sub_basket" ? target.basketId : null,
+        targetParentName: target.kind === "new_sub_basket" ? request.targetParentName ?? null : null,
+        proposedName: request.proposedName, vendorName: request.vendorName,
+        requesterId: requester.id,
+        requesterName: requester.name.normalize("NFKC").trim().replace(/\s+/gu, " ").slice(0, 240)
+          || (request.kind === "configuration_sub_basket" ? "Configuration" : "Procurement"),
+        createdAt: new Date(request.createdAt), readAt: null
+      } },
+      { upsert: true, session, runValidators: true }
+    ).exec();
+  }
 }
 
 export function createVendorBasketRequestNotificationService(options: { now?: Clock } = {}) {

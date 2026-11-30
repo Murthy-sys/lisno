@@ -33,8 +33,8 @@ const facts = (dueDate: string | null = null, remainingPaise: number | null = nu
 export async function lifecycleAlertRecipients(projectId: string, session: ClientSession): Promise<{ recipients: LifecycleRow[]; procurement: LifecycleRow | null }> {
   const tasks = await ProjectWorkflowTaskModel.find({ projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null }).session(session).lean();
   const procurement = tasks.length === 1 ? await UserModel.findOne({ _id: tasks[0]!.assigneeUserId, role: "procurement", active: true }).session(session).lean() : null;
-  const admins = await UserModel.find({ role: "super_admin", active: true }).limit(2).session(session).lean();
-  return { recipients: [...(procurement ? [procurement] : []), ...(admins.length === 1 ? admins : [])], procurement };
+  const admins = await UserModel.find({ role: "super_admin", active: true, deletedAt: null }).session(session).lean();
+  return { recipients: [...(procurement ? [procurement] : []), ...admins], procurement };
 }
 
 /** Canonical read projection shared by publication and feed revalidation. Never writes. */
@@ -111,8 +111,7 @@ export async function readProcurementSchedulerHealth(at = new Date()): Promise<P
 
 async function requireFeedActor(actor: PublicUser, session: ClientSession): Promise<void> {
   if (!["procurement", "super_admin"].includes(actor.role)) lcMissing();
-  if (!await UserModel.exists({ _id: actor.id, role: actor.role, active: true }).session(session)) lcMissing();
-  if (actor.role === "super_admin" && await UserModel.countDocuments({ role: "super_admin", active: true }).session(session) !== 1) lcMissing();
+  if (!await UserModel.exists({ _id: actor.id, role: actor.role, active: true, deletedAt: null }).session(session)) lcMissing();
 }
 async function feedScope(actor: PublicUser, session: ClientSession): Promise<Record<string, unknown>> {
   await requireFeedActor(actor, session);

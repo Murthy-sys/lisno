@@ -1,3 +1,4 @@
+import { seatUsage, type SuperAdminSeatUsage } from "../domain/super-admin-seats.js";
 import { readUserLanguages, userKnownLanguagesSchema, userPreferredLanguageSchema } from "../domain/user-languages.js";
 import type { ProjectLanguage } from "../contracts/project-initiation.js";
 import { userAuthorizationVersion } from "../domain/user-authorization-version.js";
@@ -76,6 +77,7 @@ export interface UserInvitationPage {
   items: UserInvitationDto[];
   total: number;
   invitableRoles: readonly InvitableRole[];
+  superAdminSeats: SuperAdminSeatUsage;
 }
 
 export interface CreateUserInvitationInput {
@@ -249,7 +251,7 @@ export function createUserInvitationService(
     createForProcurement: (authority, command) => createForVendorSource(authority, command),
 
     async list(actor, filters, pagination) {
-      await requireSoleSuperAdmin(repository, actor);
+      await requireActiveSuperAdmin(repository, actor);
       const page = await repository.pageUserInvitations(
         filters,
         pagination,
@@ -263,6 +265,7 @@ export function createUserInvitationService(
           return stored ? presentRecord(repository, stored, clock().toISOString()) : dto;
         })),
         total: page.total,
+        superAdminSeats: seatUsage(await repository.readSuperAdminSeatLedger(clock().toISOString())),
         invitableRoles: ACTIVE_INVITABLE_ROLE_CODES
       };
     },
@@ -276,7 +279,7 @@ export function createUserInvitationService(
 
       const created = await repository.runInTransaction(async (transaction) => {
         await transaction.coordinateAuthorizationMutation();
-        const storedActor = await requireSoleSuperAdmin(transaction, actor);
+        const storedActor = await requireActiveSuperAdmin(transaction, actor);
         if (isReservedDemoEmail(createInput.emailNormalized)) emailNotAllowed();
         if (createInput.vendorId) await assertVendorInvitationTarget(transaction, createInput.vendorId);
 
@@ -384,7 +387,7 @@ export function createUserInvitationService(
 
       const resent = await repository.runInTransaction(async (transaction) => {
         await transaction.coordinateAuthorizationMutation();
-        const storedActor = await requireSoleSuperAdmin(transaction, actor);
+        const storedActor = await requireActiveSuperAdmin(transaction, actor);
         await transaction.coordinateClientEmail(discovered!.emailNormalized);
         const current = await transaction.findUserInvitationById(invitationId);
         if (!current) notFound();
@@ -449,7 +452,7 @@ export function createUserInvitationService(
 
       const revoked = await repository.runInTransaction(async (transaction) => {
         await transaction.coordinateAuthorizationMutation();
-        const storedActor = await requireSoleSuperAdmin(transaction, actor);
+        const storedActor = await requireActiveSuperAdmin(transaction, actor);
         await transaction.coordinateClientEmail(discovered!.emailNormalized);
         const current = await transaction.findUserInvitationById(invitationId);
         if (!current) notFound();
@@ -558,7 +561,7 @@ export function createUserInvitationService(
             authorizedClientIds: [],
             createdAt: acceptedAt,
             updatedAt: acceptedAt
-          });
+          }, current!.role === "super_admin" ? current!.id : undefined);
           if (createdUser.emailNormalized !== current!.emailNormalized) {
             invitationUnavailable();
           }
@@ -736,18 +739,12 @@ function parseCreateInput(input: CreateUserInvitationInput): NormalizedCreateInp
   }
 }
 
-async function requireSoleSuperAdmin(
+async function requireActiveSuperAdmin(
   repository: AppRepository,
   actor: PublicUser
 ): Promise<UserRecord> {
   const storedActor = await requireActor(repository, actor);
   if (storedActor.role !== "super_admin") forbidden();
-  const activeSuperAdmins = (await repository.listUsers()).filter(
-    (user) => user.active && user.role === "super_admin"
-  );
-  if (activeSuperAdmins.length !== 1 || activeSuperAdmins[0]?.id !== storedActor.id) {
-    invalidToken();
-  }
   return storedActor;
 }
 
@@ -1102,13 +1099,7 @@ function forbidden(): never {
   );
 }
 
-function invalidToken(): never {
-  throw new ApiError(
-    401,
-    "INVALID_TOKEN",
-    "Authentication token is invalid."
-  );
-}
+
 
 function accountExists(): never {
   throw new ApiError(
@@ -1160,5 +1151,5 @@ export async function invitationAuthorityMatches(repository: AppRepository, invi
     return email.success && normalizeInvitationEmail(email.data) === authority.emailNormalized;
   }
   const issuer = await repository.findUserById(invitation.tokenIssuedById);
-  return !!issuer && issuer.active && issuer.role === "super_admin" && userAuthorizationVersion(issuer) === invitation.tokenIssuerVersion && (await repository.countActiveUsersByRole("super_admin")) === 1;
+  return !!issuer && issuer.active && !issuer.deletedAt && issuer.role === "super_admin" && userAuthorizationVersion(issuer) === invitation.tokenIssuerVersion;
 }

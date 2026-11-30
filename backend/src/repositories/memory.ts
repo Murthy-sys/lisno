@@ -1,3 +1,5 @@
+import { availableSuperAdminSeat, requireRemainingSuperAdmin, SUPER_ADMIN_SEATS } from "../domain/super-admin-seats.js";
+import { materialSelectionSaveIsValid } from "../domain/material-selections.js";
 import { userAuthorizationVersion } from "../domain/user-authorization-version.js";
 import { executionChoicePreservationIssue } from "../domain/project-execution-choice.js";
 import { readUserLanguages, sameUserLanguages } from "../domain/user-languages.js";
@@ -129,6 +131,7 @@ const mutationMethods = new Set<keyof AppRepository>([
   "saveWorkflowTimelineConfiguration",
   "saveProjectInitiationDefaults",
   "saveDesignRequirementsState",
+  "saveMaterialSelection",
   "saveDesignWorkflowState",
   "createWorkflowUom",
   "referenceWorkflowUoms",
@@ -296,6 +299,19 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
   };
 
   const implementation: AppRepository = {
+    async findMaterialSelectionSource(projectId) {
+      if (!state.projects.some(project => project.id === projectId)) return null;
+      return clone(state.materialSelectionSources?.find(source => source.projectId === projectId) ?? { projectId, lines: [], issues: [] });
+    },
+    async listMaterialSelections(projectId) { return clone(state.materialSelectionStates?.filter(row => row.projectId === projectId) ?? []); },
+    async saveMaterialSelection(next, expectedVersion) {
+      state.materialSelectionStates ??= [];
+      const index = state.materialSelectionStates.findIndex(row => row.id === next.id);
+      if (!materialSelectionSaveIsValid(state.materialSelectionStates[index] ?? null, next, expectedVersion)) throw new RepositoryConflictError("Material selection history or version changed.");
+      const saved = clone({ ...next, version: expectedVersion + 1 });
+      if (index === -1) state.materialSelectionStates.push(saved); else state.materialSelectionStates[index] = saved;
+      return clone(saved);
+    },
     async findDesignRequirementsSource(projectId) {
       const project = state.projects.find(row => row.id === projectId);
       if (!project) return null;
@@ -333,7 +349,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const source = state.procurementVendorInvitationSources?.find(row => row.sourceIntentId === sourceIntentId);
       if (!source || state.vendorInvitationTargets?.find(row => row.id === source.vendorId)?.status !== "active") return null;
       const issuer = state.users.find(row => row.id === source.actorId);
-      if (!issuer?.active || userAuthorizationVersion(issuer) !== source.actorVersion || !hasPermission(issuer.role, "procurement.vendor_access.manage") || !hasPermission(issuer.role, "procurement.vendor_directory.read") || (issuer.role === "super_admin" && state.users.filter(row => row.active && row.role === "super_admin").length !== 1)) return null;
+      if (!issuer?.active || userAuthorizationVersion(issuer) !== source.actorVersion || !hasPermission(issuer.role, "procurement.vendor_access.manage") || !hasPermission(issuer.role, "procurement.vendor_directory.read")) return null;
       return clone(source);
     },
     async findVendorWorkInvitationSource(sourceIntentId) {
@@ -880,6 +896,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
 
     async createUserInvitation(input) {
       const record = normalizeNewMemoryInvitation(input);
+      if (record.role === "super_admin") availableSuperAdminSeat(await implementation.readSuperAdminSeatLedger(record.issuedAt));
       ensureUniqueId(state.userInvitations, record.id, "User invitation");
       assertInvitationCanInsert(state, record);
       state.userInvitations.push(record);
@@ -912,6 +929,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         id,
         expectedVersion
       );
+      if (current.role === "super_admin") availableSuperAdminSeat(await implementation.readSuperAdminSeatLedger(change.issuedAt, id));
       if (change.tokenGeneration !== current.tokenGeneration + 1) {
         throw new RepositoryConflictError(
           `User invitation ${id} has an invalid token generation.`
@@ -1303,7 +1321,13 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       return memorySuperAdminDashboardWorkforce(state, input);
     },
 
-    async createUser(input: NewUser) {
+    async readSuperAdminSeatLedger(asOf, excludingInvitationId) {
+      const occupied = state.users.filter(user => user.role === "super_admin" && user.active && !user.deletedAt).map(user => user.superAdminSeat ?? null);
+      const reserved = state.userInvitations.filter(invitation => invitation.role === "super_admin" && invitation.status === "pending" && invitation.expiresAt > asOf && invitation.id !== excludingInvitationId).length;
+      return { occupied, reserved };
+    },
+
+    async createUser(input: NewUser, reservationId?: string) {
       if (input.role === "program_manager") throw new RepositoryConflictError("The legacy Program Manager role cannot create new identities.");
       if ((input.role === "vendor") !== (typeof input.vendorId === "string" && VENDOR_ID_PATTERN.test(input.vendorId))) {
         throw new RepositoryConflictError("Vendor membership is required only for Vendor users.");
@@ -1312,13 +1336,9 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       if (state.users.some((user) => user.emailNormalized === emailNormalized)) {
         throw new RepositoryConflictError(`User email ${emailNormalized} already exists.`);
       }
-      if (
-        input.role === "super_admin" &&
-        state.users.some((user) => user.role === "super_admin")
-      ) {
-        throw new RepositoryConflictError("Only one Super Admin account is allowed.");
-      }
       const createdAt = input.createdAt ?? nextIso();
+      const superAdminSeat = input.role === "super_admin" && input.active !== false
+        ? availableSuperAdminSeat(await implementation.readSuperAdminSeatLedger(createdAt, reservationId)) : undefined;
       const record: UserRecord = {
         id: input.id ?? nextId("user"),
         name: input.name,
@@ -1330,6 +1350,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         ...readUserLanguages(input),
         passwordHash: input.passwordHash,
         role: input.role,
+        ...(superAdminSeat ? { superAdminSeat } : {}),
         ...(input.role === "vendor" ? { vendorId: input.vendorId } : {}),
         active: input.active ?? true,
         accountKind: input.accountKind ?? "standard",
@@ -1407,7 +1428,8 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         throw new RepositoryNotFoundError(`User ${userId} was not found.`);
       }
       const current = state.users[index]!;
-      if (current.role === "super_admin" || (current.version ?? 1) !== expectedVersion) {
+      if (current.role === "super_admin" && current.active) requireRemainingSuperAdmin(await implementation.countActiveUsersByRole("super_admin"));
+      if ((current.version ?? 1) !== expectedVersion) {
         throw new RepositoryConflictError(`User ${userId} cannot be deleted at this version.`);
       }
       const updated: UserRecord = {
@@ -1437,13 +1459,10 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       if (change.role !== undefined && change.role !== current.role && (change.role === "vendor" || current.role === "vendor")) {
         throw new RepositoryConflictError("Vendor membership cannot be changed through role administration.");
       }
-      if (
-        change.role === "super_admin" &&
-        current.role !== "super_admin" &&
-        state.users.some((user) => user.role === "super_admin")
-      ) {
-        throw new RepositoryConflictError("Only one Super Admin account is allowed.");
-      }
+      const wasAdmin = current.role === "super_admin" && current.active;
+      const willBeAdmin = (change.role ?? current.role) === "super_admin" && (change.active ?? current.active);
+      if (wasAdmin && !willBeAdmin) requireRemainingSuperAdmin(await implementation.countActiveUsersByRole("super_admin"));
+      const superAdminSeat = willBeAdmin && !wasAdmin ? availableSuperAdminSeat(await implementation.readSuperAdminSeatLedger(change.updatedAt)) : current.superAdminSeat;
       const location = change.location === undefined ? undefined : normalizeUserLocation(change.location);
       const languageChange = change.languagesKnown !== undefined || change.preferredLanguage !== undefined
         ? readUserLanguages({ languagesKnown: change.languagesKnown === undefined ? current.languagesKnown : change.languagesKnown, preferredLanguage: change.preferredLanguage === undefined ? current.preferredLanguage : change.preferredLanguage }) : undefined;
@@ -1452,6 +1471,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const profileOnlyChange = profileChanged && change.role === undefined && change.active === undefined;
       const updated: UserRecord = {
         ...current,
+        ...(wasAdmin || willBeAdmin ? { superAdminSeat: willBeAdmin ? superAdminSeat : null } : {}),
         ...(change.role === undefined ? {} : { role: change.role }),
         ...(change.active === undefined ? {} : { active: change.active }),
         ...(location === undefined ? {} : { location }),
@@ -3060,10 +3080,10 @@ function presentMemoryInvitation(
   const automatic = invitation.authority;
   const source = automatic ? (automatic.kind === "procurement_vendor" ? seed.procurementVendorInvitationSources : seed.vendorWorkInvitationSources)?.find(row => row.sourceIntentId === automatic.sourceIntentId) : null;
   const sourceIssuer = source ? seed.users.find(row => row.id === source.actorId) : null;
-  const manualAuthority = automatic?.kind !== "procurement_vendor" || !!(source && "actorVersion" in source && sourceIssuer?.active && userAuthorizationVersion(sourceIssuer) === source.actorVersion && hasPermission(sourceIssuer.role, "procurement.vendor_access.manage") && hasPermission(sourceIssuer.role, "procurement.vendor_directory.read") && (sourceIssuer.role !== "super_admin" || seed.users.filter(row => row.active && row.role === "super_admin").length === 1));
+  const manualAuthority = automatic?.kind !== "procurement_vendor" || !!(source && "actorVersion" in source && sourceIssuer?.active && userAuthorizationVersion(sourceIssuer) === source.actorVersion && hasPermission(sourceIssuer.role, "procurement.vendor_access.manage") && hasPermission(sourceIssuer.role, "procurement.vendor_directory.read"));
   const issuerMatches = automatic
     ? manualAuthority && invitation.role === "vendor" && automatic.vendorId === invitation.vendorId && automatic.emailNormalized === invitation.emailNormalized && source?.vendorId === automatic.vendorId && invitationEmailSchema.safeParse(source.email).success && normalizeInvitationEmail(source.email) === automatic.emailNormalized && seed.vendorInvitationTargets?.find(row => row.id === automatic.vendorId)?.status === "active"
-    : issuer?.active === true && issuer.role === "super_admin" && userAuthorizationVersion(issuer) === invitation.tokenIssuerVersion;
+    : issuer?.active === true && !issuer.deletedAt && issuer.role === "super_admin" && userAuthorizationVersion(issuer) === invitation.tokenIssuerVersion;
   const tokenValidity = tokenValidityForInvitation({
     storedStatus: invitation.status,
     expiresAt: invitation.expiresAt,
@@ -3281,8 +3301,13 @@ function compareAccessRequestChronology(
 }
 
 function assertAuthorizationUniqueness(seed: SeedData) {
-  if (seed.users.filter(({ role }) => role === "super_admin").length > 1) {
-    throw new RepositoryConflictError("Only one Super Admin account is allowed.");
+  const admins = seed.users.filter(user => user.role === "super_admin" && user.active && !user.deletedAt);
+  if (admins.length > SUPER_ADMIN_SEATS.length) throw new RepositoryConflictError("At most three Super Admin accounts can be active.");
+  for (const admin of admins) {
+    admin.superAdminSeat ??= SUPER_ADMIN_SEATS.find(seat => !admins.some(other => other.superAdminSeat === seat));
+    if (!SUPER_ADMIN_SEATS.some(seat => seat === admin.superAdminSeat) || admins.some(other => other !== admin && other.superAdminSeat === admin.superAdminSeat)) {
+      throw new RepositoryConflictError("Invalid Super Admin seat.");
+    }
   }
   for (const user of seed.users) {
     if (user.role === "vendor" ? typeof user.vendorId !== "string" || !VENDOR_ID_PATTERN.test(user.vendorId) : user.vendorId != null) {

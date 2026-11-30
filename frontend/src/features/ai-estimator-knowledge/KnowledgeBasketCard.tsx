@@ -27,7 +27,7 @@ export function KnowledgeBasketCard({
     <button
       ref={toggleRef}
       type="button"
-      className="knowledge-basket-card__toggle"
+      className="knowledge-basket-card__toggle ui-expansion-trigger"
       aria-expanded={expanded}
       aria-controls={panelId}
       onClick={onToggle}
@@ -37,12 +37,11 @@ export function KnowledgeBasketCard({
         <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
       </svg>}
       <span>{name}</span>
-      <svg className="knowledge-basket-card__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
     </button>
   </Heading>;
 
   return <section
-    className={`knowledge-basket-card knowledge-basket-card--${variant}`}
+    className={`ui-expansion-panel knowledge-basket-card knowledge-basket-card--${variant}`}
     aria-labelledby={headingId}
     data-expanded={expanded || undefined}
   >

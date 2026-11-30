@@ -75,6 +75,7 @@ const DOWNSTREAM_EXECUTION_TASK_KINDS = [
 ] as const;
 
 export interface DesignPlanTaskDto {
+  estimateChangeRequestNote?: string;
   designSignoff?: DesignSignoffView;
   readonly projectNumber?: string | null;
   leadId?: string;
@@ -400,7 +401,15 @@ export function createProjectWorkflowService(input: {
         const project = projectById.get(String(estimate.projectId));
         if (!lead || !project) return null;
         const approval = estimate.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate) : undefined;
-        return { ...taskDto(estimate, project, lead, actor.id, approval), designSignoff: await readDesignSignoff(String(project._id), undefined, actor), projectNumber: numbers.get(String(project._id)) ?? null };
+        const request = estimate.designPlanDesignerId === actor.id &&
+          (estimate.estimation?.workflowVersion !== 3 || project.primaryDesignerId === actor.id)
+          ? [...(estimate.reviews ?? [])].reverse().find((review: { recipientRole?: string }) => review.recipientRole === "designer") : null;
+        const latestRound = request ? await EstimateClientReviewRoundModel.findOne({ estimateId: estimate._id })
+          .sort({ sendGeneration: -1, _id: 1 }).select({ _id: 1, projectId: 1, leadId: 1 }).lean() : null;
+        const requestForCurrentRound = latestRound && latestRound._id === request.reviewRoundId &&
+          latestRound.leadId === estimate.leadId && (!latestRound.projectId || latestRound.projectId === estimate.projectId);
+        return { ...taskDto(estimate, project, lead, actor.id, approval),
+          ...(requestForCurrentRound ? { estimateChangeRequestNote: String(request.note) } : {}), designSignoff: await readDesignSignoff(String(project._id), undefined, actor), projectNumber: numbers.get(String(project._id)) ?? null };
       }));
       return tasks.filter((task): task is NonNullable<typeof task> => task !== null);
     },
@@ -715,6 +724,7 @@ export function createProjectWorkflowService(input: {
         throw new ApiError(400, "PROJECT_REQUIRED", "Choose a project to view its Design reviews.");
       }
       if (projectId) await requireReviewProjectScope(actor, projectId);
+      else if (actor.role === "super_admin") await requireCurrentSuperAdmin(actor);
       const filter: Row = { ...(status ? { status } : {}), ...(projectId ? { projectId } : {}) };
       if (actor.role === "admin") {
         const grants = await ProjectAccessGrantModel.find({
@@ -859,6 +869,7 @@ export function createProjectWorkflowService(input: {
 
       await service.deliverDesignReview(roundId, actor.id);
 
+      if (actor.role === "super_admin") await requireCurrentSuperAdmin(actor);
       const refreshedFilter: Row = { _id: roundId };
       if (actor.role === "admin") refreshedFilter.assignedAdminId = actor.id;
       const refreshed = await DesignPlanReviewRoundModel.findOne(refreshedFilter).lean();
@@ -1636,12 +1647,19 @@ export function createProjectWorkflowService(input: {
   return service;
 }
 
+async function requireCurrentSuperAdmin(actor: PublicUser, session?: mongoose.ClientSession) {
+  const query = UserModel.exists({ _id: actor.id, role: "super_admin", active: true, deletedAt: null });
+  if (session) query.session(session);
+  if (!(await query)) notFound();
+}
+
 async function requireAdminProjectScope(
   actor: PublicUser,
   projectId: string,
   session?: mongoose.ClientSession
 ) {
   if (actor.role === "super_admin") {
+    await requireCurrentSuperAdmin(actor, session);
     const query = ProjectModel.exists({ _id: projectId });
     if (session) query.session(session);
     if (!(await query)) notFound();
@@ -1673,18 +1691,18 @@ async function resolveDesignReviewAdmin(
     const admin = await UserModel.findOne({
       _id: grant.userId,
       role: { $in: ["admin", "super_admin"] },
-      active: true
+      active: true, deletedAt: null
     }).session(session).lean();
     if (admin) return String(admin._id);
   }
-  const superAdmin = await UserModel.findOne({
-    role: "super_admin",
-    active: true
-  }).sort({ createdAt: 1, _id: 1 }).session(session).lean();
+  const superAdmin = await UserModel.exists({
+    role: "super_admin", active: true, deletedAt: null
+  }).session(session);
   if (!superAdmin) {
-    throw new ApiError(409, "DESIGN_REVIEW_ASSIGNEE_REQUIRED", "An active Sales Manager is required for Design review.");
+    throw new ApiError(409, "DESIGN_REVIEW_ASSIGNEE_REQUIRED", "An active Super Admin is required for Design review when no project initiator is available.");
   }
-  return String(superAdmin._id);
+  // A fallback round belongs to the role; every active Super Admin can act.
+  return null;
 }
 
 async function currentDrawingRevisions(

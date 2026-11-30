@@ -62,7 +62,7 @@ export function ProcurementProjectPage() {
 
       {canRead && (details.project || visibleProject) ? <ProjectChatNavigation projectId={projectId} overviewTo={`/procurement/projects/${projectId}`} overviewLabel="Procurement" showStatus={false} /> : null}
       <PMCounterpartPanel projectId={projectId} />
-      {details.project ? <details className="procurement-project-details"><summary>Project details & workflow</summary><AssignedProjectOverview project={details.project} />
+      {details.project ? <details className="procurement-project-details ui-expansion-panel"><summary className="ui-expansion-trigger">Project details & workflow</summary><AssignedProjectOverview project={details.project} />
         {hasFrontendPermission(auth.authorization, "projects.design_workflow.read") ? <ProjectWorkflowPanel showAppointmentTimer={false} projectId={projectId} showInitialPayment={false} /> : null}
       </details> : details.canRead && details.query.isPending ? <PageState state="loading" message="Loading project details…" />
         : details.canRead && details.query.isError ? <PageState state="error" message={procurementError(details.query.error, "Project details could not be loaded.")} action={{ label: "Retry project details", onAction: () => void details.query.refetch() }} /> : null}

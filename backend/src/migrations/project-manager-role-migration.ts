@@ -57,10 +57,9 @@ export async function authorizationFence(db: NativeDb, session: NativeSession): 
     { $inc: { revision: 1 }, $set: { updatedAt: new Date() } }, { upsert: true, session });
 }
 export async function assertMigrationActor(db: NativeDb, actorId: string, session: NativeSession): Promise<void> {
-  const administrators = await db.collection<Row & { _id: string }>(COLLECTIONS.users)
-    .find({ role: "super_admin", active: true }, { session, projection: { _id: 1 } }).toArray();
-  if (administrators.length !== 1) throw new Error("SOLE_ACTIVE_SUPER_ADMIN_REQUIRED");
-  if (administrators[0]!._id !== actorId) throw new Error("ACTIVE_SUPER_ADMIN_ACTOR_REQUIRED");
+  const administrator = await db.collection<Row & { _id: string }>(COLLECTIONS.users)
+    .findOne({ _id: actorId, role: "super_admin", active: true, deletedAt: null }, { session, projection: { _id: 1 } });
+  if (!administrator) throw new Error("ACTIVE_SUPER_ADMIN_ACTOR_REQUIRED");
 }
 function receiptDigest(receipt: CohortReceipt): string { const { digest: ignored, ...body } = receipt; return digest(body); }
 export async function expectedSnapshot(input: MigrationInput, run: RunReceipt, session?: NativeSession): Promise<Fingerprint[]> {

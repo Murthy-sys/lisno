@@ -788,6 +788,38 @@ export function createAiEstimatorKnowledgeItemService(
           }
           material = null;
         }
+        const selection = command.brandSelection;
+        if (selection) {
+          const selected = new Set(selection.brandIds);
+          const edited = selection.editedItemId ? beforeItems.find(row => row.id === selection.editedItemId) : undefined;
+          if (selection.editedItemId && !edited) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
+          const retainedEditBrand = edited?.brandId && selected.has(edited.brandId) ? edited.brandId : undefined;
+          const details = selection.newItemDetails;
+          materialItems = beforeItems.filter(row => {
+            if (row.id === edited?.id) return Boolean(retainedEditBrand);
+            return row.materialTypeId !== selection.materialTypeId || !row.brandId || selected.has(row.brandId);
+          }).map(row => {
+            if (row.id !== edited?.id) return row;
+            if (!details) throw new ApiError(400, "VALIDATION_ERROR", "Enter details for the edited Material item.");
+            return { ...details, id: row.id, brandId: row.brandId, materialTypeId: selection.materialTypeId };
+          });
+          const savedBrands = new Set(materialItems.filter(row => row.materialTypeId === selection.materialTypeId).map(row => row.brandId));
+          const newBrands = selection.brandIds.filter(brandId => !savedBrands.has(brandId));
+          if (materialItems.length + newBrands.length > KNOWLEDGE_MATERIAL_MAX_ITEMS) {
+            throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`);
+          }
+          await validateMaterialReferences({ materialTypeId: selection.materialTypeId }, mainLineId, session);
+          if (retainedEditBrand) await validateMaterialReferences({ brandId: retainedEditBrand }, mainLineId, session);
+          for (const brandId of newBrands) {
+            if (!details) throw new ApiError(400, "VALIDATION_ERROR", "Enter item details for the new brands.");
+            await validateMaterialReferences({ brandId }, mainLineId, session);
+            materialItems.push({ ...details, id: uuid(), brandId, materialTypeId: selection.materialTypeId });
+          }
+          if ((newBrands.length || retainedEditBrand) && details?.packSize) {
+            await ensureMaterialOption({ kind: "pack_size", name: details.packSize }, authorized.id, session, dependencies.audit, now());
+          }
+          material = null;
+        }
         const afterItems = normalizedMaterialItems(material as KnowledgeRevision["material"], materialItems);
         // A removal or category-only switch must not be blocked by an unrelated saved draft's stale reference.
         const changedValue = change && change.operation !== "remove" ? change.value : command.material;
@@ -816,7 +848,8 @@ export function createAiEstimatorKnowledgeItemService(
           entityType: "ai_estimator_knowledge_revision", entityId: revisionId, occurredAt: occurredAt.toISOString(),
           oldValues: { category: revision.category ?? "work", material: revision.material ?? null, materialItems: beforeItems, aggregateVersion: command.expectedVersion },
           newValues: { mainLineId, category: command.category, material, materialItems: afterItems,
-            ...(change ? { itemOperation: change.operation, itemId: change.id } : {}), aggregateVersion: command.expectedVersion + 1 } }, session);
+            ...(change ? { itemOperation: change.operation, itemId: change.id } : {}),
+            ...(selection ? { itemOperation: "select_brands", ...(selection.editedItemId ? { itemId: selection.editedItemId } : {}), materialTypeId: selection.materialTypeId } : {}), aggregateVersion: command.expectedVersion + 1 } }, session);
       });
       return getItemAfterMutation(actor, mainLineId, actorGuard);
     },

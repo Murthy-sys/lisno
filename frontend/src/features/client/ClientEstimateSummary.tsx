@@ -17,7 +17,7 @@ interface ClientEstimateSummaryProps {
   selectedEstimateId?: string;
 }
 
-/** Dashboard navigation only. All estimate editing and decisions stay in the project workspace. */
+/** Dashboard navigation only. Current estimate details and decisions stay in the project workspace. */
 export function ClientEstimateSummary(props: ClientEstimateSummaryProps) {
   return <ClientEstimateQueryProvider><EstimateSummary {...props} /></ClientEstimateQueryProvider>;
 }
@@ -45,7 +45,7 @@ function EstimateSummary({ projects, projectsFresh, selectedEstimateId }: Client
   return <>
     {selectedUnavailable ? <p className="client-estimate-summary__notice" role="status">The estimate in this link is unavailable or could not be linked to a verified project. Open an available estimate below or contact your Sales team.</p> : null}
     {current.length || !legacy.length ? <section className="client-estimate-summary" aria-labelledby="client-estimation-summary-title">
-      <header><h2 id="client-estimation-summary-title">Estimation</h2><p>Edit permitted items and review your team's confirmed quotation in the project workspace.</p></header>
+      <header><h2 id="client-estimation-summary-title">Estimation</h2><p>Open a project to review its shared estimate.</p></header>
       {!fresh ? <p role="status">{query.isFetching ? "Refreshing estimation status…" : "Refresh your project list before opening an estimation workspace."}</p> : null}
       {current.length ? <ul className="client-estimate-summary__list" aria-label="Project estimates">
         {current.map((estimate, index) => {

@@ -37,11 +37,15 @@ function setup(item = itemFor(), editable = true) {
   return { ...rendered, ref, props, rerenderItem: (next: KnowledgeItemDetail) => rendered.rerender(view({ ...props, item: next })) };
 }
 async function fillRequired(description = "Moisture-resistant board") {
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Brand" })).toBeEnabled());
+  const user = userEvent.setup();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Type of material" })).toBeEnabled());
+  fireEvent.change(screen.getByRole("combobox", { name: "Type of material" }), { target: { value: "material_type-a" } });
+  await user.click(screen.getByLabelText("Brands", { selector: "summary" }));
+  const brand = screen.getByRole("checkbox", { name: "Brand ABC" });
+  if (!((brand as HTMLInputElement).checked)) await user.click(brand);
+  await user.keyboard("{Escape}");
   fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: description } });
   fireEvent.change(screen.getByRole("textbox", { name: "MOQ (minimum order quantity)" }), { target: { value: "3" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Brand" }), { target: { value: "brand-a" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Type of material" }), { target: { value: "material_type-a" } });
   fireEvent.change(screen.getByRole("combobox", { name: "Pack size" }), { target: { value: "Box of 12 XL" } });
 }
 const savedTable = () => screen.getByRole("table", { name: "Saved material items" });
@@ -49,12 +53,22 @@ const savedTable = () => screen.getByRole("table", { name: "Saved material items
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.listKnowledgeMaterialOptions).mockImplementation(async ({ kind }) => ({ items: kind === "brand"
-    ? [{ id: "brand-a", kind, name: "Brand ABC" }, { id: "brand-b", kind, name: "Brand XYZ" }]
+    ? [{ id: "brand-a", kind, name: "Brand ABC" }, { id: "brand-b", kind, name: "Brand XYZ" }, { id: "brand-c", kind, name: "Brand C" }]
     : [{ id: `${kind}-a`, kind, name: kind === "material_type" ? "Laminate" : "20 kg" }] }));
   vi.mocked(api.createKnowledgeMaterialOption).mockImplementation(async input => ({ id: "new-option", ...input }));
   vi.mocked(api.getKnowledgeItem).mockImplementation(async () => structuredClone(server));
   vi.mocked(api.updateKnowledgeMaterialConfiguration).mockImplementation(async (_line, _revision, input) => {
     if (input.expectedVersion !== server.version) throw new ApiError(409, "VERSION_CONFLICT", "Changed");
+    if (input.brandSelection) {
+      const { materialTypeId, brandIds, newItemDetails } = input.brandSelection;
+      const rows = normalizeKnowledgeMaterialItems(server.draftRevision!);
+      const next = rows.filter(row => row.materialTypeId !== materialTypeId || !row.brandId || brandIds.includes(row.brandId));
+      for (const brandId of brandIds) if (!next.some(row => row.materialTypeId === materialTypeId && row.brandId === brandId)) {
+        next.push({ ...newItemDetails, id: `entry-${brandId}`, materialTypeId, brandId });
+      }
+      server = { ...server, version: server.version + 1, draftRevision: { ...server.draftRevision!, material: null, materialItems: next } };
+      return structuredClone(server);
+    }
     const change = input.itemChange!;
     const rows = normalizeKnowledgeMaterialItems(server.draftRevision!);
     const next = change.operation === "add" ? [...rows, { id: change.id, ...change.value }]
@@ -86,6 +100,66 @@ describe("Material saved items", () => {
     expect(screen.getByText("2 items")).toBeInTheDocument(); expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("");
     await waitFor(() => expect(panel.props.onDirtyChange).toHaveBeenLastCalledWith(false));
   });
+  it("preselects saved brands, creates or reuses a brand inline and saves the complete membership", async () => {
+    const user = userEvent.setup();
+    setup(itemFor({}, [rowA]));
+    await screen.findByRole("option", { name: "Laminate" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Type of material" }), "material_type-a");
+    await user.click(screen.getByLabelText("Brands", { selector: "summary" }));
+    expect(screen.getByRole("checkbox", { name: "Brand ABC" })).toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Brand XYZ" }));
+    await user.click(screen.getByRole("button", { name: "Add brand" }));
+    await user.type(screen.getByRole("textbox", { name: "New brand" }), "brand abc");
+    await user.click(screen.getByRole("button", { name: "Save brand" }));
+    expect(api.createKnowledgeMaterialOption).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Add brand" }));
+    await user.type(screen.getByRole("textbox", { name: "New brand" }), "Brand Three");
+    await user.click(screen.getByRole("button", { name: "Save brand" }));
+    expect(await screen.findByRole("checkbox", { name: "Brand Three" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Brand XYZ" })).toBeChecked();
+    await user.keyboard("{Escape}");
+    await user.type(screen.getByRole("textbox", { name: "Description" }), "Laminate board");
+    await user.type(screen.getByRole("combobox", { name: "Pack size" }), "12 sheets");
+    await user.type(screen.getByRole("textbox", { name: "MOQ (minimum order quantity)" }), "2");
+    await user.click(screen.getByRole("button", { name: "Save brands" }));
+    await waitFor(() => expect(server.draftRevision!.materialItems!).toHaveLength(3));
+    expect(server.draftRevision!.materialItems![0]).toEqual(rowA);
+    expect(api.updateKnowledgeMaterialConfiguration).toHaveBeenCalledWith("line-a", "revision-a", expect.objectContaining({
+      brandSelection: expect.objectContaining({ materialTypeId: "material_type-a", brandIds: ["brand-a", "brand-b", "new-option"] })
+    }));
+  });
+
+  it("edits a saved material through the Brands multi-select and restores all checked brands when reopened", async () => {
+    const user = userEvent.setup();
+    const panel = setup(itemFor({}, [rowA, rowB]));
+    await user.click(screen.getByRole("button", { name: "Edit Laminate ABC (1)" }));
+    await user.click(screen.getByLabelText("Brands", { selector: "summary" }));
+    expect(screen.getByRole("checkbox", { name: "Brand ABC" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Brand XYZ" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Add brand" })).toBeEnabled();
+    await user.click(screen.getByRole("checkbox", { name: "Brand C" }));
+    await user.keyboard("{Escape}");
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Updated board" } });
+    const updated = { ...rowA, description: "Updated board" };
+    const saved = { ...itemFor({}, [updated, rowB, { ...updated, id: "entry-c", brandId: "brand-c" }]), version: 8 };
+    vi.mocked(api.updateKnowledgeMaterialConfiguration).mockResolvedValueOnce(saved);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateKnowledgeMaterialConfiguration).toHaveBeenCalledTimes(1));
+    expect(api.updateKnowledgeMaterialConfiguration).toHaveBeenCalledWith("line-a", "revision-a", {
+      category: "material", expectedVersion: 7, brandSelection: expect.objectContaining({
+        materialTypeId: "material_type-a", editedItemId: "entry-a", brandIds: ["brand-a", "brand-b", "brand-c"],
+        newItemDetails: expect.objectContaining({ description: "Updated board", packSize: "Pack of 10" })
+      })
+    });
+    panel.rerenderItem(saved);
+    await user.click(await screen.findByRole("button", { name: "Edit Updated board (1)" }));
+    await user.click(screen.getByLabelText("Brands", { selector: "summary" }));
+    for (const name of ["Brand ABC", "Brand XYZ", "Brand C"]) {
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    }
+    expect(within(savedTable()).getByRole("row", { name: /Laminate XYZ/ })).toHaveTextContent("20 sheets");
+  });
+
   it("keeps unset choices absent and preserves explicit zero price and No", async () => {
     const panel = setup(); await fillRequired();
     fireEvent.change(screen.getByRole("textbox", { name: "Price (₹ per pack, before GST)" }), { target: { value: "0" } });
@@ -127,7 +201,7 @@ describe("Material saved items", () => {
     await waitFor(() => expect(select).toHaveValue("new-option")); expect(select).toHaveFocus();
   });
   it("retains edits and add ID after a failed request without showing an unsaved table row", async () => {
-    const panel = setup(itemFor({}, [rowA])); await fillRequired("Second item");
+    const panel = setup(itemFor({}, [rowB])); await fillRequired("Second item");
     vi.mocked(api.updateKnowledgeMaterialConfiguration).mockRejectedValueOnce(new Error("Offline"));
     await act(async () => { expect(await panel.ref.current?.save()).toBe(false); });
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("Second item");

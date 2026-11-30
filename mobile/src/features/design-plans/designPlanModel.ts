@@ -55,7 +55,8 @@ export function latestDesignRevisions(workspace: Pick<DesignWorkspace, "revision
 export function cropWithinPage(crop: DesignCrop, page: Pick<DesignPage, "width" | "height">) {
   return cropSchema.safeParse(crop).success && crop.x + crop.width <= page.width && crop.y + crop.height <= page.height;
 }
-export const taskSchema = z.object({ id, estimateId: id, projectId: id, projectName: z.string(), clientName: z.string(), leadId: id.optional(), estimationWorkflowVersion: z.union([z.literal(2), z.literal(3)]).optional(), status: planStatusSchema, designPlanVersion: natural,
+export const taskSchema = z.object({
+  estimateChangeRequestNote: z.string().optional(), id, estimateId: id, projectId: id, projectName: z.string(), clientName: z.string(), leadId: id.optional(), estimationWorkflowVersion: z.union([z.literal(2), z.literal(3)]).optional(), status: planStatusSchema, designPlanVersion: natural,
   designSignoff: designSignoffSchema.optional(),
   scopeReconciliation: z.object({ required: z.boolean(), designScopeRevision: positive, approvedDesignScopeRevision: natural.nullable() }).optional(),
   rooms: z.array(z.object({ id, label: z.string(), aliases: z.array(z.string()).optional() }).passthrough()), scopes: z.array(id), selectedMainBasketIds: z.array(id).optional(),

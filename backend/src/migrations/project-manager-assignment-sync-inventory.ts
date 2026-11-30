@@ -101,7 +101,7 @@ export function buildAssignmentSyncManifest(input: { state: InventoryState; targ
   const conflicts: Conflict[] = [], changes: Change[] = [], preservedOrphans: Fingerprint[] = [];
   const ownerUser = users.find(user => user._id === scope.ownerId);
   if (!ownerUser || ownerUser.role !== "site_manager" || ownerUser.active !== true) conflicts.push({ entityId: scope.ownerId, code: "ACTIVE_CANONICAL_OWNER_REQUIRED" });
-  if (users.filter(user => user.active === true && user.role === "super_admin").length !== 1) conflicts.push({ entityId: "authorization", code: "SOLE_ACTIVE_SUPER_ADMIN_REQUIRED" });
+  if (!users.some(user => user.active === true && !user.deletedAt && user.role === "super_admin")) conflicts.push({ entityId: "authorization", code: "ACTIVE_SUPER_ADMIN_REQUIRED" });
 
   const orphans = tasks.filter(task => task.kind === "site_execution" && !task.supersededAt && !projects.some(project => project._id === task.projectId));
   const acknowledgements = new Map(scope.preservedOrphans.map(row => [row.id, row.digest]));

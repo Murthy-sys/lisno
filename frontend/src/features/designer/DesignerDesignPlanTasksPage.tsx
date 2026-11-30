@@ -217,6 +217,7 @@ export function DesignerDesignPlanTasksPage() {
               </div>
               <dl>
                 <div><dt>Client</dt><dd>{task.clientName}</dd></div>
+                {task.estimateChangeRequestNote && <div><dt>Client estimate change request</dt><dd>{task.estimateChangeRequestNote}</dd></div>}
                 <div><dt>Next action</dt><dd>{nextAction}</dd></div>
               </dl>
               {task.estimationWorkflowVersion === 2 && task.leadId ? <Link to={`/estimator-sales/leads/${encodeURIComponent(task.leadId)}/estimate`}>Review and edit post-estimate</Link> : null}

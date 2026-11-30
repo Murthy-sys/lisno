@@ -10,10 +10,13 @@ import { ProjectInitialPaymentStatus } from "../finance/DesignPaymentConfirmatio
 import { ProjectDesignRequirementsPanel } from "./ProjectDesignRequirementsPanel";
 import { ProjectClientActions } from "./ProjectClientActions";
 import { ProjectWorkflowProgress } from "./ProjectWorkflowProgress";
+import { ExistingFurnitureDisclosure } from "./ExistingFurnitureDisclosure";
 import { WorkflowStageActions } from "./WorkflowStageActions";
 import { currentProjectWorkflowStage } from "./projectWorkflowSelectors";
+import { isRetiredDesignWorkflowAction, type DesignWorkflowStage } from "./projectWorkflowApi";
 import { DesignerHandoff } from "./DesignerHandoff";
 import { ProjectExecutionChoice } from "./ProjectExecutionChoice";
+import { ProjectMaterialSelectionsPanel } from "./ProjectMaterialSelectionsPanel";
 
 interface ProjectWorkflowPanelProps {
   projectId: string;
@@ -39,21 +42,65 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
   const { user } = useAuth();
   const { query: workflow, data, canRead } = useDesignWorkflowQuery(projectId);
   const container = useRef<HTMLDivElement>(null);
+  const keyCollectionSection = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!keyCollectionFocusKey || !data) return;
     const frame = requestAnimationFrame(() => {
-      container.current?.focus();
-      container.current?.scrollIntoView?.({ block: "nearest" });
+      const target = keyCollectionSection.current ?? container.current;
+      target?.focus();
+      target?.scrollIntoView?.({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
   }, [keyCollectionFocusKey, Boolean(data)]);
   const currentStage = data ? currentProjectWorkflowStage(data) : undefined;
-  const staffCanReadBeforeApproval = user?.role === "designer" || user?.role === "procurement" || user?.role === "site_manager";
   const observer = user?.role === "procurement" || user?.role === "site_manager";
-  const showProjectProgress = Boolean(data && (data.estimateApprovalStatus === "approved" || staffCanReadBeforeApproval));
+  const showProjectProgress = Boolean(data && user?.role === "designer" && presentation !== "client");
   const showStageActions = data?.estimateApprovalStatus === "approved" && !observer;
   const initialStageId = keyCollectionFocusKey ? data?.projectStages?.find(stage => stage.type === "key_collection")?.id : presentation !== "client" && timelineContainer !== undefined && currentStage?.type === "space_planning_tentative_look_feel"
     ? undefined : currentStage?.id;
+
+  const kickoffStage = user?.role === "client" || user?.role === "designer"
+    ? data?.projectStages?.find(stage => stage.type === "client_kickoff") : undefined;
+  const furnitureStage = kickoffStage && data?.projectStages?.find(stage => stage.type === "existing_furniture_dimensions");
+
+  function renderStageActions(stage: DesignWorkflowStage) {
+    if (!data) return null;
+    return <><WorkflowStageActions key={`${data.projectId}:${stage.id}`} workflow={data} stage={stage} expandKickoff={stage.type === "internal_kickoff"} presentation={presentation} refreshError={workflow.isError} refreshing={workflow.isFetching} />
+      {stage.type === "client_kickoff" ? <a href="#material-selections">Open material selections</a> : null}</>;
+  }
+
+  function standaloneActions(stage: DesignWorkflowStage, floor?: { id: string; name: string }) {
+    if (!floor && stage === furnitureStage) return null;
+    const kickoffFurniture = !floor && stage === kickoffStage ? furnitureStage : undefined;
+    const operational = stage.operational;
+    const linkedKeys = !floor && Boolean(keyCollectionFocusKey) && stage.type === "key_collection";
+    const hasAction = operational?.availableActions.some(action =>
+      !isRetiredDesignWorkflowAction(action.id) && action.id !== "execution_path_select" && action.id !== "furniture_proceed");
+    const document = operational?.submittedDocument;
+    const sharedKickoffDocument = document && user?.role === "client" && stage.type === "internal_kickoff" &&
+      data?.projectStages?.some(other => other.type === "client_kickoff" && other.operational?.submittedDocument?.eventId === document.eventId);
+    const hasFurnitureReview = stage.type === "existing_furniture_dimensions" &&
+      (operational?.furniture?.evidence?.length || operational?.rooms?.some(room => room.dimensions));
+    const hasEvidence = (document && !sharedKickoffDocument) || hasFurnitureReview ||
+      (presentation !== "client" && operational?.history.some(event => event.proofAvailable || event.mediaFiles?.length));
+    const canReviewDesign = presentation === "client" && Boolean(operational?.spacePlanning?.totalImages);
+    const showOwnContent = hasAction || hasEvidence || canReviewDesign || linkedKeys;
+    if (!showOwnContent && !kickoffFurniture?.operational) return null;
+    const title = floor ? `${floor.name} · ${stage.name}` : stage.name;
+    return <section key={JSON.stringify([user?.id, projectId, floor?.id, stage.id])} aria-label={title}
+      ref={linkedKeys ? keyCollectionSection : undefined} tabIndex={linkedKeys ? -1 : undefined}>
+      <h4>{title}</h4>
+      {linkedKeys && !hasAction && operational?.blockingReasons[0] ? <p>{operational.blockingReasons[0]}</p> : null}
+      {showOwnContent ? renderStageActions(stage) : null}
+      {kickoffFurniture?.operational ? <ExistingFurnitureDisclosure>
+        {renderStageActions(kickoffFurniture)}
+      </ExistingFurnitureDisclosure> : null}
+    </section>;
+  }
+  const independentActions = !showProjectProgress && showStageActions && data ? [
+    ...(data.projectStages ?? []).map(stage => standaloneActions(stage)),
+    ...data.floors.flatMap(floor => floor.stages.map(stage => standaloneActions(stage, floor)))
+  ].filter(Boolean) : [];
 
   return (
     <div className="project-workflow-panel" id="key-collection" ref={container} tabIndex={-1}>
@@ -83,10 +130,12 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
           {showProjectProgress && data?.estimateApprovalStatus === "awaiting_approval" ? <p role="status">Estimate approval is pending. Project progress is available for review.</p> : null}
           {showProjectProgress ? <ProjectWorkflowProgress key={`workflow-${user?.id}-${projectId}-${keyCollectionFocusKey ?? "default"}`} workflow={data!} onOpenTask={showStageActions ? onOpenTask : undefined} timelineContainer={timelineContainer}
             initialStageId={initialStageId} presentation={presentation}
-            renderStageActions={showStageActions ? (stage) => <WorkflowStageActions key={`${data!.projectId}:${stage.id}`} workflow={data!} stage={stage} expandKickoff={stage.type === "internal_kickoff"} presentation={presentation} refreshError={workflow.isError} refreshing={workflow.isFetching} /> : undefined} /> : null}
+            renderStageActions={showStageActions ? renderStageActions : undefined} /> : null}
+          {independentActions.length > 0 && <div><h3 className="sr-only">Project actions</h3>{independentActions}</div>}
         </>
       )}
       {showDesignRequirements && canRead && data && !projectReadDenied(workflow.error) ? <ProjectDesignRequirementsPanel key={`requirements-${user?.id}-${projectId}`} projectId={projectId} identity={`${user?.id}:${user?.role}`} /> : null}
+      {canRead && data && !projectReadDenied(workflow.error) ? <ProjectMaterialSelectionsPanel projectId={projectId} identity={`${user?.id}:${user?.role}`} presentation={presentation} /> : null}
       {canRead && data && !projectReadDenied(workflow.error) ? <ProjectClientActions key={`${user?.id}-${projectId}`} projectId={projectId} hideWhenEmpty={presentation !== "full"} /> : null}
     </div>
   );

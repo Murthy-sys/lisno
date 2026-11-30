@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Building2,
-  ChevronDown,
   Layers3,
   MapPin,
   Plus
@@ -163,8 +162,8 @@ export function ProjectWorkspace() {
         }}
       />
 
-      <details className="project-plan-requests" open={planRequestsOpen} onToggle={(event) => setPlanRequestsOpen(event.currentTarget.open)}>
-        <summary>Client plan change requests</summary>
+      <details className="ui-expansion-panel project-plan-requests" open={planRequestsOpen} onToggle={(event) => setPlanRequestsOpen(event.currentTarget.open)}>
+        <summary className="ui-expansion-trigger">Client plan change requests</summary>
         {planRequestsOpen ? <EstimatePlanChangeRequests /> : null}
       </details>
 
@@ -198,10 +197,10 @@ export function ProjectWorkspace() {
                 const floorOpen = openFloors.has(floor.id);
                 const floorPanelId = `floor-panel-${floor.id}`;
                 return (
-                  <article className="floor-card" key={floor.id}>
+                  <article className="ui-expansion-panel floor-card" key={floor.id}>
                     <button
                       type="button"
-                      className="disclosure disclosure--floor"
+                      className="ui-expansion-trigger disclosure disclosure--floor"
                       aria-expanded={floorOpen}
                       aria-controls={floorPanelId}
                       onClick={() => toggle(setOpenFloors, floor.id)}
@@ -213,10 +212,6 @@ export function ProjectWorkspace() {
                         <span>Floor {floor.number}</span>
                         <strong>{floor.name}</strong>
                       </span>
-                      <ChevronDown
-                        className={floorOpen ? "chevron chevron--open" : "chevron"}
-                        aria-hidden="true"
-                      />
                     </button>
 
                     {floorOpen ? (
@@ -246,10 +241,10 @@ export function ProjectWorkspace() {
                               const stageOpen = openStages.has(stage.id);
                               const stagePanelId = `stage-panel-${stage.id}`;
                               return (
-                                <section className="stage-card" key={stage.id}>
+                                <section className="ui-expansion-panel stage-card" key={stage.id}>
                                   <button
                                     type="button"
-                                    className="disclosure disclosure--stage"
+                                    className="ui-expansion-trigger disclosure disclosure--stage"
                                     aria-expanded={stageOpen}
                                     aria-controls={stagePanelId}
                                     onClick={() => toggle(setOpenStages, stage.id)}
@@ -259,12 +254,6 @@ export function ProjectWorkspace() {
                                       <strong>{stage.name}</strong>
                                     </span>
                                     <span>{stage.tasks.length} tasks</span>
-                                    <ChevronDown
-                                      className={
-                                        stageOpen ? "chevron chevron--open" : "chevron"
-                                      }
-                                      aria-hidden="true"
-                                    />
                                   </button>
                                   {stageOpen ? (
                                     <div id={stagePanelId} className="task-list">

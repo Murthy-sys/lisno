@@ -15,8 +15,8 @@ export function DashboardModuleCharts({ tab, data }: {
     {primary.length > 0 ? <div className={`dashboard-reference-chart-row${primary.length === 1 ? " dashboard-chart-grid--single" : ""}`} data-module={tab}>
       {primary.map((dataset) => <Surface as="article" className="dashboard-chart-card" key={dataset.id}><DashboardDataChart dataset={dataset} /></Surface>)}
     </div> : null}
-    {secondary.length > 0 ? <details className="dashboard-secondary-charts">
-      <summary>More analysis</summary>
+    {secondary.length > 0 ? <details className="dashboard-secondary-charts ui-expansion-panel">
+      <summary className="ui-expansion-trigger">More analysis</summary>
       <div className={`dashboard-chart-grid${secondary.length === 1 ? " dashboard-chart-grid--single" : ""}`}>
         {secondary.map((dataset) => <Surface as="article" className="dashboard-chart-card" key={dataset.id}><DashboardDataChart dataset={dataset} /></Surface>)}
       </div>

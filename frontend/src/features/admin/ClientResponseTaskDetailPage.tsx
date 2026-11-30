@@ -175,7 +175,7 @@ export function ClientResponseTaskDetailPage() {
         <dl>
           <div><dt>Project</dt><dd>{task.project?.name ?? "Project unavailable"}</dd></div>
           <div><dt>Client email</dt><dd>{task.client.email}</dd></div>
-          <div><dt>Assigned Sales Manager</dt><dd>{task.assignedAdmin.name}</dd></div>
+          <div><dt>{task.assignedAdmin ? "Assigned Sales Manager" : "Assigned team"}</dt><dd>{task.assignedAdmin?.name ?? "Super Admin team"}</dd></div>
           <div>
             <dt>Delivery status</dt>
             <dd><StatusBadge tone={delivery.tone} label={delivery.label} /></dd>

@@ -15,6 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Radio } from "../../components/ui/Field";
 import { saveProjectExecutionChoice, type DesignWorkflowView } from "./projectWorkflowApi";
+import { workflowStageStatus } from "./projectWorkflowSelectors";
 import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import { designWorkflowQueryKey } from "./useDesignWorkflowQuery";
 import { projectReadDenied } from "../projects/projectReadQueries";
@@ -71,6 +72,7 @@ function ExecutionChoiceContent({ workflow, refreshing = false, refreshError = f
   const selection = accessUnverified ? null : source?.selection ?? canonicalSelection;
   const busy = mutation.isPending || checking;
   const eligible = permitted && source?.status === "available" && source.canSelect && Boolean(source.keyCollectionStageId);
+  const kickoffCompleted = workflow.projectStages?.some(stage => stage.type === "client_kickoff" && workflowStageStatus(stage) === "completed");
   const blocked = busy || refreshing || refreshError || Boolean(uncertain || acknowledged || selection) || needsReview || !eligible;
   const staleConfirmation = Boolean(confirmation && confirmation.version !== source?.version);
 
@@ -152,19 +154,19 @@ function ExecutionChoiceContent({ workflow, refreshing = false, refreshError = f
   };
 
   return <section className="execution-choice" aria-labelledby={`${id}-title`} ref={section} tabIndex={-1}>
-    <div className="execution-choice__intro"><h3 id={`${id}-title`}>Execution choice</h3><p>Choose the planned sequence for your project after key collection.</p></div>
+    <h3 id={`${id}-title`}>Execution choice</h3>
     {selection ? <div className="execution-choice__saved">
       <p role="status"><strong>{selection.optionLabel}</strong> · Saved permanently</p>
       <Sequence phases={selection.phases} label="Planned sequence" />
       <p className="execution-choice__note">Saved <time dateTime={selection.selectedAt}>{savedDate.format(Date.parse(selection.selectedAt))}</time> (Asia/Kolkata). This choice cannot be changed or revoked.</p>
     </div> : acknowledged ? <p role="status">Your execution choice is saved permanently. Loading the saved details.</p>
       : !source ? <p role="status">{unavailable}</p>
-        : source.status === "waiting_for_keys" ? <p role="status">Available after you and your Designer confirm key collection.</p>
+        : source.status === "waiting_for_estimate_approval" ? <p role="status">Available after the initial estimate is approved.</p>
           : source.status === "unavailable" ? <p role="status">{source.blockingReason || unavailable}</p>
-            : !eligible ? <p role="status">{source.blockingReason || "Awaiting Client selection."}</p>
+            : !eligible ? <p role="status">{source.blockingReason || "Awaiting the Client’s execution choice."}</p>
               : <>
                 <fieldset className="execution-choice__options" disabled={blocked}>
-                  <legend>Select one execution path</legend>
+                  <legend>{kickoffCompleted ? "Choose an execution option" : "Choose an execution option before Client kickoff"}</legend>
                   {source.options.map(option => <label key={option.id} className="execution-choice__option">
                     <Radio name={`${id}-option`} aria-label={option.label} aria-describedby={`${id}-${option.id}-sequence`} checked={draft === option.id} onChange={() => { setDraft(option.id); setError(""); }} />
                     <span className="execution-choice__option-copy"><strong>{option.label}</strong><span id={`${id}-${option.id}-sequence`}>{option.phases.map(phase => phase.label).join(" → ")}</span></span>

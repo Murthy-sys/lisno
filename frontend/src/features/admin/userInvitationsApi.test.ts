@@ -76,7 +76,7 @@ describe("user invitation API contracts", () => {
   });
   it("keeps invitable roles and the six presentation statuses exact", () => {
     expectTypeOf<"client">().not.toMatchTypeOf<InvitableRole>();
-    expectTypeOf<"super_admin">().not.toMatchTypeOf<InvitableRole>();
+    expectTypeOf<"super_admin">().toMatchTypeOf<InvitableRole>();
     expectTypeOf<"designer">().toMatchTypeOf<InvitableRole>();
 
     const statuses: UserInvitationPresentationStatus[] = [

@@ -491,7 +491,7 @@ describe("AI estimator knowledge integrated replica-set invariants", { timeout: 
     }));
   });
 
-  it("reloads the stored actor for reads and mutations and requires exactly one active Super Admin", async () => {
+  it("reloads the stored actor for reads and mutations with shared Super Admin access", async () => {
     const services = createServices();
 
     await UserModel.updateOne({ _id: SUPER_ADMIN.id }, { $set: { active: false } }).exec();
@@ -513,20 +513,12 @@ describe("AI estimator knowledge integrated replica-set invariants", { timeout: 
     await expect(services.reference.listBaskets(STALE_ADMIN_TOKEN, {}, page()))
       .rejects.toMatchObject({ status: 401, code: "INVALID_TOKEN" });
 
-    await seedActor({
-      id: "integration-second-super-admin",
-      name: "Unexpected Second Super Admin",
-      email: "second-admin@integration.invalid",
-      role: "super_admin"
-    });
-    await expect(services.reference.listBaskets(SUPER_ADMIN, {}, page()))
-      .rejects.toMatchObject({ status: 409, code: "SOLE_SUPER_ADMIN_REQUIRED" });
-    await expect(services.reference.createBasket(SUPER_ADMIN, { name: "Forbidden ambiguous write" }))
-      .rejects.toMatchObject({ status: 409, code: "SOLE_SUPER_ADMIN_REQUIRED" });
-    expect(await AiEstimatorKnowledgeBasketModel.countDocuments({ nameNormalized: "forbidden ambiguous write" }))
-      .toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(0);
-    expect(await AuthorizationCoordinationModel.countDocuments()).toBe(0);
+    const peer = { ...SUPER_ADMIN, id: "integration-second-super-admin", name: "Second Super Admin", email: "second-admin@integration.invalid" };
+    await seedActor(peer, 2);
+    const created = await services.reference.createBasket(peer, { name: "Shared basket" });
+    const list = await services.reference.listBaskets(SUPER_ADMIN, {}, page());
+    expect(list.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: created.id })]));
+    expect(await AuditEventModel.countDocuments({ actorId: peer.id })).toBe(1);
   });
 
   it("returns 403 before validating an unauthorized malformed route body", async () => {
@@ -5016,9 +5008,9 @@ function authFor(actor: PublicUser): AuthService {
   };
 }
 
-async function seedActor(actor: PublicUser): Promise<void> {
+async function seedActor(actor: PublicUser, superAdminSeat?: number): Promise<void> {
   await UserModel.create({
-    _id: actor.id,
+    superAdminSeat, _id: actor.id,
     name: actor.name,
     email: actor.email,
     emailNormalized: actor.email.toLowerCase(),

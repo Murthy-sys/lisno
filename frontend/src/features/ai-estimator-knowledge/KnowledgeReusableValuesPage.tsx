@@ -269,8 +269,8 @@ function MasterDetails({ master, masterType }: { readonly master: KnowledgeMaste
   if (masterType !== "taxes") return <>{master.description ?? "No description"}</>;
   const versions = master.taxVersions ?? [];
   return versions.length ? (
-    <details className="knowledge-tax-history">
-      <summary>{versions.length} immutable tax version{versions.length === 1 ? "" : "s"}</summary>
+    <details className="knowledge-tax-history ui-expansion-panel">
+      <summary className="ui-expansion-trigger">{versions.length} immutable tax version{versions.length === 1 ? "" : "s"}</summary>
       <ol>
         {versions.map((version) => (
           <li key={version.id}>

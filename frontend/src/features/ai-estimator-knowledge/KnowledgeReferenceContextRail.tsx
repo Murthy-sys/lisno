@@ -89,8 +89,8 @@ export function KnowledgeReferenceContextRail({ section, item, revisionId, uoms,
         <span>{saving ? "Saving shared checklist…" : dirty ? "You have unsaved checklist changes." : quality.isPending ? "Loading configuration status…" : quality.isError ? "Refresh the checklist to confirm its saved status." : checklist?.revisionId ? "Shared checklist saved." : "No shared checklist saved yet."}</span>
       </p>
     </>}
-    <details className="knowledge-reference-details">
-      <summary>Saved details &amp; revision history</summary>
+    <details className="knowledge-reference-details ui-expansion-panel">
+      <summary className="ui-expansion-trigger">Saved details &amp; revision history</summary>
       <div className="knowledge-reference-details__body">{children}</div>
     </details>
   </aside>;

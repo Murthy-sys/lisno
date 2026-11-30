@@ -86,7 +86,7 @@
 .pm-vendor-suggestion__top h3 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .pm-vendor-suggestion__top p { font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
 .pm-vendor-suggestion__meta { color: var(--pm-muted); font-size: 11px; margin-top: 7px !important; }
-.pm-vendor-suggestion .pm-disclosure { border-top: 0; padding-top: 0; margin-top: 10px; }
+.pm-vendor-suggestion .pm-disclosure { padding-top: 0; margin-top: 10px; }
 .pm-vendor-suggestion .pm-disclosure summary { min-height: 28px; padding-block: 4px; }
 .pm-vendor-suggestion .pm-disclosure ul { padding-left: 18px; margin: 7px 0; }
 .pm-vendor-suggestion .pm-disclosure p { white-space: pre-wrap; }

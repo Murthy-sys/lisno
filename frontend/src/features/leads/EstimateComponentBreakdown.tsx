@@ -6,7 +6,7 @@ import "./estimate-in-house-components.css";
 const money = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function EstimateComponentBreakdown({ pricing, label }: { pricing: EstimateComponentPricing; label: string }) {
-  return <details className="estimate-component-breakdown"><summary>Component selling amounts for {label} · {money(pricing.totalPaise)} before GST</summary>
+  return <details className="ui-expansion-panel estimate-component-breakdown"><summary className="ui-expansion-trigger">Component selling amounts for {label} · {money(pricing.totalPaise)} before GST</summary>
     <p>{pricing.quantity} {pricing.uom.name} · Calculated from saved component settings</p>
     {pricing.components.map(component => <div className="estimate-component-breakdown__row" key={component.id}>
       <strong>{component.basketName} / {component.subBasketName ?? "Existing In-house settings"}</strong>
@@ -70,7 +70,7 @@ export function EstimateSubBasketAmounts({ lines }: { lines: readonly Configured
     {incomplete ? <p role="status">Some component amounts are incomplete. Sub-Basket amounts below show calculated contributions only.</p> : null}
     {[...groups].map(([key, group]) => {
       const total = group.amounts.reduce((sum, value) => sum + BigInt(value), 0n);
-      return <details key={key}><summary>{group.label} · {total > BigInt(Number.MAX_SAFE_INTEGER) ? "Amount unavailable" : money(Number(total))}</summary>
+      return <details className="ui-expansion-panel" key={key}><summary className="ui-expansion-trigger">{group.label} · {total > BigInt(Number.MAX_SAFE_INTEGER) ? "Amount unavailable" : money(Number(total))}</summary>
         <ul>{group.sources.map(source => <li key={source.key}>{source.label}<strong>{source.amount === null ? "Incomplete" : money(source.amount)}</strong></li>)}</ul>
       </details>;
     })}

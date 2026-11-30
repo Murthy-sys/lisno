@@ -146,7 +146,6 @@
 :is(.ui-app-shell[data-role], body) .project-procurement-items__budget span { font-size: 11px; color: var(--color-text-muted); }
 :is(.ui-app-shell[data-role], body) .project-procurement-items__budget strong { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; color: var(--color-text-strong); }
 :is(.ui-app-shell[data-role], body) .project-procurement-items__disclosure { justify-self: end; white-space: nowrap; }
-:is(.ui-app-shell[data-role], body) .project-procurement-items__disclosure[aria-expanded="true"] svg { transform: rotate(180deg); }
 :is(.ui-app-shell[data-role], body) .project-procurement-items__body { display: grid; gap: 14px; min-width: 0; }
 :is(.ui-app-shell[data-role], body) .project-procurement-items__body[hidden] { display: none; }
 :is(.ui-app-shell[data-role], body) .project-procurement-items--estimate > .project-procurement-items__body { padding: 16px; border-top: 1px solid var(--color-border); background: var(--color-surface-subtle); }

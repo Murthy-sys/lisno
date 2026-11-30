@@ -51,13 +51,12 @@ export function ProcurementBasketPriorityGroups({ groups, preferences, onPrefere
         const expanded = query ? preferences.searchExpanded[group.priority] ?? true
           : preferences.expanded[group.priority] ?? group.priority === groups[0]?.priority;
         const panelId = `${id}-${group.priority}`;
-        return <section className="procurement-priority__group" key={group.priority} aria-labelledby={`${panelId}-heading`}>
-          <h3 id={`${panelId}-heading`}><button type="button" className="procurement-priority__toggle" aria-expanded={expanded} aria-controls={panelId}
+        return <section className="procurement-priority__group ui-expansion-panel" key={group.priority} aria-labelledby={`${panelId}-heading`}>
+          <h3 id={`${panelId}-heading`}><button type="button" className="procurement-priority__toggle ui-expansion-trigger" aria-expanded={expanded} aria-controls={panelId}
             onClick={() => onPreferencesChange(query
               ? { ...preferences, searchExpanded: { ...preferences.searchExpanded, [group.priority]: !expanded } }
               : { ...preferences, expanded: { ...preferences.expanded, [group.priority]: !expanded } })}>
             <strong>{label}</strong><span>{query ? `${items.length} of ${group.lineCount}` : group.lineCount} item{group.lineCount === 1 ? "" : "s"}</span>
-            <span className="procurement-priority__disclosure" aria-hidden="true">{expanded ? "−" : "+"}</span>
           </button></h3>
           <div id={panelId} hidden={!expanded}>
             <table className="procurement-priority__table">

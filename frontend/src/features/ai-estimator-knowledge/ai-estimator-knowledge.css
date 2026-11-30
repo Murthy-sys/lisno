@@ -1620,19 +1620,6 @@
   font-weight: 700;
 }
 
-.knowledge-budget-panel__chevron {
-  flex: 0 0 auto;
-  block-size: 20px;
-  inline-size: 20px;
-  color: var(--role-ink-muted, var(--color-text-muted));
-  transform: rotate(-90deg);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.knowledge-budget-panel[data-expanded] .knowledge-budget-panel__chevron {
-  transform: rotate(0deg);
-}
-
 .knowledge-budget-panel__body {
   display: grid;
   gap: var(--space-4);
@@ -1702,17 +1689,6 @@
   cursor: pointer;
 }
 
-.knowledge-budget-schedule__trigger svg {
-  block-size: 18px;
-  inline-size: 18px;
-  transform: rotate(-90deg);
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-.knowledge-budget-schedule__trigger[aria-expanded="true"] svg {
-  transform: rotate(0deg);
-}
-
 .knowledge-budget-schedule__body {
   inline-size: min(100%, 32rem);
   min-inline-size: 0;
@@ -1756,13 +1732,6 @@
   .knowledge-budget-panel__trigger,
   .knowledge-budget-panel__body {
     padding-inline: var(--space-3);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .knowledge-budget-panel__chevron,
-  .knowledge-budget-schedule__trigger svg {
-    transition: none;
   }
 }
 
@@ -3845,16 +3814,6 @@ body:has(.ui-app-shell[data-role]) .modal .knowledge-dialog-actions:where(:not(.
   line-height: 1.4;
 }
 
-.knowledge-mode-configuration__section-disclosure svg {
-  inline-size: 18px;
-  block-size: 18px;
-  flex: 0 0 18px;
-}
-
-.knowledge-mode-configuration__section-toggle[aria-expanded="true"] .knowledge-mode-configuration__section-disclosure svg {
-  transform: rotate(180deg);
-}
-
 .knowledge-mode-configuration__section-tag {
   flex: 0 0 auto;
   padding: 4px 8px;
@@ -3890,7 +3849,7 @@ body:has(.ui-app-shell[data-role]) .modal .knowledge-dialog-actions:where(:not(.
 
   .knowledge-mode-configuration .knowledge-mode-configuration__section-header .knowledge-mode-configuration__section-toggle,
   .knowledge-page.knowledge-page--item-workspace .knowledge-mode-configuration .knowledge-mode-configuration__section-header .knowledge-mode-configuration__section-toggle {
-    grid-template-columns: 36px minmax(0, 1fr) 24px;
+    grid-template-columns: 36px minmax(0, 1fr);
     gap: 8px 10px;
     padding: 12px;
   }
@@ -3911,8 +3870,7 @@ body:has(.ui-app-shell[data-role]) .modal .knowledge-dialog-actions:where(:not(.
   }
 
   .knowledge-mode-configuration__section-disclosure {
-    grid-column: 3;
-    grid-row: 1;
+    display: none;
   }
 
   .knowledge-mode-configuration__section-toggle-label {

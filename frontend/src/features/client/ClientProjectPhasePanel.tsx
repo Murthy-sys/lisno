@@ -12,10 +12,10 @@ export function ClientProjectPhasePanel({ title, enabled, initiallyOpen = false,
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   useEffect(() => { if (revealKey) setChosenOpen(true); }, [revealKey]);
   const open = chosenOpen ?? initiallyOpen;
-  return <section className={enabled ? "client-project-phase" : "client-project-phase--pending"} aria-labelledby={enabled ? `${id}-title` : undefined}>
+  return <section className={enabled ? "ui-expansion-panel client-project-phase" : "client-project-phase--pending"} aria-labelledby={enabled ? `${id}-title` : undefined}>
     <h2 id={`${id}-title`} hidden={!enabled}>
-      <button type="button" aria-expanded={open} aria-controls={`${id}-content`} onClick={() => setChosenOpen(!open)}>
-        <span>{title}</span><span aria-hidden="true">{open ? "−" : "+"}</span>
+      <button className="ui-expansion-trigger" type="button" aria-expanded={open} aria-controls={`${id}-content`} onClick={() => setChosenOpen(!open)}>
+        <span>{title}</span>
       </button>
     </h2>
     <div id={`${id}-content`} hidden={enabled && !open}>{children}</div>

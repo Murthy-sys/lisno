@@ -40,7 +40,7 @@ export function MutationNotice({ error, pending, success }: { error: unknown; pe
 export function Blockers({ blockers, title = "Action needed" }: { blockers: LifecycleBlocker[]; title?: string }) {
   const [params] = useSearchParams();
   if (!blockers.length) return null;
-  return <details className="lc-blockers" open><summary>{title} ({blockers.length})</summary><ul>{blockers.map((blocker, index) => {
+  return <details className="lc-blockers ui-expansion-panel" open><summary className="ui-expansion-trigger">{title} ({blockers.length})</summary><ul>{blockers.map((blocker, index) => {
     const next = new URLSearchParams(params); next.set("tab", blocker.tab); if (blocker.entityId) next.set("entity", blocker.entityId); else next.delete("entity");
     return <li key={`${blocker.code}-${blocker.entityId ?? index}`}><Link to={`?${next}`} state={{ preserveFocus: true }}>{blocker.message}</Link></li>;
   })}</ul></details>;

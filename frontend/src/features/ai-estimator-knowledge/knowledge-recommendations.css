@@ -87,8 +87,6 @@
 .knowledge-recommendations__other { min-inline-size: 0; }
 .knowledge-recommendations__other > summary { display: flex; align-items: center; gap: 8px; padding: 9px 0; color: var(--color-text-muted); font-size: 12px; font-weight: 550; cursor: pointer; list-style: none; }
 .knowledge-recommendations__other > summary::-webkit-details-marker { display: none; }
-.knowledge-recommendations__other > summary > svg { width: 14px; height: 14px; }
-.knowledge-recommendations__other[open] > summary > svg { transform: rotate(180deg); }
 .knowledge-recommendations__group,
 .knowledge-recommendations__other > summary { position: relative; }
 .knowledge-recommendations__drop-target { outline: 2px solid var(--color-text-muted); outline-offset: 2px; }

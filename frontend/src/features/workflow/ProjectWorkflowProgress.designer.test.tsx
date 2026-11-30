@@ -239,6 +239,21 @@ describe("Designer workflow stage panels", () => {
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 
+  it("routes the current furniture stage to the completed kickoff and retains its own timer", async () => {
+    const data = fixture();
+    for (const stage of data.projectStages!) stage.operational = operational({ status: "completed" });
+    data.projectStages!.push({ ...data.projectStages![1]!, id: "furniture", type: "existing_furniture_dimensions", name: "Furniture collection", order: 3,
+      operational: operational({ facts: [{ label: "Room", value: "Living room" }] }) });
+    setup(data);
+    const kickoff = screen.getByRole("region", { name: "Client Kick off details" });
+    const disclosure = within(kickoff).getByText("Existing furniture", { selector: "summary" });
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Client Kick off — Completed" })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Furniture collection");
+    await userEvent.click(disclosure);
+    expect(within(kickoff).getByText("Living room")).toBeVisible();
+  });
+
   it("lets the Designer read requirements for all six stages without unlocking actions or changing the current timer", async () => {
     const user = userEvent.setup();
     const data = fixture();
@@ -257,7 +272,9 @@ describe("Designer workflow stage panels", () => {
     }));
     setup(data);
     const navigation = screen.getByRole("region", { name: "Top workflow navigation" });
+    expect(within(navigation).queryByRole("button", { name: /Collection of existing furniture/ })).not.toBeInTheDocument();
     for (const [index, name] of names.entries()) {
+      if (stageTypes[index] === "existing_furniture_dimensions") continue;
       const status = index === 0 ? "Completed" : index === 1 ? "In progress" : "Blocked";
       const stageButton = within(navigation).getByRole("button", { name: `${name} — ${status}` });
       expect(stageButton).toBeEnabled();
@@ -266,11 +283,11 @@ describe("Designer workflow stage panels", () => {
       expect(within(region).getByRole("button", { name: `Collapse ${name}` })).toHaveAttribute("aria-expanded", "true");
       expect(within(region).queryByText(`Purpose of ${name}`)).not.toBeInTheDocument();
       expect(within(region).getByText(`Required evidence for ${name}`)).not.toBeVisible();
-      const information = within(region).getByText("Stage information");
+      const information = within(region).getByText(`Required evidence for ${name}`).closest("details")!.querySelector("summary")!;
       await user.click(information);
-      expect(within(region).getByText("Follow the saved workflow order.")).toBeVisible();
+      expect(within(information.closest("details")!).getByText("Follow the saved workflow order.")).toBeVisible();
       expect(within(region).getByText(`Required evidence for ${name}`)).toBeVisible();
-      const requirements = within(region).getByRole("region", { name: "Stage requirements" });
+      const requirements = within(information.closest("details")!).getByRole("region", { name: "Stage requirements" });
       expect(within(requirements).getByText("Owner")).toBeVisible();
       expect(within(requirements).getByText("To complete")).toBeVisible();
       if (index < 2 || index === 3) expect(within(requirements).getByText("Saved stage target")).toBeVisible();
@@ -281,6 +298,14 @@ describe("Designer workflow stage panels", () => {
       expect(within(region).queryByRole("form")).not.toBeInTheDocument();
       expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
       expect(screen.getAllByRole("timer")).toHaveLength(1);
+      if (stageTypes[index] === "client_kickoff") {
+        const disclosure = within(region).getByText("Existing furniture", { selector: "summary" });
+        expect(disclosure.closest("details")).not.toHaveAttribute("open");
+        await user.click(disclosure);
+        const furniture = within(disclosure.closest("details")!);
+        await user.click(furniture.getByText("Stage information"));
+        expect(furniture.getByText(`Required evidence for ${names[4]}`)).toBeVisible();
+      }
     }
   });
 

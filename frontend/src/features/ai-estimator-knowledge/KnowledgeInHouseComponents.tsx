@@ -324,7 +324,7 @@ export function KnowledgeInHouseComponents({ payload, item, baskets, basketCatal
       const eligibleTarget = Boolean(dragging && gesture && validCopySource(gesture) && !preserved && gesture.sourceId !== component.id);
       const open = expanded.includes(component.id);
       const panelId = `in-house-component-${encodeURIComponent(item.mainLineId)}-${encodeURIComponent(component.id)}`;
-      return <section key={component.id} className="knowledge-in-house-components__component" aria-label={editorLabel}
+      return <section key={component.id} className="knowledge-in-house-components__component ui-expansion-panel" aria-label={editorLabel}
         draggable={canDrag} aria-describedby={canDrag ? copyInstructionId : undefined}
         onPointerDownCapture={(event) => { dragOrigin.current = { sourceId: component.id, scope: copyScope, blocked: interactiveDragOrigin(event.target) }; }}
         onMouseDownCapture={(event) => { dragOrigin.current = { sourceId: component.id, scope: copyScope, blocked: interactiveDragOrigin(event.target) }; }}
@@ -332,11 +332,11 @@ export function KnowledgeInHouseComponents({ payload, item, baskets, basketCatal
         data-preserved={preserved || undefined} data-drop-eligible={eligibleTarget || undefined} data-drop-active={eligibleTarget && dropTarget === component.id || undefined}
         {...(!preserved ? dropEvents(component.id, label) : {})}>
         <div className="knowledge-in-house-components__heading">
-          <h5><button ref={(node) => { if (node) rowRefs.current.set(component.id, node); else rowRefs.current.delete(component.id); }} type="button" aria-expanded={open} aria-controls={panelId}
+          <h5><button ref={(node) => { if (node) rowRefs.current.set(component.id, node); else rowRefs.current.delete(component.id); }} type="button" className="ui-expansion-trigger" aria-expanded={open} aria-controls={panelId}
             data-in-house-drag-handle={canDrag || undefined} draggable={canDrag}
             aria-label={preserved ? "Existing In-house configuration" : undefined}
             onClick={() => setExpanded((current) => open ? current.filter((id) => id !== component.id) : [...current, component.id])}>
-            <span className={preserved ? "knowledge-in-house-components__source-name" : undefined}>{preserved ? <><strong>Existing In-house configuration</strong><small>{label}</small></> : label}</span><span className="knowledge-in-house-components__disclosure" aria-hidden="true">{open ? "−" : "+"}</span>
+            <span className={preserved ? "knowledge-in-house-components__source-name" : undefined}>{preserved ? <><strong>Existing In-house configuration</strong><small>{label}</small></> : label}</span>
           </button></h5>
           {usagePolicy.usage ? <label className="knowledge-in-house-components__include">
             <Checkbox disabled={readOnly || adding} checked={usagePolicy.componentIds.includes(component.id)}

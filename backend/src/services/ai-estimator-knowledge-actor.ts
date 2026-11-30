@@ -28,7 +28,6 @@ export interface AiEstimatorKnowledgeActorStore {
     actorId: string,
     session?: ClientSession
   ): Promise<AiEstimatorKnowledgeStoredActor | null>;
-  countActiveSuperAdmins(session?: ClientSession): Promise<number>;
 }
 
 export interface AiEstimatorKnowledgeActorGuard {
@@ -66,7 +65,7 @@ const mongoActorStore: AiEstimatorKnowledgeActorStore = {
   },
 
   async findActor(actorId, session) {
-    const query = UserModel.findById(actorId)
+    const query = UserModel.findOne({ _id: actorId, deletedAt: null })
       .select({ _id: 1, role: 1, active: 1 });
     if (session) query.session(session);
     const actor = await query.lean().exec();
@@ -76,12 +75,6 @@ const mongoActorStore: AiEstimatorKnowledgeActorStore = {
       role: actor.role,
       active: actor.active
     };
-  },
-
-  async countActiveSuperAdmins(session) {
-    const query = UserModel.countDocuments({ role: "super_admin", active: true });
-    if (session) query.session(session);
-    return query.exec();
   }
 };
 
@@ -90,12 +83,12 @@ export function createAiEstimatorKnowledgeActorGuard(
 ): AiEstimatorKnowledgeActorGuard {
   return {
     async requireReadActor(actor, session) {
-      return requireActiveSoleSuperAdmin(store, actor, session);
+      return requireActiveSuperAdmin(store, actor, session);
     },
 
     async requireMutationActor(actor, session) {
       await store.coordinateAuthorizationMutation(session);
-      return requireActiveSoleSuperAdmin(store, actor, session);
+      return requireActiveSuperAdmin(store, actor, session);
     }
   };
 }
@@ -122,7 +115,7 @@ async function requireActiveVendorActor(
   session?: ClientSession
 ): Promise<AiEstimatorKnowledgeVendorAuthorizedActor> {
   const storedActor = await store.findActor(actor.id, session);
-  if (!storedActor || !storedActor.active || storedActor.role !== actor.role) {
+  if (!storedActor || !storedActor.active || storedActor.id !== actor.id || storedActor.role !== actor.role) {
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
   }
   if (storedActor.role === "procurement") {
@@ -131,14 +124,10 @@ async function requireActiveVendorActor(
   if (storedActor.role !== "super_admin") {
     throw new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
   }
-  const activeSuperAdminCount = await store.countActiveSuperAdmins(session);
-  if (activeSuperAdminCount !== 1) {
-    throw new ApiError(409, "SOLE_SUPER_ADMIN_REQUIRED", "Exactly one active Super Admin is required.");
-  }
   return { id: storedActor.id, role: storedActor.role };
 }
 
-async function requireActiveSoleSuperAdmin(
+async function requireActiveSuperAdmin(
   store: AiEstimatorKnowledgeActorStore,
   actor: PublicUser,
   session?: ClientSession
@@ -146,7 +135,7 @@ async function requireActiveSoleSuperAdmin(
   const storedActor = await store.findActor(actor.id, session);
   if (
     !storedActor ||
-    !storedActor.active ||
+    !storedActor.active || storedActor.id !== actor.id ||
     storedActor.role !== actor.role
   ) {
     throw new ApiError(
@@ -163,14 +152,6 @@ async function requireActiveSoleSuperAdmin(
     );
   }
 
-  const activeSuperAdminCount = await store.countActiveSuperAdmins(session);
-  if (activeSuperAdminCount !== 1) {
-    throw new ApiError(
-      409,
-      "SOLE_SUPER_ADMIN_REQUIRED",
-      "Exactly one active Super Admin is required."
-    );
-  }
   return { id: storedActor.id, role: storedActor.role };
 }
 

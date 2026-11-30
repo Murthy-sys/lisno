@@ -126,7 +126,6 @@
 .ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section-title { font-size: 0.9375rem; color: var(--project-detail-ink); }
 .ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section-subtitle { font-size: 0.6875rem; color: var(--project-detail-muted); }
 .ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section-body { padding-inline: 16px; transition: none; }
-.ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section-chevron { transition: none; }
 .ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section--open .admin-project-detail__section-body { padding-block-end: 16px; border-color: var(--project-detail-line); }
 .ui-app-shell .admin-project-detail.admin-project-reference .admin-project-detail__section-body h3 { margin-block-start: 15px; font-size: 0.6875rem; letter-spacing: 0.04em; color: var(--project-detail-olive); }
 .admin-project-reference__detail-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
@@ -306,7 +305,6 @@
 .ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-trigger { padding-inline: 0; background: transparent; }
 .ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-icon { display: none; }
 .ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-body { padding-inline: 0; border: 0; transition: none; }
-.ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-chevron { color: var(--project-detail-olive); transition: none; }
 .ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-title { color: var(--project-detail-ink); font-size: 1rem; }
 .ui-app-shell .admin-project-detail.admin-project-simple .project-people-assignments .admin-project-detail__section-subtitle { color: var(--project-detail-muted); font-size: .8125rem; }
 .admin-project-simple :is(button, a, summary, h2[tabindex]):focus-visible { outline: 2px solid var(--project-detail-olive); outline-offset: 4px; }

@@ -1,8 +1,8 @@
 .execution-choice { display: grid; gap: var(--space-4, 16px); min-width: 0; padding-block: var(--space-5, 20px); border-block: 1px solid var(--color-border); color: var(--color-text); }
 .execution-choice p, .execution-choice h3 { margin: 0; overflow-wrap: anywhere; }
 .execution-choice h3 { font: var(--type-heading-3); }
-.execution-choice__intro, .execution-choice__saved, .execution-choice__option-copy { display: grid; gap: var(--space-2, 8px); min-width: 0; }
-.execution-choice__intro > p, .execution-choice__note { color: var(--color-text-muted); font-size: 13px; line-height: 1.6; }
+.execution-choice__saved, .execution-choice__option-copy { display: grid; gap: var(--space-2, 8px); min-width: 0; }
+.execution-choice__note { color: var(--color-text-muted); font-size: 13px; line-height: 1.6; }
 .execution-choice__options { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; }
 .execution-choice__options legend { margin-block-end: var(--space-3, 12px); font-weight: 600; }
 .execution-choice__option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-3, 12px); min-height: 44px; padding: var(--space-4, 16px); border: 1px solid var(--color-border); cursor: pointer; }

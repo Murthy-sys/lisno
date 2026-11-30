@@ -1,0 +1,7 @@
+# Designer material selection table
+
+Implements the [approved specification](../specs/2026-11-30-designer-material-selection-table-design.md).
+
+1. **Render the table.** The frontend owner updates `MaterialSelectionDetail.tsx` and `material-selections.css`. Under each Main Line, show one Designer table with the column headers **Material type**, **Upload optional photos**, and **Uploaded images**, in that order. Each saved material has a named row. Put both option upload buttons and the existing send or status control in the second cell. Put each uploaded thumbnail in the third cell in option order. Reuse the row's existing upload handlers, identity and preview. Keep Add Main Line at the top right and preserve Client approval behavior.
+2. **Check the interactions.** The test owner updates `ProjectMaterialSelectionsPanel.test.tsx`. Once the headings and row names are agreed, these tests can be written in parallel with the component change. Check the three headers, two distinct materials, correct row and option on upload or replacement, and preview opening and closing from the keyboard. Update affected Designer assertions to use table semantics.
+3. **Verify the integrated screen.** After both edits, run the focused panel suite, frontend typecheck and build, and `git diff --check`. Inspect desktop and narrow mobile layouts with populated image cells. Confirm that buttons and thumbnails remain identifiable by row, the dropdown is reachable, and Client approval still works.

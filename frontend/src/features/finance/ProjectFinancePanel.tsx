@@ -173,7 +173,7 @@ export function ProjectFinancePanel({
           {isBudgetPresentation && !showLedger && entries.isError && !entries.data ? <PageState state="error" message="The spending and overhead ledger could not be loaded. The approved financial baseline remains available above." action={{ label: "Retry ledger", onAction: () => void entries.refetch() }} /> : null}
           {isBudgetPresentation && bucket.isFetching ? <p role="status">Refreshing project budget…</p> : null}
           {isBudgetPresentation && showLedger && entries.isRefetchError ? <InlineMessage tone="warning" action={<Button variant="secondary" onClick={() => void entries.refetch()}>Retry ledger refresh</Button>}>The ledger could not be refreshed. Previously loaded entries are shown.</InlineMessage> : null}
-          {isBudgetPresentation ? <details className="project-budget-baseline"><summary>Approved contract, GST and baseline details</summary><FinanceBaselineDetails bucket={trustedBucket} showUndefinedRatio /></details> : <FinanceBaselineDetails bucket={trustedBucket} />}
+          {isBudgetPresentation ? <details className="ui-expansion-panel project-budget-baseline"><summary className="ui-expansion-trigger">Approved contract, GST and baseline details</summary><FinanceBaselineDetails bucket={trustedBucket} showUndefinedRatio /></details> : <FinanceBaselineDetails bucket={trustedBucket} />}
           {canRecordCost || canCloseProject ? (
             <FinanceEntryWorkspace key={`entry-form-${projectId}`} projectId={projectId} projectName={trustedBucket.projectName}
               projectStatus={trustedBucket.projectStatus} canRecordCost={canRecordCost} canCloseProject={canCloseProject}

@@ -64,7 +64,7 @@ function ChangeImpact({ impact, defaults }: { impact: MarginImpact; defaults: Ma
     </ul>}
     {!impact.componentChanges?.length && impact.competing.length > 0 && <><h4>Other saved margins this replaces</h4><ul>{impact.competing.map((line) =>
       <li key={JSON.stringify([line.mainLineId, scopeKey(line)])}>{[line.mainLineName, componentLabel(line)].filter(Boolean).join(" · ")}: {rangeText(line.ranges)}</li>)}</ul></>}
-    {impact.excluded.length > 0 && <details><summary>{impact.excluded.length} excluded</summary><ul>{impact.excluded.map((line) =>
+    {impact.excluded.length > 0 && <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">{impact.excluded.length} excluded</summary><ul>{impact.excluded.map((line) =>
       <li key={JSON.stringify([line.mainLineId, scopeKey(line), line.reason])}>{[line.mainLineName, componentLabel(line)].filter(Boolean).join(" · ")}: {line.reason}</li>)}</ul></details>}
     {impact.blockers.length > 0 && <InlineMessage tone="warning"><strong>Resolve before applying</strong><ul>{impact.blockers.map((line) =>
       <li key={JSON.stringify([line.mainLineId, scopeKey(line), line.reason])}>{[line.mainLineName, componentLabel(line)].filter(Boolean).join(" · ")}: {line.reason}</li>)}</ul></InlineMessage>}
@@ -239,8 +239,8 @@ export function KnowledgeMarginDecisionPanel({ matrix, name, view, tier, onTier,
           </div>
           <Editor tier={tier} defaults={matrix.defaults} values={values} onChange={setValues} locked={disabled} readOnly={readOnly} />
           {error && <InlineMessage tone="warning" role="status">{error}</InlineMessage>}
-          {tierIssues.length > 0 && <details className="knowledge-margin-issues">
-            <summary>Needs configuration ({tierIssues.length})</summary>
+          {tierIssues.length > 0 && <details className="knowledge-margin-issues ui-expansion-panel">
+            <summary className="ui-expansion-trigger">Needs configuration ({tierIssues.length})</summary>
             <ul>{tierIssues.map((issue, i) => <li key={JSON.stringify([issue.mainLineId, scopeKey(issue), i])}>
               {issue.mainLineName} · {scopeLabel(issue, matrix.defaults)}: {issue.reason}</li>)}</ul>
           </details>}

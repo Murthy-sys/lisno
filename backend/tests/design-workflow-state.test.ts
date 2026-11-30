@@ -52,19 +52,48 @@ function setup(_withRooms = false, configure?: (seed: SeedData) => void) {
   const service = createDesignWorkflowStateService(repository, createAuditService(repository), () => new Date(now));
   const state = () => repository.findDesignWorkflowState(project.id);
   const act = async (role: string, action: WorkflowActionInput["action"], data: Record<string, unknown> = {}, file: typeof document | null = null, note = "Recorded confirmation") => {
-    const stageType = action.startsWith("internal") || action.startsWith("sales") ? "internal_kickoff" : action.startsWith("client_kickoff") ? "client_kickoff" : action.startsWith("keys") ? "key_collection" : action.startsWith("measurement") ? "site_measurement" : "existing_furniture_dimensions";
+    const stageType = action.startsWith("internal") || action.startsWith("sales") ? "internal_kickoff" : action.startsWith("client_kickoff") ? "client_kickoff" : action === "execution_path_select" || action.startsWith("keys") ? "key_collection" : action.startsWith("measurement") ? "site_measurement" : "existing_furniture_dimensions";
     return service.act(users[role]!, project.id, { expectedVersion: (await state())?.version ?? 0, idempotencyKey: `action-key-${++sequence}`, action, ...(action === "confirm_initial_payment" ? {} : { stageId: project.designWorkflowStages!.find((stage) => stage.type === stageType)!.id }), data, note }, file, action === "measurement_complete" ? [media] : []);
   };
   const finishInternal = () => act("designer", "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: new Date(now).toISOString() }, document);
+  const chooseExecution = () => act("client", "execution_path_select", { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true });
+  const prepareClientKickoff = async () => { await finishInternal(); await chooseExecution(); };
   const finishClient = async () => act("client", "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(event => event.action === "internal_kickoff_complete")!.id });
-  const openKeys = async () => { await finishInternal(); await finishClient(); };
+  const openKeys = async () => { await prepareClientKickoff(); await finishClient(); };
   const openMeasurement = async () => { await openKeys(); await act("client", "keys_handed_over"); await act("designer", "keys_received"); };
   const openFurniture = async () => { await openMeasurement(); await act("designer", "measurement_assign", { designerId: users.designer!.id }); await act("designer", "measurement_complete", {}, null); };
   const legacyPause = async () => { const saved = (await state())!; saved.pauses.push({ startedAt: new Date(now).toISOString(), endedAt: null }); await repository.saveDesignWorkflowState(project.id, saved.version, saved); };
-  return { seed, repository, project, users, service, state, act, finishInternal, finishClient, openKeys, openMeasurement, openFurniture, legacyPause, advance: (days: number) => { now = BASE + days * DAY; }, now: () => new Date(now) };
+  return { seed, repository, project, users, service, state, act, chooseExecution, prepareClientKickoff, finishInternal, finishClient, openKeys, openMeasurement, openFurniture, legacyPause, advance: (days: number) => { now = BASE + days * DAY; }, now: () => new Date(now) };
 }
 
 describe("operational design workflow", () => {
+  it("requires the Client's saved choice for each kickoff transition, including an existing appointment", async () => {
+    const f = setup();
+    await f.act("super_admin", "confirm_initial_payment");
+    await f.finishInternal();
+    const projects = createProjectService(f.repository, createAuditService(f.repository), f.now);
+    const date = new Date(BASE + DAY).toISOString();
+    const view = async (role: string) => (await projects.designWorkflow(f.users[role]!, f.project.id)).projectStages![1]!.operational!;
+    expect((await view("designer")).availableActions).toEqual([]);
+    expect((await view("client")).availableActions).toEqual([]);
+    await expect(f.act("designer", "client_kickoff_request", { preferredAt: date })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+
+    const legacy = (await f.state())!;
+    legacy.stages.client_kickoff = { requestedAt: f.now().toISOString(), preferredAt: date, scheduledAt: date };
+    await f.repository.saveDesignWorkflowState(f.project.id, legacy.version, legacy);
+    const before = await f.state();
+    const documentEvent = before!.history.find(event => event.action === "internal_kickoff_complete")!;
+    await expect(f.act("client", "client_kickoff_schedule", { scheduledAt: date })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    await expect(f.finishClient()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    await expect(f.act("super_admin", "client_kickoff_complete", { reviewedDocumentEventId: documentEvent.id }, document)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    expect(await f.state()).toEqual(before);
+    await f.chooseExecution();
+    expect((await f.state())!.stages.client_kickoff).toEqual(legacy.stages.client_kickoff);
+    expect((await view("client")).availableActions).toContainEqual(expect.objectContaining({ id: "client_kickoff_complete" }));
+    await f.finishClient();
+    expect((await f.state())!.stages.client_kickoff!.completedAt).toBe(f.now().toISOString());
+  });
+
   it("lets Super Admin confirm only an approved project and snapshots its approved version", async () => {
     const { act, service, state, users, project, repository, now } = setup();
     const projects = createProjectService(repository, createAuditService(repository), now);
@@ -330,7 +359,7 @@ describe("operational design workflow", () => {
     await expect(service.preflight({ ...users.estimator_sales!, id: "missing-sales" }, project.id)).rejects.toMatchObject({ status: 401 });
   });
   it("gives the Client a completion task and four-day timer immediately after Internal completion", async () => {
-    const { act, state, repository, project, users, now, finishInternal, advance } = setup();
+    const { act, state, repository, project, users, now, prepareClientKickoff, advance } = setup();
     const projects = createProjectService(repository, createAuditService(repository), now);
     const view = () => projects.designWorkflow(users.client!, project.id);
     await expect(act("client", "client_kickoff_complete")).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
@@ -339,7 +368,7 @@ describe("operational design workflow", () => {
     expect(waiting.projectStages![1]!.operational).toMatchObject({ availableActions: [], timing: { state: "waiting", remainingMs: null } });
     expect(waiting.notices).not.toContainEqual(expect.objectContaining({ id: `${project.id}:kickoff-pending` }));
     await expect(act("client", "client_kickoff_complete")).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    advance(6); await finishInternal();
+    advance(6); await prepareClientKickoff();
     const active = await view();
     expect(active.projectStages![1]!.operational).toMatchObject({ status: "in_progress", availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: now().toISOString(), remainingMs: 4 * DAY } });
     expect(active.notices).toContainEqual(expect.objectContaining({ id: `${project.id}:kickoff-pending`, stageId: project.designWorkflowStages![1]!.id }));
@@ -357,8 +386,8 @@ describe("operational design workflow", () => {
   });
 
   it.each(["admin", "super_admin"])("requires evidence and records %s completion on behalf of Client", async (role) => {
-    const { act, state, repository, project, users, now, finishInternal } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const view = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users[role]!, project.id);
     expect(view.projectStages![1]!.operational!.availableActions).toContainEqual({ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: true });
     const before = await state();
@@ -370,8 +399,8 @@ describe("operational design workflow", () => {
   });
 
   it("keeps Designer coordination but rejects fresh Designer and unrelated Client completion", async () => {
-    const { act, state, repository, project, users, now, finishInternal } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const designerView = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.designer!, project.id);
     expect(designerView.projectStages![1]!.operational!.availableActions.map((action) => action.id)).toEqual(["client_kickoff_request"]);
     const before = await state();
@@ -383,7 +412,7 @@ describe("operational design workflow", () => {
 
   it("rejects the retired skip before stale-version and idempotent replay handling without writes", async () => {
     const f = setup();
-    await f.act("super_admin", "confirm_initial_payment"); await f.finishInternal();
+    await f.act("super_admin", "confirm_initial_payment"); await f.prepareClientKickoff();
     const input = { action: "client_kickoff_not_required", stageId: f.project.designWorkflowStages![1]!.id,
       expectedVersion: 0, idempotencyKey: "historical-skip-key", data: {}, note: "Historical exemption" };
     expect(workflowActionSchema.safeParse(input).success).toBe(false);
@@ -403,7 +432,7 @@ describe("operational design workflow", () => {
   });
 
   it.each(["legacy", "sequential"])("recovers a %s skipped kickoff without rewriting history or established deadlines", async (basis) => {
-    const f = setup(); await f.act("super_admin", "confirm_initial_payment"); f.advance(2); await f.finishInternal();
+    const f = setup(); await f.act("super_admin", "confirm_initial_payment"); f.advance(2); await f.prepareClientKickoff();
     f.advance(5);
     const old = (await f.state())!;
     old.stages.client_kickoff = { completedAt: f.now().toISOString(), notRequired: true, ...(basis === "sequential" ? { timingBasis: "sequential" as const } : {}) };
@@ -439,24 +468,24 @@ describe("operational design workflow", () => {
   });
 
   it("keeps Client completion atomic, versioned and idempotent", async () => {
-    const { act, state, repository, project, users, now, finishInternal, service } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const before = (await state())!;
     const input: WorkflowActionInput = { action: "client_kickoff_complete", stageId: project.designWorkflowStages![1]!.id, expectedVersion: before.version, idempotencyKey: "client-kickoff-complete", data: { reviewedDocumentEventId: before.history.find((event) => event.action === "internal_kickoff_complete")!.id }, note: "Kick off completed" };
     const failing = createDesignWorkflowStateService(repository, { ...createAuditService(repository), append: async () => { throw new Error("Audit unavailable"); } }, now);
     await expect(failing.act(users.client!, project.id, input, null)).rejects.toThrow("Audit unavailable");
     expect(await state()).toEqual(before);
     await expect(service.act(users.client!, project.id, { ...input, expectedVersion: 1 }, null)).rejects.toMatchObject({ code: "WORKFLOW_VERSION_CONFLICT" });
-    await expect(service.act(users.client!, project.id, input, null)).resolves.toEqual({ version: 3, replayed: false });
+    await expect(service.act(users.client!, project.id, input, null)).resolves.toEqual({ version: before.version + 1, replayed: false });
     const completed = await state();
-    await expect(service.act(users.client!, project.id, input, null)).resolves.toEqual({ version: 3, replayed: true });
+    await expect(service.act(users.client!, project.id, input, null)).resolves.toEqual({ version: before.version + 1, replayed: true });
     await expect(service.act(users.client!, project.id, { ...input, note: "Changed" }, null)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
     expect(await state()).toEqual(completed);
   });
 
   it.each(["designer", "client"] as const)("preserves old %s completion history and its original same-key replay", async (role) => {
-    const { act, state, repository, project, users, now, finishInternal, service } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const legacy = (await state())!;
     const input: WorkflowActionInput = { action: "client_kickoff_complete", stageId: project.designWorkflowStages![1]!.id, expectedVersion: legacy.version, idempotencyKey: "legacy-client-kickoff", data: {}, note: "Historical Designer completion" };
     legacy.stages.client_kickoff = { completedAt: now().toISOString(), timingBasis: "sequential" };
@@ -469,8 +498,8 @@ describe("operational design workflow", () => {
   });
 
   it.each(["designer", "estimator_sales", "design_manager", "client", "admin", "super_admin"])("shows the saved Internal attachment to an authorized %s in Internal Kick off", async (role) => {
-    const { act, state, repository, project, users, now, finishInternal, service, advance } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service, advance } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const before = (await state())!;
     const event = before.history.find((item) => item.action === "internal_kickoff_complete")!;
     advance(8);
@@ -486,8 +515,8 @@ describe("operational design workflow", () => {
   });
 
   it("withholds Internal attachment metadata without proof-reader capability or the matching stage", async () => {
-    const { act, state, project, users, now, finishInternal } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, project, users, now, prepareClientKickoff } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const saved = (await state())!;
     const stage = project.designWorkflowStages![0]!;
     const context = { paymentStatus: "received" as const, projectId: project.id, internalKickoffStageId: stage.id };
@@ -502,8 +531,8 @@ describe("operational design workflow", () => {
   });
 
   it("exposes the committed Internal document to the linked Client without exposing internal notes or storage", async () => {
-    const { act, state, repository, project, users, now, finishInternal, service } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const before = (await state())!;
     const event = before.history.find((item) => item.action === "internal_kickoff_complete")!;
     const view = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.client!, project.id);
@@ -523,8 +552,8 @@ describe("operational design workflow", () => {
   });
 
   it.each([{}, { reviewedDocumentEventId: "" }, { reviewedDocumentEventId: "another-document" }, { reviewedDocumentEventId: true }])("requires confirmation of the actual submitted document: %j", async (data) => {
-    const { act, state, finishInternal, repository } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, prepareClientKickoff, repository } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const before = await state();
     const audit = await repository.listAuditEvents({});
     await expect(act("client", "client_kickoff_complete", data)).rejects.toMatchObject({ code: "KICKOFF_DOCUMENT_REVIEW_REQUIRED" });
@@ -533,8 +562,8 @@ describe("operational design workflow", () => {
   });
 
   it.each(["stage", "timestamp", "proof", "duplicate", "actor"])("does not expose or accept an Internal document with a mismatched %s", async (condition) => {
-    const { act, state, repository, project, users, now, finishInternal, service } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const malformed = (await state())!;
     const event = malformed.history.find((item) => item.action === "internal_kickoff_complete")!;
     if (condition === "stage") event.stageId = "another-internal-stage";
@@ -555,8 +584,8 @@ describe("operational design workflow", () => {
   });
 
   it("rejects foreign state and a legacy completion without a committed proof while preserving saved history", async () => {
-    const { act, state, repository, project, users, now, finishInternal, service } = setup();
-    await act("super_admin", "confirm_initial_payment"); await finishInternal();
+    const { act, state, repository, project, users, now, prepareClientKickoff, service } = setup();
+    await act("super_admin", "confirm_initial_payment"); await prepareClientKickoff();
     const saved = (await state())!;
     const event = saved.history.find((item) => item.action === "internal_kickoff_complete")!;
     const foreign = { ...saved, projectId: "foreign-project" };
@@ -574,9 +603,9 @@ describe("operational design workflow", () => {
   });
 
   it("starts Client kickoff after Internal completion and transfers clock responsibility after four stage days", async () => {
-    const { act, advance, state, project, users, now, finishInternal } = setup();
+    const { act, advance, state, project, users, now, prepareClientKickoff } = setup();
     await act("finance_head", "confirm_initial_payment");
-    advance(3); await finishInternal();
+    advance(3); await prepareClientKickoff();
     await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 4 * DAY).toISOString() });
     await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 9 * DAY).toISOString() });
     advance(8);
@@ -951,16 +980,16 @@ describe("operational design workflow", () => {
     expect(privateProjection.rooms![0]).not.toHaveProperty("dimensions"); expect(privateProjection.furniture).not.toHaveProperty("evidence");
   });
   it("does not charge pre-request delay to the Client after a late kickoff request", async () => {
-    const { act, advance, state, project, users, now, finishInternal } = setup();
-    await act("finance_head", "confirm_initial_payment"); await finishInternal(); advance(8);
+    const { act, advance, state, project, users, now, prepareClientKickoff } = setup();
+    await act("finance_head", "confirm_initial_payment"); await prepareClientKickoff(); advance(8);
     await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 9 * DAY).toISOString() });
     await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 9 * DAY).toISOString() }); advance(8.5);
     const dto = projectOperationalStage(project.designWorkflowStages![1]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id);
     expect(dto.timing).toMatchObject({ designerElapsedMs: 8 * DAY, clientElapsedMs: 0.5 * DAY });
   });
   it("keeps a Client date inside the pause-adjusted allowance in the Designer bucket", async () => {
-    const { act, advance, state, project, users, now, finishInternal, legacyPause } = setup();
-    await act("finance_head", "confirm_initial_payment"); await finishInternal(); advance(3);
+    const { act, advance, state, project, users, now, prepareClientKickoff, legacyPause } = setup();
+    await act("finance_head", "confirm_initial_payment"); await prepareClientKickoff(); advance(3);
     await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 5 * DAY).toISOString() });
     await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 5 * DAY).toISOString() });
     await legacyPause(); advance(6);
@@ -970,7 +999,7 @@ describe("operational design workflow", () => {
   });
 
   it("activates one stage at a time with a fresh allowance after delayed predecessors and both key confirmations", async () => {
-    const { act, state, repository, users, project, now, advance, finishInternal } = setup();
+    const { act, state, repository, users, project, now, advance, prepareClientKickoff } = setup();
     const projects = createProjectService(repository, createAuditService(repository), now);
     const view = () => projects.designWorkflow(users.designer!, project.id);
     const runningTypes = async () => (await view()).projectStages!.filter((stage) => stage.operational!.timing.state === "running").map((stage) => stage.type);
@@ -980,7 +1009,7 @@ describe("operational design workflow", () => {
     for (const stage of waiting) expect(stage.operational).toMatchObject({ status: "not_started", availableActions: [], timing: { state: "waiting", startsAt: null, targetAt: null, originalTargetAt: null, remainingMs: null, band: null, clockOwner: null } });
     expect((await projects.designWorkflow(users.client!, project.id)).notices).not.toContainEqual(expect.objectContaining({ id: `${project.id}:key-handover` }));
     for (const [role, action] of [["client", "client_kickoff_complete"], ["client", "keys_handed_over"], ["designer", "keys_received"], ["designer", "measurement_assign"], ["client", "measurement_access_block"], ["designer", "furniture_scope"]] as const) await expect(act(role, action)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    await finishInternal();
+    await prepareClientKickoff();
     expect(await runningTypes()).toEqual(["client_kickoff"]);
     expect((await view()).projectStages![1]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), originalTargetAt: new Date(BASE + 24 * DAY).toISOString(), remainingMs: 4 * DAY });
     await act("estimator_sales", "sales_calendar_accept");
@@ -1103,7 +1132,8 @@ describe("workflow HTTP evidence", () => {
   it("keeps one evidence file for identical retries, downloads it privately and blocks unrelated readers", async () => {
     const { app, users, project, saved, state } = await httpSetup();
     const path = `/projects/${project.id}/design-workflow/actions`;
-    const send = () => request(app).post(path).set("Authorization", `Bearer ${users.admin!.id}`).field("expectedVersion", "3").field("action", "keys_handed_over").field("stageId", project.designWorkflowStages![2]!.id).field("idempotencyKey", "http-key-handover").field("data", "{}").field("note", "Client confirmation received").attach("file", jpg, { filename: "proof.jpg", contentType: "image/jpeg" });
+    const expectedVersion = String((await state())!.version);
+    const send = () => request(app).post(path).set("Authorization", `Bearer ${users.admin!.id}`).field("expectedVersion", expectedVersion).field("action", "keys_handed_over").field("stageId", project.designWorkflowStages![2]!.id).field("idempotencyKey", "http-key-handover").field("data", "{}").field("note", "Client confirmation received").attach("file", jpg, { filename: "proof.jpg", contentType: "image/jpeg" });
     await send().expect(200); await send().expect(200);
     expect(saved.size).toBe(1);
     expect((await state())!.history.filter((event) => event.action === "keys_handed_over")).toHaveLength(1);
@@ -1921,6 +1951,10 @@ describe("collaborative design prerequisite and clock", () => {
     const project = seed.projects.find(row => row.id === "project-aurora-villa")!;
     project.estimationWorkflowVersion = 2;
     const estimate = seed.estimateSummaries!.find(row => row.projectId === project.id)!;
+    seed.projectStatusEstimateEvidence = [{ projectId: project.id, estimates: [estimate], financeSource: null, rounds: [{
+      id: "pre-review", projectId: project.id, leadId: estimate.leadId, estimateId: estimate.id, estimateVersion: 3, sendGeneration: 1,
+      status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: project.clientId!, decidedAt: new Date(BASE).toISOString(),
+      createdAt: new Date(BASE).toISOString(), proofValid: false, phase: "pre" }] }];
     estimate.estimation = { ...newEstimationLifecycle(), phase: "post", preApproval: { reviewRoundId: "pre-review", estimateVersion: 3, approvedAt: new Date(BASE).toISOString() } };
   }
   function approvedExecution(seed: SeedData) {
@@ -1987,6 +2021,7 @@ describe("collaborative design prerequisite and clock", () => {
     expect(saved).toMatchObject({ estimationWorkflowVersion: 2, initialPaymentAt: null, designStartedAt: new Date(BASE).toISOString() });
     expect(saved.stages.internal_kickoff?.completedAt).toBe(f.now().toISOString());
     expect(workflowSubmissionBlockers(saved)).not.toContain("Super Admin must confirm Initial payment received after estimate approval.");
+    await f.chooseExecution();
     await f.finishClient();
     expect((await f.state())!.designStartedAt).toBe(new Date(BASE).toISOString());
   });

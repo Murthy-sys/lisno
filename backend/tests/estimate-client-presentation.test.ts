@@ -112,6 +112,8 @@ describe("published Client estimate presentation", () => {
     const current = { ...estimate, version: 4, estimation: { ...newEstimationLifecycle(), phase: "post", status: "sent_to_client",
       preApproval: { reviewRoundId: "pre-round", estimateVersion: 2, approvedAt: "2026-09-29T00:00:00Z" }, pendingReviewRoundId: "round-a" } };
     const result = presentClientEstimate(actor, current, lead, { ...round, estimateVersion: 4, estimateSnapshot: after }, { id: "project-a", clientId: actor.id }, preRound)!;
+    expect(presentClientEstimate(actor, current, lead, { ...round, estimateVersion: 4, estimateSnapshot: after },
+      { id: "project-a", clientId: actor.id }, { ...preRound, recipientEmailNormalized: "former@example.test" })?.preApprovedReview).toBeNull();
     expect(result.preApprovedReview.snapshot.lineItems.map((line: { id: string }) => line.id)).toEqual(["visible"]);
     expect(result.publishedReview.snapshot.lineItems.map((line: { id: string }) => line.id)).toEqual(["visible"]);
     expect(result.changesFromPre).toEqual({ addedLineIds: [], removedLineIds: [], changedLineIds: [], scopeChanged: false, noChanges: true, beforeTotal: 300, afterTotal: 300 });
@@ -213,7 +215,7 @@ describe("published Client estimate presentation", () => {
     const result = presentClientEstimate(actor, estimate, lead, round)!;
     expect(result).toMatchObject({ total: 354, projectId: "project-a", lead: { projectName: "Published project" }, publishedReview: { canDecide: true, snapshot }, reviewSourceIssue: null });
     expect(result.lineItems[0].id).toBe("original-line");
-    expect(result.rooms).toEqual(estimate.rooms);
+    expect(result.rooms).toEqual([]);
     expect(JSON.stringify(result)).not.toContain("Internal note");
   });
 
@@ -223,8 +225,9 @@ describe("published Client estimate presentation", () => {
   });
 
   it("preserves the published proposal and design mapping after design feedback leaves the commercial round pending", () => {
-    const result = presentClientEstimate(actor, { ...estimate, status: "client_changes_requested" }, lead, round)!;
-    expect(result).toMatchObject({ total: 354, reviewSourceIssue: null, rooms: estimate.rooms, scopes: estimate.scopes,
+    const published = { ...snapshot, rooms: [{ id: "published-room" }], scopes: ["published-scope"] };
+    const result = presentClientEstimate(actor, { ...estimate, status: "client_changes_requested" }, lead, { ...round, estimateSnapshot: published })!;
+    expect(result).toMatchObject({ total: 354, reviewSourceIssue: null, rooms: published.rooms, scopes: published.scopes,
       publishedReview: { id: "round-a", status: "pending", canDecide: false, snapshot } });
   });
 
@@ -249,6 +252,7 @@ describe("published Client estimate presentation", () => {
   it("never selects a round sent to a different Client", () => {
     expect(presentClientEstimate(actor, estimate, lead, { ...round, recipientEmailNormalized: "b@example.test" })).toBeNull();
     expect(presentClientEstimate(actor, estimate, { ...lead, clientEmail: "b@example.test" }, round)).toBeNull();
+    expect(presentClientEstimate(actor, estimate, lead, round, { id: "project-a", clientId: "client-b" })).toBeNull();
   });
 
   it.each([

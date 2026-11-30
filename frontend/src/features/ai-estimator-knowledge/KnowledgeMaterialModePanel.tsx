@@ -9,8 +9,10 @@ import { Surface } from "../../components/ui/Surface";
 import { createKnowledgeMaterialOption, getKnowledgeItem, listKnowledgeMaterialOptions, updateKnowledgeMaterialConfiguration } from "./knowledgeApi";
 import { syncKnowledgeLifecycleMutation } from "./knowledgeMutationSync";
 import { knowledgeQueryKeys } from "./knowledgeQueryKeys";
-import type { KnowledgeItemDetail, KnowledgeMaterialConfiguration, KnowledgeMaterialItemChange, KnowledgeMaterialOption } from "./knowledgeTypes";
+import { materialSelectionKeys } from "../workflow/materialSelectionsApi";
+import type { KnowledgeItemDetail, KnowledgeMaterialConfiguration, KnowledgeMaterialItem, KnowledgeMaterialItemChange, KnowledgeMaterialOption } from "./knowledgeTypes";
 import { KNOWLEDGE_MATERIAL_ITEM_LIMIT, normalizeKnowledgeMaterialItems } from "../../../../shared/knowledge/knowledgeMaterial";
+import { KnowledgeMaterialBrandPicker } from "./KnowledgeMaterialBrandPicker";
 import { KnowledgeMaterialItemsTable } from "./KnowledgeMaterialItemsTable";
 import { KnowledgeUnsavedChangesDialog } from "./KnowledgeUnsavedChangesDialog";
 import "./knowledge-material-mode.css";
@@ -33,6 +35,7 @@ interface Props {
 interface MaterialForm {
   description: string;
   brandId: string;
+  brandIds: string[];
   packSize: string;
   minimumOrderQuantity: string;
   verificationBeforeDelivery: boolean | undefined;
@@ -51,7 +54,7 @@ const LEAD_TIMES = [
 
 function formFor(material?: KnowledgeMaterialConfiguration): MaterialForm {
   return {
-    description: material?.description ?? "", brandId: material?.brandId ?? "", packSize: material?.packSize ?? "",
+    description: material?.description ?? "", brandIds: material?.brandId ? [material.brandId] : [], brandId: material?.brandId ?? "", packSize: material?.packSize ?? "",
     minimumOrderQuantity: material?.minimumOrderQuantity?.toString() ?? "",
     verificationBeforeDelivery: material?.verificationBeforeDelivery,
     verificationAfterDelivery: material?.verificationAfterDelivery,
@@ -59,6 +62,16 @@ function formFor(material?: KnowledgeMaterialConfiguration): MaterialForm {
     materialTypeId: material?.materialTypeId ?? "",
     price: material?.pricePaise === undefined ? "" : `${Math.floor(material.pricePaise / 100)}.${String(material.pricePaise % 100).padStart(2, "0")}`
   };
+}
+
+function brandsForType(items: readonly KnowledgeMaterialItem[], typeId: string) {
+  return [...new Set(items.flatMap(row => row.materialTypeId === typeId && row.brandId ? [row.brandId] : []))];
+}
+
+function editFormFor(items: readonly KnowledgeMaterialItem[], row?: KnowledgeMaterialItem) {
+  const next = formFor(row);
+  if (row?.materialTypeId) next.brandIds = brandsForType(items, row.materialTypeId);
+  return next;
 }
 
 function payloadFor(form: MaterialForm): KnowledgeMaterialConfiguration {
@@ -99,6 +112,8 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   savedRef.current = savedItem;
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const focusForm = useRef(false);
+  const [variant, setVariant] = useState(false);
+  const [creatingBrand, setCreatingBrand] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [addId, setAddId] = useState(() => crypto.randomUUID());
   const [base, setBase] = useState(() => ({ form: formFor(), version: item.version }));
@@ -106,7 +121,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   const [error, setError] = useState<string | null>(null);
   const [conflicted, setConflicted] = useState(false);
   const [reloading, setReloading] = useState(false);
-  type RowAction = { kind: "edit" | "remove"; id: string } | { kind: "reset" };
+  type RowAction = { kind: "edit" | "remove" | "variant"; id: string } | { kind: "reset" };
   const [pendingAction, setPendingAction] = useState<RowAction | null>(null);
   const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string; version: number } | null>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(base.form);
@@ -116,13 +131,20 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     queryKey: [...knowledgeQueryKeys.materialOptions(item.mainLineId), kind],
     queryFn: () => listKnowledgeMaterialOptions({ kind, mainLineId: item.mainLineId })
   })) });
+  const editingDetails = Boolean(editingId) || variant;
+  const originalBrandIds = brandsForType(items, form.materialTypeId);
+  const addedBrandIds = form.brandIds.filter(brand => !originalBrandIds.includes(brand));
+  const removedBrandIds = originalBrandIds.filter(brand => !form.brandIds.includes(brand));
+  const retainEditedBrand = editingId !== null && form.brandIds.includes(form.brandId);
+  const showItemDetails = variant || retainEditedBrand || addedBrandIds.length > 0 || (!editingId && (!form.materialTypeId || !originalBrandIds.length));
+  const unlinkingBrands = !variant && removedBrandIds.length > 0;
   const options = (kind: typeof OPTION_KINDS[number]) => optionQueries[OPTION_KINDS.indexOf(kind)]!;
 
   function resetForm(saved: KnowledgeItemDetail, nextEditingId: string | null = null) {
     const rows = normalizeKnowledgeMaterialItems((saved.draftRevision ?? saved.activeRevision)!);
     const selected = nextEditingId ? rows.find(row => row.id === nextEditingId) : undefined;
-    const next = formFor(selected);
-    setEditingId(selected?.id ?? null); setAddId(crypto.randomUUID());
+    const next = editFormFor(rows, selected);
+    setVariant(false); setEditingId(selected?.id ?? null); setAddId(crypto.randomUUID());
     setBase({ form: next, version: saved.version }); setForm(next); setError(null); setConflicted(false);
     focusForm.current = true;
   }
@@ -130,9 +152,10 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   useEffect(() => {
     if (item.version < savedRef.current.version) return;
     setSavedItem(item);
-    if (!dirty) {
-      const selected = editingId ? normalizeKnowledgeMaterialItems((item.draftRevision ?? item.activeRevision)!).find(row => row.id === editingId) : undefined;
-      const next = formFor(selected);
+    if (!dirty && !variant) {
+      const rows = normalizeKnowledgeMaterialItems((item.draftRevision ?? item.activeRevision)!);
+      const selected = editingId ? rows.find(row => row.id === editingId) : undefined;
+      const next = editFormFor(rows, selected);
       setBase({ form: next, version: item.version }); setForm(next);
       if (editingId && !selected) setEditingId(null);
     }
@@ -140,15 +163,19 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => { onSaveErrorChange(error); }, [error, onSaveErrorChange]);
 
+  type BrandSelection = NonNullable<Parameters<typeof updateKnowledgeMaterialConfiguration>[2]["brandSelection"]>;
   const saveMutation = useMutation({
-    mutationFn: async ({ itemChange, version }: { itemChange: KnowledgeMaterialItemChange; version: number }) => updateKnowledgeMaterialConfiguration(item.mainLineId, revision.id, {
-      expectedVersion: version, category: "material", itemChange
+    mutationFn: async ({ itemChange, brandSelection, version }: { itemChange?: KnowledgeMaterialItemChange; brandSelection?: BrandSelection; version: number }) => updateKnowledgeMaterialConfiguration(item.mainLineId, revision.id, {
+      expectedVersion: version, category: "material", ...(itemChange ? { itemChange } : { brandSelection })
     }),
     onSuccess: async (saved, { itemChange }) => {
       savedRef.current = saved; setSavedItem(saved); resetForm(saved); setRemoveTarget(null);
-      await syncKnowledgeLifecycleMutation(queryClient, saved);
-      await queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() });
-      onAnnouncement(itemChange.operation === "add" ? "Material item added." : itemChange.operation === "remove" ? "Material item removed." : "Material item saved.");
+      await Promise.all([
+        syncKnowledgeLifecycleMutation(queryClient, saved),
+        queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
+        queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all })
+      ]);
+      onAnnouncement(!itemChange ? "Material brands saved." : itemChange.operation === "add" ? "Material item added." : itemChange.operation === "remove" ? "Material item removed." : "Material item saved.");
     },
     onError: failure => {
       const conflict = failure instanceof ApiError && (failure.status === 409 || failure.status === 404);
@@ -156,7 +183,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
       setError(conflict ? "This configuration changed elsewhere. Your edits are retained. Load saved values to review the current version." : failure.message);
     }
   });
-  const busy = saveMutation.isPending || reloading;
+  const busy = saveMutation.isPending || reloading || creatingBrand;
   useEffect(() => { onSavingChange(busy); }, [busy, onSavingChange]);
   useEffect(() => {
     if (focusForm.current && !busy && !pendingAction && !removeTarget) { descriptionRef.current?.focus(); focusForm.current = false; }
@@ -166,9 +193,26 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     if (!dirty) return true;
     setError(null);
     try {
-      if (!editingId && items.length >= KNOWLEDGE_MATERIAL_ITEM_LIMIT) throw new Error(`A Main Line can contain up to ${KNOWLEDGE_MATERIAL_ITEM_LIMIT} material items.`);
-      const value = payloadFor(form);
-      await saveMutation.mutateAsync({ itemChange: { operation: editingId ? "update" : "add", id: editingId ?? addId, value }, version: base.version });
+      const membershipChanged = addedBrandIds.length > 0 || removedBrandIds.length > 0;
+      const updateDetailsOnly = retainEditedBrand && !membershipChanged && base.form.materialTypeId === form.materialTypeId;
+      const addOneBrand = !editingId && !removedBrandIds.length && addedBrandIds.length === 1;
+      if (variant || updateDetailsOnly || addOneBrand) {
+        const brandId = editingDetails ? form.brandId : addedBrandIds[0]!;
+        const value = payloadFor({ ...form, brandId });
+        await saveMutation.mutateAsync({ itemChange: { operation: editingId ? "update" : "add", id: editingId ?? addId, value }, version: base.version });
+      } else {
+        if (!editingId && !membershipChanged) {
+          throw new Error(form.materialTypeId ? "Select a new brand, or use Add variant for an existing brand." : "Enter a description, brand, pack size, MOQ and material type for this item.");
+        }
+        let newItemDetails: BrandSelection["newItemDetails"];
+        if (addedBrandIds.length || retainEditedBrand) {
+          const { materialTypeId, brandId, ...details } = payloadFor({ ...form, brandId: addedBrandIds[0] ?? form.brandId });
+          newItemDetails = details;
+        }
+        await saveMutation.mutateAsync({ version: base.version, brandSelection: {
+          materialTypeId: form.materialTypeId, brandIds: form.brandIds, ...(editingId ? { editedItemId: editingId } : {}), ...(newItemDetails ? { newItemDetails } : {})
+        } });
+      }
       return true;
     } catch (failure) {
       if (!(failure instanceof ApiError)) setError(failure instanceof Error ? failure.message : "The item could not be saved.");
@@ -188,6 +232,12 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     if (action.kind === "remove") {
       const row = normalizeKnowledgeMaterialItems((current.draftRevision ?? current.activeRevision)!).find(row => row.id === action.id);
       if (row) setRemoveTarget({ id: row.id, name: row.description || "this material item", version: current.version });
+    } else if (action.kind === "variant") {
+      const row = normalizeKnowledgeMaterialItems((current.draftRevision ?? current.activeRevision)!).find(row => row.id === action.id);
+      if (!row) return;
+      resetForm(current);
+      setVariant(true);
+      setForm(formFor(row));
     } else resetForm(current, action.kind === "edit" ? action.id : null);
   }
   function requestAction(action: RowAction) {
@@ -208,11 +258,28 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   return <Surface as="section" className="knowledge-workspace-section knowledge-material-mode" aria-label="Material Mode">
     <div className="knowledge-section-heading"><div><h2>Mode</h2><p>Material details and delivery checks.</p></div></div>
     {editable ? <div className="knowledge-material-form" key={editingId ?? addId}>
-    <h3>{editingId ? "Edit material item" : "Add material item"}</h3>
+    <h3>{editingId ? "Edit material item" : variant ? "Add material variant" : "Material items"}</h3>
+    <div className="knowledge-material-grid">
+      <MaterialOptionSelect id={`${id}-type`} label="Type of material" kind="material_type" value={form.materialTypeId} query={options("material_type")}
+        disabled={disabled} canCreate={canCreateOptions} onChange={materialTypeId => {
+          const brandIds = brandsForType(items, materialTypeId);
+          if (editingId && form.brandId && !brandIds.includes(form.brandId)) brandIds.push(form.brandId);
+          if (!editingDetails) {
+            setBase(current => ({ ...current, form: { ...current.form, materialTypeId, brandIds } }));
+          }
+          setForm(current => ({ ...current, materialTypeId, brandIds })); setError(null);
+        }} />
+      {variant
+        ? <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")}
+            disabled={disabled} canCreate={canCreateOptions} onChange={value => change("brandId", value)} />
+        : <div><KnowledgeMaterialBrandPicker key={form.materialTypeId} options={options("brand").data?.items ?? []} selected={form.brandIds}
+            disabled={disabled || !form.materialTypeId || options("brand").isPending || options("brand").isError}
+            canCreate={canCreateOptions} onCreating={setCreatingBrand} onChange={ids => change("brandIds", ids)} />
+          <OptionQueryState query={options("brand")} label="brands" /></div>}
+    </div>
+    {showItemDetails && <>
     <Field id={`${id}-description`} label="Description">{props => <Textarea {...props} ref={descriptionRef} rows={3} maxLength={4000} disabled={disabled} value={form.description} onChange={event => change("description", event.target.value)} />}</Field>
     <div className="knowledge-material-grid">
-      <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")}
-        disabled={disabled} canCreate={canCreateOptions} onChange={value => change("brandId", value)} />
       <Field id={`${id}-pack`} label="Pack size" hint="Choose a saved size or enter any value, for example 20 kg or Box of 12.">{props => <>
         <Input {...props} list={`${id}-packs`} maxLength={200} disabled={disabled} value={form.packSize} onChange={event => change("packSize", event.target.value)} />
         <datalist id={`${id}-packs`}>{options("pack_size").data?.items.map(option => <option key={option.id} value={option.name} />)}</datalist>
@@ -227,18 +294,18 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
       {LEAD_TIMES.map(([value, label]) => <label key={value}><Radio name={`${id}-lead`} value={value} checked={form.leadTime === value} onChange={() => change("leadTime", value)} />{label}</label>)}
     </div></fieldset>
     <div className="knowledge-material-grid knowledge-material-grid--price">
-      <MaterialOptionSelect id={`${id}-type`} label="Type of material" kind="material_type" value={form.materialTypeId} query={options("material_type")}
-        disabled={disabled} canCreate={canCreateOptions} onChange={value => change("materialTypeId", value)} />
       <Field id={`${id}-price`} label="Price (₹ per pack, before GST)">{props => <Input {...props} inputMode="decimal" disabled={disabled} value={form.price} onChange={event => change("price", event.target.value)} />}</Field>
     </div>
-    <div className="knowledge-material-actions"><Button disabled={!dirty || busy || (!editingId && items.length >= KNOWLEDGE_MATERIAL_ITEM_LIMIT)} busy={saveMutation.isPending} onClick={() => void saveForm()}>{editingId ? "Save changes" : "Add item"}</Button>
-      {editingId ? <Button variant="quiet" disabled={busy} onClick={() => requestAction({ kind: "reset" })}>Cancel editing</Button> : null}</div>
+    </>}
+    {unlinkingBrands && <p className="ui-field__hint">Saving unlinks the unchecked brands and their variants from this material type.</p>}
+    <div className="knowledge-material-actions"><Button disabled={!dirty || busy || (!editingId && !removedBrandIds.length && items.length >= KNOWLEDGE_MATERIAL_ITEM_LIMIT)} busy={saveMutation.isPending} onClick={() => void saveForm()}>{editingId ? "Save changes" : variant ? "Save variant" : originalBrandIds.length ? "Save brands" : "Add item"}</Button>
+      {(editingDetails || removedBrandIds.length > 0 || addedBrandIds.length > 0) ? <Button variant="quiet" disabled={busy} onClick={() => requestAction({ kind: "reset" })}>{editingDetails ? "Cancel editing" : "Cancel changes"}</Button> : null}</div>
     {!editingId && items.length >= KNOWLEDGE_MATERIAL_ITEM_LIMIT ? <p role="status">A Main Line can contain up to {KNOWLEDGE_MATERIAL_ITEM_LIMIT} material items.</p> : null}
     </div> : null}
     {error && !pendingAction && !removeTarget ? <InlineMessage tone="error" role="alert">{error}{conflicted ? <Button variant="secondary" busy={reloading} onClick={() => void loadSaved()}>Discard edits and load saved values</Button> : null}</InlineMessage> : null}
     {!editable ? <><OptionQueryState query={options("brand")} label="brands" /><OptionQueryState query={options("material_type")} label="material types" /></> : null}
     <KnowledgeMaterialItemsTable items={items} brands={options("brand").data?.items ?? []} types={options("material_type").data?.items ?? []}
-      editable={editable} busy={busy} onEdit={id => requestAction({ kind: "edit", id })} onRemove={id => requestAction({ kind: "remove", id })} />
+      editable={editable} busy={busy} onAddVariant={id => requestAction({ kind: "variant", id })} onEdit={id => requestAction({ kind: "edit", id })} onRemove={id => requestAction({ kind: "remove", id })} />
     {pendingAction ? <KnowledgeUnsavedChangesDialog busy={busy} error={error} onStay={() => setPendingAction(null)}
       onDiscard={() => { const action = pendingAction; resetForm(savedRef.current); setPendingAction(null); performAction(action); }}
       onSave={() => { const action = pendingAction; void saveForm().then(saved => { if (saved) { setPendingAction(null); performAction(action); } }); }} /> : null}

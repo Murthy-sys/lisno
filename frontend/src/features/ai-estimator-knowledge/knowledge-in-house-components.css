@@ -10,7 +10,6 @@
 .knowledge-in-house-components__heading h5 { flex: 1 1 18rem; min-width: 0; margin: 0; }
 .knowledge-in-house-components__heading h5 > button { display: flex; width: 100%; gap: 10px; align-items: center; justify-content: space-between; border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.875rem; font-weight: 650; text-align: left; padding: 14px 12px; cursor: pointer; }
 .knowledge-in-house-components__heading h5 > button:focus-visible { outline: 2px solid #52633e; outline-offset: -3px; }
-.knowledge-in-house-components__disclosure { flex: 0 0 auto; font-size: 1.2rem; font-weight: 400; }
 .knowledge-in-house-components__body:not([hidden]) { display: grid; gap: 18px; padding-block: 18px; }
 .knowledge-in-house-components__body .knowledge-pmc-scope { padding-inline: 0; }
 .knowledge-in-house-components__source-name { display: grid; gap: 4px; min-width: 0; }

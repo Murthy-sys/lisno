@@ -477,17 +477,6 @@
   outline-offset: 3px;
 }
 
-.ui-app-shell[data-role] .knowledge-page.knowledge-page--index .knowledge-basket-card__chevron {
-  flex: 0 0 20px;
-  inline-size: 20px;
-  block-size: 20px;
-  color: var(--kx-olive);
-}
-
-.ui-app-shell[data-role] .knowledge-page.knowledge-page--index .knowledge-basket-card[data-expanded] > .knowledge-basket-card__header .knowledge-basket-card__chevron {
-  transform: rotate(90deg);
-}
-
 .ui-app-shell[data-role] .knowledge-page.knowledge-page--index .knowledge-basket-card__count {
   margin: 0;
   color: var(--kx-ink-muted);
@@ -771,7 +760,6 @@
 .ui-app-shell[data-role] .knowledge-page.knowledge-page--index .knowledge-basket-card--sub > .knowledge-basket-card__group-header {
   background: #f8f2e8;
 }
-.knowledge-basket-card--sub .knowledge-basket-card__chevron { order: -1; }
 .knowledge-basket-card__sub-icon { flex: none; }
 
 /* ------------------------------------------------------------- item cards */

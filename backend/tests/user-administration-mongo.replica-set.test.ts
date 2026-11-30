@@ -255,18 +255,18 @@ describe("user administration Mongo replica-set transactions", () => {
     expect(await AuditEventModel.countDocuments({ entityId: "migration-legacy" })).toBe(0);
   });
 
-  it("defines the sole Super Admin persistence backstop", () => {
+  it("defines a unique slot for each active Super Admin", () => {
     expect(UserModel.schema.indexes()).toContainEqual([
-      { role: 1 },
+      { superAdminSeat: 1 },
       {
         unique: true,
-        partialFilterExpression: { role: "super_admin" },
-        name: "one_super_admin"
+        partialFilterExpression: { role: "super_admin", active: true, superAdminSeat: { $type: "number" } },
+        name: "active_super_admin_seat"
       }
     ]);
   });
 
-  it("rejects concurrent second Super Admin inserts and preserves the original row", async () => {
+  it("rejects direct inserts claiming the same active seat and preserves the original row", async () => {
     await insertUser("user-super-admin", "super_admin");
 
     const attempts = await Promise.allSettled([

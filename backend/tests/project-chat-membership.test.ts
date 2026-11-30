@@ -117,5 +117,12 @@ describe("project chat current membership", () => {
         source.users.find((user) => user.id === "electric-a")!.active = false;
         expect(ids(source, [selection])).not.toContain("electric-a");
     });
-    it("fails closed when multiple active Super Admin identities appear", () => { const source = membershipSources(); source.users.push(chatUser("super-2", "super_admin")); expect(ids(source)).not.toContain("super"); expect(ids(source)).toContain("client-a"); });
+    it("includes every active Super Admin and excludes inactive accounts", () => {
+        const source = membershipSources();
+        source.users.push(chatUser("super-2", "super_admin"), { ...chatUser("inactive", "super_admin"), active: false });
+        const membership = resolveChatMembership(source, []);
+        expect(membership.participants.map(person => person.id)).toEqual(expect.arrayContaining(["super", "super-2", "client-a"]));
+        expect(membership.selectionManagers.has("super-2")).toBe(true);
+        expect(membership.participants.map(person => person.id)).not.toContain("inactive");
+    });
 });

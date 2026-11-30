@@ -51,16 +51,23 @@ describe("current authorized Procurement alert feed", () => {
     expect((await feed.list(other.buyer)).items.every(item => item.projectId === other.projectId)).toBe(true);
   });
 
-  it("escalates missing assignment to the sole Admin and rejects inactive or ambiguous Admin access", async () => {
+  it("escalates missing assignment to every active Super Admin with separate read acknowledgements", async () => {
     const f = await seedNotificationFixture(now); await ProjectWorkflowTaskModel.updateOne({ _id: `${f.projectId}-procurement` }, { $set: { assigneeUserId: "missing-buyer" } });
     at = new Date("2026-12-02T06:00:00Z"); await createProcurementLifecycleScheduler(f.deps).runOnce();
     const page = await feed.list(f.admin); expect(page.items.map(item => item.kind)).toContain("procurement_assignment");
     expect(page.items.every(item => item.deepLink.startsWith(`/admin/procurement/projects/${f.projectId}/lifecycle?`))).toBe(true);
     expect(await ProcurementLifecycleNotificationModel.countDocuments({ recipientId: f.buyer.id })).toBe(0);
     await expect(feed.list(f.finance)).rejects.toMatchObject({ status: 404 }); await expect(feed.health(f.client)).rejects.toMatchObject({ status: 404 });
-    const secondAdmin = lifecycleActor("extra-notification-admin", "super_admin"); await UserModel.collection.insertOne({ _id: secondAdmin.id, ...secondAdmin, active: true } as any);
-    await expect(feed.list(f.admin)).rejects.toMatchObject({ status: 404 }); await expect(feed.read(f.admin, page.items[0]!.id)).rejects.toMatchObject({ status: 404 });
-    await UserModel.deleteOne({ _id: secondAdmin.id }); await UserModel.updateOne({ _id: f.admin.id }, { $set: { active: false } });
+    const secondAdmin = lifecycleActor("extra-notification-admin", "super_admin"); await UserModel.collection.insertOne({ _id: secondAdmin.id, ...secondAdmin, active: true, superAdminSeat: 2 } as any);
+    const assignment = page.items.find(item => item.kind === "procurement_assignment")!;
+    await expect(feed.read(secondAdmin, assignment.id)).rejects.toMatchObject({ status: 404 });
+    await feed.read(f.admin, assignment.id);
+    await createProcurementLifecycleScheduler(f.deps).runOnce();
+    const peerAssignment = (await feed.list(secondAdmin)).items.find(item => item.kind === "procurement_assignment");
+    expect(peerAssignment).toMatchObject({ projectId: f.projectId, readAt: null });
+    expect(peerAssignment!.id).not.toBe(assignment.id);
+    expect((await feed.list(f.admin)).items.find(item => item.id === assignment.id)?.readAt).toBe(at.toISOString());
+    await UserModel.updateOne({ _id: f.admin.id }, { $set: { active: false } });
     await expect(feed.health(f.admin)).rejects.toMatchObject({ status: 404 });
   });
 

@@ -53,8 +53,8 @@ function Scope({ label, summary, initiallyOpen, className, children }: {
   label: string; summary?: string; initiallyOpen?: boolean; className: string; children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(Boolean(initiallyOpen));
-  return <details className={className} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary><span>{label}</span>{summary ? <small>{summary}</small> : null}</summary>
+  return <details className={`ui-expansion-panel ${className}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="ui-expansion-trigger"><span>{label}</span>{summary ? <small>{summary}</small> : null}</summary>
     <div className="purchase-orders__estimate-scope-body">{children}</div>
   </details>;
 }
@@ -367,7 +367,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
         {mode.preview.procurementQuantitySuggestion ? <div><dt>Suggested procurement quantity</dt><dd>{mode.preview.procurementQuantitySuggestion} {mode.uom?.code ?? line.unit}</dd></div> : null}
       </dl>
       {mode.preview.components.length ? <p>In-house components: {mode.preview.components.map((component) => `${purchaseOrderComponentLabel(component, mode.preview!.components, component.scope, line)} ${formatPaise(component.adjustedCostPaise)} cost / ${formatPaise(component.sellingPaise)} selling`).join(" · ")}</p> : null}
-      <details className="purchase-orders__benchmark-settings"><summary>Saved mode settings and low quantity limits</summary>
+      <details className="purchase-orders__benchmark-settings ui-expansion-panel"><summary className="ui-expansion-trigger">Saved mode settings and low quantity limits</summary>
         <ul>{mode.preview.settings.scopes.map((scope) => <li key={purchaseOrderComponentKey(scope)}>
           <strong>{purchaseOrderComponentLabel(scope, mode.preview!.settings.scopes, scope.scope.replaceAll("_", " "), line)}</strong> · base {formatPaise(scope.baseRatePaise)} · low quantity at or below {scope.lowQuantityLimit} {mode.uom?.code ?? line.unit} · impact {scope.impactBps / 100}% · minimum markup {scope.minimumMarkupBps / 100}% · starting markup {scope.startingMarkupBps / 100}%
         </li>)}</ul>

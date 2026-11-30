@@ -1,0 +1,92 @@
+/* Client "Your designer" card. Zone colours mirror keyCollection.css so the card and header chip read the same. */
+.client-designer-card {
+  container: client-designer-card / inline-size;
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.client-designer-card p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.client-designer-card h3 { margin: 0; font: var(--type-section-title); color: var(--color-text); overflow-wrap: anywhere; }
+.client-designer-card h4 { margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: 1.4; letter-spacing: 0.02em; color: var(--color-text-muted); }
+
+/* Identity row: monogram, name and pill. Narrow cards stack the pill under the name. */
+.client-designer-card__identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "mono who" "mono status";
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.client-designer-card__monogram {
+  grid-area: mono;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  font: 600 var(--text-md)/1 var(--font-interface);
+  letter-spacing: 0.02em;
+}
+.client-designer-card__monogram:empty { border-style: dashed; }
+.client-designer-card__who { grid-area: who; display: grid; gap: 2px; min-width: 0; }
+.client-designer-card__role { color: var(--color-text-muted); font-size: var(--text-sm); }
+
+.client-designer-card__status {
+  grid-area: status;
+  justify-self: start;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: 4px 12px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.client-designer-card__status::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; border-radius: 50%; background: currentColor; }
+.client-designer-card__status[data-zone="green"], .client-designer-card__status[data-zone="done"] { color: #1b5a36; background: #f0f5ed; }
+.client-designer-card__status[data-zone="orange"], .client-designer-card__status[data-zone="action"] { color: #894200; background: #fff3e3; }
+.client-designer-card__status[data-zone="red"] { color: #982322; background: #fff0ed; }
+.client-designer-card__status[data-zone="neutral"] { color: var(--color-text-muted); background: var(--color-surface-subtle); border-color: var(--color-border-strong); }
+
+/* Sections */
+.client-designer-card__section { display: grid; gap: var(--space-3); min-width: 0; padding-block-start: var(--space-4); border-block-start: 1px solid var(--color-border); }
+.client-designer-card__due time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.client-designer-card__timer { display: block; font: var(--type-heading-3); font-variant-numeric: tabular-nums; }
+
+/* Blockers: open checklist */
+.client-designer-card__blockers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.client-designer-card__blockers li { position: relative; padding-inline-start: calc(16px + var(--space-2)); line-height: 1.5; overflow-wrap: anywhere; }
+.client-designer-card__blockers li::before { content: ""; position: absolute; inset-inline-start: 0; inset-block-start: 0.2em; inline-size: 16px; block-size: 16px; border: 2px solid var(--color-border-strong); border-radius: 50%; }
+.client-designer-card__note { color: var(--color-text-muted); font-size: var(--text-sm); }
+
+/* Scheduling form rendered in the card's schedule slot (rules mirror designerHandoff.css, scoped to this card). */
+.client-designer-card > form,
+.client-designer-card > [role="status"] { padding-block-start: var(--space-4); border-block-start: 1px solid var(--color-border); }
+.client-designer-card form { display: grid; gap: var(--space-3); min-width: 0; }
+.client-designer-card fieldset { display: grid; gap: var(--space-3); min-width: 0; border: 0; padding: 0; margin: 0; }
+.client-designer-card legend { padding: 0 0 var(--space-2); font-weight: 600; }
+.client-designer-card .designer-handoff__option { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; }
+.client-designer-card form .ui-button { justify-self: start; max-width: 100%; min-height: 44px; white-space: normal; }
+
+@container client-designer-card (min-width: 40rem) {
+  .client-designer-card__identity { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "mono who status"; }
+  .client-designer-card__monogram { align-self: center; }
+  .client-designer-card__status { justify-self: end; }
+}

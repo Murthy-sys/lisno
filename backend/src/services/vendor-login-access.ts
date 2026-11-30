@@ -16,7 +16,7 @@ export const VENDOR_ACCESS_COOLDOWN_MS = 60_000;
 export const VENDOR_ACCESS_LEASE_MS = 15 * 60_000;
 export async function requireVendorAccessActor(repository: AppRepository, actor: PublicUser, manage = false) {
   const user = await requireActor(repository, actor);
-  if (!hasPermission(user.role, "procurement.vendor_directory.read") || !hasPermission(user.role, manage ? "procurement.vendor_access.manage" : "procurement.vendor_access.read") || (user.role === "super_admin" && await repository.countActiveUsersByRole("super_admin") !== 1)) throw new ApiError(403, "FORBIDDEN", "Vendor login access is unavailable for this account.");
+  if (!hasPermission(user.role, "procurement.vendor_directory.read") || !hasPermission(user.role, manage ? "procurement.vendor_access.manage" : "procurement.vendor_access.read")) throw new ApiError(403, "FORBIDDEN", "Vendor login access is unavailable for this account.");
   return user;
 }
 export function requireVendorDeliveryReady(readiness: VendorDeliveryReadiness) {

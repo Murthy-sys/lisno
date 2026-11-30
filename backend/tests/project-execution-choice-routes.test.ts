@@ -38,13 +38,13 @@ describe("Execution choice HTTP contract", () => {
     expect(await f.state()).toEqual(before);
   });
 
-  it("rejects stale or incomplete key state and invalid command fields", async () => {
+  it("rejects stale or unapproved estimate state and invalid command fields", async () => {
     const f = setup();
     await request(f.app).post(f.path).set("Authorization", f.auth("client")).send({ ...f.command, expectedVersion: 2 }).expect(409);
     for (const patch of [{ optionId: "invalid" }, { definitionVersion: 99 }, { acknowledgedIrreversible: false }, { selectedAt: "forged" }]) {
       await request(f.app).post(f.path).set("Authorization", f.auth("client")).send({ ...f.command, data: { ...f.command.data, ...patch } }).expect(400);
     }
-    const waiting = setup(seed => { delete seed.designWorkflowStates![0]!.stages.key_collection!.completedAt; });
+    const waiting = setup(seed => { seed.estimateSummaries = []; });
     await request(waiting.app).post(waiting.path).set("Authorization", waiting.auth("client")).send(waiting.command).expect(409);
   });
 

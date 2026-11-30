@@ -4,7 +4,7 @@ export { modeSelectionForPayload } from "../../../../shared/knowledge/knowledgeM
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { legacyInHouseComponent, withInHouseComponents } from "../../../../shared/knowledge/knowledgeInHouseComponents";
 import { readInHouseUsagePolicy, type InHouseUsage } from "../../../../shared/knowledge/knowledgeInHouseUsage";
-import { ChevronDown, ClipboardCheck, HardHat, Users, Wrench } from "lucide-react";
+import { ClipboardCheck, HardHat, Users, Wrench } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Field";
@@ -338,7 +338,7 @@ export function KnowledgeModeConfigurationBuilder({
     const action = expanded ? "Collapse" : "Expand";
     return <header className="knowledge-mode-configuration__section-header" data-expanded={expanded}>
       <Heading className="knowledge-mode-configuration__section-heading">
-        <button type="button" className="knowledge-mode-configuration__section-toggle"
+        <button type="button" className="knowledge-mode-configuration__section-toggle ui-expansion-trigger"
           aria-label={`${action} ${label}`} aria-expanded={expanded} aria-controls={`knowledge-mode-body-${mode}`}
           aria-describedby={mode === "sub_vendor" ? "knowledge-mode-sub_vendor-context" : undefined}
           onClick={() => {
@@ -355,7 +355,6 @@ export function KnowledgeModeConfigurationBuilder({
           <span className="knowledge-mode-configuration__section-tag">{tag}</span>
           <span className="knowledge-mode-configuration__section-disclosure">
             <span className="knowledge-mode-configuration__section-toggle-label">{action}</span>
-            <ChevronDown aria-hidden="true" />
           </span>
         </button>
       </Heading>
@@ -462,7 +461,7 @@ export function KnowledgeModeConfigurationBuilder({
 
       <div className="knowledge-mode-configuration__sections">
         <section id="knowledge-mode-section-pmc" aria-labelledby="knowledge-mode-pmc-title"
-          className="knowledge-mode-configuration__section knowledge-mode-configuration__section--pmc" hidden={!visibleModes.pmc}>
+          className="ui-expansion-panel knowledge-mode-configuration__section knowledge-mode-configuration__section--pmc" hidden={!visibleModes.pmc}>
           {visibleModes.pmc ? sectionHeader("pmc") : null}
           <div id="knowledge-mode-body-pmc" className="knowledge-mode-configuration__section-body" hidden={!expandedModes.pmc}>
             {!calculation ? pmcMarginControl : calculationSlot("pmc")}
@@ -470,7 +469,7 @@ export function KnowledgeModeConfigurationBuilder({
         </section>
 
         <section id="knowledge-mode-section-execution" hidden={!visibleModes.execution} aria-labelledby="knowledge-mode-execution-title"
-          className="knowledge-mode-configuration__section knowledge-mode-configuration__section--execution">
+          className="ui-expansion-panel knowledge-mode-configuration__section knowledge-mode-configuration__section--execution">
           {visibleModes.execution ? sectionHeader("execution") : null}
           <div id="knowledge-mode-body-execution" className="knowledge-mode-configuration__section-body" hidden={!expandedModes.execution}>
             {visibleModes.execution ? <div className="knowledge-mode-configuration__mode-content knowledge-mode-configuration__source-settings">
@@ -522,7 +521,7 @@ export function KnowledgeModeConfigurationBuilder({
               const active = visibleModes.execution && visibleExecutionSources[source];
               return <section key={source} id={`knowledge-mode-section-${source}`}
                 aria-labelledby={`knowledge-mode-${source}-title`} hidden={!active}
-                className={`knowledge-mode-configuration__section knowledge-mode-configuration__section--source knowledge-mode-configuration__section--${source}`}>
+                className={`ui-expansion-panel knowledge-mode-configuration__section knowledge-mode-configuration__section--source knowledge-mode-configuration__section--${source}`}>
                 {active ? sectionHeader(source) : null}
                 <div id={`knowledge-mode-body-${source}`} className="knowledge-mode-configuration__section-body" hidden={!expandedExecutionSources[source]}>
                   {source === "sub_vendor" ? <>

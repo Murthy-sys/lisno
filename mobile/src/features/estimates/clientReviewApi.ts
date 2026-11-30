@@ -6,6 +6,7 @@ import { privateQueryKey } from "../../core/query/queryClient";
 import type { AnnotationDocumentV1 } from "../../platform/annotations/document";
 import type { MobileRuntime } from "../../runtime/createRuntime";
 import {
+  estimateChangeRequestSchema,
   parseClientDrawingWorkspace,
   parseClientEstimates,
   parseClientPlanWorkspace,
@@ -43,19 +44,25 @@ export async function getClientSectionReview(runtime: MobileRuntime, projectId: 
 
 const decisionResultSchema = z.object({
   id: z.string().min(1),
-  status: z.enum(["sent_to_client", "client_changes_requested", "client_approved"]),
+  status: z.enum(["draft", "pending_manager_assignment", "pending_designer_approval", "designer_changes_requested", "ready_for_client", "sent_to_client", "client_changes_requested", "client_approved"]),
+  changeRequest: estimateChangeRequestSchema.nullish(),
   projectId: z.string().nullish().transform((value) => value ?? null),
-  publishedReview: z.object({ id: z.string().min(1), version: z.number().int().positive(), status: z.enum(["approved", "changes_requested"]) })
+  publishedReview: z.object({ id: z.string().min(1), version: z.number().int().positive(), status: z.enum(["pending", "approved", "changes_requested", "superseded"]) })
 });
 
-export type ClientEstimateDecisionResult = z.infer<typeof decisionResultSchema>;
+export type ClientEstimateDecisionResult = z.infer<typeof decisionResultSchema> & { decision: "approve" | "request_changes" };
 
 export async function decideClientEstimate(runtime: MobileRuntime, estimateId: string, decision: "approve" | "request_changes", note: string, review: Pick<ClientPublishedReview, "id" | "version">): Promise<ClientEstimateDecisionResult> {
   const value = await runtime.api.authenticated.post<unknown>(`/client/estimates/${encoded(estimateId)}/decision`, { decision, note: note.trim(), reviewRoundId: review.id, reviewRoundVersion: review.version });
   const result = decisionResultSchema.safeParse(value);
-  if (!result.success || result.data.id !== estimateId || result.data.publishedReview.id !== review.id || result.data.publishedReview.version <= review.version ||
-    result.data.publishedReview.status !== (decision === "approve" ? "approved" : "changes_requested")) throw new ApiProtocolError();
-  return result.data;
+  if (!result.success || result.data.id !== estimateId || result.data.publishedReview.id !== review.id) throw new ApiProtocolError();
+  const round = result.data.publishedReview;
+  const request = result.data.changeRequest;
+  const transitioned = round.version > review.version && round.status === (decision === "approve" ? "approved" : "changes_requested");
+  const recordedRequest = decision === "request_changes" && round.version === review.version &&
+    (request?.status === "sent" || request?.status === "awaiting_designer") && request.note === note.trim();
+  if (!transitioned && !recordedRequest) throw new ApiProtocolError();
+  return { ...result.data, decision };
 }
 
 export interface ClientPlanTargetPreview {

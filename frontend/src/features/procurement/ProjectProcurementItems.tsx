@@ -1,7 +1,7 @@
 import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Pencil, Plus, Search } from "lucide-react";
+import { Pencil, Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../../api/client";
@@ -112,7 +112,7 @@ function ProjectProcurementItemsTable({ projectId, projectName, source, estimate
   const Heading = estimateItem ? "h4" : "h3";
 
   return (
-    <Surface as={estimateItem ? "div" : "section"} role={estimateItem ? "group" : undefined} data-expanded={estimateItem ? expanded : undefined} className={`project-procurement-items${estimateItem ? " project-procurement-items--estimate" : ""}${unassigned ? " project-procurement-items--unassigned" : ""}`} aria-label={parentLabel} aria-labelledby={estimateItem ? undefined : `${id}-title`}>
+    <Surface as={estimateItem ? "div" : "section"} role={estimateItem ? "group" : undefined} data-expanded={estimateItem ? expanded : undefined} className={`project-procurement-items${estimateItem ? " project-procurement-items--estimate ui-expansion-panel" : ""}${unassigned ? " project-procurement-items--unassigned" : ""}`} aria-label={parentLabel} aria-labelledby={estimateItem ? undefined : `${id}-title`}>
       <div className="project-procurement-items__heading">
         <div>
           {estimateItem ? <p className="project-procurement-items__eyebrow">{estimateItem.roomName}</p> : null}
@@ -127,8 +127,8 @@ function ProjectProcurementItemsTable({ projectId, projectName, source, estimate
           if (onEditorRequested) onEditorRequested(null, event.currentTarget);
           else setEditor({ item: null });
         }}>Add item</Button> : null}
-        {estimateItem ? <Button variant="quiet" size="compact" className="project-procurement-items__disclosure" aria-expanded={expanded} aria-controls={`${id}-items`}
-          aria-label={`${expanded ? "Hide" : "View"} procurement items for ${parentLabel}`} onClick={() => setExpanded((value) => !value)} leadingIcon={<ChevronDown aria-hidden="true" />}>{expanded ? "Hide items" : "View items"}</Button> : null}
+        {estimateItem ? <Button variant="quiet" size="compact" className="project-procurement-items__disclosure ui-expansion-trigger" aria-expanded={expanded} aria-controls={`${id}-items`}
+          aria-label={`${expanded ? "Hide" : "View"} procurement items for ${parentLabel}`} onClick={() => setExpanded((value) => !value)}>{expanded ? "Hide items" : "View items"}</Button> : null}
       </div>
       <div id={`${id}-items`} className="project-procurement-items__body" hidden={!expanded}>{expanded ? <>
       {accessDenied ? <PageState state="error" message="You do not have permission to view procurement items." /> : projectUnavailable ? (

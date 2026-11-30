@@ -101,12 +101,12 @@ it.each(["option_1", "option_2"] as const)("saves %s only after confirmation and
   await waitFor(() => expect(navigation.setBlocked).toHaveBeenLastCalledWith(false));
 });
 
-it("requires both key confirmations through the server capability and keeps staff read-only", async () => {
-  const { view, content } = await setup({ ...available, status: "waiting_for_keys", canSelect: false });
-  expect(screen.getByText("Available after you and your Designer confirm key collection.")).toBeTruthy();
+it("requires initial estimate approval through the server capability and keeps staff read-only", async () => {
+  const { view, content } = await setup({ ...available, status: "waiting_for_estimate_approval", canSelect: false });
+  expect(screen.getByText("Available after the initial estimate is approved.")).toBeTruthy();
   expect(screen.queryByRole("radio")).toBeNull();
   await view.rerender(content({ ...available, canSelect: false }));
-  expect(screen.getByText("Awaiting Client selection")).toBeTruthy();
+  expect(screen.getByText("Awaiting the Client’s execution choice")).toBeTruthy();
   expect(screen.queryByText("Save execution choice")).toBeNull();
 });
 
@@ -114,7 +114,7 @@ it("does not allow a staff identity to save even if a stale projection has Clien
   const designer: AuthenticatedSession = { ...session, user: { ...session.user, id: "designer-a", role: "designer" },
     authorization: { ...session.authorization, role: "designer" } };
   await setup(available, designer);
-  expect(screen.getByText("Awaiting Client selection")).toBeTruthy();
+  expect(screen.getByText("Awaiting the Client’s execution choice")).toBeTruthy();
   expect(screen.queryByRole("radio")).toBeNull();
 });
 

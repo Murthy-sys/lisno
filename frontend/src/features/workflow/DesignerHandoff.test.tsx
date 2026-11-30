@@ -7,6 +7,7 @@ import { authorizationFor } from "../../test/authFixtures";
 import * as workflowApi from "./projectWorkflowApi";
 import type { DesignWorkflowView } from "./projectWorkflowApi";
 import { DesignerHandoff, indiaDateTimeToUtc } from "./DesignerHandoff";
+import { collectionStatus } from "./keyCollectionClock";
 
 const access = vi.hoisted(() => ({ role: "client" as "client" | "super_admin" }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "client-one", role: access.role }, authorization: authorizationFor(access.role, ["projects.design_workflow.act"]) }) }));
@@ -23,6 +24,39 @@ function scheduledWorkflow(): DesignWorkflowView {
       receivedAt: null, handedOverAt: null, completedAt: null, remainingMs: 48 * 60 * 60_000, overdue: false }
   } };
 }
+type Handoff = NonNullable<DesignWorkflowView["designerHandoff"]>;
+type Appointment = NonNullable<Handoff["appointment"]>;
+const greenTiming = { appointmentId: "appointment-one", zone: "green" as const, orangeAt: "2026-11-26T09:00:00.000Z", redAt: "2026-11-26T21:00:00.000Z",
+  orangeWarningAt: "2026-11-26T08:30:00.000Z", redWarningAt: "2026-11-26T20:30:00.000Z" };
+function withHandoff(base: DesignWorkflowView, handoff: Partial<Handoff>, appointment?: Partial<Appointment>): DesignWorkflowView {
+  const current = base.designerHandoff!;
+  return { ...base, designerHandoff: { ...current, ...handoff, ...(appointment ? { appointment: { ...current.appointment!, ...appointment } } : {}) } };
+}
+const clientCard = () => screen.getByRole("region", { name: "Designer handoff" });
+function expectPill(label: string, zone: string) {
+  const pill = within(clientCard()).getByText("Key collection status:").closest<HTMLElement>("[data-zone]");
+  expect(pill).not.toBeNull();
+  expect(pill).toHaveAttribute("data-zone", zone);
+  expect(pill).not.toHaveAttribute("role");
+  expect(within(pill!).getByText(label)).toBeVisible();
+  expect(pill).toHaveTextContent(`Key collection status: ${label}`);
+}
+function expectNoProgressTracker() {
+  const card = within(clientCard());
+  expect(card.queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();
+  for (const label of ["Designer assigned", "Time confirmed", "Handover confirmed"]) {
+    expect(card.queryByText(label)).not.toBeInTheDocument();
+  }
+}
+function dueLine() {
+  const time = clientCard().querySelector<HTMLElement>('time:not([role="timer"])');
+  expect(time).not.toBeNull();
+  let line: HTMLElement | null = time;
+  while (line && !/Keys due by/.test(line.textContent ?? "")) line = line.parentElement;
+  expect(line).not.toBeNull();
+  return { time: time!, line: line! };
+}
+
 beforeEach(() => { access.role = "client"; });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -30,7 +64,8 @@ describe("DesignerHandoff", () => {
   it("confirms 48 hours before kickoffs with exact assignment and workflow versions", async () => {
     const save = vi.spyOn(workflowApi, "performDesignWorkflowAction").mockResolvedValue({ version: 8 });
     const user = userEvent.setup(); const view = renderWithQuery(<DesignerHandoff workflow={initial} presentation="client" />);
-    expect(screen.getByText(/Your designer, Ananya, is assigned/)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
+    expect(screen.getByText("Action needed")).toBeVisible();
     expect(screen.getByText("Complete Internal Kickoff.")).toBeVisible(); expect(screen.getByText("Complete Client Kickoff.")).toBeVisible();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm 48-hour window" }));
@@ -175,5 +210,200 @@ describe("DesignerHandoff", () => {
   it("converts India calendar time without using the browser timezone or normalizing invalid dates", () => {
     expect(indiaDateTimeToUtc("2026-12-01T09:30")).toBe("2026-12-01T04:00:00.000Z");
     expect(indiaDateTimeToUtc("2026-02-30T09:30")).toBeNull(); expect(indiaDateTimeToUtc("not-a-date")).toBeNull();
+  });
+});
+
+describe("DesignerHandoff client card", () => {
+  it("names the designer in the only card heading and hides the initials monogram from assistive technology", () => {
+    renderWithQuery(<DesignerHandoff workflow={withHandoff(initial, { designer: { id: "designer-one", name: "Ananya Rao" } })} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: "Ananya Rao" })).toBeVisible();
+    expect(within(card).getAllByRole("heading", { level: 3 })).toHaveLength(1);
+    expect(within(card).getByText("Your interior designer")).toBeVisible();
+    expect(within(card).getByText("AR").closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(screen.queryByText(/Your designer, .* is assigned/)).not.toBeInTheDocument();
+  });
+
+  it("shows a placeholder identity and the assignment message while the designer is being assigned", () => {
+    renderWithQuery(<DesignerHandoff workflow={withHandoff(initial, { state: "awaiting_designer", designer: null, canSchedule: false, blockers: [] })} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: /assigning your designer/ })).toBeVisible();
+    expect(within(card).queryByText("Your interior designer")).not.toBeInTheDocument();
+    expectPill("Assigning designer", "neutral");
+    expect(within(card).getByRole("heading", { level: 4, name: "Key collection" })).toBeVisible();
+    expect(within(card).getByText("Your estimate is approved. We’ll assign your designer soon.")).toBeVisible();
+    expectNoProgressTracker();
+    expect(within(card).queryByRole("heading", { name: "Before key collection" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+  });
+
+  it("asks the Client to act and keeps the existing schedule form inside the card", () => {
+    renderWithQuery(<DesignerHandoff workflow={initial} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
+    expect(within(card).getByText("Your interior designer")).toBeVisible();
+    expectPill("Action needed", "action");
+    expect(within(card).getByRole("heading", { level: 4, name: "Key collection" })).toBeVisible();
+    expect(within(card).getByText("Please confirm key collection within 48 hours or choose a date and time that works for you.")).toBeVisible();
+    expect(within(card).getByText("The countdown starts when you confirm a time.")).toBeVisible();
+    expectNoProgressTracker();
+    const form = within(card).getByRole("form", { name: "Schedule key collection" });
+    expect(within(form).getByRole("button", { name: "Confirm 48-hour window" })).toBeEnabled();
+    expect(within(card).getByRole("heading", { level: 4, name: "Before key collection" })).toBeVisible();
+    for (const blocker of initial.designerHandoff!.blockers) expect(within(card).getByText(blocker).closest("li")).toBeVisible();
+    expect(screen.queryByText("The deadline keeps running while these are open.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+  });
+
+  it("shows the scheduled due line, current step and open blockers with the running-deadline note", () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(initial.serverNow));
+    const workflow = withHandoff({ ...scheduledWorkflow(), receivedAt: Date.now() }, {}, { timing: greenTiming });
+    const appointment = workflow.designerHandoff!.appointment!;
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" showTimer={false} />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
+    const expected = collectionStatus(appointment, Date.parse(initial.serverNow));
+    expect(expected).toEqual({ zone: "green", label: "On track" });
+    expectPill(expected!.label, expected!.zone);
+    expect(within(card).getByRole("heading", { level: 4, name: "Key collection" })).toBeVisible();
+    const { time, line } = dueLine();
+    expect(time).toHaveAttribute("datetime", appointment.deadlineAt);
+    expect(line).toHaveTextContent(/Keys due by .+IST/);
+    expect(within(card).getByText("Awaiting key collection")).toBeVisible();
+    expectNoProgressTracker();
+    expect(within(card).getByRole("heading", { level: 4, name: "Before key collection" })).toBeVisible();
+    for (const blocker of workflow.designerHandoff!.blockers) expect(within(card).getByText(blocker).closest("li")).toBeVisible();
+    expect(within(card).getByText("The deadline keeps running while these are open.")).toBeVisible();
+    expect(screen.queryByText(/deadline continues/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { at: "2026-11-25T09:00:00.000Z", label: "On track", zone: "green" },
+    { at: "2026-11-26T10:00:00.000Z", label: "Attention", zone: "orange" },
+    { at: "2026-11-26T22:00:00.000Z", label: "Urgent", zone: "red" },
+    { at: "2026-11-27T10:00:00.000Z", label: "Overdue", zone: "red" }
+  ])("uses the shared header status helper for the pill at $at ($label)", ({ at, label, zone }) => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(at));
+    const workflow = withHandoff({ ...scheduledWorkflow(), serverNow: at, receivedAt: Date.now() }, {}, { timing: greenTiming });
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" showTimer={false} />);
+    expect(collectionStatus(workflow.designerHandoff!.appointment!, Date.parse(at))).toEqual({ zone, label });
+    expectPill(label, zone);
+  });
+
+  it("moves the pill across a zone boundary as the server-anchored clock ticks", () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-26T08:59:59.000Z"));
+    const workflow = withHandoff({ ...scheduledWorkflow(), serverNow: "2026-11-26T08:59:59.000Z", receivedAt: Date.now() }, {}, { timing: greenTiming });
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" showTimer={false} />);
+    expectPill("On track", "green");
+    act(() => { vi.advanceTimersByTime(1000); });
+    expectPill("Attention", "orange");
+  });
+
+  it("omits the blocker checklist and running-deadline note when nothing is open", () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(initial.serverNow));
+    renderWithQuery(<DesignerHandoff workflow={withHandoff(scheduledWorkflow(), { blockers: [] }, { timing: greenTiming })} presentation="client" showTimer={false} />);
+    expect(dueLine().line).toHaveTextContent(/Keys due by .+IST/);
+    expect(screen.queryByRole("heading", { name: "Before key collection" })).not.toBeInTheDocument();
+    expect(screen.queryByText("The deadline keeps running while these are open.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/deadline continues/)).not.toBeInTheDocument();
+  });
+
+  it("renders the countdown only when requested and a neutral pill when timing boundaries are missing", () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(initial.serverNow));
+    const workflow = scheduledWorkflow();
+    const view = renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" />);
+    expectPill("Timing unavailable", "neutral");
+    expect(within(clientCard()).getByRole("timer", { name: "Time until key collection" })).toHaveTextContent("48:00:00 remaining");
+    expect(dueLine().time).toHaveAttribute("datetime", workflow.designerHandoff!.appointment!.deadlineAt);
+    view.rerender(<DesignerHandoff workflow={workflow} presentation="client" showTimer={false} />);
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(dueLine().line).toHaveTextContent(/Keys due by .+IST/);
+    expectPill("Timing unavailable", "neutral");
+  });
+
+  it.each(["deadline", "appointment"])("keeps the unavailable-deadline status in the card for an invalid %s", invalid => {
+    const workflow = scheduledWorkflow();
+    if (invalid === "deadline") workflow.designerHandoff!.appointment!.deadlineAt = "invalid";
+    else workflow.designerHandoff!.appointment = null;
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
+    expect(within(card).getByRole("status")).toHaveTextContent("The collection deadline is unavailable. Refresh the project before continuing.");
+    expect(within(card).getByText("Key collection status:").closest("[data-zone]")).toHaveAttribute("data-zone", "neutral");
+    expect(within(card).queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Keys due by/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+  });
+
+  it("never renders a fabricated countdown in the card when the server clock is invalid", () => {
+    renderWithQuery(<DesignerHandoff workflow={{ ...scheduledWorkflow(), serverNow: "invalid" }} presentation="client" />);
+    expect(clientCard()).toBeVisible();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { handover: "pending", handedOverAt: null, message: "The Designer has received the keys. Your handover confirmation is still required." },
+    { handover: "confirmed", handedOverAt: "2026-11-25T12:00:00Z", message: "The Designer has received the keys." }
+  ])("reports key receipt with handover $handover", ({ handedOverAt, message }) => {
+    const workflow = withHandoff(scheduledWorkflow(), { state: "received", blockers: [] }, { receivedAt: "2026-11-25T11:00:00Z", handedOverAt, timing: null });
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
+    expectPill("Keys collected", "done");
+    expect(within(card).getByRole("status").textContent?.replace(/\s+/g, " ").trim()).toBe(message);
+    expectNoProgressTracker();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+  });
+
+  it("shows a compact completed card with the completion message", () => {
+    const workflow = withHandoff(scheduledWorkflow(), { state: "completed", blockers: [] },
+      { receivedAt: "2026-11-25T11:00:00Z", handedOverAt: "2026-11-25T12:00:00Z", completedAt: "2026-11-25T12:00:00Z", timing: null });
+    renderWithQuery(<DesignerHandoff workflow={workflow} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("status")).toHaveTextContent("Key collection completed.");
+    expectPill("Completed", "done");
+    expectNoProgressTracker();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  });
+
+  it("keeps the source-issue status without a tracker or schedule form", () => {
+    renderWithQuery(<DesignerHandoff workflow={withHandoff(initial, { state: "source_issue", canSchedule: false })} presentation="client" />);
+    const card = clientCard();
+    expect(within(card).getByRole("status")).toHaveTextContent("Designer assignment details need attention. Refresh the project before scheduling key collection.");
+    expectPill("Needs attention", "neutral");
+    expect(within(card).queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+  });
+
+  it("keeps the unavailable-assignment status without a handoff and renders nothing before estimate approval", () => {
+    const view = renderWithQuery(<DesignerHandoff workflow={{ ...initial, designerHandoff: undefined }} presentation="client" />);
+    expect(within(clientCard()).getByRole("status")).toHaveTextContent("Designer assignment details are unavailable. Refresh the project to try again.");
+    view.rerender(<DesignerHandoff workflow={withHandoff(initial, { state: "awaiting_approval", designer: null, canSchedule: false })} presentation="client" />);
+    expect(screen.queryByRole("region", { name: "Designer handoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("leaves the designer presentation without the client card", () => {
+    const view = renderWithQuery(<DesignerHandoff workflow={initial} presentation="designer" />);
+    expect(screen.getByRole("heading", { name: "Key collection appointment" })).toBeVisible();
+    expect(screen.getByText(/Assigned Designer: Ananya/)).toBeVisible();
+    expect(screen.getByText("Before key collection:")).toBeVisible();
+    expect(screen.queryByText("Your interior designer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Key collection status:")).not.toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    view.rerender(<DesignerHandoff workflow={scheduledWorkflow()} presentation="designer" />);
+    expect(screen.getByRole("heading", { name: "Key collection appointment" })).toBeVisible();
+    expect(screen.getByText(/Key collection by/)).toHaveTextContent("(Asia/Kolkata)");
+    expect(screen.getByText("This appointment deadline continues while kickoff tasks are pending.")).toBeVisible();
+    expect(screen.queryByText(/Keys due by/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();
   });
 });

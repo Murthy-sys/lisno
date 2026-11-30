@@ -1,3 +1,4 @@
+import { layoutChoiceFixture } from "./fixtures/design-layout.js";
 import { signedDesignSignoffView } from "./helpers/design-signoff-view.js";
 import { describe, expect, it } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
@@ -199,10 +200,12 @@ describe("project status commercial responsibility", () => {
       action: "Record confirmation that the initial payment was received."
     });
   });
-  it("names the sole Super Admin when there is no participating Finance Head, and leaves payment unassigned when neither can act", () => {
+  it("names every Super Admin on one action when there is no participating Finance Head, and leaves payment unassigned when neither can act", () => {
     const input = fixture(); approved(input);
-    input.participants = input.participants.filter(person => person.role !== "finance_head");
-    expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({ responsibleRole: "super_admin", people: [{ id: "super-a", role: "super_admin" }] });
+    input.participants = [...input.participants.filter(person => person.role !== "finance_head"), { id: "super-b", name: "Second", role: "super_admin" }];
+    const tasks = deriveProjectStatus(input).pendingActions.filter(action => action.stageKey === "initial_payment");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ responsibleRole: "super_admin", people: [{ id: "super-b", role: "super_admin" }, { id: "super-a", role: "super_admin" }] });
     input.participants = input.participants.filter(person => person.role !== "super_admin");
     expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({ state: "unassigned", people: [] });
   });
@@ -241,7 +244,7 @@ describe("project status workflow responsibility", () => {
     const before = structuredClone(input);
     const output = deriveProjectStatus(input);
     expect(output).toMatchObject({ state: "active", currentStage: { key: "client_kickoff" } });
-    expect(output.pendingActions).toContainEqual(expect.objectContaining({ stageKey: "client_kickoff", action: "Request Client Kick off." }));
+    expect(output.pendingActions).toContainEqual(expect.objectContaining({ stageKey: "client_kickoff", action: "Choose an execution option before Client kickoff.", responsibleRole: "client" }));
     expect(input).toEqual(before);
   });
   it("shows independent Designer completion and Sales calendar acceptance", () => {
@@ -270,6 +273,9 @@ describe("project status workflow responsibility", () => {
   });
   it.each(["request", "schedule", "future", "complete"])("resolves Client kickoff %s", step => {
     const input = fixture(); through(input, "internal");
+    const { state } = layoutChoiceFixture(input.project.id);
+    input.workflow!.executionChoice = state.executionChoice;
+    input.workflow!.history.push(...state.history);
     input.workflow!.stages.client_kickoff = step === "request" ? {} : step === "schedule" ? { requestedAt: BEFORE } : { requestedAt: BEFORE, scheduledAt: step === "future" ? AFTER : BEFORE };
     const output = deriveProjectStatus(input);
     expect(output.pendingActions[0]!.responsibleRole).toBe(step === "request" ? "designer" : "client");
@@ -644,6 +650,20 @@ describe("quotation project status responsibility", () => {
     expect(deriveProjectStatus(input).pendingActions.some(action => action.stageKey === "initial_payment")).toBe(false);
     Object.assign(input.workflow!, { initialPaymentAt: BEFORE, initialPaymentEstimateId: "estimate-a", initialPaymentEstimateVersion: 7, initialPaymentReviewRoundId: "quote-round", initialPaymentDesignReviewRoundId: "round-a" });
     expect(deriveProjectStatus(input).pendingActions.some(action => action.stageKey === "initial_payment")).toBe(false);
+  });
+
+  it.each([false, true])("assigns furniture confirmation to the Client during kickoff, scheduled=%s", scheduled => {
+    const input = quotation(true);
+    const { state } = layoutChoiceFixture(input.project.id);
+    input.workflow!.executionChoice = state.executionChoice;
+    input.workflow!.history.push(...state.history);
+    input.workflow!.stages.internal_kickoff = { completedAt: BEFORE, calendarAcceptedAt: BEFORE };
+    if (scheduled) input.workflow!.stages.client_kickoff = { requestedAt: BEFORE, scheduledAt: BEFORE };
+    const output = deriveProjectStatus(input);
+    expect(output.currentStage?.key).toBe("client_kickoff");
+    expect(output.pendingActions).toContainEqual(expect.objectContaining({ id: "project-a:furniture:choice", responsibleRole: "client" }));
+    expect(output.pendingActions.some(action => action.id.endsWith(":client-kickoff:complete"))).toBe(false);
+    expect(output.pendingActions.some(action => action.id.endsWith(":client-kickoff:request"))).toBe(!scheduled);
   });
 
   it("places requested existing-furniture information with the Client", () => {

@@ -188,7 +188,7 @@ describe("current saved specification item names", { timeout: 30_000 }, () => {
     expect((await catalog().list(ACTOR)).items).toEqual([]);
   });
 
-  it("checks stored active sole-admin identity before revealing any names", async () => {
+  it("checks stored active admin identity before revealing any names", async () => {
     await source("private", ["Internal name"]);
     for (const role of ["procurement", "program_manager", "vendor"] as const) {
       const actor = { ...ACTOR, id: `actor-${role}`, role };
@@ -200,7 +200,7 @@ describe("current saved specification item names", { timeout: 30_000 }, () => {
     await expect(catalog().list(ACTOR)).rejects.toMatchObject({ status: 401, code: "INVALID_TOKEN" });
     await UserModel.collection.updateOne({ _id: ACTOR.id }, { $set: { active: true } });
     await storedActor({ ...ACTOR, id: "second-admin" });
-    await expect(catalog().list(ACTOR)).rejects.toMatchObject({ status: 409, code: "SOLE_SUPER_ADMIN_REQUIRED" });
+    expect(await catalog().list({ ...ACTOR, id: "second-admin" })).toEqual(await catalog().list(ACTOR));
   });
 });
 

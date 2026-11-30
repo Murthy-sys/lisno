@@ -132,8 +132,8 @@ it("explains v2 final approval without making initial payment a release prerequi
   estimate.workflowVersion = 2;
   estimate.publishedReview = { ...estimate.publishedReview!, workflowVersion: 2, phase: "post", status: "approved", canDecide: false };
   renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
-  expect(screen.getByText(/Your final approval is recorded and estimate changes are closed/)).toHaveTextContent("Work orders can be issued after design approval and the required procurement checks.");
-  expect(screen.getByText(/Your final approval is recorded and estimate changes are closed/)).toHaveTextContent("Initial payment confirmation is optional for release.");
+  expect(screen.getByText(/Your final approval is recorded for this estimate version/)).toHaveTextContent("Work orders can be issued after design approval and the required procurement checks.");
+  expect(screen.getByText(/Your final approval is recorded for this estimate version/)).toHaveTextContent("Initial payment confirmation is optional for release.");
   expect(screen.queryByText(/confirm the initial payment before issuing/)).not.toBeInTheDocument();
 });
 

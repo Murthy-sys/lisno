@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectionAppointment, collectionStart } from "../../test/keyCollectionFixtures";
 import { KeyCollectionTimer } from "./KeyCollectionTimer";
+import { collectionStatus } from "./keyCollectionClock";
 
 afterEach(() => vi.useRealTimers());
 describe("KeyCollectionTimer", () => {
@@ -45,5 +46,16 @@ describe("KeyCollectionTimer", () => {
     render(<KeyCollectionTimer appointment={{ ...collectionAppointment(), timing }} serverNow={collectionStart} />);
     expect(screen.getByText("Key collection · Timing unavailable")).toBeVisible();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+  });
+  it("derives one status label from the saved boundaries for every zone and the deadline edges", () => {
+    const appointment = collectionAppointment(); const at = (iso: string) => Date.parse(iso);
+    expect(collectionStatus(appointment, at("2026-11-25T10:00:00Z"))).toEqual({ zone: "green", label: "On track" });
+    expect(collectionStatus(appointment, at("2026-11-26T09:00:00Z"))).toEqual({ zone: "orange", label: "Attention" });
+    expect(collectionStatus(appointment, at("2026-11-26T21:00:00Z"))).toEqual({ zone: "red", label: "Urgent" });
+    expect(collectionStatus(appointment, at("2026-11-27T09:00:00Z"))).toEqual({ zone: "red", label: "Due now" });
+    expect(collectionStatus(appointment, at("2026-11-27T09:00:01Z"))).toEqual({ zone: "red", label: "Overdue" });
+    expect(collectionStatus({ ...appointment, timing: null }, at("2026-11-25T10:00:00Z"))).toBeNull();
+    expect(collectionStatus({ ...appointment, timing: { ...appointment.timing!, redAt: "2026-11-25T08:00:00Z" } }, at("2026-11-25T10:00:00Z"))).toBeNull();
+    expect(collectionStatus(appointment, Number.NaN)).toBeNull();
   });
 });

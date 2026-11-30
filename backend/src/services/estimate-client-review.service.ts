@@ -1,8 +1,9 @@
+import { recordedEstimateRequest } from "./estimate-change-request.js";
 import { estimatePmcPaymentsAreValid, readEstimatePmcPaymentSplit, readEstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../domain/estimate-component-pricing.js";
 import { estimateDimensionSnapshotFields, estimateDimensionSnapshotValid } from "../domain/estimate-dimension-snapshot.js";
-import { effectiveCommercialStatus } from "../domain/estimation-lifecycle.js";
+import { effectiveCommercialStatus, isQuotationEstimate } from "../domain/estimation-lifecycle.js";
 import { estimateProposalSchema } from "../domain/estimate-proposal.js";
 import type { EstimatePricingMode, EstimateRateSource } from "../domain/estimate-mode-pricing.js";
 import type { KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
@@ -128,10 +129,18 @@ export function createEstimateClientReviewService(input: {
     ]);
     if (rounds[0]) {
       const round = rounds[0];
-      if (round.status !== "changes_requested" || round.decision !== "request_changes") return null;
+
       const estimate = authorizedEstimate ?? await EstimateModel.findById(estimateId).lean();
       if (!estimate || String(estimate.leadId) !== String(round.leadId) ||
         (estimate.projectId != null && round.projectId != null && estimate.projectId !== round.projectId)) return null;
+      const routed = recordedEstimateRequest(estimate, round);
+      if (routed) {
+        if (actor.role !== "super_admin" && actor.role !== routed.recipientRole) return null;
+        if (actor.role === "designer" && !await ProjectModel.exists({ _id: estimate.projectId,
+          ...(isQuotationEstimate(estimate) ? { primaryDesignerId: actor.id } : { assignedDesignerIds: actor.id }) })) return null;
+        return { note: String(routed.note), occurredAt: isoField(routed, "occurredAt"), reviewRoundId: stringField(round, "_id") };
+      }
+      if (round.status !== "changes_requested" || round.decision !== "request_changes") return null;
       return { note: typeof round.decisionNote === "string" ? round.decisionNote : "",
         occurredAt: isoField(round, "decidedAt"), reviewRoundId: stringField(round, "_id") };
     }
@@ -166,7 +175,7 @@ export function createEstimateClientReviewService(input: {
                   $match: {
                     $expr: { $eq: ["$_id", "$$adminId"] },
                     role: { $in: ["admin", "super_admin"] },
-                    active: true
+                    active: true, deletedAt: null
                   }
                 },
                 { $project: { _id: 1 } },
@@ -193,15 +202,15 @@ export function createEstimateClientReviewService(input: {
     const superAdmins = await aggregateWithSession(
       UserModel,
       [
-        { $match: { role: "super_admin", active: true } },
-        { $project: { _id: 0, assignedAdminId: "$_id" } },
-        { $limit: 2 }
+        { $match: { role: "super_admin", active: true, deletedAt: null } },
+        { $project: { _id: 1 } },
+        { $limit: 1 }
       ],
       session
     );
-    if (superAdmins.length !== 1) assignmentInvariant();
+    if (!superAdmins.length) assignmentInvariant();
     return {
-      assignedAdminId: stringField(superAdmins[0], "assignedAdminId"),
+      assignedAdminId: null,
       source: "super_admin_fallback"
     };
   }
@@ -685,6 +694,7 @@ function activeActorStages(
               $expr: { $eq: ["$_id", "$$actorId"] },
               role: actor.role,
               active: true,
+              deletedAt: null,
               ...extraMatch
             }
           },
@@ -747,10 +757,12 @@ function clientLeadScopeStages(
 
 function clientProjectMembershipStages(clientAlias: string): Pipeline {
   return [
-    { $lookup: { from: ProjectModel.collection.name, localField: "projectId", foreignField: "_id", as: "clientProjects" } },
+    { $set: { clientScopeProjectId: { $ifNull: ["$projectId", "$clientLead.projectId"] } } },
+    { $lookup: { from: ProjectModel.collection.name, localField: "clientScopeProjectId", foreignField: "_id", as: "clientProjects" } },
     { $set: { clientProject: { $arrayElemAt: ["$clientProjects", 0] } } },
     { $match: { $expr: { $or: [
-      { $and: [{ $not: [{ $in: [{ $ifNull: ["$clientProject.estimationWorkflowVersion", 0] }, [2, 3]] }] }, { $not: [{ $in: [{ $ifNull: ["$estimation.workflowVersion", 0] }, [2, 3]] }] }, { $eq: [{ $ifNull: ["$phase", null] }, null] }] },
+      { $and: [{ $or: [{ $eq: [{ $ifNull: ["$clientProject.clientId", null] }, null] }, { $eq: ["$clientProject.clientId", `$${clientAlias}._id`] }] },
+        { $not: [{ $in: [{ $ifNull: ["$clientProject.estimationWorkflowVersion", 0] }, [2, 3]] }] }, { $not: [{ $in: [{ $ifNull: ["$estimation.workflowVersion", 0] }, [2, 3]] }] }, { $eq: [{ $ifNull: ["$phase", null] }, null] }] },
       { $and: [{ $in: ["$clientProject.estimationWorkflowVersion", [2, 3]] }, { $eq: ["$clientProject.clientId", `$${clientAlias}._id`] }, { $eq: ["$clientLead.projectId", "$projectId"] }] }
     ] } } }
   ];
@@ -779,10 +791,10 @@ function roundPresentationStages(includeDetail: boolean): Pipeline {
       total: { $cond: [{ $eq: [{ $type: "$estimateSnapshot.pmcPaymentSummary" }, "missing"] }, "$estimateSnapshot.total",
         { $divide: ["$estimateSnapshot.pmcPaymentSummary.customerTotalPayablePaise", 100] }] }
     },
-    assignedAdmin: {
-      id: "$assignedAdmin._id",
-      name: "$assignedAdmin.name"
-    },
+    assignedAdmin: { $cond: [
+      { $ne: [{ $ifNull: ["$assignedAdminId", null] }, null] },
+      { id: "$assignedAdminId", name: "$assignedAdmin.name" }, null
+    ] },
     deliveryStatus: 1,
     deliveryAttemptCount: 1,
     deliveryAttemptedAt: 1,
@@ -914,7 +926,7 @@ function mapListItem(row: Row): EstimateClientReviewListItem {
   const project = nullableRecordField(row, "project");
   const client = recordField(row, "client");
   const estimate = recordField(row, "estimate");
-  const assignedAdmin = recordField(row, "assignedAdmin");
+  const assignedAdmin = nullableRecordField(row, "assignedAdmin");
   return {
     id: stringField(row, "id"),
     version: numberField(row, "version"),
@@ -931,10 +943,10 @@ function mapListItem(row: Row): EstimateClientReviewListItem {
       version: numberField(estimate, "version"),
       total: numberField(estimate, "total")
     },
-    assignedAdmin: {
+    assignedAdmin: assignedAdmin ? {
       id: stringField(assignedAdmin, "id"),
       name: stringField(assignedAdmin, "name")
-    },
+    } : null,
     deliveryStatus: stringField(row, "deliveryStatus") as EstimateClientReviewListItem["deliveryStatus"],
     deliveryAttemptCount: numberField(row, "deliveryAttemptCount"),
     deliveryAttemptedAt: nullableIsoField(row, "deliveryAttemptedAt"),

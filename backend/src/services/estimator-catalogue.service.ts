@@ -385,11 +385,8 @@ async function assertCatalogueReadActor(actor: PublicUser): Promise<void> {
   if (actor.role !== "estimator_sales" && actor.role !== "designer" && actor.role !== "super_admin") {
     throw new ApiError(403, "FORBIDDEN", "You are not authorized to read the estimator catalogue.");
   }
-  const activeActor = await UserModel.exists({ _id: actor.id, role: actor.role, active: true });
+  const activeActor = await UserModel.exists({ _id: actor.id, role: actor.role, active: true, deletedAt: null });
   if (!activeActor) throw new ApiError(403, "FORBIDDEN", "Your account is no longer active.");
-  if (actor.role === "super_admin" && await UserModel.countDocuments({ role: "super_admin", active: true }) !== 1) {
-    throw new ApiError(409, "SOLE_SUPER_ADMIN_REQUIRED", "Exactly one active Super Admin is required.");
-  }
 }
 
 async function eligibleCatalogueLines(rawLines: Parameters<typeof projectLines>[0], session?: mongoose.ClientSession): Promise<Map<string, EstimatorCatalogueLine>> {

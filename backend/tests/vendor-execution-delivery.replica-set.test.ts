@@ -245,11 +245,13 @@ describe("daily obligation and digest boundaries", () => {
     expect(sent[0]!.recipient.email).toBe(admin.email);
     expect(sent.every(mail => mail.items.every(item => item.reasons.includes("Issued work source unavailable")))).toBe(true);
   });
-  it("escalates missing ownership only to the sole Super Admin without role-wide fallback", async () => {
+  it("escalates missing ownership to each active Super Admin", async () => {
+    const email = "peer-admin@example.test";
+    await UserModel.collection.insertOne({ _id: "peer-admin", superAdminSeat: 2, name: "Peer Admin", role: "super_admin", active: true, email, emailNormalized: email } as any);
     await ProjectWorkflowTaskModel.deleteMany({ projectId: "project-a" });
     await ProjectModel.updateOne({ _id: "project-a" }, { $set: { programManagerId: null } });
     at("2026-10-09T13:30:00Z"); await service.runOnce();
-    expect(sent).toHaveLength(1); expect(sent[0]!.recipient.email).toBe(admin.email);
+    expect(sent.map(mail => mail.recipient.email).sort()).toEqual([admin.email, email].sort());
     expect(sent[0]!.items[0]!.reasons).toEqual(expect.arrayContaining(["Project Manager assignment requires reconciliation"]));
   });
 });

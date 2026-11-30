@@ -42,7 +42,7 @@ export function MainBasketSelectionCard({ basket, summary, roomTypeIds, selected
   const temporaryCount = presentation.directTemporaryItemCount + presentation.subBaskets.reduce((sum, item) => sum + item.temporaryItemCount, 0);
   const defaultLabel = basket ? "default " : "";
 
-  return <article className={`configured-estimate-chooser__item${selected ? " configured-estimate-chooser__item--selected" : ""}`} aria-labelledby={headingId}>
+  return <article className={`ui-expansion-panel configured-estimate-chooser__item${selected ? " configured-estimate-chooser__item--selected" : ""}`} aria-labelledby={headingId}>
     {selected ? <span className="configured-estimate-chooser__selected-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 10 3 3 7-7" /></svg></span> : null}
     <div className="configured-estimate-chooser__card-row">
       <div className="configured-estimate-chooser__photo" aria-hidden="true">
@@ -57,9 +57,7 @@ export function MainBasketSelectionCard({ basket, summary, roomTypeIds, selected
           <button type="button" className="configured-estimate-chooser__selection" aria-pressed={selected} aria-label={`${selected ? "Added" : "Add"} ${presentation.name}`} disabled={disabled} onClick={onToggle}>
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={selected ? "m4 10 4 4 8-8" : "M10 4v12M4 10h12"} /></svg><span>{selected ? "Added" : "Add"}</span>
           </button>
-          <button type="button" className="configured-estimate-chooser__disclosure" aria-expanded={expanded} aria-controls={detailsId} aria-label={`${expanded ? "Hide" : "Show"} ${presentation.name} details`} onClick={() => setExpanded((current) => !current)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-          </button>
+          <button type="button" className="ui-expansion-trigger configured-estimate-chooser__disclosure" aria-expanded={expanded} aria-controls={detailsId} aria-label={`${expanded ? "Hide" : "Show"} ${presentation.name} details`} onClick={() => setExpanded((current) => !current)} />
         </div>
       </div>
     </div>

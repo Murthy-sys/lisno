@@ -100,12 +100,12 @@ function SuggestionRow({ suggestion, disabled, onEdit }: { suggestion: PMVendorS
   return <article className="pm-vendor-suggestion" aria-label={`${suggestion.vendor.name} for ${suggestion.mainLine?.mainLineName ?? "project-wide scope"}`}>
     <div className="pm-vendor-suggestion__top"><div><h3>{suggestion.vendor.name}</h3><p>{suggestion.mainLine?.mainLineName ?? "Project-wide suggestion"}</p>{suggestion.mainLine?.itemType === "temporary" ? <PMBadge value="Temporary item" /> : null}</div><PMBadge value={suggestion.status} /></div>
     {suggestion.sourceState !== "current" ? <p className="pm-vendor-suggestion__meta">{sourceLabel}</p> : null}
-    <details className="pm-disclosure pm-vendor-suggestion__details"><summary>Suggestion details</summary>
+    <details className="ui-expansion-panel pm-disclosure pm-vendor-suggestion__details"><summary className="ui-expansion-trigger">Suggestion details</summary>
     <p className="pm-vendor-suggestion__meta">{suggestion.suggestedBy.name} · {pmDate(suggestion.createdAt)} · Version {suggestion.storedSource.estimateVersion}</p>
     <p className="pm-vendor-suggestion__meta">{sourceLabel}</p>
-    {suggestion.mainLine ? <details className="pm-disclosure"><summary>Approved scope ({suggestion.mainLine.occurrences.length})</summary><ul>{suggestion.mainLine.occurrences.map(occurrence => <li key={`${occurrence.sectionId}:${occurrence.sourceLineItemKey}`}>{occurrence.roomName}</li>)}</ul><p>{suggestion.mainLine.mainBasketName ?? "Basket context unavailable"}</p></details> : null}
-    {suggestion.note ? <details className="pm-disclosure"><summary>Suggestion note</summary><p>{suggestion.note}</p></details> : null}
-    {!suggestion.bidEligible && suggestion.readinessReasons.length ? <details className="pm-disclosure"><summary>Bid readiness needs review</summary>{suggestion.readinessReasons.map((reason, index) => <p key={index}>{reason}</p>)}</details> : null}
+    {suggestion.mainLine ? <details className="ui-expansion-panel pm-disclosure"><summary className="ui-expansion-trigger">Approved scope ({suggestion.mainLine.occurrences.length})</summary><ul>{suggestion.mainLine.occurrences.map(occurrence => <li key={`${occurrence.sectionId}:${occurrence.sourceLineItemKey}`}>{occurrence.roomName}</li>)}</ul><p>{suggestion.mainLine.mainBasketName ?? "Basket context unavailable"}</p></details> : null}
+    {suggestion.note ? <details className="ui-expansion-panel pm-disclosure"><summary className="ui-expansion-trigger">Suggestion note</summary><p>{suggestion.note}</p></details> : null}
+    {!suggestion.bidEligible && suggestion.readinessReasons.length ? <details className="ui-expansion-panel pm-disclosure"><summary className="ui-expansion-trigger">Bid readiness needs review</summary>{suggestion.readinessReasons.map((reason, index) => <p key={index}>{reason}</p>)}</details> : null}
     <BidActivity suggestion={suggestion} />
     {!suggestion.canEdit && suggestion.editUnavailableReason ? <p>{suggestion.editUnavailableReason}</p> : null}
     {suggestion.canEdit && reinstateBlocked ? <p className="pm-vendor-suggestions__hint">{reinstateReason}</p> : null}
@@ -121,7 +121,7 @@ function BidActivity({ suggestion }: { suggestion: PMVendorSuggestion }) {
   if (suggestion.scope === "project") return <p className="pm-vendor-suggestion__activity">Main Line activity is unavailable for project-wide suggestions.</p>;
   if (activity.availability === "unavailable") return <p className="pm-vendor-suggestion__activity">Bid activity unavailable</p>;
   if (!activity.items.length) return <p className="pm-vendor-suggestion__activity">{activity.truncated ? "Earlier bid activity requires review" : "No matching bid request"}</p>;
-  return <details className="pm-disclosure pm-vendor-suggestion__activity"><summary>Bid activity for this {suggestion.mainLine?.itemType === "temporary" ? "temporary item" : "Main Line"} and vendor ({activity.items.length})</summary>
+  return <details className="ui-expansion-panel pm-disclosure pm-vendor-suggestion__activity"><summary className="ui-expansion-trigger">Bid activity for this {suggestion.mainLine?.itemType === "temporary" ? "temporary item" : "Main Line"} and vendor ({activity.items.length})</summary>
     <ol>{activity.items.map(item => <li key={item.invitationId}>
       <strong>{item.deliveryStatus === "consumed" ? "Request no longer open" : `Request ${pmLabel(item.deliveryStatus).toLowerCase()}`}</strong>
       <p>BOQ revision {item.revision} · Requested {pmDate(item.requestedAt)}</p>
@@ -233,7 +233,7 @@ function SuggestionEditor({ projectId, editor, estimate, currentSuggestion, fres
         {editor.kind === "create" ? <p>This suggestion uses the current approved source.</p> : null}
         {scope?.itemType === "temporary" ? <PMBadge value="Temporary item" /> : null}
         {editor.kind === "update" ? <p>Suggestion status: {pmLabel(reviewedStatus)}</p> : null}
-        <details><summary>Included room scope ({scope?.occurrences.length ?? 0})</summary><ul>{scope?.occurrences.map(item => <li key={`${item.sectionId}:${item.sourceLineItemKey}`}>{item.roomName}</li>)}</ul></details>
+        <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">Included room scope ({scope?.occurrences.length ?? 0})</summary><ul>{scope?.occurrences.map(item => <li key={`${item.sectionId}:${item.sourceLineItemKey}`}>{item.roomName}</li>)}</ul></details>
       </div>
       {sourceChanged || changedVersion || conflict ? <div className="pm-message" role="alert"><p>{sourceChanged ? "The approved source changed. Your note is preserved." : changedVersion ? "This suggestion changed. Your note is preserved." : pmError(error)}</p>
         {changedVersion && currentSuggestion ? <p>Current status: {pmLabel(currentSuggestion.status)}</p> : null}
@@ -251,7 +251,7 @@ function SuggestionEditor({ projectId, editor, estimate, currentSuggestion, fres
         {candidateQuery.data && !sourceChanged && !candidateQuery.isError ? <><fieldset className="pm-vendor-candidates"><legend>Vendors linked in Configuration</legend>
           {candidateQuery.data.items.length ? candidateQuery.data.items.map(candidate => <div key={candidate.id} className="pm-vendor-candidate"><label><input type="radio" name="suggested-vendor" value={candidate.id} checked={vendorId === candidate.id} disabled={mutation.isPending || !candidate.canSuggest || candidateQuery.isError || candidateQuery.isFetching} onChange={() => { if (mutation.isPending) return; setVendorId(candidate.id); setSelectionChanged(false); mutation.reset(); }} />
             <span><strong>{candidate.name}</strong><small>{candidate.code}</small>{candidate.bidEligible ? <small>Ready for Procurement eligibility review</small> : <small>{candidate.reasons[0] ?? "Bid readiness needs review"}</small>}
-            </span></label>{candidate.reasons.length > 1 ? <details><summary>Readiness details</summary>{candidate.reasons.map((reason, index) => <p key={index}>{reason}</p>)}</details> : null}</div>) : lookupReady ? <p>{candidateQuery.data.total > 0
+            </span></label>{candidate.reasons.length > 1 ? <details className="ui-expansion-panel"><summary className="ui-expansion-trigger">Readiness details</summary>{candidate.reasons.map((reason, index) => <p key={index}>{reason}</p>)}</details> : null}</div>) : lookupReady ? <p>{candidateQuery.data.total > 0
               ? `No linked vendors are on this page. Use Previous vendors to review the remaining ${candidateQuery.data.total}.`
               : search.trim() ? "No linked vendors match this search." : "No vendors are linked to this Main Line in Configuration."}</p> : null}
         </fieldset><nav className="pm-pagination" aria-label="Linked vendor pages"><span>{lookupReady ? `${candidateQuery.data.total} linked vendors` : "Refreshing linked vendors…"}</span><div className="pm-actions"><Button size="compact" variant="secondary" disabled={mutation.isPending || offset === 0 || candidateQuery.isFetching} onClick={() => { if (mutation.isPending) return; setOffset(value => Math.max(0, value - PAGE_SIZE)); setVendorId(""); setSelectionChanged(false); }}>Previous vendors</Button><Button size="compact" variant="secondary" disabled={mutation.isPending || offset + PAGE_SIZE >= candidateQuery.data.total || candidateQuery.isFetching} onClick={() => { if (mutation.isPending) return; setOffset(value => value + PAGE_SIZE); setVendorId(""); setSelectionChanged(false); }}>Next vendors</Button></div></nav></> : null}

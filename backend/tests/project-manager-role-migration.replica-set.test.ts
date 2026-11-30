@@ -123,18 +123,13 @@ describe("Project Manager role migration replica-set rehearsal", () => {
     expect(await collection(C.users).countDocuments({ role: "program_manager" })).toBe(2);
     expect(await collection(RECEIPTS).countDocuments({})).toBe(0);
   });
-  it("enforces the sole active Super Admin for apply and refuses rollback after that invariant changes", async () => {
+  it("accepts a second active Super Admin and refuses rollback after later membership changes", async () => {
     await collection(C.users).insertOne({ _id: "other-admin", role: "super_admin", active: true, version: 1, sessionVersion: 1 });
-    const invalid = await input();
-    expect(invalid.manifest.conflicts.map(conflict => conflict.code)).toContain("SOLE_ACTIVE_SUPER_ADMIN_REQUIRED");
-    await expect(applyProjectManagerRoleMigration(invalid)).rejects.toThrow("UNRESOLVED_MANIFEST_CONFLICTS");
-    expect(await collection(RECEIPTS).countDocuments({})).toBe(0);
-    await collection(C.users).updateOne({ _id: "other-admin" }, { $set: { active: false } });
     const options = await input();
     await expect(applyProjectManagerRoleMigration({ ...options, actorId: "site" })).rejects.toThrow("ACTIVE_SUPER_ADMIN_ACTOR_REQUIRED");
-    await applyProjectManagerRoleMigration(options);
-    await collection(C.users).updateOne({ _id: "other-admin" }, { $set: { active: true } });
-    await expect(rollbackProjectManagerRoleMigration(options)).rejects.toThrow("STALE_MANIFEST_OR_LATER_BUSINESS_ACTIVITY");
+    await applyProjectManagerRoleMigration({ ...options, actorId: "other-admin" });
+    await collection(C.users).updateOne({ _id: "admin" }, { $set: { active: false } });
+    await expect(rollbackProjectManagerRoleMigration({ ...options, actorId: "other-admin" })).rejects.toThrow("STALE_MANIFEST_OR_LATER_BUSINESS_ACTIVITY");
     expect(await collection(C.users).findOne({ _id: "legacy" })).toMatchObject({ role: "site_manager" });
   });
   it("rolls back all mutations in a failed cohort, then resumes the explicit interrupted run", async () => {

@@ -13,6 +13,7 @@ import { ESTIMATE_DIMENSION_INPUT_UNITS, ESTIMATE_DIMENSION_QUANTITY_UNITS } fro
 import { ESTIMATE_TIER_SCHEMAS, ESTIMATE_TIER_REQUESTS, ESTIMATE_TIER_RESPONSES } from "./openapi/estimate-tiers.js";
 import { ESTIMATE_COMPONENT_PRICING_SCHEMAS, ESTIMATE_COMPONENT_PRICING_REQUESTS, ESTIMATE_COMPONENT_PRICING_RESPONSES } from "./openapi/estimate-component-pricing.js";
 import { KNOWLEDGE_MODE_TIERS, KNOWLEDGE_MODE_CONFIGURATION_SCOPES } from "./domain/ai-estimator-knowledge-mode-tiers.js";
+import { MATERIAL_SELECTION_SCHEMAS } from "./openapi/material-selections.js";
 import { DESIGN_REQUIREMENTS_SCHEMAS } from "./openapi/design-requirements.js";
 import { VENDOR_BASKET_REQUEST_NOTIFICATION_SCHEMAS, VENDOR_BASKET_REQUEST_NOTIFICATION_RESPONSES, VENDOR_BASKET_REQUEST_NOTIFICATION_QUERIES, VENDOR_BASKET_REQUEST_NOTIFICATION_BODIES } from "./openapi/vendor-basket-request-notifications.js";
 import { ESTIMATE_COLLABORATION_SCHEMAS, ESTIMATE_COLLABORATION_REQUESTS, ESTIMATE_COLLABORATION_RESPONSES } from "./openapi/estimate-collaboration.js";
@@ -182,6 +183,17 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...VENDOR_INDUCTION_REQUESTS,
   ...CUSTOM_COSTING_REQUESTS,
   ...DESIGNER_ASSIGNMENT_REQUESTS,
+  "PUT /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/draft": jsonRequest("MaterialSelectionRowPrepare"),
+  "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/actions": jsonRequest("MaterialSelectionRowAction"),
+  "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image": multipartRequest("MaterialSelectionRowImageUpload"),
+  "DELETE /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image": jsonRequest("MaterialSelectionRowCommand"),
+  "POST /projects/:projectId/material-selections": jsonRequest("MaterialSelectionAdd"),
+  "POST /projects/:projectId/material-selections/:selectionId/image-draft": jsonRequest("MaterialSelectionCommand"),
+  "PUT /projects/:projectId/material-selections/:selectionId/configured-draft": jsonRequest("MaterialSelectionConfigure"),
+  "PUT /projects/:projectId/material-selections/:selectionId/draft": jsonRequest("MaterialSelectionDraft"),
+  "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/actions": jsonRequest("MaterialSelectionAction"),
+  "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": multipartRequest("MaterialSelectionImageUpload"),
+  "DELETE /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": jsonRequest("MaterialSelectionCommand"),
   "POST /projects/:projectId/design-requirements/actions": jsonRequest("DesignRequirementAction"),
   "POST /projects/:projectId/design-workflow/furniture-uoms": jsonRequest("FurnitureUomCreate"),
   "POST /projects/:projectId/design-workflow/actions": { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/DesignWorkflowActionRequest" } }, "multipart/form-data": { schema: { $ref: "#/components/schemas/DesignWorkflowActionRequest" } } } },
@@ -353,6 +365,20 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
   "GET /designer/design-plan-tasks": "DesignPlanTaskList",
   "POST /projects/:projectId/design-plan/signoff": "DesignSignoffView",
+  "PUT /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/draft": "MaterialSelectionDetail",
+  "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/actions": "MaterialSelectionDetail",
+  "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image": "MaterialSelectionDetail",
+  "DELETE /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image": "MaterialSelectionDetail",
+  "GET /projects/:projectId/material-selections": "MaterialSelections",
+  "GET /projects/:projectId/material-selections/available-main-lines": "MaterialSelectionCandidates",
+  "POST /projects/:projectId/material-selections": "MaterialSelectionDetail",
+  "POST /projects/:projectId/material-selections/:selectionId/image-draft": "MaterialSelectionDetail",
+  "GET /projects/:projectId/material-selections/:selectionId": "MaterialSelectionDetail",
+  "PUT /projects/:projectId/material-selections/:selectionId/configured-draft": "MaterialSelectionDetail",
+  "PUT /projects/:projectId/material-selections/:selectionId/draft": "MaterialSelectionDetail",
+  "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/actions": "MaterialSelectionDetail",
+  "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": "MaterialSelectionDetail",
+  "DELETE /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": "MaterialSelectionDetail",
   "GET /projects/:projectId/design-requirements": "DesignRequirements",
   "POST /projects/:projectId/design-requirements/actions": "DesignRequirements",
   "GET /projects/:projectId/design-workflow": "DesignWorkflow",
@@ -424,6 +450,8 @@ const attachmentOperations = new Set<string>([
 ]);
 
 const multipartOperations = new Set<string>([
+  "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image",
+  "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image",
   "POST /projects/:projectId/pm/evidence/:entityId",
   "POST /admin/ai-estimator-knowledge/vendors/msme-certificate-uploads",
   "POST /admin/ai-estimator-knowledge/vendors/:id/msme-certificate-uploads",
@@ -496,6 +524,8 @@ const operationSummaries: Readonly<Record<string, string>> = {
     "Retired immediate assignment: returns 409 DESIGNER_ACCEPTANCE_REQUIRED",
   "GET /designer/design-plan-tasks": "List the current Designer's plan work",
   "POST /projects/:projectId/design-plan/signoff": "Sign off the current Client-approved design as its responsible Designer",
+  "GET /admin/estimate-client-response-tasks/:roundId":
+    "Read the estimate response task. A null assignedAdmin indicates shared Super Admin ownership.",
   "GET /admin/design-plan-response-tasks":
     "List design-plan Client response tasks",
   "GET /admin/design-plan-response-tasks/:roundId/attachments/:attachmentIndex":
@@ -1400,6 +1430,8 @@ function requestBodyFor(
 }
 
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
+  if (key === "GET /projects/:projectId/material-selections/:selectionId/images/:imageId") return binaryResponses(["image/jpeg", "image/png", "image/webp"], "Authorized immutable material option image. Private, no-store and nosniff; Client drafts are inaccessible.");
+  if (key === "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image" || key === "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image") return { "201": dataResponse("MaterialSelectionDetail", "Option image saved."), ...standardProtectedErrors, "413": { $ref: "#/components/responses/PayloadTooLarge" }, "415": { $ref: "#/components/responses/UnsupportedMediaType" } };
   if (key === "GET /projects/:projectId/pm/evidence/:evidenceId" || key === "GET /projects/:projectId/pm/snags/:snagId/procurement-evidence/:evidenceId") {
     return binaryResponses(["application/octet-stream", "application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/tiff", "video/mp4", "video/quicktime", "video/webm"], "Validated project-record evidence with its original media type. Current authorized project/record access is required; opaque references only, private no-store, nosniff and attachment disposition.");
   }
@@ -2323,7 +2355,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ProjectInitiationDefaultsUpdate: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "projectManagerId"],
       properties: { expectedVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }, projectManagerId: { ...id, maxLength: 160 } },
-      description: "Sole active Super Admin only. Select an active nondeleted site_manager. Version 0 creates the default; stale versions conflict. Current-version same-person saves are no-ops. Existing projects are unchanged."
+      description: "Active Super Admin only. Select an active nondeleted site_manager. Version 0 creates the default; stale versions conflict. Current-version same-person saves are no-ops. Existing projects are unchanged."
     },
     ProjectInitiationDefaults: {
       oneOf: [
@@ -2401,7 +2433,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         { type: "object", additionalProperties: false, required: ["version", "location"], properties: { version: { type: "integer", minimum: 1 }, location: { $ref: "#/components/schemas/UserLocation" } } },
         { type: "object", additionalProperties: false, required: ["version", "languagesKnown", "preferredLanguage"], properties: { version: { type: "integer", minimum: 1 }, languagesKnown: { $ref: "#/components/schemas/UserKnownLanguages" }, preferredLanguage: { $ref: "#/components/schemas/UserPreferredLanguage" } } }
       ],
-      description: "Change one setting at a time. Location-only and language-only changes retain sessions, grants, assignments and previously issued invitation/reset authority. A changed value increments the user version; a stale version returns 409. The sole Super Admin remains immutable."
+      description: "Change one setting at a time. Location-only and language-only changes retain sessions, grants, assignments and previously issued invitation/reset authority. A changed value increments the user version; a stale version returns 409. The last active Super Admin cannot be removed."
     },
     ManagedUserMutationResult: {
       type: "object", additionalProperties: false, required: ["user", "revokedGrantCount", "responsibilities"],
@@ -2444,10 +2476,14 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       }
     },
     UserInvitationPage: {
-      type: "object", additionalProperties: false, required: ["items", "pagination", "invitableRoles"],
+      type: "object", additionalProperties: false, required: ["items", "pagination", "invitableRoles", "superAdminSeats"],
       properties: {
         items: { type: "array", items: { $ref: "#/components/schemas/UserInvitationItem" } },
         pagination: { $ref: "#/components/schemas/Pagination" },
+        superAdminSeats: {
+          type: "object", additionalProperties: false, required: ["active", "reserved", "limit"],
+          properties: { active: { type: "integer", minimum: 0, maximum: 3 }, reserved: { type: "integer", minimum: 0, maximum: 3 }, limit: { type: "integer", enum: [3] } }
+        },
         invitableRoles: { type: "array", items: { type: "string", enum: INVITABLE_ROLE_CODES.filter(role => role !== "program_manager") } }
       }
     },
@@ -2517,7 +2553,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         manageableRoles: {
           type: "array",
           items: { $ref: "#/components/schemas/Role" },
-          description: "Roles that may be assigned through this endpoint; never includes super_admin."
+          description: "Roles the authenticated actor may assign. Super Admin membership changes are subject to workspace capacity and last-admin protection."
         }
       }
     },
@@ -2539,7 +2575,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ClientEstimateDecisionRequest: {
       type: "object", additionalProperties: false,
       required: ["decision", "reviewRoundId", "reviewRoundVersion"],
-      description: "Decides only the submitted round displayed by the Client. Missing or stale review identity cannot approve a newer submission. Requesting changes requires a nonblank trimmed note.",
+      description: "Approval requires the current pending round. A nonblank change request applies to the displayed shared revision. Before initial approval it goes to Sales; afterwards it goes to the assigned Designer or waits for assignment. A request outside an active review preserves the recorded decision.",
       properties: {
         decision: { type: "string", enum: ["approve", "request_changes"] },
         note: { type: "string", maxLength: 1000, default: "" },
@@ -2638,10 +2674,13 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ClientEstimateReviewItem: {
       type: "object", additionalProperties: true,
       required: ["id", "projectId", "status", "publishedReview", "reviewSourceIssue"],
-      description: "Authorized Client proposal. Commercial fields are projected from the published snapshot; live Sales drafts are never exposed. Room and scope context is empty while Sales revises.",
+      description: "Authorized Client proposal. Commercial fields are projected from the published snapshot; live Sales drafts are never exposed. Room and scope context comes from the shared revision when available.",
       properties: {
-        id, projectId: { type: "string", nullable: true }, status: { type: "string" }, version: { type: "integer", minimum: 1 },
+        id, projectNumber, projectId: { type: "string", nullable: true }, status: { type: "string" }, version: { type: "integer", minimum: 1 },
         ...QUOTATION_APPROVAL_PROPERTIES,
+        changeRequest: { type: "object", additionalProperties: false, required: ["recipientRole", "status", "note"],
+          properties: { recipientRole: { type: "string", enum: ["estimator_sales", "designer"] },
+            status: { type: "string", enum: ["available", "sent", "awaiting_designer"] }, note: { type: "string", nullable: true } } },
         publishedReview: { allOf: [{ $ref: "#/components/schemas/ClientPublishedEstimateReview" }], nullable: true },
         reviewSourceIssue: { type: "string", nullable: true, enum: ["missing_snapshot", "source_conflict", null] }
       }
@@ -3205,10 +3244,11 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       }
     },
     ...DESIGN_REQUIREMENTS_SCHEMAS,
+    ...MATERIAL_SELECTION_SCHEMAS,
     ...EXECUTION_CHOICE_SCHEMAS,
     DesignWorkflowActionRequest: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "action", "idempotencyKey"],
-      description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, both key confirmations and completed stage, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. A signed checklist is required. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain reviewedDocumentEventId matching Client Kick off operational.submittedDocument.eventId to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched document acknowledgements are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
+      description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, initial estimate approval, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Client kickoff request, scheduling and completion require a saved execution choice. In workflow version 3 the linked Client records furniture_choice during kickoff with hasFurniture and, for Yes, needsAssistance and applicable approved roomIds. New furniture_request writes are retired. Kickoff completion requires a recorded No or confirmed measurements for every selected room. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. A signed checklist is required. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain reviewedDocumentEventId matching Client Kick off operational.submittedDocument.eventId to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched document acknowledgements are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
       properties: { expectedVersion: { type: "integer", minimum: 0 }, action: { type: "string", enum: DESIGN_WORKFLOW_ACTIONS }, stageId: id, idempotencyKey: { type: "string", minLength: 8, maxLength: 120 }, note: { type: "string", maxLength: 2000 }, data: { description: "furniture_scope accepts rooms: [{id, required}], optional notApplicable, and dimensions: [{roomId, items: [{estimateItemId, length, width, uomId}]}]. For both furniture_scope and furniture_upload, an approved estimate item with measurementType count instead requires {estimateItemId, measurementType: count, quantity, uomId}: quantity is a positive safe integer, without length/width/height. Dimensional rows may include measurementType: dimensions. The server derives the required mode solely from the frozen estimate unit (pt/pts/point/points after normalization), not the selected Configuration UOM or item name. Mixed-mode fields are rejected. Legacy pending points with dimensions must be sent back and corrected before approval; completed history remains unchanged. Combined scope submissions require every required room and its selected items plus a supporting proof; they create pending dimensions without approval. Their safe projection exposes requirementsSubmissionEventId. Combined furniture_accept and furniture_scope_return require {submissionEventId} matching that current token; Client approval atomically accepts scope and approves all its dimensions, while return retains values with a mandatory reason. Scope edits replace the token and preserve history; combined required-room submissions cannot be replaced by scope-only input. Legacy scope-only flows remain supported. furniture_upload requires rooms: [{roomId, items: [{estimateItemId, length, width, uomId}]}] and a proof file; positive finite dimensions require an active Configuration UOM ID. A Designer may instead resolve accepted, returned, zero-value-only legacy rooms with {resolveReturnedZeroValueRoomIds: [roomId]} and no file; the server validates the pinned approved source and original returned submission, retains its evidence, marks only those rooms optional, and audits the change. Its code/name are snapshotted in the submission; quantity decimalScale does not round measurements. Existing submitted unit snapshots remain valid after catalog changes. Every positive-value approved-estimate item in each submitted room is required; exact zero-value items are excluded from new submissions, while historical pending reviews retain their original item set. Names and saved IDs are canonicalized by the server. Upload creates pending revisions, never approval. Pending legacy rows without estimateItemId must be returned and resubmitted before approval. furniture_dimensions_approve and furniture_dimensions_return require submissions: [{roomId, submissionEventId}] matching current pending revisions. Legacy scope-only furniture_accept and furniture_scope_return take empty data. Both return actions require a note. Assigned Designers and Clients may upload; only Client-capable actors may review, with proof for representatives. furniture_proceed is retired and rejected. Draft design preparation is unchanged; final submissions require approved current dimensions, except valid already-completed legacy stages.", oneOf: [{ type: "object", additionalProperties: true }, { type: "string", description: "JSON encoded action fields for multipart requests." }] }, file: { type: "string", format: "binary", description: "Required checklist, dimensions evidence or Client representation proof, depending on the action. The measurement sketch is optional." }, mediaFiles: { type: "array", items: { type: "string", format: "binary" }, description: "Repeated multipart parts; one or more site photos/videos required for measurement_complete, with no application media count or size cap. The optional sketch retains the configured document upload limit (25 MiB by default). New measurement data is an empty object; folder URLs are not accepted." } }
     },
     FurnitureUomOption: { type: "object", additionalProperties: false, required: ["id", "code", "name", "decimalScale"], properties: { id, code: { type: "string", minLength: 1, maxLength: 64 }, name: { type: "string", minLength: 1, maxLength: 240 }, decimalScale: { type: "integer", minimum: 0, maximum: 3, description: "Estimate quantity precision; does not round furniture measurements." } } },

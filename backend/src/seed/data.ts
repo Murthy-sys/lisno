@@ -28,6 +28,7 @@ const user = (
     > & { authorizedClientIds?: readonly string[] }
 ): UserRecord => ({
   ...input,
+  ...(input.role === "super_admin" ? { superAdminSeat: 1 } : {}),
   emailNormalized: normalizeEmail(input.email),
   mobile: input.mobile ?? null,
   address: input.address ?? null,

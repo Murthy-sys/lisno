@@ -11,11 +11,13 @@ import { useAuth } from "./AuthProvider";
 
 export function PermissionRoute({
   permission,
+  rolePermissions,
   presentationRoles,
   requestContext,
   children
 }: {
   permission: PermissionCode;
+  rolePermissions?: Readonly<Partial<Record<Role, PermissionCode>>>;
   presentationRoles: readonly Role[];
   requestContext?: SafeAccessRequestContext;
   children: ReactNode;
@@ -37,7 +39,7 @@ export function PermissionRoute({
   }
 
   return presentationRoles.includes(auth.user.role) &&
-    hasFrontendPermission(auth.authorization, permission)
+    hasFrontendPermission(auth.authorization, rolePermissions?.[auth.user.role] ?? permission)
     ? children
     : <AccessDeniedPage requestContext={requestContext} />;
 }

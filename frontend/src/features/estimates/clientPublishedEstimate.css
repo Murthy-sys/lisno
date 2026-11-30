@@ -22,6 +22,24 @@
 .ui-app-shell[data-role] .estimate-review-panel.estimate-review-panel--client .estimate-review-card__toggle:hover { box-shadow: none; transform: none; background: var(--button-secondary-hover); }
 .ui-app-shell[data-role] .estimate-review-panel.estimate-review-panel--client .estimate-review-card__client-content { border-color: var(--color-border); }
 .client-commercial-review { min-inline-size: 0; display: grid; gap: var(--space-3); }
+.client-quotation-actions {
+  justify-self: end;
+  inline-size: 33.333333%;
+  min-inline-size: min(100%, 18rem);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+.client-quotation-actions > button {
+  flex: 0 0 auto;
+  inline-size: auto;
+  max-inline-size: 100%;
+}
+@media (max-width: 56rem) {
+  .client-quotation-actions { inline-size: 100%; }
+}
 .client-commercial-review__metadata { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); font: var(--type-metadata); color: var(--color-text-muted); }
 .client-commercial-status { padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border-strong); color: var(--color-text); font-weight: 600; }
 .client-commercial-review__hint { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: 400; }
@@ -32,8 +50,6 @@
 .client-commercial-details__sections { display: grid; gap: var(--space-3); padding-block-end: var(--space-4); }
 .client-commercial-section { min-inline-size: 0; border: 1px solid var(--color-border); }
 .client-commercial-section > summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); min-block-size: 44px; padding: var(--space-3); background: var(--color-surface-muted, var(--color-surface-subtle)); cursor: pointer; font-size: var(--text-sm); font-weight: 600; }
-.client-commercial-section > summary::before { content: "+"; }
-.client-commercial-section[open] > summary::before { content: "−"; }
 .client-commercial-section > summary > span { flex: 1; }
 .client-commercial-line { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(5rem, auto); gap: var(--space-3); align-items: center; padding: var(--space-3); border-block-start: 1px solid var(--color-border); font-size: var(--text-sm); }
 .client-commercial-line > div { display: grid; gap: var(--space-1); min-inline-size: 0; overflow-wrap: anywhere; }

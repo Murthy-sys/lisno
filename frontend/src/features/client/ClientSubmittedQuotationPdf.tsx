@@ -1,12 +1,12 @@
 import { QuotationPdfAction } from "../estimates/QuotationPdfViewer";
 import { downloadClientEstimatePdf, type EstimateQueueItem } from "../estimates/estimateWorkflowApi";
 
-export function ClientSubmittedQuotationPdf({ estimate, note, onVerificationError }: {
-  estimate: EstimateQueueItem; note?: string; onVerificationError?: () => void;
+export function ClientSubmittedQuotationPdf({ estimate, note, label, onVerificationError }: {
+  estimate: EstimateQueueItem; note?: string; label?: string; onVerificationError?: () => void;
 }) {
   const review = estimate.publishedReview;
   if (!review) return null;
-  return <QuotationPdfAction documentKey={JSON.stringify([estimate.id, review.id, review.version])}
+  return <QuotationPdfAction label={label} documentKey={JSON.stringify([estimate.id, review.id, review.version])}
     title={`Submitted quotation · Version ${review.estimateVersion}`} note={note}
     getFile={async signal => {
       try { return await downloadClientEstimatePdf(estimate.id, review.id, signal); }

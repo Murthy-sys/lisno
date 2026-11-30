@@ -43,12 +43,12 @@ describe("scoped Project Manager assignment synchronization inventory", () => {
     const { state, build } = fixture(); state.rows.get(C.users)!.find(user => user._id === syncOwnerId)!.role = role;
     expect(build().conflicts).toContainEqual({ entityId: syncOwnerId, code: "ACTIVE_CANONICAL_OWNER_REQUIRED" });
   });
-  it("refuses an inactive owner and a non-unique active Super Admin", () => {
+  it("refuses an inactive owner even with multiple active Super Admins", () => {
     const { state, build } = fixture(); state.rows.get(C.users)!.find(user => user._id === syncOwnerId)!.active = false;
     state.rows.get(C.users)!.push({ _id: "second-admin", role: "super_admin", active: true });
-    expect(build().conflicts).toEqual(expect.arrayContaining([
-      { entityId: syncOwnerId, code: "ACTIVE_CANONICAL_OWNER_REQUIRED" }, { entityId: "authorization", code: "SOLE_ACTIVE_SUPER_ADMIN_REQUIRED" }
-    ]));
+    const conflicts = build().conflicts;
+    expect(conflicts).toContainEqual({ entityId: syncOwnerId, code: "ACTIVE_CANONICAL_OWNER_REQUIRED" });
+    expect(conflicts.some(conflict => conflict.entityId === "authorization")).toBe(false);
   });
   it.each([
     ["different scalar owner", "ASSIGNMENT_MISMATCH", (state: ReturnType<typeof fixture>["state"]) => { state.rows.get(C.projects)![0]!.programManagerId = "sync-other-manager"; }],

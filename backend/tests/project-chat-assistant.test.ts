@@ -4,12 +4,12 @@ import { createProjectChatAssistantService } from "../src/services/project-chat-
 import { createProjectChatService } from "../src/services/project-chat.service.js";
 import { createNotificationEmailDispatcher } from "../src/services/notification-email-dispatcher.js";
 import { createNotificationService } from "../src/services/notifications.service.js";
-import { createChatFixture, chatSend } from "./helpers/project-chat.js";
+import { createChatFixture, chatSend, chatUser } from "./helpers/project-chat.js";
 import { customerEstimatePricing } from "./helpers/assistant-pricing.js";
 
 const generated: AssistantGeneratedResult = {disclosurePolicy: "project-publication-v1", projectPricing: customerEstimatePricing(), kind: "price", narrative: [{text: "Your project is in execution.", factIds: ["stage"]}], facts: [{id: "stage", label: "Project stage", value: "Execution", source: {id: "a", label: "Project status", href: null}}], candidates: [], missingInputs: [], freshness: [], commercial: null};
-function fixture(enabled = true) {
-  const f = createChatFixture();
+function fixture(enabled = true, configure?: Parameters<typeof createChatFixture>[0]) {
+  const f = createChatFixture(configure);
   let fresh = true;
   const reads = (): AssistantReadSources => ({status: async () => ({facts: [], freshness: []}), execution: async () => ({facts: [], freshness: []}), searchCatalogue: async () => [], recommendations: async () => ({rules: [], freshness: []}), preview: async () => {throw new Error("unused");}, revalidate: async () => fresh});
   const generate = vi.fn(async () => generated);
@@ -86,6 +86,15 @@ describe("project chat assistant integration", () => {
     const question = await f.service.send(f.actor("client-b"), "b", chatSend("Can someone investigate this?", {priority: "critical"}));
     expect(question.assistant).toMatchObject({status: "waiting_for_human", notified: {id: "super"}});
     expect((await f.inbox("super")).total).toBe(1);
+  });
+  it("routes an unassigned critical question to each active Super Admin once", async () => {
+    const f = fixture(true, ({ seed }) => seed.users.push(chatUser("peer-a", "super_admin"), chatUser("peer-b", "super_admin")));
+    const input = chatSend("Can someone investigate this?", {priority: "critical"});
+    const question = await f.service.send(f.actor("client-b"), "b", input);
+    await f.service.send(f.actor("client-b"), "b", input);
+    for (const id of ["super", "peer-a", "peer-b"]) {
+      expect(await f.inbox(id)).toMatchObject({total: 1, items: [{messageId: question.id, type: "chat.assistant.route"}]});
+    }
   });
   it("deduplicates mentions and send retries, then resurfaces one alert for a later escalation", async () => {
     const f = fixture();

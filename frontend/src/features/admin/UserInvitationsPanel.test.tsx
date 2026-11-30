@@ -56,6 +56,21 @@ function invitationPage(items: UserInvitationItem[]): UserInvitationPage {
 }
 
 describe("UserInvitationsPanel", () => {
+  it.each([[1, 0, false], [2, 1, true], [2, 0, false]] as const)(
+    "uses the workspace seat count for invitations (%i active, %i reserved)",
+    async (active, reserved, full) => {
+      server.use(http.get("/api/v1/admin/user-invitations", () => HttpResponse.json({ data: {
+        ...invitationPage([]), invitableRoles: ["designer", "super_admin"], superAdminSeats: { active, reserved, limit: 3 }
+      } })));
+      renderWithQuery(<UserInvitationsPanel actorRole="super_admin" permissions={allPermissions} />);
+      expect(await screen.findByText(new RegExp(`Super Admin seats: ${active} active, ${reserved} reserved`))).toBeVisible();
+      await userEvent.click(screen.getByRole("button", {name: "Invite user"}));
+      const option = within(screen.getByRole("dialog")).getByRole("option", {name: /Super Admin/i});
+      if (full) expect(option).toBeDisabled();
+      else expect(option).toBeEnabled();
+    }
+  );
+
   it("requires Super Admin plus read permission and issues exactly one initial GET", async () => {
     let requestCount = 0;
     server.use(

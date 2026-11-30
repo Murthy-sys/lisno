@@ -134,7 +134,7 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
       {!work.sourceAvailable ? <InlineMessage tone="warning">The Configuration link is unavailable. Issued scope is retained; no replacement Main Line is assumed.</InlineMessage> : null}
       {compact ? <>
         <dl className="execution__facts"><div><dt>{vendor ? "Last work update" : "Vendor reported"}</dt><dd>{!vendor ? `${work.progress}% · ` : ""}{vendor && !reportAt ? "No report this round" : executionTime(reportAt,timezone)}</dd></div><div><dt>Site verification</dt><dd>{verification ? executionTime(verification.verifiedAt,timezone) : "Not verified"}</dd></div><div><dt>Confirmed schedule</dt><dd>{work.schedule ? `${executionDate(work.schedule.startDate)} to ${executionDate(work.schedule.finishDate)}` : "Not confirmed"}</dd></div><div><dt>{vendor ? "Workflow owner" : "Next action owner"}</dt><dd>{executionLabel(work.nextOwner)}</dd></div></dl>
-        <details className="execution__disclosure"><summary>Issued scope & reporting details</summary><p>{work.description}</p>
+        <details className="ui-expansion-panel execution__disclosure"><summary className="ui-expansion-trigger">Issued scope & reporting details</summary><p>{work.description}</p>
       <dl className="execution__facts"><div><dt>Issued order</dt><dd>{work.orderNumber} · Revision {work.orderRevision}</dd></div><div><dt>Issued quantity</dt><dd>{work.quantityMilliUnits !== null && work.uomCode ? `${work.quantityMilliUnits / 1000} ${work.uomCode}` : "Unavailable"}</dd></div><div><dt>Original issued target</dt><dd>{work.originalTargetDate ? executionDate(work.originalTargetDate) : "No issued target"}</dd></div><div><dt>Confirmed schedule</dt><dd>{work.schedule ? `${executionDate(work.schedule.startDate)} to ${executionDate(work.schedule.finishDate)} (revision ${work.schedule.revision})` : "Not confirmed"}</dd></div><div><dt>{vendor ? "Last work update" : "Vendor reported"}</dt><dd>{!vendor ? `${work.progress}% · ` : ""}{vendor && !reportAt ? "No report this round" : executionTime(reportAt,timezone)}</dd></div><div><dt>Site verification</dt><dd>{verification ? executionTime(verification.verifiedAt,timezone) : "Not verified"}</dd></div><div><dt>Daily reporting ({timezone})</dt><dd>{executionLabel(work.daily.state)}{work.daily.dueAt ? ` · Due ${executionTime(work.daily.dueAt,timezone)}` : ""}</dd></div><div><dt>Reporting starts</dt><dd>{work.reportingStartsOn ? executionDate(work.reportingStartsOn) : "Awaiting eligibility"}</dd></div><div><dt>{vendor ? "Workflow owner" : "Next action owner"}</dt><dd>{executionLabel(work.nextOwner)}</dd></div><div><dt>Execution round</dt><dd>{work.executionRound}</dd></div></dl>
         </details>
       </> : (
@@ -177,12 +177,12 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
 }
 
 function VendorDetailsDisclosure({ vendor, children }: { vendor: boolean; children: ReactNode }) {
-  return vendor ? <details className="execution__disclosure"><summary>Work details & schedule</summary>{children}</details> : <>{children}</>;
+  return vendor ? <details className="ui-expansion-panel execution__disclosure"><summary className="ui-expansion-trigger">Work details & schedule</summary>{children}</details> : <>{children}</>;
 }
 
 function LazyExecutionDisclosure({ label, children }: { label: string; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
-  return <details className="execution__disclosure" onToggle={event => { if (event.currentTarget.open) setOpened(true); }}><summary>{label}</summary>{opened ? children : null}</details>;
+  return <details className="ui-expansion-panel execution__disclosure" onToggle={event => { if (event.currentTarget.open) setOpened(true); }}><summary className="ui-expansion-trigger">{label}</summary>{opened ? children : null}</details>;
 }
 
 function ExecutionHistory({ assignmentId, timezone, compact = false, vendor = false, showProgress = true }: { assignmentId: string; timezone?: string; compact?: boolean; vendor?: boolean; showProgress?: boolean }) {

@@ -60,7 +60,7 @@ export interface UserDirectoryPage {
   total: number;
   summary: UserDirectorySummary;
   filterRoles: readonly Role[];
-  manageableRoles: readonly Exclude<Role, "super_admin">[];
+  manageableRoles: readonly Role[];
 }
 
 export interface UserAdministrationService {
@@ -79,8 +79,8 @@ export interface UserAdministrationService {
 }
 
 const FILTER_ROLES: readonly Role[] = [...ROLE_CODES];
-const MANAGEABLE_ROLES: readonly Exclude<Role, "super_admin" | "vendor" | "program_manager">[] = ACTIVE_ROLE_CODES.filter(
-  (role): role is Exclude<Role, "super_admin" | "vendor" | "program_manager"> => role !== "super_admin" && role !== "vendor"
+const MANAGEABLE_ROLES: readonly Exclude<Role, "vendor" | "program_manager">[] = ACTIVE_ROLE_CODES.filter(
+  (role): role is Exclude<Role, "vendor" | "program_manager"> => role !== "vendor"
 );
 
 export function createUserAdministrationService(
@@ -96,7 +96,7 @@ export function createUserAdministrationService(
     },
 
     async list(actor, filters, pagination) {
-      const storedActor = await requireAdministrativeActor(repository, actor);
+      await requireAdministrativeActor(repository, actor);
       const visibleRoles = FILTER_ROLES;
       if (filters.role && !visibleRoles.includes(filters.role)) forbidden();
       const page = await repository.pageUsers(
@@ -121,17 +121,10 @@ export function createUserAdministrationService(
         const storedActor = await requireAdministrativeActor(transaction, actor);
         const target = await transaction.findUserById(userId);
         if (!target) notFound();
-        if (target.role === "super_admin") {
-          throw new ApiError(
-            409,
-            "SOLE_SUPER_ADMIN_IMMUTABLE",
-            "The sole Super Admin account cannot be changed."
-          );
-        }
         if (target.deletedAt) notFound();
         if (target.version !== input.version) versionConflict();
 
-        if (input.role === "super_admin" || input.role === "program_manager") {
+        if (input.role === "program_manager") {
           throw new ApiError(
             400,
             "ROLE_NOT_MANAGEABLE",
@@ -340,9 +333,6 @@ export function createUserAdministrationService(
 
 function requireDeletableTarget(target: UserRecord | null): asserts target is UserRecord {
   if (!target) notFound();
-  if (target.role === "super_admin") {
-    throw new ApiError(409, "SOLE_SUPER_ADMIN_IMMUTABLE", "The sole Super Admin account cannot be changed.");
-  }
 }
 
 function deletionResult(user: UserRecord): ManagedUserDeletionResult {

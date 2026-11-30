@@ -20,6 +20,11 @@ export interface EstimateQueueItem extends EstimateDraft {
     beforeTotal: number;
     afterTotal: number;
   } | null;
+  changeRequest?: {
+    recipientRole: "estimator_sales" | "designer";
+    status: "available" | "sent" | "awaiting_designer";
+    note: string | null;
+  } | null;
   reviewSourceIssue?: "missing_snapshot" | "source_conflict" | null;
   lead: {
     _id: string;

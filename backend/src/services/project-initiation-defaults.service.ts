@@ -21,7 +21,6 @@ async function currentActor(repository: AppRepository, actor: PublicUser): Promi
     throw new ApiError(401, "INVALID_TOKEN", "Authentication token is invalid.");
   }
   if (!["super_admin", "admin", "estimator_sales"].includes(stored.role)) forbidden();
-  if (stored.role === "super_admin" && await repository.countActiveUsersByRole("super_admin") !== 1) forbidden();
   return stored;
 }
 

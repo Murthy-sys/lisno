@@ -72,6 +72,61 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     expect(event?.newValues).toMatchObject({ itemId: "row-a", materialItems: [{ id: "row-b" }] });
   });
 
+  it("atomically reconciles brands for one type while preserving retained variants and other types", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Type memberships" });
+    const value = await completeMaterial(api);
+    const typeId = value.materialTypeId!;
+    const brandA = value.brandId!;
+    const brandB = (await api.createMaterialOption(admin, { kind: "brand", name: "Second brand" })).id;
+    const brandC = (await api.createMaterialOption(admin, { kind: "brand", name: "Third brand" })).id;
+    const otherType = (await api.createMaterialOption(admin, { kind: "material_type", name: "Board" })).id;
+    for (const row of [{ id: "a1", packSize: "small", materialTypeId: typeId }, { id: "a2", packSize: "large", materialTypeId: typeId },
+      { id: "other", packSize: "single", materialTypeId: otherType }]) {
+      line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material",
+        itemChange: { operation: "add", id: row.id, value: { ...value, packSize: row.packSize, materialTypeId: row.materialTypeId } } });
+    }
+    const original = line.draftRevision!.materialItems!;
+    const { brandId, materialTypeId, ...newItemDetails } = value;
+    const select = (brandIds: string[], expectedVersion = line.version) => api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!,
+      { category: "material", expectedVersion, brandSelection: { materialTypeId: typeId, brandIds, newItemDetails } });
+    await expect(select([brandB, "missing-brand"])).rejects.toMatchObject({ code: "INVALID_MATERIAL_REFERENCE" });
+    expect((await api.getItem(admin, line.mainLineId)).draftRevision!.materialItems).toEqual(original);
+    const initialVersion = line.version;
+    line = await select([brandA, brandB, brandC]);
+    expect(line.draftRevision!.materialItems!.slice(0, 3)).toEqual(original);
+    const added = line.draftRevision!.materialItems!.slice(3);
+    expect(added.map(row => row.brandId)).toEqual([brandB, brandC]);
+    await expect(select([], initialVersion)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    line = await select([brandB, brandC]);
+    expect(line.draftRevision!.materialItems).toEqual([original[2], ...added]);
+  });
+
+  it("edits one saved variant and reconciles its checked brands in one version", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Edit checked brands" });
+    const value = await completeMaterial(api);
+    const { brandId, materialTypeId, ...details } = value;
+    for (const id of ["editing", "sibling"]) {
+      line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+        expectedVersion: line.version, category: "material", itemChange: { operation: "add", id, value }
+      });
+    }
+    const extra = (await api.createMaterialOption(admin, { kind: "brand", name: "Extra" })).id;
+    const newItemDetails = { ...details, packSize: "edited pack" };
+    const brandSelection = { editedItemId: "editing", materialTypeId, brandIds: [brandId, extra], newItemDetails };
+    const command = { expectedVersion: line.version, category: "material" as const, brandSelection };
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      ...command, brandSelection: { ...brandSelection, editedItemId: "missing" }
+    })).rejects.toMatchObject({ code: "MATERIAL_ITEM_NOT_FOUND" });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, command);
+    expect(line.version).toBe(command.expectedVersion + 1);
+    expect(line.draftRevision?.materialItems).toEqual([
+      { ...value, id: "editing", packSize: "edited pack" }, { ...value, id: "sibling" },
+      { ...value, id: expect.any(String), packSize: "edited pack", brandId: extra }
+    ]);
+  });
+
   it("normalizes legacy rows without writes and never resurrects a removed legacy item", async () => {
     const api = service();
     let line = await api.createMainLine(admin, "material-basket", { name: "Legacy" });

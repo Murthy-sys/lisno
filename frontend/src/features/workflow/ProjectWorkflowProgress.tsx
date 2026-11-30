@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowRight, Check, ChevronDown, Circle, Clock3, LockKeyhole, X } from "lucide-react";
+import { ArrowRight, Check, Circle, Clock3, LockKeyhole, X } from "lucide-react";
 import { createPortal } from "react-dom";
 
 import type { TaskStatus } from "../../api/types";
@@ -9,6 +9,7 @@ import { ProgressBar } from "../../components/ui/ProgressBar";
 import { StatusBadge, type StatusTone } from "../../components/ui/StatusBadge";
 import type { DesignStageOperational, DesignWorkflowView } from "./projectWorkflowApi";
 import { currentProjectWorkflowStage, furnitureRoomStatusLabel, workflowStageStatus as savedStageStatus, workflowStageStatusLabel, workflowStatusLabels as statusLabels } from "./projectWorkflowSelectors";
+import { ExistingFurnitureDisclosure } from "./ExistingFurnitureDisclosure";
 import { WorkflowStageRequirements } from "./WorkflowStageRequirements";
 import "./projectWorkflowProgress.css";
 
@@ -238,55 +239,60 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
 }) {
   const id = useId();
   const now = useWorkflowClock(workflow.serverNow, workflow.receivedAt);
+  const kickoff = workflow.projectStages?.find(stage => stage.type === "client_kickoff");
+  const nestedFurniture = kickoff ? workflow.projectStages?.find(stage => stage.type === "existing_furniture_dimensions") : undefined;
   const [initialActionStageId] = useState(initialStageId);
   const [selected, setSelected] = useState<{ projectId: string; groupKey: string; stageId: string; collapsed?: boolean } | null>(() =>
     initialStageId && workflow.projectStages?.some((stage) => stage.id === initialStageId)
-      ? { projectId: workflow.projectId, groupKey: "project", stageId: initialStageId } : null
+      ? { projectId: workflow.projectId, groupKey: "project", stageId: initialStageId === nestedFurniture?.id ? kickoff!.id : initialStageId } : null
   );
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const disclosureButton = useRef<HTMLButtonElement | null>(null);
   const groups = useMemo(() => [
     ...(workflow.projectStages?.length ? [{
       key: "project", name: "Project workflow", scope: "project" as const,
-      stages: savedOrder(workflow.projectStages)
+      stages: savedOrder(workflow.projectStages.filter(stage => stage !== nestedFurniture))
     }] : []),
     ...savedOrder(workflow.floors).map((floor) => ({
       key: `floor:${floor.id}`, name: floor.name, scope: "floor" as const,
       stages: savedOrder(floor.stages)
     }))
-  ], [workflow.projectStages, workflow.floors]);
+  ], [workflow.projectStages, workflow.floors, nestedFurniture]);
   const { stageNames, taskNames } = useMemo(() => {
     const stageNames = new Map<string, string>();
     const taskNames = new Map<string, string>();
     for (const group of groups) {
-      for (const stage of group.stages) {
+      for (const stage of group.scope === "project" ? workflow.projectStages ?? [] : group.stages) {
         stageNames.set(stage.id, `${group.name} · ${stage.name}`);
         for (const source of stage.sourceStages ?? []) stageNames.set(source.id, `${source.floorName} · ${source.name}`);
         for (const task of stage.tasks) taskNames.set(task.id, `${task.floorName ?? group.name} · ${stage.name} · ${task.title}`);
       }
     }
     return { stageNames, taskNames };
-  }, [groups]);
+  }, [groups, workflow.projectStages]);
   const stageCount = groups.reduce((total, group) => total + group.stages.length, 0);
   const completedCount = groups.reduce((total, group) => total + group.stages.filter((stage) => savedStageStatus(stage) === "completed").length, 0);
   const projectStages = groups.find((group) => group.scope === "project")?.stages;
   const floorStages = groups.filter((group) => group.scope === "floor").flatMap((group) => group.stages);
   const currentStage = currentProjectWorkflowStage(workflow)
     ?? (projectStages ? floorStages.find(hasActiveStageTimer) : floorStages.find((stage) => savedStageStatus(stage) !== "completed"));
+  const activeNavigationStage = nestedFurniture && currentStage === nestedFurniture ? kickoff : currentStage;
   const previousCurrentStage = useRef({ projectId: workflow.projectId, stageId: currentStage?.id });
   useEffect(() => {
     const previous = previousCurrentStage.current;
     previousCurrentStage.current = { projectId: workflow.projectId, stageId: currentStage?.id };
     if (previous.projectId !== workflow.projectId || !previous.stageId || !currentStage || previous.stageId === currentStage.id) return;
-    const previousStage = groups.flatMap((group) => group.stages).find((stage) => stage.id === previous.stageId);
-    const nextGroup = groups.find((group) => group.stages.some((stage) => stage.id === currentStage.id));
+    const previousStage = previous.stageId === nestedFurniture?.id ? nestedFurniture : groups.flatMap((group) => group.stages).find((stage) => stage.id === previous.stageId);
+    const previousNavigationId = previousStage === nestedFurniture && kickoff ? kickoff.id : previous.stageId;
+    const nextNavigationId = currentStage === nestedFurniture && kickoff ? kickoff.id : currentStage.id;
+    const nextGroup = groups.find((group) => group.stages.some((stage) => stage.id === nextNavigationId));
     if (!previousStage || savedStageStatus(previousStage) !== "completed" || !nextGroup) return;
     setSelected((selection) => {
-      if (selection?.projectId !== workflow.projectId || selection.stageId !== previous.stageId) return selection;
+      if (selection?.projectId !== workflow.projectId || selection.stageId !== previousNavigationId) return selection;
       if (presentation !== "client" && timelineContainer !== undefined && currentStage.type === "space_planning_tentative_look_feel") return null;
-      return { projectId: workflow.projectId, groupKey: nextGroup.key, stageId: currentStage.id };
+      return { projectId: workflow.projectId, groupKey: nextGroup.key, stageId: nextNavigationId };
     });
-  }, [workflow.projectId, currentStage, groups, timelineContainer, presentation]);
+  }, [workflow.projectId, currentStage, groups, timelineContainer, presentation, kickoff, nestedFurniture]);
   const hasSelectedStage = selected?.projectId === workflow.projectId && groups.some((group) => group.key === selected.groupKey && group.stages.some((stage) => stage.id === selected.stageId));
   const emptyExternalActions = timelineContainer !== undefined && groups.length > 0 && !hasSelectedStage;
   const timerStage = currentStage && hasActiveStageTimer(currentStage) ? currentStage : undefined;
@@ -309,6 +315,27 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
   };
   const currentTimer = timerStage ? <div className="workflow-progress__current-timer" role="group" aria-label="Current stage timer"><strong>{timerStage.name}</strong><StageDeadline stage={timerStage} now={now} serverNow={workflow.serverNow} id={deadlineId} /></div> : null;
 
+  function stageDetails(stage: WorkflowStage) {
+    if (presentation === "designer") return <>
+      {stage.operational ? <StageOperationalDetails stage={stage} compact /> : null}
+      {stage.instructions ? <details key={stage.id} className="ui-expansion-panel workflow-progress__stage-information">
+        <summary className="ui-expansion-trigger">Stage information</summary>
+        <WorkflowStageRequirements instructions={stage.instructions} compact />
+      </details> : null}
+      {stage.tasks.length ? <ul className="workflow-progress__compact-tasks" aria-label={`${stage.name} tasks`}>{savedOrder(stage.tasks).map((task) => <li key={task.id}>
+        <div><strong>{task.title}</strong><StatusBadge label={statusLabels[task.status]} tone={statusTones[task.status]} /></div>
+        {task.blockedByTaskIds.length ? <div className="workflow-progress__dependency-group workflow-progress__dependency-group--blocked"><strong>Waiting for</strong><DependencyNames ids={task.blockedByTaskIds} names={taskNames} /></div> : null}
+        {onOpenTask ? <Button variant="secondary" size="compact" onClick={() => onOpenTask(task.id)} aria-label={`${actionLabel}: ${task.title}`} trailingIcon={<ArrowRight />}>{actionLabel}</Button> : null}
+      </li>)}</ul> : !stage.operational ? <p className="workflow-progress__empty">No tasks are configured for this stage.</p> : null}
+    </>;
+    return <>
+      {stage.operational ? <StageOperationalDetails stage={stage} /> : null}
+      {stage.instructions ? <WorkflowStageRequirements instructions={stage.instructions} /> : null}
+      {stage.dependencyStageIds.length > 0 ? <div className="workflow-progress__dependency-group"><strong>Stage dependencies</strong><DependencyNames ids={stage.dependencyStageIds} names={stageNames} /></div> : null}
+      {stage.tasks.length > 0 ? <ol className="workflow-progress__tasks" aria-label={`${stage.name} tasks`}>{savedOrder(stage.tasks).map((task) => <TaskDetails key={task.id} task={task} taskNames={taskNames} onOpenTask={onOpenTask} actionLabel={actionLabel} />)}</ol> : !stage.operational ? <p className="workflow-progress__empty">No tasks are configured for this stage.</p> : null}
+    </>;
+  }
+
   return (
     <section className={["workflow-progress", presentation === "designer" && "workflow-progress--designer", timelineContainer !== undefined && "workflow-progress--external", emptyExternalActions && "workflow-progress--empty", className].filter(Boolean).join(" ")} aria-labelledby={`${id}-heading`}>
       {timelineContainer === undefined && presentation !== "designer" ? <header className="workflow-progress__heading">
@@ -319,6 +346,10 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
       </header> : <><h2 id={`${id}-heading`} className="sr-only">Stage actions</h2>{timelineContainer === undefined ? currentTimer : null}</>}
       {groups.length === 0 ? <p className="workflow-progress__empty">No workflow stages have been configured for this project.</p> : groups.map((group, groupIndex) => {
         const selectedStage = selected?.projectId === workflow.projectId && selected.groupKey === group.key ? group.stages.find((stage) => stage.id === selected.stageId) : undefined;
+        const furnitureDisclosure = selectedStage && selectedStage === kickoff && nestedFurniture ? <ExistingFurnitureDisclosure>
+          {renderStageActions?.(nestedFurniture)}
+          {presentation === "client" ? <FurnitureProgressSummary furniture={nestedFurniture.operational?.furniture} request={nestedFurniture.operational?.clientFurnitureRequest} /> : stageDetails(nestedFurniture)}
+        </ExistingFurnitureDisclosure> : null;
         const selectedIndex = selectedStage ? group.stages.indexOf(selectedStage) : -1;
         const selectedStatus = selectedStage ? savedStageStatus(selectedStage) : null;
         const nextStage = group.stages[selectedIndex + 1];
@@ -340,7 +371,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
                   return (
                     <li className="workflow-progress__step" data-state={appearance} key={stage.id}>
                       <span className="workflow-progress__node" aria-hidden="true"><Icon /></span>
-                      <button ref={selectedInGroup ? (element) => { if (element) selectedButton.current = element; } : undefined} type="button" className="workflow-progress__stage" aria-expanded={expanded} aria-controls={selectedInGroup && presentation === "designer" ? `${panelId}-body` : expanded ? showPrimaryAction ? `${panelId}-acknowledgement` : panelId : undefined} aria-describedby={stage.id === timerStage?.id ? deadlineId : undefined} aria-current={stage.id === currentStage?.id && (status === "in_progress" || status === "in_review") ? "step" : undefined} aria-label={`${stage.name} — ${workflowStageStatusLabel(stage)}`} onClick={(event) => {
+                      <button ref={selectedInGroup ? (element) => { if (element) selectedButton.current = element; } : undefined} type="button" className="workflow-progress__stage" aria-expanded={expanded} aria-controls={selectedInGroup && presentation === "designer" ? `${panelId}-body` : expanded ? showPrimaryAction ? `${panelId}-acknowledgement` : panelId : undefined} aria-describedby={stage.id === timerStage?.id ? deadlineId : undefined} aria-current={stage === activeNavigationStage && (activeNavigationStage !== currentStage || status === "in_progress" || status === "in_review") ? "step" : undefined} aria-label={`${stage.name} — ${workflowStageStatusLabel(stage)}`} onClick={(event) => {
                         selectedButton.current = event.currentTarget;
                         if (presentation === "designer" && selectedInGroup) setSelected((selection) => selection ? { ...selection, collapsed: !selection.collapsed } : null);
                         else setSelected(expanded ? null : { projectId: workflow.projectId, groupKey: group.key, stageId: stage.id });
@@ -357,22 +388,14 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
           <section className="workflow-progress__floor" key={group.key} aria-labelledby={localHeadingId}>
             {timelineContainer === undefined ? navigation : timelineContainer ? createPortal(navigation, timelineContainer, group.key) : null}
             {timelineContainer !== undefined ? <h3 id={localHeadingId} className="sr-only">{group.name} actions and details</h3> : null}
-            {selectedStage && presentation === "designer" ? <section id={panelId} className="workflow-progress__disclosure" aria-label={`${selectedStage.name} details`} onKeyDown={handleStageKeyDown}>
-              <h4 className="workflow-progress__disclosure-heading"><button ref={disclosureButton} type="button" className="workflow-progress__disclosure-toggle" data-furniture={selectedStage.type === "existing_furniture_dimensions" || undefined} aria-label={`${selected?.collapsed ? "Expand" : "Collapse"} ${selectedStage.name}`} aria-expanded={!selected?.collapsed} aria-controls={`${panelId}-body`} onClick={() => setSelected((selection) => selection ? { ...selection, collapsed: !selection.collapsed } : null)}>
-                <span>{selectedStage.name}</span><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} /><ChevronDown aria-hidden="true" />
+            {selectedStage && presentation === "designer" ? <section id={panelId} className="ui-expansion-panel workflow-progress__disclosure" aria-label={`${selectedStage.name} details`} onKeyDown={handleStageKeyDown}>
+              <h4 className="workflow-progress__disclosure-heading"><button ref={disclosureButton} type="button" className="ui-expansion-trigger workflow-progress__disclosure-toggle" data-furniture={selectedStage.type === "existing_furniture_dimensions" || undefined} aria-label={`${selected?.collapsed ? "Expand" : "Collapse"} ${selectedStage.name}`} aria-expanded={!selected?.collapsed} aria-controls={`${panelId}-body`} onClick={() => setSelected((selection) => selection ? { ...selection, collapsed: !selection.collapsed } : null)}>
+                <span>{selectedStage.name}</span><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} />
               </button></h4>
               <div id={`${panelId}-body`} className="workflow-progress__disclosure-body" hidden={Boolean(selected?.collapsed)}>
                 {renderStageActions?.(selectedStage)}
-                {selectedStage.operational ? <StageOperationalDetails stage={selectedStage} compact /> : null}
-                {selectedStage.instructions ? <details key={selectedStage.id} className="workflow-progress__stage-information">
-                  <summary>Stage information</summary>
-                  <WorkflowStageRequirements instructions={selectedStage.instructions} compact />
-                </details> : null}
-                {selectedStage.tasks.length ? <ul className="workflow-progress__compact-tasks" aria-label={`${selectedStage.name} tasks`}>{savedOrder(selectedStage.tasks).map((task) => <li key={task.id}>
-                  <div><strong>{task.title}</strong><StatusBadge label={statusLabels[task.status]} tone={statusTones[task.status]} /></div>
-                  {task.blockedByTaskIds.length ? <div className="workflow-progress__dependency-group workflow-progress__dependency-group--blocked"><strong>Waiting for</strong><DependencyNames ids={task.blockedByTaskIds} names={taskNames} /></div> : null}
-                  {onOpenTask ? <Button variant="secondary" size="compact" onClick={() => onOpenTask(task.id)} aria-label={`${actionLabel}: ${task.title}`} trailingIcon={<ArrowRight />}>{actionLabel}</Button> : null}
-                </li>)}</ul> : !selectedStage.operational ? <p className="workflow-progress__empty">No tasks are configured for this stage.</p> : null}
+                {stageDetails(selectedStage)}
+                {furnitureDisclosure}
               </div>
             </section> : null}
             {showPrimaryAction && selectedStage ? <section id={`${panelId}-acknowledgement`} className="workflow-progress__primary-action" aria-label={`${selectedStage.name} acknowledgement`} onKeyDown={handleStageKeyDown}>
@@ -384,13 +407,12 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
                 <div className="workflow-progress__detail-heading"><div>{presentation !== "client" ? <p className="workflow-progress__eyebrow">{group.name}</p> : null}<h4 id={`${panelId}-heading`}>{selectedStage.name}</h4><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} /></div><Button variant="secondary" size="compact" onClick={closeDetails} aria-label="Close stage details" leadingIcon={<X />}>Close</Button></div>
                 {renderStageActions?.(selectedStage)}
                 {presentation === "client" ? <>
+                  {furnitureDisclosure}
                   <FurnitureProgressSummary furniture={selectedStage.operational?.furniture} request={selectedStage.operational?.clientFurnitureRequest} />
                   {!selectedStage.operational?.availableActions.length && selectedStatus !== "completed" && !selectedStage.operational?.submittedDocument ? <p className="workflow-progress__empty">{selectedStage.operational?.blockingReasons[0] ?? (selectedStage.id === currentStage?.id ? `Your project team is completing ${selectedStage.name}.` : "This stage is not ready yet.")}</p> : null}
                 </> : <>
-                  {selectedStage.operational ? <StageOperationalDetails stage={selectedStage} /> : null}
-                  {selectedStage.instructions ? <WorkflowStageRequirements instructions={selectedStage.instructions} /> : null}
-                  {selectedStage.dependencyStageIds.length > 0 ? <div className="workflow-progress__dependency-group"><strong>Stage dependencies</strong><DependencyNames ids={selectedStage.dependencyStageIds} names={stageNames} /></div> : null}
-                  {selectedStage.tasks.length > 0 ? <ol className="workflow-progress__tasks" aria-label={`${selectedStage.name} tasks`}>{savedOrder(selectedStage.tasks).map((task) => <TaskDetails key={task.id} task={task} taskNames={taskNames} onOpenTask={onOpenTask} actionLabel={actionLabel} />)}</ol> : !selectedStage.operational ? <p className="workflow-progress__empty">No tasks are configured for this stage.</p> : null}
+                  {stageDetails(selectedStage)}
+                  {furnitureDisclosure}
                   <p className="workflow-progress__next"><ArrowRight aria-hidden="true" /><span>{nextStage ? <>Next stage <strong>{nextStage.name}</strong></> : group.scope === "project" ? "Final stage in this workflow" : "Final stage on this floor"}</span></p>
                 </>}
               </section>

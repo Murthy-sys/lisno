@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
@@ -24,16 +24,35 @@ function setup(data = fixture()) {
 }
 describe("Client-owned existing furniture", () => {
   it.each([true, false])("records explicit existing furniture choice without a manufactured charge: %s", async hasFurniture => {
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); setup(); const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Confirm existing furniture" }));
+    const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); setup(data); const user = userEvent.setup();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), String(hasFurniture));
     if (hasFurniture) {
+      await user.click(screen.getByRole("checkbox", {name: "Bedroom"}));
       await user.selectOptions(screen.getByRole("combobox", { name: "Need Lisno assistance?" }), "true");
       expect(screen.getByText(/Additional charges: to be determined. Your team/)).toBeVisible();
     }
-    expect((await axe.run(screen.getByRole("dialog"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    expect((await axe.run(screen.getByRole("form"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     fireEvent.submit(screen.getByRole("form"));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({ expectedVersion: 8, action: "furniture_choice", data: hasFurniture ? { hasFurniture: true, needsAssistance: true } : { hasFurniture: false } }), { showGlobalLoader: false }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({ expectedVersion: 8, action: "furniture_choice", data: hasFurniture ? { hasFurniture: true, roomIds: ["bedroom"], needsAssistance: true } : { hasFurniture: false } }), { showGlobalLoader: false }));
+  });
+  it("keeps the Designer read-only until the Client asks for assistance", () => {
+    const data = fixture({ id: "furniture_request", label: "Request existing furniture details", actor: "designer", requiresProof: false });
+    delete data.stage.operational!.clientFurnitureRequest;
+    setup(data);
+    expect(screen.getByText("Awaiting the Client’s furniture confirmation.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+  it("requires a project room when the Client confirms existing furniture", async () => {
+    const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
+    const post = vi.spyOn(apiClient, "post"); setup(data); const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText(/Do you have existing furniture/), "true");
+    await user.selectOptions(screen.getByLabelText(/Need Lisno assistance/), "false");
+    await user.click(screen.getByRole("button", { name: "Confirm existing furniture" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Select at least one room.");
+    expect(post).not.toHaveBeenCalled();
   });
   it("lets the Client confirm personal furniture dimensions without estimate items or a document", async () => {
     const data = fixture({ id: "furniture_upload", label: "Enter furniture dimensions", actor: "client", requiresProof: false });
@@ -85,17 +104,18 @@ describe("Client-owned existing furniture", () => {
     expect(body).toEqual({ rooms: [{ roomId: "living", items: [{ id: expect.any(String), name: "Chairs", uomId: "uom-count", measurementType: "count", quantity: 4 }] }] });
     expect(await screen.findByText("Dimensions submitted for Client approval.")).toBeVisible();
   });
-  it("preserves choices while rejecting submission from a stale workflow and returns focus on cancel", async () => {
+  it("preserves an unsaved choice on a stale workflow and reloads current room selections", async () => {
     const post = vi.spyOn(apiClient, "post"); const { workflow, stage, rerender } = setup(); const user = userEvent.setup();
-    const trigger = screen.getByRole("button", { name: "Confirm existing furniture" }); await user.click(trigger);
+    const trigger = screen.getByRole("button", { name: "Confirm existing furniture" });
     await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), "false");
     rerender(<WorkflowStageActions workflow={workflow} stage={{ ...stage, operational: { ...stage.operational!, version: 9 } }} presentation="client" />);
-    expect(screen.getByRole("alert")).toHaveTextContent("request changed");
+    expect(screen.getByRole("alert")).toHaveTextContent("workflow changed");
     expect(screen.getByRole("combobox", { name: "Do you have existing furniture?" })).toHaveValue("false");
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm existing furniture" })).toBeDisabled();
+    expect(trigger).toBeDisabled();
     fireEvent.submit(screen.getByRole("form")); expect(post).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(trigger).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Review current furniture details" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), "true");
+    expect(screen.getByRole("checkbox", {name: "Living room"})).toBeChecked();
+    expect(screen.getByRole("checkbox", {name: "Bedroom"})).not.toBeChecked();
   });
 });

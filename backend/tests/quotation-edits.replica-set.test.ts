@@ -33,6 +33,8 @@ import { EstimateDesignDrawingModel } from "../src/models/EstimateDesignDrawing.
 import { EstimateDesignRevisionModel } from "../src/models/EstimateDesignRevision.js";
 import { EstimateDesignUploadModel } from "../src/models/EstimateDesignUpload.js";
 import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
+import { createEstimateTiersRouter } from "../src/routes/estimate-tiers.js";
+import { createEstimateRequirementsRouter } from "../src/routes/estimate-requirements.js";
 import { createQuotationRouter } from "../src/routes/quotation.js";
 import { errorHandler } from "../src/middleware/errors.js";
 
@@ -87,6 +89,28 @@ const source = { revisionId: "revision-visible", itemVersion: 1, revisionVersion
 const quantityChange = (expectedVersion = 1, quantity = 4) => ({ expectedVersion,
   operations: [{ kind: "update" as const, lineItemId: "line-one", source, quantity }] });
 
+it("denies Client draft reads and estimate changes before any values can be read or written", async () => {
+  const app = express();
+  const auth = { authenticate: async () => client } as unknown as Parameters<typeof createQuotationRouter>[0];
+  const audit = createAuditService(createMongoRepository());
+  app.use(express.json());
+  app.use(createQuotationRouter(auth, audit), createEstimateTiersRouter(auth, audit), createEstimateRequirementsRouter(auth, audit));
+  app.use(errorHandler);
+  const paths = [
+    ["get", "quotation"], ["get", "quotation/setup"], ["get", "quotation/revision"], ["get", "quotation/items"],
+    ["get", "quotation/draft/pdf"], ["post", "quotation/recommendations/query"], ["patch", "quotation"],
+    ["get", "estimate-tiers"], ["patch", "estimate-tiers"], ["patch", "estimate-tiers/line-one"],
+    ["patch", "estimate-dimensions/line-one"], ["post", "estimate-tier-comparison"], ["post", "estimate-tier-comparison/pdf"],
+    ["get", "estimate-requirements"], ["post", "estimate-requirements"], ["patch", "estimate-requirements/requirement"],
+  ] as const;
+  const before = await EstimateModel.findById("tier-estimate").lean();
+  for (const [method, path] of paths) {
+    await request(app)[method](`/projects/tier-project/${path}`).set("Authorization", "Bearer client").expect(403);
+  }
+  expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
+  expect(await AuditEventModel.countDocuments()).toBe(0);
+});
+
 describe("saved quotation draft PDF", () => {
   const path = "/api/v1/projects/tier-project/quotation/draft/pdf";
   const identity = { estimateId: "tier-estimate", expectedVersion: 1 };
@@ -102,9 +126,9 @@ describe("saved quotation draft PDF", () => {
       projectName: "Draft fixture", location: "Fixture location" } });
   });
 
-  it.each([sales, client])("returns the customer-visible saved draft to the authorized $role without publishing", async actor => {
+  it("returns the customer-visible saved draft to assigned Sales without publishing", async () => {
     const generate = vi.fn().mockResolvedValue({ bytes: Buffer.from("%PDF-1.7 synthetic"), filename: "preview.pdf" });
-    const result = await request(appFor(actor, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(200);
+    const result = await request(appFor(sales, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(200);
     expect(result.headers["cache-control"]).toBe("private, no-store");
     expect(result.headers["content-disposition"]).toContain("quotation-draft-v1.pdf");
     expect(result.headers["content-type"]).toContain("application/pdf");
@@ -156,14 +180,15 @@ describe("saved quotation draft PDF", () => {
     const generate = vi.fn();
     const read = (actor: PublicUser, query: Record<string, unknown>) =>
       request(appFor(actor, { generate })).get(path).query(query).set("Authorization", "Bearer fixture");
-    await read(other, identity).expect(404);
-    await read(client, { ...identity, estimateId: "another-estimate" }).expect(404);
+    await read(other, identity).expect(403);
+    await read(client, identity).expect(403);
+    await read(sales, { ...identity, estimateId: "another-estimate" }).expect(404);
     await read(sales, { ...identity, expectedVersion: 2 }).expect(409);
-    await read(client, { expectedVersion: 1 }).expect(400);
+    await read(sales, { expectedVersion: 1 }).expect(400);
     await EstimateModel.updateOne({ _id: identity.estimateId }, { $set: { "lineItems.0.ratePaise": null } });
-    await read(client, identity).expect(409);
+    await read(sales, identity).expect(409);
     await EstimateModel.updateOne({ _id: identity.estimateId }, { $set: { "estimation.status": "sent_to_client" } });
-    expect((await read(client, identity).expect(409)).body.error.code).toBe("ESTIMATE_VERSION_CONFLICT");
+    expect((await read(sales, identity).expect(409)).body.error.code).toBe("ESTIMATE_VERSION_CONFLICT");
     expect(generate).not.toHaveBeenCalled();
   });
 
@@ -173,7 +198,7 @@ describe("saved quotation draft PDF", () => {
     await MainLine.collection.updateOne({ _id: "visible" as never }, { $set: { basketId: "moved-basket", subBasketId: "moved-sub" } });
     expect((await service.detail(client, "tier-project")).lines).toHaveLength(0);
     const generate = vi.fn().mockResolvedValue({ bytes: Buffer.from("%PDF-1.7"), filename: "preview.pdf" });
-    await request(appFor(client, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(200);
+    await request(appFor(sales, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(200);
     await readSavedQuotationPdf(sales, null, identity.estimateId, identity.expectedVersion, { generate });
     expect(generate).toHaveBeenCalledTimes(2);
     for (const [input] of generate.mock.calls) {
@@ -186,7 +211,7 @@ describe("saved quotation draft PDF", () => {
       await Section.updateOne({ _id: "overview-visible" }, { $set: { "payload.clientVisible": false } });
       return { bytes: Buffer.from("%PDF-1.7 stale"), filename: "stale.pdf" };
     });
-    const response = await request(appFor(client, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(409);
+    const response = await request(appFor(sales, { generate })).get(path).query(identity).set("Authorization", "Bearer fixture").expect(409);
     expect(response.body.error.code).toBe("QUOTATION_VISIBILITY_CHANGED");
   });
 });
@@ -294,22 +319,22 @@ describe("quotation pricing-mode changes", () => {
     expect(await AuditEventModel.countDocuments()).toBe(0);
   });
 
-  it("lets Client PATCH exclude a saved mode-less manual Standard row without inventing a mode", async () => {
+  it("lets Sales PATCH exclude a saved mode-less manual Standard row without inventing a mode", async () => {
     await EstimateModel.updateOne({ _id: "tier-estimate" }, {
       $unset: { "lineItems.0.pricingMode": 1 }, $set: { "lineItems.0.rateSource": "manual" }
     });
     const before = (await EstimateModel.findById("tier-estimate").lean())!;
-    const auth = { authenticate: async () => client } as unknown as Parameters<typeof createQuotationRouter>[0];
+    const auth = { authenticate: async () => sales } as unknown as Parameters<typeof createQuotationRouter>[0];
     const server = express();
     server.use(express.json());
     server.use("/api/v1", createQuotationRouter(auth, createAuditService(createMongoRepository())));
     server.use(errorHandler);
     const path = "/api/v1/projects/tier-project/quotation";
     // Keeping it included still requires a recorded, valid mode for repricing.
-    await request(server).patch(path).set("Authorization", "Bearer client").send(quantityChange()).expect(409);
-    await request(server).patch(path).set("Authorization", "Bearer client").send({ expectedVersion: 1,
+    await request(server).patch(path).set("Authorization", "Bearer sales").send(quantityChange()).expect(409);
+    await request(server).patch(path).set("Authorization", "Bearer sales").send({ expectedVersion: 1,
       operations: [{ kind: "update", lineItemId: "line-one", source, included: false, pricingMode: "pmc" }] }).expect(400);
-    const response = await request(server).patch(path).set("Authorization", "Bearer client").send({ expectedVersion: 1,
+    const response = await request(server).patch(path).set("Authorization", "Bearer sales").send({ expectedVersion: 1,
       operations: [{ kind: "update", lineItemId: "line-one", source, included: false }] }).expect(200);
     expect(response.body.data.excludedLines[0]).toMatchObject({ id: "line-one", pricingMode: null, included: false });
     const stored = (await EstimateModel.findById("tier-estimate").lean())!;
@@ -371,12 +396,12 @@ describe("quotation pricing-mode changes", () => {
       "payload.inHouseComponents": [{ id: "configured-private-component", basketId: "tier-basket", subBasketId: "tier-sub", inclusions: [], exclusions: [], labor: settings, material: settings }],
       "payload.inHouseUsage": usage, "payload.inHousePresetComponentIds": ["configured-private-component"]
     } });
-    const auth = { authenticate: async () => client } as unknown as Parameters<typeof createQuotationRouter>[0];
+    const auth = { authenticate: async () => sales } as unknown as Parameters<typeof createQuotationRouter>[0];
     const app = express();
     app.use(express.json());
     app.use("/api/v1", createQuotationRouter(auth, createAuditService(createMongoRepository())));
     app.use(errorHandler);
-    const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer client").expect(200);
+    const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer sales").expect(200);
     const modes = detail.body.data.lines.find((line: any) => line.id === "line-one").pricingModeChoices;
     expect(modes.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
       .toMatchObject({ available: true, ratePaise: null, amountPaise: 5000, aggregatePricing: { totalPaise: 5000 } });
@@ -384,7 +409,7 @@ describe("quotation pricing-mode changes", () => {
       expect(modes.find((option: any) => option.pricingMode === mode).choices.find((choice: any) => choice.modeTier === "signature"))
         .toMatchObject({ available: true, ratePaise, amountPaise });
     }
-    const candidates = await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer client").expect(200);
+    const candidates = await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer sales").expect(200);
     const candidate = candidates.body.data.items.find((line: any) => line.mainLineId === "visible");
     expect(candidate.pricingModeChoices.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
       .toMatchObject({ available: true, ratePaise: null, amountPaise: 2500, aggregatePricing: { totalPaise: 2500 } });
@@ -508,7 +533,7 @@ describe("Client inline non-negotiable recommendations", () => {
   });
 
   it("serves the bounded read as a private project-scoped HTTP operation", async () => {
-    const auth = { authenticate: async (token: string) => token === "client" ? client : other } as unknown as Parameters<typeof createQuotationRouter>[0];
+    const auth = { authenticate: async (token: string) => token === "sales" ? sales : other } as unknown as Parameters<typeof createQuotationRouter>[0];
     const app = express();
     app.use(express.json());
     app.use("/api/v1", createQuotationRouter(auth, createAuditService(createMongoRepository())));
@@ -516,19 +541,19 @@ describe("Client inline non-negotiable recommendations", () => {
     await recommendationLine("target");
     await recommendationRules("visible", [mustRule("target")]);
     const path = "/api/v1/projects/tier-project/quotation/recommendations/query";
-    const result = await request(app).post(path).set("Authorization", "Bearer client").send(recommendationRead());
+    const result = await request(app).post(path).set("Authorization", "Bearer sales").send(recommendationRead());
     expect(result.status).toBe(200);
     expect(result.headers["cache-control"]).toBe("private, no-store");
     expect(result.body.data.items[0].candidate.mainLineId).toBe("target");
-    expect((await request(app).post(path).set("Authorization", "Bearer client").send({ ...recommendationRead(), limit: 21 })).status).toBe(400);
+    expect((await request(app).post(path).set("Authorization", "Bearer sales").send({ ...recommendationRead(), limit: 21 })).status).toBe(400);
     const denied = await request(app).post(path).set("Authorization", "Bearer other").send(recommendationRead());
     expect([403, 404]).toContain(denied.status);
     expect(JSON.stringify(denied.body)).not.toContain("target");
     const candidates = await request(app).get("/api/v1/projects/tier-project/quotation/items")
-      .set("Authorization", "Bearer client").query({ search: "target", mainBasketId: "tier-basket", subBasketId: "tier-sub", limit: 20 });
+      .set("Authorization", "Bearer sales").query({ search: "target", mainBasketId: "tier-basket", subBasketId: "tier-sub", limit: 20 });
     expect(candidates.status).toBe(200);
     expect(candidates.body.data.total).toBe(1);
-    expect((await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer client")
+    expect((await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer sales")
       .query({ mainBasketId: " " })).status).toBe(400);
   });
 
@@ -807,7 +832,7 @@ describe("Client inline non-negotiable recommendations", () => {
 
 describe("version 3 Client quotation commands", () => {
   it("returns the authoritative quotation-approval contract from GET and PATCH", async () => {
-    const auth = { authenticate: async () => client } as unknown as Parameters<typeof createQuotationRouter>[0];
+    const auth = { authenticate: async () => sales } as unknown as Parameters<typeof createQuotationRouter>[0];
     const app = express();
     app.use(express.json());
     app.use("/api/v1", createQuotationRouter(auth, createAuditService(createMongoRepository())));
@@ -819,10 +844,10 @@ describe("version 3 Client quotation commands", () => {
       quotationApprovalSource: null,
       currentQuotationApproval: null
     };
-    const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer client").expect(200);
+    const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer sales").expect(200);
     expect(detail.body.data).toMatchObject(approvalFields);
     const saved = await request(app).patch("/api/v1/projects/tier-project/quotation")
-      .set("Authorization", "Bearer client").send(quantityChange()).expect(200);
+      .set("Authorization", "Bearer sales").send(quantityChange()).expect(200);
     expect(saved.body.data).toMatchObject(approvalFields);
   });
 

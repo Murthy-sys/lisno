@@ -24,6 +24,7 @@ export interface DesignRequirementsState {
   projectId: string; version: number; history: DesignRequirementEvent[];
 }
 export interface DesignRequirementEntry {
+  materialSelectionId?: string;
   id: string; lineItemId: string; mainLineId: string; lineName: string;
   ruleKey: DesignRuleKey; label: string; category: DesignRequirementCategory;
   status: DesignRequirementStatus; sourceDigest: string; note: string; details: string;

@@ -571,17 +571,17 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
   });
 
   it("exposes authenticated read-only JSON/PDF and rejects submitted prices", async () => {
-    const auth = { authenticate: async (token: string) => token === "client" ? client : other } as never;
+    const auth = { authenticate: async (token: string) => token === "sales" ? sales : other } as never;
     const app = express(); app.use(express.json()); app.use("/api/v1", createEstimateTiersRouter(auth, createAuditService(createMongoRepository()))); app.use(errorHandler);
     const path = "/api/v1/projects/tier-project/estimate-tier-comparison";
-    const result = await request(app).post(path).set("Authorization", "Bearer client").send(comparison()).expect(200);
+    const result = await request(app).post(path).set("Authorization", "Bearer sales").send(comparison()).expect(200);
     expect(result.headers["cache-control"]).toBe("private, no-store");
     expect(result.body.data.tiers[0].subtotalPaise).toBe(6000);
-    const pdf = await request(app).post(`${path}/pdf`).set("Authorization", "Bearer client").send(comparison()).expect(200);
+    const pdf = await request(app).post(`${path}/pdf`).set("Authorization", "Bearer sales").send(comparison()).expect(200);
     expect(pdf.headers["content-type"]).toContain("application/pdf");
     expect(pdf.headers["content-disposition"]).toContain("attachment");
-    await request(app).post(path).set("Authorization", "Bearer client").send(comparison({ ratePaise: 1 })).expect(400);
-    await request(app).post(path).set("Authorization", "Bearer other").send(comparison()).expect(404);
+    await request(app).post(path).set("Authorization", "Bearer sales").send(comparison({ ratePaise: 1 })).expect(400);
+    await request(app).post(path).set("Authorization", "Bearer other").send(comparison()).expect(403);
     expect((await EstimateModel.findById("tier-estimate").lean())!.version).toBe(1);
     expect(await AuditEventModel.countDocuments()).toBe(0);
   });

@@ -149,6 +149,12 @@ export interface KnowledgeMaterialConfigurationUpdate {
   readonly material?: KnowledgeMaterialConfiguration;
   /** Mutually exclusive with the legacy single-object material payload. */
   readonly itemChange?: KnowledgeMaterialItemChange;
+  readonly brandSelection?: {
+    readonly editedItemId?: string;
+    readonly materialTypeId: string;
+    readonly brandIds: readonly string[];
+    readonly newItemDetails?: Omit<KnowledgeMaterialConfiguration, "brandId" | "materialTypeId">;
+  };
 }
 
 export interface KnowledgeTierDescriptionInitializationInput {

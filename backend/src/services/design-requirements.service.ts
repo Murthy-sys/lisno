@@ -1,3 +1,4 @@
+import { withMaterialSelectionRequirements } from "./material-selection-requirements.js";
 import { randomUUID } from "node:crypto";
 import type { ClientSession } from "mongoose";
 import { designRequirementActionSchema, designRequirementsDigest, designRequirementsSourceToken,
@@ -21,6 +22,7 @@ const emptyState = (projectId: string): DesignRequirementsState => ({ projectId,
 function allowedActions(actor: PublicUser, source: DesignRequirementsSource, entry: DesignRequirementEntry): DesignRequirementEntry["availableActions"] {
   const designer = actor.role === "designer" && source.designerIds.includes(actor.id);
   const client = actor.role === "client" && source.clientId === actor.id;
+  if (entry.materialSelectionId) return designer ? entry.status === "pending" ? ["defer"] : entry.status === "deferred" ? ["reopen"] : [] : [];
   const procurement = actor.role === "procurement" && source.procurementIds.includes(actor.id);
   if (entry.ruleKey === "clientFinishApproval") {
     if (client) return entry.status === "approved" ? ["reopen"] : ["approve"];
@@ -35,16 +37,22 @@ function allowedActions(actor: PublicUser, source: DesignRequirementsSource, ent
   return [entry.category === "po_approval" ? "approve" : "complete"];
 }
 
-function present(actor: PublicUser, source: DesignRequirementsSource, state: DesignRequirementsState) {
+function requirementSourceToken(source: DesignRequirementsSource, entries: DesignRequirementEntry[]) {
+  const materialEntries = entries.filter(entry => entry.materialSelectionId).map(entry => [entry.id, entry.sourceDigest]);
+  return materialEntries.length ? designRequirementsDigest([designRequirementsSourceToken(source), materialEntries]) : designRequirementsSourceToken(source);
+}
+
+async function present(actor: PublicUser, source: DesignRequirementsSource, state: DesignRequirementsState, repository: AppRepository) {
   const internal = actor.role !== "client";
-  const all = projectDesignRequirements(source, state);
+  const projected = await withMaterialSelectionRequirements(repository, source, state, projectDesignRequirements(source, state));
+  const all = projected.entries;
   const entries = all.filter(entry => internal || entry.ruleKey === "clientFinishApproval").map(entry => {
     const { sourceDigest: _privateDigest, ...safe } = entry;
     return { ...safe, ...(!internal && entry.completedById !== actor.id ? { note: "", deferredReason: null } : {}), availableActions: allowedActions(actor, source, entry) };
   });
-  return { projectId: source.projectId, version: state.version, sourceToken: designRequirementsSourceToken(source),
+  return { projectId: source.projectId, version: state.version, sourceToken: requirementSourceToken(source, all),
     entries, canReadInternal: internal,
-    blockers: internal ? designRequirementsSubmissionBlockers(source, all) : entries.filter(entry => entry.status === "pending").map(entry => `${entry.lineName}: ${entry.label} is awaiting your approval.`)
+    blockers: internal ? designRequirementsSubmissionBlockers({ ...source, issues: [...source.issues, ...projected.issues] }, all) : entries.filter(entry => entry.status === "pending").map(entry => `${entry.lineName}: ${entry.label} is awaiting your approval.`)
   };
 }
 
@@ -57,7 +65,7 @@ export function createDesignRequirementsService(input: { repository: AppReposito
         await requireDesignWorkflowReadScope(tx, actor, projectId);
         const source = await tx.findDesignRequirementsSource(projectId);
         if (!source) missing();
-        return present(actor, source, await tx.findDesignRequirementsState(projectId) ?? emptyState(projectId));
+        return present(actor, source, await tx.findDesignRequirementsState(projectId) ?? emptyState(projectId), tx);
       });
     },
     async act(actor: PublicUser, projectId: string, raw: DesignRequirementActionInput) {
@@ -75,11 +83,14 @@ export function createDesignRequirementsService(input: { repository: AppReposito
           const replay = state.history.find(event => event.idempotencyKey === action.idempotencyKey);
           if (replay) {
             if (replay.requestDigest !== requestDigest || replay.actorId !== actor.id) conflict("This idempotency key belongs to another action.");
-            return { ...present(actor, source, state), replayed: true };
+            return { ...await present(actor, source, state, tx), replayed: true };
           }
-          if (state.version !== action.expectedVersion || designRequirementsSourceToken(source) !== action.sourceToken) conflict();
+          if (state.version !== action.expectedVersion) conflict();
           if (source.issues.length) conflict("Current Configuration must be reconciled before recording requirements.");
-          const entry = projectDesignRequirements(source, state).find(row => row.id === action.entryId);
+          const projected = await withMaterialSelectionRequirements(tx, source, state, projectDesignRequirements(source, state), true);
+          if (requirementSourceToken(source, projected.entries) !== action.sourceToken) conflict();
+          if (projected.issues.length) conflict("The approved material selection source needs reconciliation.");
+          const entry = projected.entries.find(row => row.id === action.entryId);
           if (!entry || !allowedActions(actor, source, entry).includes(action.action)) throw new ApiError(403, "DESIGN_REQUIREMENT_ACTION_FORBIDDEN", "This requirement action is not available for your assignment.");
           const checkedIds = [...new Set(action.checkedPointIds)].sort();
           if (entry.category === "po_approval" && action.action === "approve") {
@@ -96,7 +107,7 @@ export function createDesignRequirementsService(input: { repository: AppReposito
           await audit.append({ actorId: actor.id, action: "design_requirement_action_recorded", entityType: "design_requirement", entityId: entry.id,
             occurredAt, oldValues: { status: entry.status, version: state.version }, newValues: { projectId, eventId: event.id, ruleKey: entry.ruleKey,
               lineItemId: entry.lineItemId, mainLineId: entry.mainLineId, action: action.action, checkedPointIds: checkedIds, version: saved.version }, reason: action.note }, tx);
-          return { ...present(actor, source, saved), replayed: false };
+          return { ...await present(actor, source, saved, tx), replayed: false };
         });
       } catch (error) { if (error instanceof RepositoryConflictError) conflict(error.message); throw error; }
     }
@@ -107,8 +118,9 @@ export async function assertDesignRequirementsSubmissionAllowed(repository: AppR
   const source = await repository.findDesignRequirementsSource(projectId, lock);
   if (!source) missing();
   const state = await repository.findDesignRequirementsState(projectId, lock) ?? emptyState(projectId);
-  const entries = projectDesignRequirements(source, state);
-  const blockers = designRequirementsSubmissionBlockers(source, entries);
+  const projected = await withMaterialSelectionRequirements(repository, source, state, projectDesignRequirements(source, state), lock);
+  const entries = projected.entries;
+  const blockers = designRequirementsSubmissionBlockers({ ...source, issues: [...source.issues, ...projected.issues] }, entries);
   if (blockers.length) throw new ApiError(409, "DESIGN_REQUIREMENTS_BLOCKED", blockers.join(" "));
   return { version: state.version, sourceToken: designRequirementsSourceToken(source), entries };
 }

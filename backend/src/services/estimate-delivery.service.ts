@@ -40,7 +40,7 @@ interface DeliveryRoundRow {
   deliveryLeaseExpiresAt: Date | null;
   deliveredAt: Date | string | null;
   deliveryFailureCode: string | null;
-  assignedAdminId: string;
+  assignedAdminId: string | null;
   status: EstimateClientReviewStatus;
   version: number;
 }

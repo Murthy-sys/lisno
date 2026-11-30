@@ -1,6 +1,6 @@
 import type { Role } from "../../contracts/authorization";
 
-export type InvitableRole = Exclude<Role, "client" | "super_admin">;
+export type InvitableRole = Exclude<Role, "client">;
 export type UserInvitationStatus =
   | "pending"
   | "delivery_failed"

@@ -96,8 +96,8 @@ describe("ClientEstimateReviewScreen", () => {
     const approved = estimate("estimate-one", "project-one", 101_000, "client_approved");
     const { post } = setup([{ ...approved, workflowVersion: 2, publishedReview: { ...approved.publishedReview, workflowVersion: 2, phase: "post" } }]);
     await mount(<ClientEstimateReviewScreen estimateId="estimate-one" session={session()} />);
-    expect(await screen.findByText(/Your final approval is recorded and estimate changes are closed/)).toHaveTextContent(
-      "Your final approval is recorded and estimate changes are closed. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release."
+    expect(await screen.findByText(/Your final approval is recorded/)).toHaveTextContent(
+      "Your final approval is recorded. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release."
     );
     expect(screen.queryByRole("button", { name: "Approve estimate" })).toBeNull();
     expect(post).not.toHaveBeenCalled();
@@ -163,6 +163,23 @@ describe("ClientEstimateReviewScreen", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/client/estimates/estimate-one/decision", { decision: "request_changes", note: "Please revise the cabinets.", reviewRoundId: "round-estimate-one", reviewRoundVersion: 1 }));
     await screen.findByText("Your change request was recorded.");
     expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+  });
+
+  it("requests a revision from the Designer while preserving the approved round", async () => {
+    const approved = { ...estimate("estimate-one", "project-one", 101_000, "client_approved"),
+      changeRequest: { recipientRole: "designer", status: "available", note: null } };
+    const { post } = setup([approved]);
+    const note = "Change the cabinet finish";
+    const result = { ...approved, changeRequest: { recipientRole: "designer", status: "awaiting_designer", note } };
+    post.mockResolvedValueOnce(result);
+    await mount(<ClientEstimateReviewScreen estimateId="estimate-one" session={session()} />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Request changes" }));
+    expect(screen.getByText("Tell your Designer what you would like changed.")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Requested changes"), note);
+    await fireEvent.press(screen.getByRole("button", { name: "Send change request" }));
+    await screen.findByText("Your change request was recorded.");
+    expect(screen.getByTestId("estimate-status")).toHaveTextContent("Estimate approved");
+    expect(screen.getByText("Your request is awaiting Designer assignment.")).toBeTruthy();
   });
 
   it("keeps a stale 409 decision visible for refresh without assuming approval", async () => {
@@ -293,7 +310,7 @@ describe("ClientEstimateReviewScreen", () => {
     expect(mockDocumentViewer.mock.calls.some(([props]) => (props as ProtectedDocumentViewerProps).source?.path === "/client/estimates/estimate-one/pdf?roundId=approved-pre-round")).toBe(true);
     await fireEvent.press(screen.getByRole("button", { name: "Close document viewer" }));
     await fireEvent.press(screen.getByRole("button", { name: "Approve final post-estimate" }));
-    expect(screen.getByText("Final approval closes estimate changes. Work orders require design approval and procurement release checks. Initial payment confirmation is optional for release.")).toBeTruthy();
+    expect(screen.getByText("Work orders require design approval and procurement release checks. Initial payment confirmation is optional for release.")).toBeTruthy();
   });
 
   it("blocks final approval without a comparison and preserves a withdrawn review as history", async () => {

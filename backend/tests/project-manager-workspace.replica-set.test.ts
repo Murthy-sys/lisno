@@ -58,8 +58,8 @@ describe("PM workspace scoping and truthful portfolio",()=>{
 });
 describe("Super Admin project notification oversight", () => {
  const superAdmin: PublicUser = { id: "super-admin", name: "Super Admin", role: "super_admin", email: "super-admin@example.test" };
- async function createSuperAdmin() {
-  await UserModel.create({ ...superAdmin, _id: superAdmin.id, emailNormalized: superAdmin.email, passwordHash: "fixture-only", active: true });
+ async function createSuperAdmin(user = superAdmin, superAdminSeat = 1) {
+  await UserModel.create({ ...user, _id: user.id, emailNormalized: user.email, superAdminSeat, passwordHash: "fixture-only", active: true });
  }
  async function event(id: string, projectId: string, recipientIds: string[], readBy: string[] = []) {
   await ProjectManagerEventModel.create({ _id: id, projectId, entityId: `stored:${id}`, family: "snag", actorId: "event-author", actorName: "Event author",
@@ -95,6 +95,8 @@ describe("Super Admin project notification oversight", () => {
 
  it("marks only the Super Admin's own read state and keeps recipient read state independent", async () => {
   await createSuperAdmin();
+  const peer = { ...superAdmin, id: "peer", email: "peer@example.test" };
+  await createSuperAdmin(peer, 2);
   await event("event-a", "a", [pm.id]);
   await event("event-b", "c", [other.id]);
   const service = createProjectManagerWorkspace({ audit, now: () => at, panels: {} });
@@ -105,6 +107,7 @@ describe("Super Admin project notification oversight", () => {
   expect(await service.readNotification(superAdmin, "event-a")).toEqual({ read: true });
   expect(await ProjectManagerEventModel.findById("event-a").lean()).toEqual({ ...before, readBy: [superAdmin.id] });
   expect((await service.notifications(superAdmin)).unreadTotal).toBe(1);
+  expect(await service.notifications(peer)).toMatchObject({ total: 2, unreadTotal: 2 });
   expect(await service.notifications(pm)).toMatchObject({ unreadTotal: 1, items: [{ id: "event-a", read: false }] });
   expect((await service.notifications(other)).unreadTotal).toBe(1);
   await service.readNotification(pm, "event-a");
@@ -125,28 +128,19 @@ describe("Super Admin project notification oversight", () => {
   expect(await storedNotifications()).toEqual(before);
  });
 
- it.each(["inactive", "mismatched role", "duplicate"] as const)("denies %s Super Admin identities even when the notification scope is empty", async invalidIdentity => {
+ it.each(["inactive", "mismatched role"] as const)("denies %s Super Admin identities even when the notification scope is empty", async invalidIdentity => {
   await createSuperAdmin();
-  const duplicateId = "duplicate-super-admin";
   if (invalidIdentity === "inactive") await UserModel.updateOne({ _id: superAdmin.id }, { $set: { active: false } });
   if (invalidIdentity === "mismatched role") await UserModel.updateOne({ _id: superAdmin.id }, { $set: { role: "admin" } });
-  if (invalidIdentity === "duplicate") {
-   await UserModel.collection.dropIndex("one_super_admin");
-   await UserModel.create({ _id: duplicateId, name: "Duplicate", role: "super_admin", email: "duplicate@example.test", emailNormalized: "duplicate@example.test", passwordHash: "fixture-only", active: true });
-  }
-  try {
-   const service = createProjectManagerWorkspace({ audit, panels: {} });
-   expect(await ProjectManagerEventModel.countDocuments()).toBe(0);
-   await expect(service.notifications(superAdmin)).rejects.toMatchObject({ status: 404 });
-   await expect(service.readNotification(superAdmin, "missing-event")).rejects.toMatchObject({ status: 404 });
-   await event("event-a", "a", [pm.id]);
-   const before = await storedNotifications();
-   await expect(service.notifications(superAdmin)).rejects.toMatchObject({ status: 404 });
-   await expect(service.readNotification(superAdmin, "event-a")).rejects.toMatchObject({ status: 404 });
-   expect(await storedNotifications()).toEqual(before);
-  } finally {
-   if (invalidIdentity === "duplicate") { await UserModel.deleteOne({ _id: duplicateId }); await UserModel.syncIndexes(); }
-  }
+  const service = createProjectManagerWorkspace({ audit, panels: {} });
+  expect(await ProjectManagerEventModel.countDocuments()).toBe(0);
+  await expect(service.notifications(superAdmin)).rejects.toMatchObject({ status: 404 });
+  await expect(service.readNotification(superAdmin, "missing-event")).rejects.toMatchObject({ status: 404 });
+  await event("event-a", "a", [pm.id]);
+  const before = await storedNotifications();
+  await expect(service.notifications(superAdmin)).rejects.toMatchObject({ status: 404 });
+  await expect(service.readNotification(superAdmin, "event-a")).rejects.toMatchObject({ status: 404 });
+  expect(await storedNotifications()).toEqual(before);
  });
 
  it("does not disclose or mark orphaned, undelivered or missing events", async () => {

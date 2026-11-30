@@ -40,8 +40,8 @@ function ProjectClientActionsContent({ projectId, hideWhenEmpty }: { projectId: 
       : <>
         {!pending.length ? !hideWhenEmpty ? <p className="project-client-actions__empty">No design reviews are awaiting a response.</p> : null : <ul className="project-client-actions__list">
           {pending.map((task) => <li key={task.id}>
-            <details className="project-client-actions__task">
-              <summary><span><strong>Design plan v{task.designPlanVersion}</strong><span>{task.attachmentNames.length} plan attachment{task.attachmentNames.length === 1 ? "" : "s"} · Awaiting Client response</span></span><span className="project-client-actions__open">Open Client Task</span></summary>
+            <details className="ui-expansion-panel project-client-actions__task">
+              <summary className="ui-expansion-trigger"><span><strong>Design plan v{task.designPlanVersion}</strong><span>{task.attachmentNames.length} plan attachment{task.attachmentNames.length === 1 ? "" : "s"} · Awaiting Client response</span></span><span className="project-client-actions__open">Open Client Task</span></summary>
               <div className="project-client-actions__detail">
                 {user?.role === "client" ? <Link className="ui-button ui-button--primary" to={`/client/projects/${encodeURIComponent(projectId)}#design-review`}>Review design in Client portal</Link> : null}
                 <DesignReviewCard task={task} />
@@ -49,12 +49,12 @@ function ProjectClientActionsContent({ projectId, hideWhenEmpty }: { projectId: 
             </details>
           </li>)}
         </ul>}
-        {!hideWhenEmpty || history.length > 0 ? <details className="project-client-actions__history">
-          <summary>History <span>{history.length}</span></summary>
+        {!hideWhenEmpty || history.length > 0 ? <details className="ui-expansion-panel project-client-actions__history">
+          <summary className="ui-expansion-trigger">History <span>{history.length}</span></summary>
           {!history.length ? <p className="project-client-actions__empty">No design review history yet.</p> : <ul className="project-client-actions__list">
             {history.map((task) => <li key={task.id}>
-              <details className="project-client-actions__task">
-                <summary><strong>Design plan v{task.designPlanVersion}</strong><span>{task.status === "approved" ? "Approved" : task.status === "changes_requested" ? "Changes requested" : "Withdrawn"}</span></summary>
+              <details className="ui-expansion-panel project-client-actions__task">
+                <summary className="ui-expansion-trigger"><strong>Design plan v{task.designPlanVersion}</strong><span>{task.status === "approved" ? "Approved" : task.status === "changes_requested" ? "Changes requested" : "Withdrawn"}</span></summary>
                 <div className="project-client-actions__detail"><DesignReviewCard task={task} /></div>
               </details>
             </li>)}

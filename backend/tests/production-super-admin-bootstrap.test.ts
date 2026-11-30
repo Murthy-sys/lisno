@@ -596,8 +596,8 @@ describe("production Super Admin bootstrap for the existing lisno database", () 
     await mongoose.connection.dropDatabase();
     await seedCompatibleBaseline();
     const users = mongoose.connection.db!.collection(UserModel.collection.collectionName);
-    await users.dropIndex("one_super_admin");
-    await users.createIndex({ role: 1 }, { name: "one_super_admin", unique: false });
+    await users.dropIndex("active_super_admin_seat");
+    await users.createIndex({ superAdminSeat: 1 }, { name: "active_super_admin_seat", unique: false });
     before = await snapshotDatabase();
     await expectBootstrapError(
       runProductionSuperAdminBootstrap(config()),

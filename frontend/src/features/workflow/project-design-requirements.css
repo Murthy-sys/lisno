@@ -1,14 +1,105 @@
-.project-design-requirements { min-inline-size: 0; margin-block: 1.25rem; padding: 1.25rem; }
-.project-design-requirements h2, .project-design-requirements h3, .project-design-requirements h4 { margin-block: 0 .5rem; }
-.design-requirements-group { margin-top: 1.5rem; }
-.design-requirement-row { padding-block: 1rem; border-top: 1px solid var(--color-border, #d5d8d0); overflow-wrap: anywhere; }
-.design-requirement-row header { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
-.design-requirement-status { font-size: .875rem; font-weight: 600; }
-.design-requirement-row p { margin-block: .35rem .75rem; }
-.design-requirement-row fieldset { margin: 1rem 0; padding: .75rem; border: 1px solid var(--color-border, #d5d8d0); min-inline-size: 0; }
-.design-requirement-row fieldset label { display: flex; gap: .65rem; align-items: flex-start; margin-block: .75rem; }
-.design-requirement-row input[type="checkbox"] { flex-shrink: 0; inline-size: var(--form-choice-size); block-size: var(--form-choice-size); accent-color: var(--color-primary, #3e4c32); }
-.design-requirement-actions { display: flex; gap: .75rem; flex-wrap: wrap; margin-block: .75rem; }
-.design-requirements-blockers summary { cursor: pointer; padding-block: .5rem; }
-.design-requirement-readonly { color: var(--color-text-muted, #626b78); font-size: .875rem; }
-@media(max-width: 600px) { .project-design-requirements { padding: 1rem; } .design-requirement-row header { flex-direction: column; gap: .25rem; } .design-requirement-actions > button { max-inline-size: 100%; white-space: normal; } }
+/* Section-scoped rules also override the role shell's surface/control styling. */
+#design-requirements.project-design-requirements {
+  --requirements-paper: var(--button-primary-ink);
+  min-inline-size: 0;
+  margin-block: 1.25rem;
+  padding: clamp(1rem, 2.5vw, 2rem);
+  background: var(--requirements-paper);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+#design-requirements :is(h2, h3, h4) { margin: 0; color: var(--color-text); }
+#design-requirements .design-requirements-heading h2 { font-size: 1.375rem; line-height: 1.35; }
+#design-requirements .design-requirements-heading p { margin: .5rem 0 0; color: var(--color-text-muted); font-size: .9375rem; line-height: 1.6; }
+#design-requirements .design-requirements-group { margin-block-start: 1.75rem; }
+#design-requirements .design-requirements-group > h3 { padding-block-end: .75rem; font-size: 1rem; line-height: 1.5; font-weight: 600; }
+
+#design-requirements .design-requirements-blockers {
+  margin-block-start: 1rem;
+  border: 1px solid var(--button-secondary-border);
+  background: color-mix(in srgb, var(--button-primary-bg) 5%, var(--requirements-paper));
+}
+#design-requirements .design-requirements-blockers summary {
+  padding: .875rem 1rem;
+  cursor: pointer;
+  font-size: .9375rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--button-secondary-ink);
+}
+#design-requirements .design-requirements-blockers[open] summary { border-block-end: 1px solid var(--color-border-strong); }
+#design-requirements .design-requirements-blockers ul { margin: .875rem 1rem .875rem 2.25rem; padding: 0; font-size: .9375rem; line-height: 1.6; }
+
+#design-requirements .design-requirement-row { padding-block: 1.25rem; border-block-start: 1px solid var(--color-border-strong); overflow-wrap: anywhere; }
+#design-requirements .design-requirement-row:last-child { padding-block-end: 0; }
+#design-requirements .design-requirement-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+#design-requirements .design-requirement-heading h4 { font-size: 1.125rem; font-weight: 600; line-height: 1.5; }
+#design-requirements .design-requirement-heading p { margin: .25rem 0 0; color: var(--color-text-muted); font-size: .875rem; line-height: 1.5; }
+#design-requirements .design-requirement-status {
+  display: inline-block;
+  flex-shrink: 0;
+  max-inline-size: 100%;
+  padding: .3125rem .625rem;
+  border: 1px solid var(--button-secondary-border);
+  color: var(--button-secondary-ink);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--button-primary-bg) 6%, var(--requirements-paper));
+}
+#design-requirements .design-requirement-status[data-status="pending"] { background: transparent; }
+#design-requirements .design-requirement-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; gap: 1.5rem; margin-block-start: 1rem; }
+#design-requirements .design-requirement-information { min-inline-size: 0; }
+#design-requirements .design-requirement-information p { margin: 0 0 .75rem; font-size: .9375rem; line-height: 1.6; }
+#design-requirements .design-requirement-information time { font-variant-numeric: tabular-nums; }
+#design-requirements .design-requirement-material-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.75rem;
+  max-inline-size: 100%;
+  padding: .6875rem 1rem;
+  margin-block: .25rem 1rem;
+  background: var(--button-primary-bg);
+  border: 1px solid var(--button-primary-bg);
+  color: var(--button-primary-ink);
+  font: 600 .9375rem/1.5 var(--font-interface);
+  text-align: center;
+  text-decoration: none;
+}
+#design-requirements .design-requirement-material-action:visited { color: var(--button-primary-ink); }
+#design-requirements .design-requirement-material-action:hover { background: var(--button-primary-bg-hover); border-color: var(--button-primary-bg-hover); color: var(--button-primary-ink); }
+#design-requirements .design-requirement-decision {
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 44rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border-strong);
+  background: color-mix(in srgb, var(--button-primary-bg) 4%, var(--requirements-paper));
+}
+#design-requirements .design-requirement-decision .ui-field__label { font-size: .875rem; }
+#design-requirements .design-requirement-decision .ui-field__hint { margin: 0; font-size: .8125rem; line-height: 1.6; }
+#design-requirements .design-requirement-decision .ui-textarea { min-block-size: 6rem; border-radius: 0; background: var(--requirements-paper); padding: .75rem; font-size: .9375rem; resize: vertical; }
+#design-requirements .design-requirement-row fieldset { margin: 0 0 1rem; padding: .75rem; border: 1px solid var(--color-border-strong); min-inline-size: 0; }
+#design-requirements .design-requirement-row legend { font-size: .875rem; font-weight: 600; }
+#design-requirements .design-requirement-row fieldset label { display: flex; gap: .65rem; align-items: flex-start; margin-block: .75rem; font-size: .9375rem; line-height: 1.5; }
+#design-requirements .design-requirement-row input[type="checkbox"] { flex-shrink: 0; inline-size: var(--form-choice-size); block-size: var(--form-choice-size); accent-color: var(--button-primary-bg); }
+#design-requirements .design-requirement-actions { display: flex; gap: .75rem; flex-wrap: wrap; margin-block-start: 1rem; }
+#design-requirements .ui-button { min-block-size: 2.75rem; border-radius: 0; box-shadow: none; transition: none; transform: none; }
+#design-requirements .ui-button:not(:disabled):is(:hover, :active) { box-shadow: none; transform: none; }
+#design-requirements :is(.design-requirement-material-action, summary, .ui-button, .ui-control):focus-visible { outline: 2px solid var(--button-primary-bg); outline-offset: 3px; box-shadow: none; }
+#design-requirements .design-requirement-readonly { margin: 0; color: var(--color-text-muted); font-size: .875rem; line-height: 1.6; }
+#design-requirements .design-requirement-validation { margin: .75rem 0 0; color: var(--color-danger-strong); font-size: .875rem; line-height: 1.5; }
+
+@media (max-width: 900px) {
+  #design-requirements .design-requirement-content { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+}
+@media (max-width: 600px) {
+  #design-requirements .design-requirement-heading { flex-direction: column; gap: .75rem; }
+  #design-requirements .design-requirement-material-action { inline-size: 100%; }
+  #design-requirements .design-requirement-actions > button { inline-size: 100%; white-space: normal; padding-block: .625rem; }
+  #design-requirements .design-requirement-decision { padding: .875rem; }
+}

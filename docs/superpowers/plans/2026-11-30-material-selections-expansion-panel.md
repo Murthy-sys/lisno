@@ -1,0 +1,8 @@
+# Material selections expansion panel
+
+Follow the [approved specification](../specs/2026-11-30-material-selections-expansion-panel-design.md).
+
+1. **Add the shared toggle.** The frontend owner updates ProjectMaterialSelectionsPanel and its stylesheet. In the Client and Designer views, make the section title a button with a visible indicator, aria-expanded and aria-controls. Start collapsed on ordinary entry. Keep the Client pending count in the header and place the Designer Add Main Line control inside the panel. Keep the body mounted while hidden so focus skips hidden controls and selections, drafts and ongoing uploads survive reopening.
+2. **Handle direct navigation.** The same owner updates the existing section and item link handling. Expand the panel before scrolling and focusing. For an item link received before loading finishes, resolve its target once the item is rendered. Keep background refreshes from reopening a manually collapsed panel or moving focus.
+3. **Test both roles.** A test owner can work in parallel on panel and affected route tests. Cover ordinary entry, keyboard and pointer toggling, pending count visibility, preserved Client photo choice and Designer draft, and direct links before and after data arrives. Update existing interaction tests to open the panel using its visible toggle.
+4. **Verify the integrated change.** Run affected frontend suites, typecheck, production build and diff check. Inspect narrow and wide layouts, keyboard focus, Designer upload controls and Client photo approval. Check read-only and unavailable states under their existing access rules.

@@ -1,3 +1,5 @@
+import { availableSuperAdminSeat, requireRemainingSuperAdmin } from "../domain/super-admin-seats.js";
+import { mongoMaterialSelectionSource, mongoListMaterialSelections, mongoSaveMaterialSelection } from "./material-selections-mongo.js";
 import { readDesignSignoff } from "../services/design-signoff.service.js";
 import { WORKFLOW_TIMELINES_ID, type WorkflowTimelineConfigurationRecord } from "../contracts/workflow-timelines.js";
 import { executionChoicePreservationIssue } from "../domain/project-execution-choice.js";
@@ -404,7 +406,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
           deliveredAt: nullableIso(document.deliveredAt),
           status: document.status
         },
-        assignedAdminId: String(document.assignedAdminId),
+        assignedAdminId: document.assignedAdminId == null ? null : String(document.assignedAdminId),
         clientDecisionSource: document.decisionSource ?? null
       });
     }
@@ -551,6 +553,9 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
   };
 
   const repository: AppRepository = {
+    findMaterialSelectionSource: (projectId, lock = false) => mongoMaterialSelectionSource(projectId, session, lock),
+    listMaterialSelections: projectId => mongoListMaterialSelections(projectId, session),
+    saveMaterialSelection: (state, expectedVersion) => mongoSaveMaterialSelection(state, expectedVersion, session),
     findDesignRequirementsSource: (projectId, lock = false) => mongoDesignRequirementsSource(projectId, session, lock),
     findDesignRequirementsState: (projectId, lock = false) => mongoDesignRequirementsState(projectId, session, lock),
     saveDesignRequirementsState: (projectId, expectedVersion, state) => mongoSaveDesignRequirementsState(projectId, expectedVersion, state, session),
@@ -1103,6 +1108,11 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
 
     async createUserInvitation(input) {
+      if (input.role === "super_admin") {
+        if (!session) return repository.runInTransaction(tx => tx.createUserInvitation(input));
+        await repository.coordinateAuthorizationMutation();
+        availableSuperAdminSeat(await repository.readSuperAdminSeatLedger(input.issuedAt));
+      }
       return runAuthorizationWrite(session, "User invitation", async () => {
         const emailNormalized = normalizeInvitationEmail(input.email);
         const pendingQuery = UserInvitationModel.findOne({
@@ -1135,6 +1145,12 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
 
     async resendUserInvitation(id, expectedVersion, change) {
+      const current = await UserInvitationModel.findById(id).select("role").session(session ?? null).lean();
+      if (current?.role === "super_admin") {
+        if (!session) return repository.runInTransaction(tx => tx.resendUserInvitation(id, expectedVersion, change));
+        await repository.coordinateAuthorizationMutation();
+        availableSuperAdminSeat(await repository.readSuperAdminSeatLedger(change.issuedAt, id));
+      }
       if (
         !Number.isSafeInteger(change.tokenGeneration) ||
         change.tokenGeneration < 2
@@ -1583,13 +1599,29 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       return mongoSuperAdminDashboardWorkforce(input);
     },
 
-    async createUser(input: NewUser) {
+    async readSuperAdminSeatLedger(asOf, excludingInvitationId) {
+      if (!session) return repository.runInTransaction(tx => tx.readSuperAdminSeatLedger(asOf, excludingInvitationId));
+      const [users, reserved] = await executeSessionCompatibleReadPair(
+        () => UserModel.find({ role: "super_admin", active: true, deletedAt: null }).select("superAdminSeat").session(session ?? null).lean().exec(),
+        () => UserInvitationModel.countDocuments({ role: "super_admin", status: "pending", expiresAt: { $gt: date(asOf) },
+          ...(excludingInvitationId ? { _id: { $ne: excludingInvitationId } } : {}) }).session(session ?? null).exec()
+      );
+      return { occupied: users.map(user => user.superAdminSeat ?? null), reserved };
+    },
+
+    async createUser(input: NewUser, reservationId?: string) {
       if (input.role === "program_manager") throw new RepositoryConflictError("The legacy Program Manager role cannot create new identities.");
       if ((input.role === "vendor") !== (typeof input.vendorId === "string" && VENDOR_ID_PATTERN.test(input.vendorId))) {
         throw new RepositoryConflictError("Vendor membership is required only for Vendor users.");
       }
       const emailNormalized = normalizeEmail(input.email);
       const createdAt = input.createdAt ? date(input.createdAt) : new Date();
+      let superAdminSeat: number | undefined;
+      if (input.role === "super_admin" && input.active !== false) {
+        if (!session) return repository.runInTransaction(tx => tx.createUser(input, reservationId));
+        await repository.coordinateAuthorizationMutation();
+        superAdminSeat = availableSuperAdminSeat(await repository.readSuperAdminSeatLedger(createdAt.toISOString(), reservationId));
+      }
       const document = await createMongoDocument("User", () =>
         createDocument(UserModel, {
           _id: input.id ?? randomUUID(),
@@ -1602,6 +1634,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
           ...readUserLanguages(input),
           passwordHash: input.passwordHash,
           role: input.role,
+          superAdminSeat,
           vendorId: input.role === "vendor" ? input.vendorId : null,
           active: input.active ?? true,
           accountKind: input.accountKind ?? "standard",
@@ -1711,18 +1744,21 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
 
     async deleteUser(userId, expectedVersion, change) {
+      if (!session) return repository.runInTransaction(tx => tx.deleteUser(userId, expectedVersion, change));
+      await repository.coordinateAuthorizationMutation();
       const currentQuery = UserModel.findOne({ _id: userId, deletedAt: null });
       if (session) currentQuery.session(session);
       const current = await currentQuery.lean().exec();
       if (!current) throw new RepositoryNotFoundError(`User ${userId} was not found.`);
-      if (current.role === "super_admin" || (current.version ?? 1) !== expectedVersion) {
+      if (current.role === "super_admin" && current.active) requireRemainingSuperAdmin(await repository.countActiveUsersByRole("super_admin"));
+      if ((current.version ?? 1) !== expectedVersion) {
         throw new RepositoryConflictError(`User ${userId} cannot be deleted at this version.`);
       }
       const versionFilter = expectedVersion === 1
         ? { $or: [{ version: 1 }, { version: { $exists: false } }] }
         : { version: expectedVersion };
       const query = UserModel.findOneAndUpdate(
-        { _id: userId, deletedAt: null, role: { $ne: "super_admin" }, ...versionFilter },
+        { _id: userId, deletedAt: null, ...versionFilter },
         { $set: {
           active: false,
           deletedAt: date(change.deletedAt),
@@ -1740,6 +1776,10 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
 
     async updateUser(userId, expectedVersion, change) {
+      if (change.role !== undefined || change.active !== undefined) {
+        if (!session) return repository.runInTransaction(tx => tx.updateUser(userId, expectedVersion, change));
+        await repository.coordinateAuthorizationMutation();
+      }
       if (change.role === "program_manager") throw new RepositoryConflictError("The legacy Program Manager role is retired.");
       if (change.role === "vendor") {
         throw new RepositoryConflictError("Vendor membership requires an invitation.");
@@ -1751,6 +1791,10 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       if ((current.version ?? 1) !== expectedVersion) {
         throw new RepositoryConflictError(`User ${userId} changed concurrently.`);
       }
+      const wasAdmin = current.role === "super_admin" && current.active;
+      const willBeAdmin = (change.role ?? current.role) === "super_admin" && (change.active ?? current.active);
+      if (wasAdmin && !willBeAdmin) requireRemainingSuperAdmin(await repository.countActiveUsersByRole("super_admin"));
+      const superAdminSeat = willBeAdmin && !wasAdmin ? availableSuperAdminSeat(await repository.readSuperAdminSeatLedger(change.updatedAt)) : undefined;
       const invalidatesSessions =
         (change.role !== undefined && change.role !== current.role) ||
         (change.active !== undefined && change.active !== current.active);
@@ -1761,6 +1805,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         (languageChange !== undefined && !sameUserLanguages(readUserLanguages(current), languageChange));
       const profileOnlyChange = profileChanged && change.role === undefined && change.active === undefined;
       const set: PlainDocument = {
+        ...(superAdminSeat ? { superAdminSeat } : wasAdmin && !willBeAdmin ? { superAdminSeat: null } : {}),
         ...(change.role === undefined ? {} : { role: change.role }),
         ...(change.active === undefined ? {} : { active: change.active }),
         ...(location === undefined ? {} : { location }),
@@ -3711,6 +3756,7 @@ async function pageUserInvitations(
         issuerMatches: {
           $and: [
             { $eq: ["$issuer.active", true] },
+            { $eq: [{ $ifNull: ["$issuer.deletedAt", null] }, null] },
             { $eq: ["$issuer.role", "super_admin"] },
             {
               $eq: [

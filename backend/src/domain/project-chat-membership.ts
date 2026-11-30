@@ -36,12 +36,10 @@ export function resolveChatMembership(sources: ChatSources, selections: readonly
     };
     add(project.clientId, "client", "client", project.id);
     const superAdmins = [...active.values()].filter((user) => user.role === "super_admin");
-    if (superAdmins.length === 1) {
-        add(superAdmins[0]!.id, "super_admin", "super_admin", superAdmins[0]!.id);
-        selectionManagers.add(superAdmins[0]!.id);
+    for (const admin of superAdmins) {
+        add(admin.id, "super_admin", "super_admin", admin.id);
+        selectionManagers.add(admin.id);
     }
-    else if (superAdmins.length > 1)
-        warnings.add("The Super Admin account needs administrative review.");
     if (project.estimationWorkflowVersion !== 3) add(project.initiatingDesignerId, "designer", "project_assignment", project.id);
     for (const id of project.assignedDesignerIds)
         add(id, "designer", "project_assignment", project.id);
@@ -148,7 +146,7 @@ export function resolveChatMembership(sources: ChatSources, selections: readonly
     }
     // Exclusions apply after every membership source, never to the protected identities.
     for (const exclusion of sources.exclusions ?? []) {
-        if (!exclusion.active || exclusion.projectId !== project.id || exclusion.userId === project.clientId || (superAdmins.length === 1 && exclusion.userId === superAdmins[0]!.id)) continue;
+        if (!exclusion.active || exclusion.projectId !== project.id || exclusion.userId === project.clientId || active.get(exclusion.userId)?.role === "super_admin") continue;
         members.delete(exclusion.userId);
         selectionManagers.delete(exclusion.userId);
     }

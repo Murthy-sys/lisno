@@ -234,9 +234,9 @@ export function EstimateRecommendations({ roomName, contextKey, items, total, of
       </ul>
       <EstimateSelectionPagination total={total} offset={offset} disabled={blocked} onChange={onOffsetChange} label="Recommendation pages" />
   </>;
-  if (!popup) return <section ref={sectionRef} className="estimate-selection estimate-selection--recommendations" aria-label={`${title} for ${roomName}`}>
+  if (!popup) return <section ref={sectionRef} className="ui-expansion-panel estimate-selection estimate-selection--recommendations" aria-label={`${title} for ${roomName}`}>
     <div className="estimate-selection__heading">
-      <button ref={triggerRef} type="button" className="estimate-selection__disclosure" aria-expanded={open} aria-controls={id}
+      <button ref={triggerRef} type="button" className="ui-expansion-trigger estimate-selection__disclosure" aria-expanded={open} aria-controls={id}
         onClick={() => { if (!open) onReopen?.(); setOpen(value => !value); }}>{title}{state === "ready" ? ` (${total})` : ""}</button>
     </div>
     {status}

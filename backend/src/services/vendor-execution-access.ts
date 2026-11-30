@@ -16,10 +16,9 @@ export function executionNotFound(): never {
 export async function requireExecutionActor(actor: PublicUser, session?: ClientSession, mutation = false): Promise<void> {
   if (mutation && session) await AuthorizationCoordinationModel.updateOne({ _id: "authorization" },
     { $inc: { revision: 1 }, $set: { updatedAt: new Date() } }, { upsert: true, session });
-  const user = await UserModel.findOne({ _id: actor.id, active: true, role: actor.role }).session(session ?? null).lean();
+  const user = await UserModel.findOne({ _id: actor.id, active: true, deletedAt: null, role: actor.role }).session(session ?? null).lean();
   if (!user || actor.role === "vendor" && (!actor.vendorId || user.vendorId !== actor.vendorId)) executionNotFound();
   if (!["vendor", "site_manager", "procurement", "super_admin"].includes(actor.role)) executionNotFound();
-  if (actor.role === "super_admin" && await UserModel.countDocuments({ role: "super_admin", active: true }).session(session ?? null) !== 1) executionNotFound();
   if (actor.role === "vendor") {
     const bindings = await UserModel.find({ vendorId: actor.vendorId }).select({ _id: 1 }).limit(2).session(session ?? null).lean();
     if (bindings.length !== 1 || String(bindings[0]?._id) !== actor.id) executionNotFound();

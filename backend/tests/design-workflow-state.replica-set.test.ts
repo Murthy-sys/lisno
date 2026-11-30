@@ -67,6 +67,14 @@ async function setup(withApprovedEstimate = true) {
   return { repository, audit, finance: actor(finance), designer: actor(designer), client: actor(client), stages, payment, kickoff };
 }
 
+async function chooseExecution(service: ReturnType<typeof createDesignWorkflowStateService>, client: PublicUser, stages: ReturnType<typeof createProjectDesignWorkflow>, expectedVersion: number) {
+  return service.act(client, PROJECT_ID, {
+    action: "execution_path_select", stageId: stages.find(stage => stage.type === "key_collection")!.id,
+    expectedVersion, idempotencyKey: "client-execution-choice", note: "",
+    data: { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true }
+  }, null);
+}
+
 async function approvedEstimate(id: string, version: number, roomId: string) {
   await EstimateModel.create({
     _id: id, leadId: `lead-${id}`, ownerId: "sales-fixture", projectId: PROJECT_ID,
@@ -75,9 +83,9 @@ async function approvedEstimate(id: string, version: number, roomId: string) {
   });
 }
 
-async function approvedSource(options: { bucketVersion?: number; roundProjectId?: string; snapshotUnit?: string } = {}) {
+async function approvedSource(options: { bucketVersion?: number; roundProjectId?: string; snapshotUnit?: string; singleEstimate?: boolean; clientId?: string } = {}) {
   await approvedEstimate("canonical-estimate", 4, "canonical-room");
-  await approvedEstimate("independent-estimate", 99, "independent-room");
+  if (!options.singleEstimate) await approvedEstimate("independent-estimate", 99, "independent-room");
   await EstimateClientReviewRoundModel.create({
     _id: "canonical-round", estimateId: "canonical-estimate", leadId: "lead-canonical-estimate",
     projectId: options.roundProjectId ?? PROJECT_ID, estimateVersion: 3, sendGeneration: 1, dedupeKey: "a".repeat(64),
@@ -86,7 +94,7 @@ async function approvedSource(options: { bucketVersion?: number; roundProjectId?
     pdfFilename: "approved.pdf", pdfMimeType: "application/pdf", pdfByteSize: 5, pdfSha256: "b".repeat(64), pdfStorageReference: "opaque-approved-estimate",
     deliveryStatus: "sent", deliveryAttemptGeneration: 1, deliveryAttemptCount: 1,
     assignedAdminId: "sales-manager-fixture", status: "approved", decision: "approve", decisionSource: "client_portal",
-    decisionNote: "Approved", decidedById: "client-fixture", decidedAt: BASE, version: 2
+    decisionNote: "Approved", decidedById: options.clientId ?? "client-fixture", decidedAt: BASE, version: 2
   });
   const session = await mongoose.startSession();
   try {
@@ -122,6 +130,7 @@ describe("Mongo operational workflow state", () => {
     await createDesignWorkflowStateService(h.repository, h.audit, () => BASE).act(h.finance, PROJECT_ID, h.payment, null);
     const service = createDesignWorkflowStateService(h.repository, h.audit, () => DAY_TWO);
     await service.act(h.designer, PROJECT_ID, h.kickoff, PROOF);
+    await chooseExecution(service, h.client, h.stages, 2);
     const skipped = (await h.repository.findDesignWorkflowState(PROJECT_ID))!;
     const input = { action: "client_kickoff_not_required", stageId: h.stages[1]!.id, expectedVersion: 0,
       idempotencyKey: "retired-replay", data: {}, note: "Historical exemption" };
@@ -213,7 +222,7 @@ describe("Mongo operational workflow state", () => {
     const input: WorkflowActionInput = { action: "client_kickoff_complete", stageId: stages[1]!.id, expectedVersion: 1, idempotencyKey: "client-stage-completion", data: {}, note: "Kick off completed" };
     await expect(service.act(client, PROJECT_ID, input, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     await service.act(designer, PROJECT_ID, kickoff, PROOF);
-    input.expectedVersion = 2;
+    input.expectedVersion = (await chooseExecution(service, client, stages, 2)).version;
     input.data = { reviewedDocumentEventId: (await repository.findDesignWorkflowState(PROJECT_ID))!.history.find((event) => event.action === "internal_kickoff_complete")!.id };
     const view = await createProjectService(repository, audit, () => DAY_TWO).designWorkflow(client, PROJECT_ID);
     expect(view.projectStages![1]!.operational).toMatchObject({ availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 } });
@@ -227,7 +236,7 @@ describe("Mongo operational workflow state", () => {
     const failing = createDesignWorkflowStateService(repository, { ...audit, append: async () => { throw new Error("Audit unavailable"); } }, () => DAY_TWO);
     await expect(failing.act(client, PROJECT_ID, input, null)).rejects.toThrow("Audit unavailable");
     expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(before);
-    expect(await AuditEventModel.countDocuments()).toBe(2);
+    expect(await AuditEventModel.countDocuments()).toBe(3);
     await expect(service.act(designer, PROJECT_ID, input, null)).rejects.toMatchObject({ status: 403 });
     const results = await Promise.allSettled([
       service.act(client, PROJECT_ID, input, null),
@@ -238,14 +247,14 @@ describe("Mongo operational workflow state", () => {
     const saved = (await repository.findDesignWorkflowState(PROJECT_ID))!;
     const event = saved.history.at(-1)!;
     expect(event).toMatchObject({ action: "client_kickoff_complete", actorId: client.id, actorRole: "client", onBehalfOfClient: false, proof: null, data: { reviewedDocumentEventId: input.data.reviewedDocumentEventId } });
-    await expect(service.act(client, PROJECT_ID, { ...input, idempotencyKey: event.idempotencyKey }, null)).resolves.toEqual({ version: 3, replayed: true });
+    await expect(service.act(client, PROJECT_ID, { ...input, idempotencyKey: event.idempotencyKey }, null)).resolves.toEqual({ version: 4, replayed: true });
     expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(saved);
     const closed = await createProjectService(repository, audit, () => new Date("2026-09-19T10:00:00.000Z")).designWorkflow(client, PROJECT_ID);
     expect(closed.projectStages![1]!.operational!.timing).toMatchObject({ state: "completed", endsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 });
     expect(closed.projectStages![2]!.operational!.availableActions).toContainEqual(expect.objectContaining({ id: "keys_handed_over" }));
     expect(closed.notices).not.toContainEqual(expect.objectContaining({ id: `${PROJECT_ID}:kickoff-pending` }));
-    expect(await AuditEventModel.findOne({ "newValues.action": "client_kickoff_complete" }).lean()).toMatchObject({ actorId: client.id, newValues: { onBehalfOfClient: false, version: 3, reviewedDocumentEventId: input.data.reviewedDocumentEventId } });
-    expect(await AuditEventModel.countDocuments()).toBe(3);
+    expect(await AuditEventModel.findOne({ "newValues.action": "client_kickoff_complete" }).lean()).toMatchObject({ actorId: client.id, newValues: { onBehalfOfClient: false, version: 4, reviewedDocumentEventId: input.data.reviewedDocumentEventId } });
+    expect(await AuditEventModel.countDocuments()).toBe(4);
   });
 });
 
@@ -271,7 +280,7 @@ describe("Mongo approved room source", () => {
   });
   it("pins furniture to approved version N when the live estimate is N+1 and another estimate has a higher version", async () => {
     const { repository, audit, finance, designer, client, payment, kickoff, stages } = await setup(false);
-    await approvedSource();
+    await approvedSource({ singleEstimate: true, clientId: client.id });
     const expected = { estimateId: "canonical-estimate", estimateVersion: 3, rooms: [{ id: "canonical-room", name: "Room canonical-estimate", estimateItems: [{ id: "canonical-item", name: "CUSTOM — Approved item", catalogueId: "CUSTOM", specification: "Approved item", quantity: 2, uom: "nos", measurementType: "dimensions" }] }] };
     expect(await repository.findDesignWorkflowRoomContext(PROJECT_ID, true)).toEqual(expected);
     expect(await repository.runInTransaction((tx) => tx.findDesignWorkflowRoomContext(PROJECT_ID, true))).toEqual(expected);
@@ -279,6 +288,9 @@ describe("Mongo approved room source", () => {
     expect(await repository.findDesignWorkflowState(PROJECT_ID)).toMatchObject({ initialPaymentEstimateId: "canonical-estimate", initialPaymentEstimateVersion: 3, history: [{ data: { estimateId: "canonical-estimate", estimateVersion: 3 } }] });
     const service = createDesignWorkflowStateService(repository, audit, () => DAY_TWO);
     await service.act(designer, PROJECT_ID, kickoff, PROOF);
+    await chooseExecution(service, client, stages, 2);
+    await approvedEstimate("independent-estimate", 99, "independent-room");
+    expect(await repository.findDesignWorkflowRoomContext(PROJECT_ID, true)).toEqual(expected);
     const projectView = () => createProjectService(repository, audit, () => DAY_TWO).designWorkflow(designer, PROJECT_ID);
     expect((await projectView()).projectStages![1]!.operational!.timing).toMatchObject({ state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 });
     const transition = async (actor: PublicUser, action: WorkflowActionInput["action"], type: string, data: Record<string, unknown> = {}, proof: typeof PROOF | null = null) => service.act(actor, PROJECT_ID, { action, expectedVersion: (await repository.findDesignWorkflowState(PROJECT_ID))!.version, idempotencyKey: `canonical-${action}`, note: "Recorded confirmation", stageId: stages.find((stage) => stage.type === type)!.id, data }, proof, action === "measurement_complete" ? [MEDIA] : []);
@@ -291,7 +303,7 @@ describe("Mongo approved room source", () => {
     await transition(designer, "measurement_complete", "site_measurement", {}, null);
     expect((await repository.findDesignWorkflowState(PROJECT_ID))!.stages).toMatchObject({ internal_kickoff: { timingBasis: "sequential" }, client_kickoff: { timingBasis: "sequential" }, site_measurement: { timingBasis: "sequential" } });
     await service.act(designer, PROJECT_ID, {
-      action: "furniture_scope", expectedVersion: 7, idempotencyKey: "declare-canonical-rooms", note: "Existing furniture",
+      action: "furniture_scope", expectedVersion: 8, idempotencyKey: "declare-canonical-rooms", note: "Existing furniture",
       stageId: stages.find((stage) => stage.type === "existing_furniture_dimensions")!.id,
       data: { rooms: [{ id: "canonical-room", required: true }] }
     }, null);
@@ -883,7 +895,7 @@ describe("Mongo Client furniture quotation workflow", () => {
       action: kind, stageId, expectedVersion: (await f.repository.findDesignWorkflowState(PROJECT_ID))?.version ?? 0,
       idempotencyKey: key, data, note: "Synthetic confirmation"
     }, proof);
-    await action(f.designer, "furniture_request", { roomIds: ["workflow-room"] }, "request-client-furniture");
+    await service.act(f.designer, PROJECT_ID, { ...f.kickoff, expectedVersion: 0 }, PROOF);
     return { ...f, service, stageId, action };
   }
 
@@ -891,23 +903,24 @@ describe("Mongo Client furniture quotation workflow", () => {
     const f = await readyQuotation();
     const base = { action: "furniture_choice" as const, stageId: f.stageId, expectedVersion: 1, note: "Client choice" };
     const no = { ...base, idempotencyKey: "client-no-furniture", data: { hasFurniture: false } };
-    const yes = { ...base, idempotencyKey: "client-assisted-furniture", data: { hasFurniture: true, needsAssistance: true } };
+    const yes = { ...base, idempotencyKey: "client-assisted-furniture", data: { hasFurniture: true, needsAssistance: true, roomIds: ["workflow-room"] } };
     const results = await Promise.allSettled([f.service.act(f.client, PROJECT_ID, no, null), f.service.act(f.client, PROJECT_ID, yes, null)]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     const state = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
     expect(state.history.filter(event => event.action === "furniture_choice")).toHaveLength(1);
+    expect(state.history.some(event => event.action === "furniture_request")).toBe(false);
     expect(state.stages.existing_furniture_dimensions!.clientFurnitureRequest!.assistanceFeePaise).toBeNull();
     expect(await f.service.act(f.client, PROJECT_ID, results[0].status === "fulfilled" ? no : yes, null)).toMatchObject({ replayed: true });
     expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded", "newValues.action": "furniture_choice" })).toBe(1);
   });
 
-  it("serializes an assistance change against an in-flight Designer submission", async () => {
+  it("preserves an in-flight Designer submission against a repeated furniture choice", async () => {
     const f = await readyQuotation();
-    await f.action(f.client, "furniture_choice", { hasFurniture: true, needsAssistance: true }, "assistance-before-race");
+    await f.action(f.client, "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["workflow-room"] }, "assistance-before-race");
     const before = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
     const base = { stageId: f.stageId, expectedVersion: before.version, note: "Synthetic race" };
     const results = await Promise.allSettled([
-      f.service.act(f.client, PROJECT_ID, { ...base, action: "furniture_choice", idempotencyKey: "self-entry-racing", data: { hasFurniture: true, needsAssistance: false } }, null),
+      f.service.act(f.client, PROJECT_ID, { ...base, action: "furniture_choice", idempotencyKey: "self-entry-racing", data: { hasFurniture: true, needsAssistance: false, roomIds: ["workflow-room"] } }, null),
       f.service.act(f.designer, PROJECT_ID, { ...base, action: "furniture_upload", idempotencyKey: "assisted-upload-racing", data: { rooms: [{ roomId: "workflow-room", items: [{ id: "personal-chair", name: "Existing chair", uomId: "uom-cm", measurementType: "count", quantity: 2 }] }] } }, PROOF)
     ]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
@@ -916,29 +929,25 @@ describe("Mongo Client furniture quotation workflow", () => {
     expect(after.history).toHaveLength(before.history.length + 1);
     const stage = after.stages.existing_furniture_dimensions!;
     expect(stage.clientFurnitureRequest!.assistanceFeePaise).toBeNull();
-    if (results[0].status === "fulfilled") {
-      expect(stage.clientFurnitureRequest!.needsAssistance).toBe(false);
-      expect(stage.rooms!.every(room => !room.dimensions)).toBe(true);
-      expect(after.history.some(event => event.idempotencyKey === "assisted-upload-racing")).toBe(false);
-    } else {
-      expect(stage.clientFurnitureRequest!.needsAssistance).toBe(true);
-      expect(stage.rooms![0]!.dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted" });
-      expect(after.history.at(-1)!.proof).toMatchObject({ storageReference: PROOF.storageReference });
-    }
+    expect(results[0].status).toBe("rejected");
+    expect(stage.clientFurnitureRequest!.needsAssistance).toBe(true);
+    expect(stage.rooms![0]!.dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted" });
+    expect(after.history.at(-1)!.proof).toMatchObject({ storageReference: PROOF.storageReference });
   });
 
   it("keeps personal IDs, assisted evidence and current-response CAS through a choice-versus-approval race", async () => {
     const f = await readyQuotation();
-    await f.action(f.client, "furniture_choice", { hasFurniture: true, needsAssistance: true }, "client-needs-assistance");
+    await f.action(f.client, "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["workflow-room"] }, "client-needs-assistance");
     await f.action(f.designer, "furniture_upload", { rooms: [{ roomId: "workflow-room", items: [{ id: "personal-chair", name: "Existing chair", uomId: "uom-cm", measurementType: "count", quantity: 2 }] }] }, "designer-assisted-upload", PROOF);
     const before = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
     const dimensions = before.stages.existing_furniture_dimensions!.rooms![0]!.dimensions!;
     const base = { stageId: f.stageId, expectedVersion: before.version, note: "Client review" };
     const results = await Promise.allSettled([
       f.service.act(f.client, PROJECT_ID, { ...base, action: "furniture_dimensions_approve", idempotencyKey: "approve-assisted-current", data: { submissions: [{ roomId: "workflow-room", submissionEventId: dimensions.submissionEventId }] } }, null),
-      f.service.act(f.client, PROJECT_ID, { ...base, action: "furniture_choice", idempotencyKey: "change-assisted-choice", data: { hasFurniture: true, needsAssistance: false } }, null)
+      f.service.act(f.client, PROJECT_ID, { ...base, action: "furniture_choice", idempotencyKey: "change-assisted-choice", data: { hasFurniture: true, needsAssistance: false, roomIds: ["workflow-room"] } }, null)
     ]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results[1].status).toBe("rejected");
     const state = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
     expect(state.history).toHaveLength(before.history.length + 1);
     expect(state.history.find(event => event.id === dimensions.submissionEventId)).toEqual(before.history.find(event => event.id === dimensions.submissionEventId));

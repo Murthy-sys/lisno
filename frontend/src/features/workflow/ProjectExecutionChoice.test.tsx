@@ -47,6 +47,7 @@ beforeEach(() => {
 describe("ProjectExecutionChoice", () => {
   it("starts unselected and describes the exact two different phase orders", () => {
     renderWithQuery(<ProjectExecutionChoice workflow={initial} onRefresh={vi.fn()} />);
+    expect(screen.getByRole("group", { name: "Choose an execution option before Client kickoff" })).toBeVisible();
     const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(2);
     radios.forEach(radio => expect(radio).not.toBeChecked());
@@ -54,6 +55,16 @@ describe("ProjectExecutionChoice", () => {
     expect(radios[0]).toHaveAccessibleDescription("2D layout → 3D layout → Selections → Renders → Production");
     expect(radios[1]).toHaveAccessibleDescription("3D layout → Renders → Selections → Production");
     expect(screen.getByRole("button", { name: "Save execution choice" })).toBeDisabled();
+  });
+
+  it("offers the choice to a Client whose kickoff was already completed", () => {
+    const workflow: DesignWorkflowView = { ...initial, projectStages: [{
+      id: "kickoff", name: "Client kickoff", type: "client_kickoff", status: "completed", order: 1,
+      tasks: [], dependencyStageIds: [], progress: null, deadlineTaskId: null, deadlineAt: null
+    }] };
+    renderWithQuery(<ProjectExecutionChoice workflow={workflow} onRefresh={vi.fn()} />);
+    expect(screen.getByRole("group", { name: "Choose an execution option" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Option 1" })).toBeEnabled();
   });
 
   it("does not save on selection or cancelled confirmation and returns keyboard focus", async () => {
@@ -201,13 +212,13 @@ describe("ProjectExecutionChoice", () => {
   it.each(["designer", "admin", "super_admin"] as const)("keeps %s read-only even if a malformed capability grants selection", role => {
     access.role = role;
     renderWithQuery(<ProjectExecutionChoice workflow={initial} onRefresh={vi.fn()} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Awaiting Client selection");
+    expect(screen.getByRole("status")).toHaveTextContent("Awaiting the Client’s execution choice");
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 
-  it.each(["waiting_for_keys", "unavailable"] as const)("shows a read-only %s state", status => {
+  it.each(["waiting_for_estimate_approval", "unavailable"] as const)("shows a read-only %s state", status => {
     renderWithQuery(<ProjectExecutionChoice workflow={{ ...initial, executionChoice: { ...initial.executionChoice!, status, canSelect: false, blockingReason: status === "unavailable" ? "Workflow evidence is unavailable." : null } }} onRefresh={vi.fn()} />);
-    expect(screen.getByRole("status")).toHaveTextContent(status === "waiting_for_keys" ? "Available after you and your Designer confirm key collection" : "Workflow evidence is unavailable");
+    expect(screen.getByRole("status")).toHaveTextContent(status === "waiting_for_estimate_approval" ? "Available after the initial estimate is approved" : "Workflow evidence is unavailable");
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 

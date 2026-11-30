@@ -65,7 +65,7 @@
 .project-budgets__toolbar > label { flex: 0 1 165px; }
 .project-budgets__toolbar > label:first-of-type { max-width: 220px; }
 .project-budgets__more-filters { flex: 0 0 auto; position: relative; }
-.project-budgets__more-filters summary { min-height: 36px; padding: 8px 10px; border: 1px solid var(--budget-line); cursor: pointer; font-size: 12px; font-weight: 500; }
+.project-budgets__more-filters summary { min-height: 36px; padding: 8px 10px; cursor: pointer; font-size: 12px; font-weight: 500; }
 .project-budgets__more-filters > label { margin-top: 10px; }
 .project-budgets .project-budgets__export { background: #294d32; border-color: #294d32; color: #fafaf5; margin-left: auto; }
 .project-budgets__risk-note { margin: 0 12px 8px; font-size: 11px; color: var(--budget-muted); }

@@ -148,7 +148,7 @@ export function SuperAdminProjectBudgets() {
         <label>Finance stage<select value={filters.financeStage ?? ""} onChange={(event) => updateFilters({ financeStage: event.target.value })}>
           <option value="">All finance stages</option>{Object.entries(financeStageLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <details className="project-budgets__more-filters"><summary>More filters{filters.projectStatus ? " (1)" : ""}</summary>
+        <details className="ui-expansion-panel project-budgets__more-filters"><summary className="ui-expansion-trigger">More filters{filters.projectStatus ? " (1)" : ""}</summary>
           <label>Project lifecycle<select value={filters.projectStatus ?? ""} onChange={(event) => updateFilters({ projectStatus: event.target.value })}>
             <option value="">All lifecycle statuses</option>{Object.entries(projectStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
@@ -176,7 +176,7 @@ export function SuperAdminProjectBudgets() {
         </nav>
       </footer> : null}
     </div>
-    <details className="project-budgets__payments"><summary>Initial payment confirmations</summary><DesignPaymentConfirmations /></details>
+    <details className="ui-expansion-panel project-budgets__payments"><summary className="ui-expansion-trigger">Initial payment confirmations</summary><DesignPaymentConfirmations /></details>
   </section>;
 }
 

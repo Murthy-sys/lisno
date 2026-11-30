@@ -38,6 +38,9 @@ export function ClientEstimateAction({ estimate, session, onDecision, onRefresh,
   const phaseName = review?.phase === "post" ? "final post-estimate" : review?.phase === "pre" ? "pre-estimate" : "estimate";
   const canDownload = session.user.role === "client" && Boolean(review) && canPerformOperation(session, "GET /client/estimates/:estimateId/pdf");
   const canDecide = session.user.role === "client" && !needsRefresh && canPerformOperation(session, "POST /client/estimates/:estimateId/decision") && canDecideClientEstimate(estimate) && !decisionRecorded && !decisionBlocked;
+  const request = estimate.changeRequest;
+  const canRequest = request ? request.status === "available" && Boolean(review) && !needsRefresh && !decisionRecorded && !decisionBlocked &&
+    session.user.role === "client" && canPerformOperation(session, "POST /client/estimates/:estimateId/decision") : canDecide;
   const pdfOpen = openPdfId === review?.id;
   const pdfSource: ProtectedDocumentSource = {
     path: review ? clientEstimatePdfPath(estimate.id, review.id) : "",
@@ -75,7 +78,7 @@ export function ClientEstimateAction({ estimate, session, onDecision, onRefresh,
   });
 
   function confirm() {
-    if (!decision || !canDecide || !review || mutation.isPending || submitting.current) return;
+    if (!decision || !(decision === "approve" ? canDecide : canRequest) || !review || mutation.isPending || submitting.current) return;
     const message = note.trim();
     if (message.length > 1000 || (decision === "request_changes" && !message)) {
       setError("Describe the changes you need before sending the request.");
@@ -93,26 +96,28 @@ export function ClientEstimateAction({ estimate, session, onDecision, onRefresh,
     finally { setRefreshing(false); }
   }
 
-  if (!canDownload && !canDecide && !error) return null;
+  if (!canDownload && !canDecide && !canRequest && !request && !error) return null;
 
   return (
     <View testID="client-estimate-actions" style={styles.section}>
       {canDownload ? <Button label="Open estimate PDF" variant="secondary" onPress={() => setOpenPdfId(review!.id)} /> : null}
-      {canDecide && !decision ? (
+      {request?.status === "awaiting_designer" ? <Text accessibilityLiveRegion="polite" style={styles.copy}>Your request is awaiting Designer assignment.</Text> : null}
+      {request?.status === "sent" ? <Text style={styles.copy}>Request sent to {request.recipientRole === "designer" ? "your Designer" : "Sales"}.</Text> : null}
+      {(canDecide || canRequest) && !decision ? (
         <View style={styles.actions}>
-          <View style={styles.action}><Button label="Request changes" variant="secondary" onPress={() => { setError(null); setDecision("request_changes"); }} /></View>
-          <View style={styles.action}><Button label={`Approve ${phaseName}`} onPress={() => { setError(null); setDecision("approve"); }} /></View>
+          {canRequest ? <View style={styles.action}><Button label="Request changes" variant="secondary" onPress={() => { setError(null); setDecision("request_changes"); }} /></View> : null}
+          {canDecide ? <View style={styles.action}><Button label={`Approve ${phaseName}`} onPress={() => { setError(null); setDecision("approve"); }} /></View> : null}
         </View>
       ) : null}
-      {canDecide && decision ? (
+      {decision && (decision === "approve" ? canDecide : canRequest) ? (
         <View style={styles.form}>
           <Text accessibilityRole="header" style={styles.formTitle}>{decision === "approve" ? "Confirm estimate approval" : "Request estimate changes"}</Text>
           <Text style={styles.copy}>{review?.snapshot.projectName} · Version {review?.estimateVersion} · Submission {review?.sendGeneration}</Text>
           <Text style={styles.copy}>Total including GST: {clientEstimateMoney(estimate.total)}</Text>
-          {review?.phase === "post" && decision === "approve" ? <Text style={styles.copy}>Final approval closes estimate changes. Work orders require design approval and procurement release checks. Initial payment confirmation is optional for release.</Text> : null}
+          {review?.phase === "post" && decision === "approve" ? <Text style={styles.copy}>Work orders require design approval and procurement release checks. Initial payment confirmation is optional for release.</Text> : null}
           <Text style={styles.copy}>{decision === "approve"
             ? "Your approval records this estimate as accepted. Review the included items and total before confirming."
-            : "Tell the team what must change in this estimate."}</Text>
+            : request?.recipientRole === "designer" ? "Tell your Designer what you would like changed." : "Tell Sales what you would like changed."}</Text>
           <Field label={decision === "approve" ? "Review note (optional)" : "Requested changes"} value={note} onChangeText={setNote} multiline maxLength={1000} />
           <View style={styles.actions}>
             <View style={styles.action}><Button label="Cancel" variant="quiet" disabled={mutation.isPending} onPress={() => { setDecision(null); setError(null); }} /></View>

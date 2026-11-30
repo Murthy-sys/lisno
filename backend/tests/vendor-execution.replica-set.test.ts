@@ -522,11 +522,14 @@ it("denies ambiguous vendor identities and duplicate Site Manager ownership", as
   expect((await service.detail(admin,id)).flags).toEqual(expect.arrayContaining(["access_blocked", "site_manager_required"]));
 });
 
-it("exposes global delivery health only to the sole Super Admin", async () => {
+it("exposes global delivery health to each active Super Admin", async () => {
   const readDeliveryHealth = vi.fn(async () => ({ schedulerEnabled: false, accessDeliveryEnabled: false, lastSchedulerSuccessAt: null, lastSchedulerFailureCode: null, pendingEmails: 3, failedEmails: 1 }));
   const scoped = createVendorExecutionService({ audit: createAuditService(createMemoryRepository()), now: () => clock, readDeliveryHealth });
   expect((await scoped.portfolio(manager)).deliveryHealth).toBeNull();
   expect(readDeliveryHealth).not.toHaveBeenCalled();
   expect((await scoped.portfolio(admin)).deliveryHealth).toMatchObject({ pendingEmails: 3, failedEmails: 1 });
-  expect(readDeliveryHealth).toHaveBeenCalledOnce();
+  const peer = { ...admin, id: "admin-peer", email: "admin-peer@example.test" };
+  await UserModel.create({ ...peer, _id: peer.id, emailNormalized: peer.email, passwordHash: "fixture-only", active: true, superAdminSeat: 2 });
+  expect((await scoped.portfolio(peer)).deliveryHealth).toMatchObject({ pendingEmails: 3, failedEmails: 1 });
+  expect(readDeliveryHealth).toHaveBeenCalledTimes(2);
 });

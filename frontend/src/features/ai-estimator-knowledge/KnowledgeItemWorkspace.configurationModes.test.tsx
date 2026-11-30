@@ -159,8 +159,10 @@ describe("independent Configuration modes", () => {
     const panel = await screen.findByRole("region", { name: "Material Mode" });
     await user.type(within(panel).getByRole("textbox", { name: "Description" }), "Delivery board");
     await user.type(within(panel).getByRole("combobox", { name: "Pack size" }), "Box of 12 XL");
-    await user.selectOptions(within(panel).getByRole("combobox", { name: "Brand" }), "brand-a");
     await user.selectOptions(within(panel).getByRole("combobox", { name: "Type of material" }), "type-a");
+    await user.click(within(panel).getByLabelText("Brands", { selector: "summary" }));
+    await user.click(within(panel).getByRole("checkbox", { name: /brand/i }));
+    await user.keyboard("{Escape}");
     await user.type(within(panel).getByRole("textbox", { name: "MOQ (minimum order quantity)" }), "3");
     await user.click(screen.getByRole("radio", { name: "Work" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Save changes" }));

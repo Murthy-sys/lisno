@@ -31,8 +31,8 @@ type TestEstimate = {
   lead: Pick<EstimateClientReviewSnapshot, "clientName" | "projectName" | "location">;
 };
 
-export function withPublishedReview<T extends TestEstimate>(estimate: T): T & { publishedReview: ClientPublishedEstimateReview } {
-  return { ...estimate, publishedReview: {
+export function withPublishedReview<T extends TestEstimate>(estimate: T): T & { publishedReview: ClientPublishedEstimateReview; changeRequest: NonNullable<EstimateQueueItem["changeRequest"]> } {
+  return { ...estimate, changeRequest: { recipientRole: estimate.status === "client_approved" ? "designer" : "estimator_sales", status: estimate.status === "client_changes_requested" ? "sent" : "available", note: null }, publishedReview: {
     id: `round-${estimate.id}`, version: 1, estimateVersion: 3, sendGeneration: 1,
     status: estimate.status === "client_approved" ? "approved" : estimate.status === "client_changes_requested" ? "changes_requested" : "pending",
     submittedAt: "2026-09-30T08:00:00.000Z", decidedAt: null, decisionNote: null,

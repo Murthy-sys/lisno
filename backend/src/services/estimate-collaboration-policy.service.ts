@@ -38,7 +38,7 @@ export function assertEstimatePricingModeChanges(actor: Pick<PublicUser, "id" | 
   const droppedMode = previous.some(saved => saved.pricingMode && saved.pricingMode !== "sub_vendor" &&
     !next.some(line => sameLine(saved, line)));
   if (changed || droppedMode) throw new ApiError(403, "ESTIMATE_PRICING_MODE_FORBIDDEN",
-    "Pricing modes can be changed by Client and Sales initially, or Client and the primary Designer after initial approval.");
+    "The assigned Sales person can change pricing modes before initial approval. The primary Designer handles later changes.");
 }
 
 export function assertEstimateEditable(estimate: Row): void {
@@ -88,7 +88,10 @@ export async function requireEstimateClientMembership(actor: PublicUser, estimat
   const query = ProjectModel.findById(estimate.projectId);
   if (session) query.session(session);
   const project = await query.lean();
-  if (!isCollaborativeEstimate(estimate) && ![2, 3].includes(project?.estimationWorkflowVersion)) return;
+  if (!isCollaborativeEstimate(estimate) && ![2, 3].includes(project?.estimationWorkflowVersion)) {
+    if (project?.clientId && project.clientId !== actor.id) throw notFound();
+    return;
+  }
   if (actor.role !== "client" || !project || project.clientId !== actor.id || project.estimationWorkflowVersion !== estimate.estimation?.workflowVersion) throw notFound();
   const leadQuery = LeadModel.findById(estimate.leadId);
   if (session) leadQuery.session(session);

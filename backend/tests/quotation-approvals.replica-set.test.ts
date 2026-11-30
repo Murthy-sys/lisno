@@ -173,6 +173,39 @@ async function createProcurementReader() {
 }
 
 describe("version 3 two-phase quotation approvals", () => {
+  it("routes the initial change request to Sales and deduplicates a retry", async () => {
+    const { clientReview } = await publish();
+    await Promise.all([decide(clientReview, "request_changes"), decide(clientReview, "request_changes")]);
+    const estimate = await EstimateModel.findById("collab-estimate").lean();
+    expect(estimate!.reviews.filter(entry => entry.reviewRoundId === clientReview.id)).toHaveLength(1);
+    expect(await reviews.currentClientFeedbackForEstimate(sales, "collab-estimate")).toMatchObject({ note: "Change the wardrobe" });
+    expect((await reviews.listClientEstimates(client))[0]).toMatchObject({ changeRequest: { recipientRole: "estimator_sales", status: "sent" } });
+  });
+
+  it("keeps a post-approval request for the incoming Designer and preserves the approved snapshot", async () => {
+    const { clientReview } = await preApprove();
+    const approved = await EstimateClientReviewRoundModel.findById(clientReview.id).lean();
+    await expect(decide(clientReview, "request_changes")).rejects.toMatchObject({ code: "ESTIMATE_NOT_REVIEWABLE" });
+    const target = { id: clientReview.id, version: approved!.version };
+    await decide(target, "request_changes");
+    await decide(target, "request_changes");
+    expect((await reviews.listClientEstimates(client))[0]).toMatchObject({ changeRequest: { recipientRole: "designer", status: "awaiting_designer" } });
+    expect(await reviews.currentClientFeedbackForEstimate(sales, "collab-estimate")).toBeNull();
+    await assignPrimary();
+    expect(await reviews.currentClientFeedbackForEstimate(designer, "collab-estimate")).toMatchObject({ note: "Change the wardrobe", reviewRoundId: clientReview.id });
+    expect((await reviews.listClientEstimates(client))[0]).toMatchObject({ changeRequest: { recipientRole: "designer", status: "sent" } });
+    expect(await EstimateClientReviewRoundModel.findById(clientReview.id).lean()).toEqual(approved);
+    const wrongClient = { ...client, id: "unrelated-client" };
+    await expect(decisions.decide({ estimateId: "collab-estimate", round: { id: target.id, expectedVersion: target.version },
+      decision: "request_changes", note: "Change the wardrobe", context: { actor: wrongClient, source: "client_portal", proof: null } }))
+      .rejects.toMatchObject({ code: "ESTIMATE_NOT_FOUND" });
+    await saveDesignerQuantity(11);
+    const post = await publishDesigner();
+    await expect(decide(target, "request_changes")).rejects.toMatchObject({ code: "ESTIMATE_NOT_REVIEWABLE" });
+    await decide(post.clientReview, "request_changes");
+    expect(await reviews.currentClientFeedbackForEstimate(designer, "collab-estimate")).toMatchObject({ reviewRoundId: post.clientReview.id });
+  });
+
   it("opens design on unchanged initial approval and requires reapproval only after a real Designer edit", async () => {
     const repository = createMongoRepository();
     await UserModel.create({ _id: superAdmin.id, name: superAdmin.name, email: superAdmin.email,

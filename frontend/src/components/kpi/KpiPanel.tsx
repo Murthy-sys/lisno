@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 
 import { KpiBreakdown } from "./KpiBreakdown";
@@ -37,7 +36,7 @@ export function KpiPanel({ userId }: { userId: string }) {
   const kpi = kpiQuery.data;
 
   return (
-    <Surface as="section" className="designer-kpi" aria-labelledby="kpi-title">
+    <Surface as="section" className="designer-kpi ui-expansion-panel" aria-labelledby="kpi-title">
       <div className="designer-kpi__summary">
         <div className="designer-kpi__identity">
           <p className="eyebrow">Personal performance</p>
@@ -55,13 +54,12 @@ export function KpiPanel({ userId }: { userId: string }) {
           />
           <button
             type="button"
-            className="designer-kpi__toggle"
+            className="designer-kpi__toggle ui-expansion-trigger"
             aria-expanded={expanded}
             aria-controls="designer-kpi-breakdown"
             onClick={() => setExpanded((current) => !current)}
           >
             {expanded ? "Hide breakdown" : "Show breakdown"}
-            <ChevronDown aria-hidden="true" />
           </button>
         </div>
       </div>

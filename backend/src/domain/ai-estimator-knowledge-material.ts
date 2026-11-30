@@ -35,9 +35,17 @@ export const knowledgeMaterialUpdateSchema = z.object({
   expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   category: z.enum(["work", "material"]),
   material: knowledgeMaterialSchema.optional(),
-  itemChange: knowledgeMaterialItemChangeSchema.optional()
-}).strict().refine(input => input.material === undefined || input.itemChange === undefined,
-  "Use either a legacy Material value or an item change, not both.");
+  itemChange: knowledgeMaterialItemChangeSchema.optional(),
+  brandSelection: z.object({
+    editedItemId: reference.optional(),
+    materialTypeId: reference,
+    brandIds: z.array(reference).max(KNOWLEDGE_MATERIAL_MAX_ITEMS)
+      .refine(ids => new Set(ids).size === ids.length, "Select each brand only once."),
+    newItemDetails: itemValue.omit({ brandId: true, materialTypeId: true }).strict().optional()
+  }).strict().optional()
+}).strict().refine(input => [input.material, input.itemChange, input.brandSelection].filter(Boolean).length <= 1,
+  "Provide one Material change per request.").refine(input => !input.brandSelection || input.category === "material",
+  "Brand selections belong to Material configuration.");
 export const knowledgeMaterialOptionCreateSchema = z.object({
   kind: z.enum(KNOWLEDGE_MATERIAL_OPTION_KINDS), name: label
 }).strict();

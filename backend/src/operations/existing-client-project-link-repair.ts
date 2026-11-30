@@ -21,7 +21,7 @@ function conflict(): never { throw new RepositoryConflictError("Client link repa
 
 async function authorized(repository: AppRepository, actor: UserRecord, project: ProjectRecord) {
   if (!actor.active || actor.deletedAt) return false;
-  if (actor.role === "super_admin") return await repository.countActiveUsersByRole("super_admin") === 1;
+  if (actor.role === "super_admin") return true;
   if (actor.role === "estimator_sales") return project.assignedEstimatorId === actor.id;
   if (actor.role !== "admin") return false;
   const grant = await repository.findActiveProjectAccessGrant(actor.id, project.id, "projects");
