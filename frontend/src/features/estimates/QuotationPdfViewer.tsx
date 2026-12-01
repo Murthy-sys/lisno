@@ -11,6 +11,7 @@ export function downloadQuotationDraftPdf(projectId: string, estimateId: string,
 interface QuotationPdfActionProps {
   documentKey: string;
   label?: string;
+  primary?: boolean;
   title: string;
   note?: string;
   getFile: (signal: AbortSignal) => Promise<{ blob: Blob; filename?: string }>;
@@ -20,11 +21,11 @@ export function QuotationPdfAction(props: QuotationPdfActionProps) {
   return <QuotationPdfButton key={props.documentKey} {...props} />;
 }
 
-function QuotationPdfButton({ title, note, getFile, label = "View quotation PDF" }: QuotationPdfActionProps) {
+function QuotationPdfButton({ title, note, getFile, primary, label = "View quotation PDF" }: QuotationPdfActionProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return <>
-    <Button ref={trigger} variant="secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>{label}</Button>
+    <Button ref={trigger} variant={primary ? "primary" : "secondary"} aria-haspopup="dialog" onClick={() => setOpen(true)}>{label}</Button>
     {open && <ContextPanel title={title} eyebrow="Quotation PDF" description={note} width="wide" returnFocusRef={trigger} onClose={() => setOpen(false)}>
       <QuotationPdfContent title={title} getFile={getFile} />
     </ContextPanel>}

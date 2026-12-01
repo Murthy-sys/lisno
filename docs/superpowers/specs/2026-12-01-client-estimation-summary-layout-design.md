@@ -1,0 +1,9 @@
+# Client Estimation panel summary layout
+
+Update the content inside the Client Estimation expansion panel to follow the supplied reference. ClientEstimationWorkspace already renders ClientPublishedEstimate, which owns the section-wise disclosure and review actions. Extend that presentation and scope styles to the Client Estimation content.
+
+Use an Estimate Summary heading, a compact row for approval type, revision, submission, date and status, and right-aligned Request changes and View quotation actions where available. Follow with the estimate title and item count. Show the section-wise estimate in a bordered disclosure with nested section headers, chevrons and right-aligned section totals. Within each open section, put the line name, context and configuration tier on the left and quantity, rate and line amount on the right. Use the existing typography and green emphasis for section headers, tier badges and the grand total. Place the subtotal, GST, round-off and highlighted total together, with the recorded approval message below when applicable.
+
+Use actual revision values and existing visibility rules. Distinguish visible section sums from full quotation totals when some lines are hidden. Preserve existing PMC and historical amount labels, PDF verification, approval permissions and request routing. Keep action availability and notices tied to the actual workflow state. Scope excludes changes to pricing, the outer panel and other workspace screens.
+
+On mobile, allow the metadata and actions to wrap and place item pricing below the item context. Verify the desktop hierarchy against the reference, long labels and narrow widths without overflow, keyboard-operated disclosures, accessible status and action names, and published amounts for approved and pending states. No open product decisions.

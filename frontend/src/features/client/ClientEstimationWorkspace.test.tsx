@@ -82,6 +82,8 @@ describe("Client estimate summary", () => {
     const shared = { ...fixture().estimate, projectNumber: "Lisno000031" };
     const view = setup(shared);
     const summary = await screen.findByRole("region", { name: "Submitted estimate" });
+    expect(screen.getByRole("heading", { name: "Estimate Summary" })).toBeVisible();
+    expect(within(summary).getByText("Total including GST")).toBeVisible();
     expect(within(summary).getByText("Submitted cabinet", { selector: "strong" })).toBeVisible();
     expect(screen.getByText("Project ID: Lisno000031")).toBeVisible();
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
@@ -89,6 +91,37 @@ describe("Client estimate summary", () => {
     expect(screen.getByRole("button", { name: "Approve pre-design quotation" })).toBeEnabled();
     expect(view.draftReads).toEqual([]);
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+  });
+
+  it("keeps the summary and section disclosures open initially and independently collapsible", async () => {
+    const user = userEvent.setup();
+    const estimate = fixture().estimate;
+    Object.assign(estimate.publishedReview!.snapshot.lineItems[0]!, {
+      modeTier: "signature",
+      taxInclusiveAmountPaise: 82600,
+      taxInclusiveRatePaise: 41300
+    });
+    setup(estimate);
+    const summary = await screen.findByRole("region", { name: "Submitted estimate" });
+    const reviewTrigger = within(summary).getByText("Review section-wise estimate", { selector: "summary" });
+    const sectionLabel = within(summary).getByText("Submitted joinery");
+    const sectionTrigger = sectionLabel.closest("summary")!;
+    const review = reviewTrigger.closest("details");
+    const section = sectionTrigger.closest("details");
+    expect(review).toHaveAttribute("open");
+    expect(section).toHaveAttribute("open");
+    expect(sectionTrigger).toHaveTextContent("₹826");
+    expect(within(section!).getByText(/2 Unit × ₹413/)).toBeVisible();
+    expect(section).toHaveTextContent(/Configuration tier:\s*Signature/);
+    await user.click(sectionTrigger);
+    expect(section).not.toHaveAttribute("open");
+    expect(review).toHaveAttribute("open");
+    await user.click(reviewTrigger);
+    expect(review).not.toHaveAttribute("open");
+    await user.click(reviewTrigger);
+    expect(review).toHaveAttribute("open");
+    expect(section).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "View quotation" })).toBeEnabled();
   });
 
   it("waits for a project publication and fails closed on ambiguity or denied refresh", async () => {
