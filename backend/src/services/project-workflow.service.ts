@@ -1,3 +1,4 @@
+import { snapshotExecutionPriorityDeadlines } from "./execution-priority-deadlines.js";
 import type { DesignSignoffCommand, DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, signOffDesign, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignLayoutSubmission } from "./design-layout-requirements.service.js";
@@ -335,7 +336,7 @@ export function createProjectWorkflowService(input: {
         }
         await ProjectModel.updateOne(
           { _id: estimate.projectId, status: "planning" },
-          { $set: { status: "active", actualStartAt: at, updatedAt: at } },
+          { $set: { status: "active", actualStartAt: at, executionPriorityTrackingStartedAt: at, updatedAt: at } },
           { session: session }
         );
         await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: at } }, { session });
@@ -1902,6 +1903,7 @@ async function generateDownstreamTasks(
   const managerAssignment = await resolveProjectManagerAssignment(String(estimate.projectId), session);
   if (managerAssignment.state === "conflict") assignmentConflict(managerAssignment);
   const lineItems = await approvedWorkflowLineSnapshots(estimate, session);
+  await snapshotExecutionPriorityDeadlines(String(estimate.projectId), estimateId, estimateVersion, lineItems, openedAt, session);
   const blueprints = projectWorkflowBlueprints({
     estimateId,
     estimateVersion,
@@ -2679,9 +2681,15 @@ export async function activateCollaborativeProjectWorkflow(projectId: string, ac
   await fenceCollaborativeEstimate(estimate, session);
   await openProjectFinanceBucket({ projectId, designPlanVersion: design.designPlanVersion, openedById: actorId,
     occurredAt: executionOpenedAt }, session);
-  if (project.status === "active") return;
+  if (project.status === "active") {
+    if (project.executionPriorityTrackingStartedAt) {
+      const lines = await approvedWorkflowLineSnapshots(estimate, session);
+      await snapshotExecutionPriorityDeadlines(projectId, String(estimate._id), final.estimateVersion, lines, occurredAt, session);
+    }
+    return;
+  }
   await generateDownstreamTasks(estimate, design.designPlanVersion, executionOpenedAt, session);
-  await ProjectModel.updateOne({ _id: projectId, status: "planning" }, { $set: { status: "active", actualStartAt: executionOpenedAt, updatedAt: occurredAt } }, { session });
+  await ProjectModel.updateOne({ _id: projectId, status: "planning" }, { $set: { status: "active", actualStartAt: executionOpenedAt, executionPriorityTrackingStartedAt: executionOpenedAt, updatedAt: occurredAt } }, { session });
   await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: executionOpenedAt } }, { session });
 }
 

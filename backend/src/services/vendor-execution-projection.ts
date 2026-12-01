@@ -1,3 +1,4 @@
+import { readExecutionPriorityDeadline } from "./execution-priority-deadlines.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import type { ClientSession } from "mongoose";
@@ -162,6 +163,8 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     orderId: assignment.orderId, orderNumber: revision?.orderNumber ?? order?.orderNumber ?? assignment.orderId, orderRevision: assignment.orderRevision, lineId: assignment.lineId, sourceLineItemKey: assignment.sourceLineItemKey,
     itemName: assignment.itemName, roomName: assignment.roomName, description: assignment.description, scopeType: assignment.scopeType ?? null,
     mainBasketId: source?.mainBasketId ?? null, mainBasketName: source?.mainBasketName ?? null, subBasketId: source?.subBasketId ?? null, subBasketName: source?.subBasketName ?? null, mainLineId: source?.mainLineId ?? null,
+    priorityDeadline: await executionCached(cache, `priority-deadline:${JSON.stringify([assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey])}`,
+      () => readExecutionPriorityDeadline(assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey, at, session)),
     sourceAvailable, quantityMilliUnits: issuedLine?.quantityMilliUnits ?? null, uomCode: issuedLine?.uomCode ?? null, originalTargetDate: assignment.targetDate ?? null, timezone: policy.timezone,
     tracking: state ? "tracked" : legacyReview ? "legacy_review" : "setup_required", legacyStatus: assignment.status, version: state?.version ?? 0, executionRound: state?.executionRound ?? 0,
     status, progress: state?.progress ?? assignment.progress, latestNote: state?.latestNote ?? assignment.note ?? "", latestReportAt: iso(state?.latestReportAt), latestVendorReport, acknowledgedAt: iso(state?.acknowledgedAt),

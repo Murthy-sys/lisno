@@ -54,7 +54,26 @@ export interface ExecutionProjectMetadata {
   status: "planning" | "active" | "on_hold" | "completed";
   completionAuthority: "legacy_staff" | "vendor_client";
 }
+export interface ExecutionPriorityDeadline {
+  priority: "p1" | "p2" | "p3";
+  originalDueAt: string;
+  timezone: string;
+  startedAt: string;
+  completedAt: string | null;
+  status: "on_track" | "overdue" | "completed_on_time" | "completed_late";
+}
+
+export interface UnissuedPriorityDeadline {
+  id: string;
+  mainLineId: string;
+  sourceLineItemKey: string;
+  itemName: string;
+  roomName: string;
+  priorityDeadline: ExecutionPriorityDeadline;
+}
+
 export interface ExecutionWork {
+  priorityDeadline?: ExecutionPriorityDeadline | null;
   readonly projectNumber?: string | null;
 
   id: string;
@@ -137,7 +156,7 @@ export interface ExecutionCounts {
 }
 export interface ExecutionQuery { limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
 export interface ExecutionPortfolioQuery extends ExecutionQuery { projectScope?: "current" | "all" }
-export interface ExecutionPage { project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
+export interface ExecutionPage { project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean; unissuedPriorityDeadlines?: UnissuedPriorityDeadline[] }
 export interface ExecutionHistoryPage { items: ExecutionHistoryEvent[]; total: number; limit: number; offset: number }
 export interface ExecutionProjectSummary {
   readonly projectNumber?: string | null;

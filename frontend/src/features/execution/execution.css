@@ -3,6 +3,11 @@
 .execution__heading, .execution__toolbar, .execution__pagination, .execution__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .execution__heading h2 { font-size: 21px; letter-spacing: -.02em; }
 .execution__heading p, .execution__muted { font-size: 12px; line-height: 1.55; color: var(--color-text-muted); }
+.execution__unissued-priorities { padding-block: 10px; border-block: 1px solid var(--color-border); }
+.execution__unissued-priorities h3 { margin: 0; font-size: 14px; }
+.execution__unissued-priorities ul { display: grid; gap: 8px; list-style: none; padding: 0; margin: 8px 0 0; }
+.execution__unissued-priorities li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; overflow-wrap: anywhere; }
+.execution__unissued-priorities li > small { flex-basis: 100%; color: var(--color-text-muted); }
 .execution__connection { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--color-border); font-size: 11px; font-weight: 600; }
 .execution__connection[data-state="live"] { color: var(--color-success-strong); }
 .execution__counts { display: flex; flex-wrap: wrap; margin: 0; padding: 10px 0; gap: 14px 28px; border-block: 1px solid var(--color-border); }

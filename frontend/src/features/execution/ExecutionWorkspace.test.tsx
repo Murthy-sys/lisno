@@ -13,12 +13,59 @@ import { ExecutionDetailPanel } from "./ExecutionDetailPanel";
 import { ExecutionPolicyPanel } from "./ExecutionPolicyPanel";
 import { executionFixture, executionPageFixture } from "./executionTestFixtures";
 import type { ExecutionWork } from "./executionApi";
+import { executionPageDeadlineRefreshInterval } from "./executionPresentation";
 const authState = vi.hoisted(() => ({ status: "authenticated", user: { id: "manager-one", role: "site_manager" }, authorization: null as AuthorizationSnapshot | null }));
 vi.mock("../../auth/AuthProvider",() => ({ useAuth: () => authState }));
 beforeEach(() => { authState.authorization = authorizationFor("site_manager", []); });
 vi.mock("./ExecutionLiveProvider",() => ({useExecutionConnection:() => "live"}));
 
 describe("execution project workflow", () => {
+  it("shows an overdue selected line before it has an issued work order", async () => {
+    const originalDueAt = "2026-11-24T09:00:00Z";
+    const page = { ...executionPageFixture([]), unissuedPriorityDeadlines: [{
+      id: "deadline-one", mainLineId: "line-one", sourceLineItemKey: "unissued-source-one", itemName: "Wall panelling",
+      roomName: "Kitchen", priorityDeadline: {
+        priority: "p2" as const, timezone: "Asia/Kolkata", startedAt: "2026-11-18T09:00:00Z",
+        originalDueAt, completedAt: null, status: "overdue" as const
+      }
+    }] };
+    server.use(http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: page })));
+    renderWithQuery(<MemoryRouter><ProjectExecutionTracker projectId="project-one" /></MemoryRouter>);
+    const deadlines = await screen.findByRole("region", { name: "Priority deadlines awaiting work orders" });
+    expect(within(deadlines).getByText("Wall panelling")).toBeVisible();
+    expect(within(deadlines).getByText("Kitchen")).toBeVisible();
+    expect(deadlines).toHaveTextContent(/P2 · Due .*Overdue/);
+    expect(deadlines.querySelector("time")).toHaveAttribute("datetime", originalDueAt);
+    expect(executionPageDeadlineRefreshInterval(page)).toBe(false);
+    const onTrack = { ...page, unissuedPriorityDeadlines: page.unissuedPriorityDeadlines.map(item => ({
+      ...item, priorityDeadline: { ...item.priorityDeadline, status: "on_track" as const }
+    })) };
+    expect(executionPageDeadlineRefreshInterval(onTrack)).toBeGreaterThan(0);
+  });
+
+  it("shows the recorded priority cutoff and late completion in the tracker and assignment detail", async () => {
+    const user = userEvent.setup();
+    const cutoff = "2026-11-24T09:00:00Z";
+    const work: ExecutionWork = { ...executionFixture, priorityDeadline: {
+      priority: "p1", timezone: "Asia/Kolkata", startedAt: "2026-11-20T09:00:00Z", originalDueAt: cutoff,
+      completedAt: cutoff, status: "completed_late"
+    } };
+    server.use(
+      http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: executionPageFixture([work]) })),
+      http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })),
+      http.get("/api/v1/execution/work/work-one/history", () => HttpResponse.json({ data: { items: [], total: 0, limit: 20, offset: 0 } }))
+    );
+    renderWithQuery(<MemoryRouter><ProjectExecutionTracker projectId="project-one" /></MemoryRouter>);
+    const open = await screen.findByRole("button", { name: new RegExp(`^Open ${work.itemName}`) });
+    const row = open.closest("tr")!;
+    expect(row).toHaveTextContent(/P1 · Due .*Completed late/);
+    expect(row.querySelector("time")).toHaveAttribute("datetime", cutoff);
+    await user.click(open);
+    const detail = await screen.findByRole("dialog", { name: work.itemName });
+    expect(within(detail).getByText(/Priority deadline/)).toBeVisible();
+    expect(within(detail).getByText(/Completed late/)).toBeVisible();
+  });
+
   it.each([false, true])("owns the outer project chip only when embedded is %s", async embedded => {
     authState.authorization = authorizationFor("site_manager", ["projects.status.read"]);
     let statusReads = 0;

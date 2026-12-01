@@ -10,9 +10,10 @@ import { InlineMessage } from "../../components/ui/InlineMessage";
 import { PageState } from "../../components/ui/PageState";
 import { ExecutionDetailPanel } from "../execution/ExecutionDetailPanel";
 import { useExecutionConnection } from "../execution/ExecutionLiveProvider";
+import { ExecutionPriorityDeadlineSummary, ExecutionUnissuedPriorityDeadlines } from "../execution/ExecutionPriorityDeadlineSummary";
 import { ExecutionConnection } from "../execution/ExecutionWorkspace";
 import { executionApi, executionKeys, type ExecutionAction, type ExecutionPage, type ExecutionQuery, type ExecutionWork } from "../execution/executionApi";
-import { executionDate, executionLabel, executionTime } from "../execution/executionPresentation";
+import { executionPageDeadlineRefreshInterval, executionDate, executionLabel, executionTime } from "../execution/executionPresentation";
 import { currentVendorReport } from "../vendor/vendorWorkflowPresentation";
 import { procurementError } from "../procurement/procurementPresentation";
 import { SiteManagerProjectActions } from "./SiteManagerProjectActions";
@@ -45,7 +46,10 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
   const query = useQuery({ queryKey: executionKeys.project(projectId, filters), queryFn: ({ signal }) => executionApi.project(projectId, filters, signal),
     enabled: !accessRemoved,
     placeholderData: previous => previous?.project?.id === projectId ? previous : undefined,
-    refetchInterval: connection === "live" || connection === "denied" ? false : 15_000, refetchIntervalInBackground: false,
+    refetchInterval: current => {
+      if (connection === "denied" || isSiteAccessError(current.state.error)) return false;
+      return connection === "live" ? executionPageDeadlineRefreshInterval(current.state.data) : 15_000;
+    }, refetchIntervalInBackground: false,
     retry: (count, error) => !isSiteAccessError(error) && count < 1 });
   const denied = accessRemoved || isSiteAccessError(query.error) || connection === "denied";
   useEffect(() => {
@@ -78,6 +82,7 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
       <details className="ui-expansion-panel site-workspace__team" onToggle={event => setTeamOpen(event.currentTarget.open)}><summary className="ui-expansion-trigger">Project team</summary>{teamOpen ? <PMCounterpartPanel projectId={projectId} /> : null}</details>
       {query.isError && data ? <InlineMessage tone="warning">Refresh failed. Project information may be out of date. Retry before making a decision.</InlineMessage> : null}
       {data?.projectCounts ? <SiteExecutionSummary counts={data.projectCounts} compact /> : query.isPending ? <p role="status">Loading project statistics…</p> : query.isError ? null : <InlineMessage tone="warning">Project statistics are unavailable. Refresh this project.</InlineMessage>}
+      <ExecutionUnissuedPriorityDeadlines items={data?.unissuedPriorityDeadlines} />
       {query.isError && !data ? <PageState state="error" message={procurementError(query.error, "Project execution could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <section aria-labelledby="site-project-vendor-work" className="site-workspace__work">
         <h2 id="site-project-vendor-work" className="sr-only">Project vendor work</h2>
         <div className="site-workspace__filters">
@@ -108,6 +113,7 @@ function WorkRow({ work, onOpen, disabled }: { work: ExecutionWork; onOpen: () =
     <div className="site-workspace__identity">
       <h3>{work.itemName}</h3><p>{work.vendorName}{work.roomName ? ` · ${work.roomName}` : ""}</p>
       <div className="site-workspace__work-status"><span className="execution__status" data-status={work.status}>{siteWorkStatus(work)}</span>{review ? <small>{review}</small> : null}</div>
+      <ExecutionPriorityDeadlineSummary deadline={work.priorityDeadline} />
       {!work.sourceAvailable ? <small>Issued source unavailable. Contact the project team before making changes.</small> : null}
       {work.tracking === "setup_required" ? <small>Tracking must be enabled before work updates can begin.</small> : null}
     </div>

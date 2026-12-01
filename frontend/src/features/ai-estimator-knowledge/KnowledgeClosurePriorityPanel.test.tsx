@@ -40,6 +40,13 @@ beforeEach(() => {
   }));
 });
 
+it("announces the working-day deadline for each priority", () => {
+  setup();
+  expect(screen.getByRole("radio", { name: "P1" })).toHaveAccessibleDescription("Less than 2 working days");
+  expect(screen.getByRole("radio", { name: "P2" })).toHaveAccessibleDescription("Less than 4 working days");
+  expect(screen.getByRole("radio", { name: "P3" })).toHaveAccessibleDescription("Less than 7 working days");
+});
+
 it("preserves a local choice and reviews the latest Overview before retrying a conflict", async () => {
   const { user } = setup();
   vi.mocked(api.updateKnowledgeSection).mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT", "Changed"));

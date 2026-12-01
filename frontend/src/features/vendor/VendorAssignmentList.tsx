@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { Button } from "../../components/ui/Button";
+import { ExecutionPriorityDeadlineSummary } from "../execution/ExecutionPriorityDeadlineSummary";
 import type { ExecutionWork } from "../execution/executionApi";
 import { executionDate, executionTime } from "../execution/executionPresentation";
 import { currentVendorReport, vendorWorkflowPresentation } from "./vendorWorkflowPresentation";
@@ -46,6 +47,7 @@ function VendorAssignmentRow({ work, onOpen }: { work: ExecutionWork; onOpen: (a
     </AssignmentCell>
     <AssignmentCell label="Due" name="due">
       <span>{work.schedule ? executionDate(work.schedule.finishDate) : "Schedule not confirmed"}</span>
+      <ExecutionPriorityDeadlineSummary deadline={work.priorityDeadline} />
       {work.proposedSchedule ? <small>Proposed finish: {executionDate(work.proposedSchedule.finishDate)} · Awaiting confirmation</small> : null}
       {work.daily.dueAt ? <small className="vendor-assignments__deadline" data-state={work.daily.state}>Update due {executionTime(work.daily.dueAt, work.timezone)} ({work.timezone})</small> : <small>No update due</small>}
       {work.hold ? <small>Hold review: {executionDate(work.hold.reviewDate)}</small> : null}
