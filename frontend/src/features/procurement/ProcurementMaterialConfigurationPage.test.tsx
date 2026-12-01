@@ -71,6 +71,7 @@ describe("Procurement Material Configuration", () => {
     });
     await openLine(user, line.name);
     const editor = await screen.findByRole("region", { name: "Material Mode" });
+    expect(within(editor).queryByRole("textbox", { name: /Price .* per pack/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
     await within(editor).findByRole("option", { name: "Type One" });
     await user.selectOptions(within(editor).getByRole("combobox", { name: "Type of material" }), "option-material_type");
