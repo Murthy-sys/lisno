@@ -91,9 +91,9 @@ function editFormFor(items: readonly KnowledgeMaterialItem[], row?: KnowledgeMat
   return next;
 }
 
-function payloadFor(form: MaterialForm): KnowledgeMaterialConfiguration {
+function payloadFor(form: MaterialForm, includePrice: boolean): KnowledgeMaterialConfiguration {
   const quantity = form.minimumOrderQuantity.trim();
-  const price = form.price.trim();
+  const price = includePrice ? form.price.trim() : "";
   if (!form.description.trim() || !form.brandId || !form.packSize.trim() || !quantity || !form.materialTypeId) {
     throw new Error("Enter a description, brand, pack size, MOQ and material type for this item.");
   }
@@ -223,7 +223,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
       const addOneBrand = !editingId && !removedBrandIds.length && addedBrandIds.length === 1;
       if (variant || updateDetailsOnly || addOneBrand) {
         const brandId = editingDetails ? form.brandId : addedBrandIds[0]!;
-        const value = payloadFor({ ...form, brandId });
+        const value = payloadFor({ ...form, brandId }, !dataSource);
         await saveMutation.mutateAsync({ itemChange: { operation: editingId ? "update" : "add", id: editingId ?? addId, value }, version: base.version });
       } else {
         if (!editingId && !membershipChanged) {
@@ -231,7 +231,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
         }
         let newItemDetails: BrandSelection["newItemDetails"];
         if (addedBrandIds.length || retainEditedBrand) {
-          const { materialTypeId, brandId, ...details } = payloadFor({ ...form, brandId: addedBrandIds[0] ?? form.brandId });
+          const { materialTypeId, brandId, ...details } = payloadFor({ ...form, brandId: addedBrandIds[0] ?? form.brandId }, !dataSource);
           newItemDetails = details;
         }
         await saveMutation.mutateAsync({ version: base.version, brandSelection: {
@@ -318,9 +318,9 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     <fieldset className="knowledge-material-choice" disabled={disabled}><legend>Lead time</legend><div>
       {LEAD_TIMES.map(([value, label]) => <label key={value}><Radio name={`${id}-lead`} value={value} checked={form.leadTime === value} onChange={() => change("leadTime", value)} />{label}</label>)}
     </div></fieldset>
-    <div className="knowledge-material-grid knowledge-material-grid--price">
+    {!dataSource && <div className="knowledge-material-grid knowledge-material-grid--price">
       <Field id={`${id}-price`} label="Price (₹ per pack, before GST)">{props => <Input {...props} inputMode="decimal" disabled={disabled} value={form.price} onChange={event => change("price", event.target.value)} />}</Field>
-    </div>
+    </div>}
     </>}
     {unlinkingBrands && <p className="ui-field__hint">Saving unlinks the unchecked brands and their variants from this material type.</p>}
     <div className="knowledge-material-actions"><Button disabled={!dirty || busy || (!editingId && !removedBrandIds.length && items.length >= KNOWLEDGE_MATERIAL_ITEM_LIMIT)} busy={saveMutation.isPending} onClick={() => void saveForm()}>{editingId ? "Save changes" : variant ? "Save variant" : originalBrandIds.length ? "Save brands" : "Add item"}</Button>
