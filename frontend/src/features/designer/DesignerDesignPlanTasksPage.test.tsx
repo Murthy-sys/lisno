@@ -287,10 +287,23 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(await projectHeader.findByText("Initial estimate approved. No quotation changes require Client review.")).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
     if (primary) {
-      expect(projectHeader.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
+      const trigger = projectHeader.getByRole("button", { name: "Add / edit estimate items" });
+      const user = userEvent.setup();
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      const drawer = await screen.findByRole("dialog", { name: "Add / edit estimate items" });
+      expect(within(drawer).getByRole("radio", { name: "Add new item" })).toBeChecked();
+      expect(within(drawer).getByRole("button", { name: "Continue" })).toBeDisabled();
+      await user.click(within(drawer).getByRole("radio", { name: "Edit existing item" }));
+      expect(within(drawer).getByRole("radio", { name: "Edit existing item" })).toBeChecked();
+      await user.type(within(drawer).getByRole("textbox", { name: "Reason for the change" }), "Update the requested finish");
+      expect(within(drawer).getByRole("button", { name: "Continue" })).toBeEnabled();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(drawer).not.toBeInTheDocument());
+      await waitFor(() => expect(trigger).toHaveFocus());
       expect(screen.queryByRole("link", { name: "View saved estimation" })).not.toBeInTheDocument();
     } else {
-      expect(screen.queryByRole("link", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: "View saved estimation" })).toHaveAttribute("href", "/projects/project-1/quotation");
     }
   });
@@ -308,7 +321,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     );
     const view = renderPage();
     expect(await screen.findByText("Client approval is required for the revised quotation before design work continues.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
+    expect(screen.getByRole("button", { name: "Add / edit estimate items" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByRole("heading", { name: "Upload design" })).not.toBeInTheDocument();
     task.quotationApproved = true;
     task.quotationApprovalState = "revision_current";
@@ -319,7 +332,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     await act(async () => view.queryClient.invalidateQueries());
     expect(await screen.findByText("The revised quotation is approved. Continue the design tasks below.")).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View estimate" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
   });
 

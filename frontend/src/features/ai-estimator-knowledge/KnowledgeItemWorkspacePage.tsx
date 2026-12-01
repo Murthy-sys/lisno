@@ -11,7 +11,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
-import { Field, Input, Radio, Textarea } from "../../components/ui/Field";
+import { Field, Input, Textarea } from "../../components/ui/Field";
 import { IconButton } from "../../components/ui/IconButton";
 import { InlineMessage } from "../../components/ui/InlineMessage";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -30,8 +30,7 @@ import {
   listKnowledgeBaskets,
   listKnowledgeItems,
   listKnowledgeMasters,
-  updateKnowledgeSection,
-  updateKnowledgeMaterialConfiguration
+  updateKnowledgeSection
 } from "./knowledgeApi";
 import { KnowledgeLifecycleDialog, type KnowledgeLifecycleAction } from "./KnowledgeLifecycleDialogs";
 import { KnowledgeMasterEditorDialog } from "./KnowledgeMasterEditorDialog";
@@ -143,6 +142,7 @@ export function KnowledgeItemWorkspacePage() {
   const [qualityDirty, setQualityDirty] = useState(false);
   const [qualitySaving, setQualitySaving] = useState(false);
   const [qualitySaveCommand, setQualitySaveCommand] = useState<KnowledgeQualitySaveCommandState | null>(null);
+  const [configurationView, setConfigurationView] = useState<{ mainLineId: string; view: "work" | "material" }>();
   const [activeSection, setActiveSection] = useState<KnowledgeWorkspaceTabKey>("overview");
   const activeModeTier = knowledgeWorkspaceModeTier(activeSection);
   const isModeSection = activeModeTier !== null;
@@ -186,7 +186,7 @@ export function KnowledgeItemWorkspacePage() {
 
   const revision = item?.draftRevision ?? item?.activeRevision ?? null;
   const category = revision?.category ?? "work";
-  const isMaterial = category === "material";
+  const isMaterial = (configurationView?.mainLineId === mainLineId ? configurationView.view : category) === "material";
   const pendingSession = useMemo<PendingEditorSession>(() => ({
     sourceKey: JSON.stringify([mainLineId, revision?.id ?? "", item?.basketId ?? "", activeSection])
   }), [mainLineId, revision?.id, item?.basketId, activeSection]);
@@ -236,7 +236,7 @@ export function KnowledgeItemWorkspacePage() {
   useEffect(() => {
     if (!restoreModeFocus.current || activeSection !== "mode") return;
     restoreModeFocus.current = false;
-    const navigation = workspaceRef.current?.querySelector(".knowledge-section-navigation");
+    const navigation = workspaceRef.current?.querySelector(".knowledge-workspace-main > .knowledge-section-navigation");
     const candidates = navigation?.querySelectorAll<HTMLElement>("[role=tab][aria-selected=true], select");
     const target = Array.from(candidates ?? []).find(element => element.getClientRects().length > 0)
       ?? candidates?.[0];
@@ -524,21 +524,6 @@ export function KnowledgeItemWorkspacePage() {
     onDiscard: discardActiveSection
   });
 
-  const categoryMutation = useMutation({
-    mutationFn: async (next: "material" | "work") => {
-      const current = queryClient.getQueryData<KnowledgeItemDetail>(knowledgeQueryKeys.item(mainLineId));
-      if (!current?.draftRevision || current.draftRevision.id !== revision?.id) throw new Error("The editable draft changed. Reload this item before changing its category.");
-      return updateKnowledgeMaterialConfiguration(mainLineId, current.draftRevision.id, { expectedVersion: current.version, category: next });
-    },
-    onSuccess: async saved => {
-      setActiveSection(saved.draftRevision?.category === "material" ? "mode" : "overview");
-      setMaterialDirty(false); setMaterialSaveError(null);
-      setDirty(false); setModeDirty(false); setQualityDirty(false); setMetadataDirty(false);
-      await syncKnowledgeLifecycleMutation(queryClient, saved);
-      setAnnouncement(`${saved.draftRevision?.category === "material" ? "Material" : "Work"} configuration selected.`);
-    }
-  });
-
   const lifecycleMutation = useMutation({
     mutationFn: async ({ action, target }: { action: KnowledgeLifecycleAction; target: KnowledgeItemDetail }) => {
       if (action === "activate") {
@@ -562,7 +547,7 @@ export function KnowledgeItemWorkspacePage() {
       setModeDirty(false);
       setModeSaveError(null);
       setAnnouncement(variables.action === "activate"
-        ? isMaterial ? "Material revision activated." : "Revision activated and available to the AI knowledge context service."
+        ? category === "material" ? "Material revision activated." : "Revision activated and available to the AI knowledge context service."
         : variables.action === "archive"
           ? "Main Line permanently deleted."
           : `Item ${variables.action}d.`);
@@ -691,7 +676,7 @@ export function KnowledgeItemWorkspacePage() {
   /> : null;
 
   return (
-    <div ref={workspaceRef} className="knowledge-page knowledge-page--item-workspace" data-reference-section={referenceSection} data-workspace-section={activeSection}>
+    <div ref={workspaceRef} className="knowledge-page knowledge-page--item-workspace" data-reference-section={referenceSection} data-workspace-section={isMaterial ? "mode" : activeSection}>
       <PageHeader
         id="knowledge-item-title"
         breadcrumb={<Button variant="quiet" size="compact" leadingIcon={<ArrowLeft />} onClick={() => guard.requestNavigation(() => navigate("/admin/configuration/estimation"))}>Back to Main Baskets</Button>}
@@ -722,33 +707,33 @@ export function KnowledgeItemWorkspacePage() {
       ) : null}
       <KnowledgeWorkspaceStatus
         item={item}
-        category={category}
+        category={isMaterial ? "material" : "work"}
         command={pageSaveCommand}
-        pinnedSaveActive={pinnedSaveActive && activeSection !== "quality"}
+        pinnedSaveActive={pinnedSaveActive && (isMaterial || activeSection !== "quality")}
       />
       {pinnedSaveActive && pinnedSaveCommand ? <KnowledgePinnedSave command={pinnedSaveCommand} /> : null}
       <KnowledgeTemporaryMainLineInfo item={item} onOpenMainLine={(id) => guard.requestNavigation(() => navigate(`/admin/configuration/estimation/items/${encodeURIComponent(id)}`))} />
       {announcement ? <p className="sr-only" role="status">{announcement}</p> : null}
       {item.status === "archived" ? <InlineMessage tone="warning" title="Archived configuration">This item and its revision history are read-only.</InlineMessage> : revision && !editable && revision.status !== "draft" && !isMetadataSection && activeSection !== "quality" ? <InlineMessage tone="info" title="Active history is read-only">Create a Draft revision to change section data. The active revision remains available until a new Draft is activated.</InlineMessage> : null}
 
-      <fieldset className="knowledge-material-choice knowledge-category-choice" disabled={!editable || itemQuery.isError || activeSaving || descriptionInitialization.pending || categoryMutation.isPending}>
-        <legend>Configuration type</legend><div>
-          {(["material", "work"] as const).map(value => <label key={value}><Radio name={`configuration-category-${mainLineId}`} checked={category === value}
-            onChange={() => { if (value !== category) guard.requestNavigation(() => categoryMutation.mutate(value)); }} />{value === "material" ? "Material" : "Work"}</label>)}
-        </div>
-      </fieldset>
-      {categoryMutation.error ? <InlineMessage tone="error" role="alert">{categoryMutation.error instanceof ApiError && categoryMutation.error.code === "VERSION_CONFLICT"
-        ? "This configuration changed elsewhere. Refresh the saved item before changing its type." : categoryMutation.error.message}
-        <Button variant="quiet" onClick={() => { void itemQuery.refetch(); categoryMutation.reset(); }}>Refresh item</Button></InlineMessage> : null}
+      <KnowledgeSectionNavigation className="knowledge-configuration-views" navigationLabel="Main Line configuration"
+        activeSection={isMaterial ? "mode" : "overview"} sections={["overview", "mode"]}
+        sectionLabels={{ overview: "Work", mode: "Material" }} showMobileSelect={false}
+        disabledSections={activeSaving || descriptionInitialization.pending ? [isMaterial ? "overview" : "mode"] : []}
+        onSectionChange={next => guard.requestNavigation(() => {
+          setConfigurationView({ mainLineId, view: next === "mode" ? "material" : "work" });
+          // Opening Work lands on Overview. Its tier editor can initialize descriptions on entry.
+          if (next === "overview") setActiveSection("overview");
+        })}>
       <div className={`knowledge-workspace-layout${isMaterial ? " knowledge-workspace-layout--material" : ""}`}>
         <div className="knowledge-workspace-main">
           <KnowledgeSectionNavigation activeSection={isMaterial || isModeSection ? "mode" : activeSection} sections={isMaterial ? ["mode"] : PRIMARY_SECTIONS}
             onSectionChange={selectWorkspaceSection}
             onActiveSectionActivate={isModeSection && activeSection !== "mode" ? () => selectWorkspaceSection("mode") : undefined}
-            panelBusy={isMaterial ? materialSaving || categoryMutation.isPending : isModeSection ? modeBusy : Boolean(backendSection && sectionQuery.isFetching)}>
-            {isMaterial && revision ? <KnowledgeMaterialModePanel key={`${mainLineId}:${revision.id}:${auth.user?.id}:${editable}`} ref={materialPanelRef}
-              item={item} editable={editable && !itemQuery.isError && !categoryMutation.isPending} canCreateOptions={canCreate}
-              onDirtyChange={setMaterialDirty} onSavingChange={setMaterialSaving} onSaveErrorChange={setMaterialSaveError} onAnnouncement={setAnnouncement} /> : activeSection === "design" ? (
+            panelBusy={isMaterial ? materialSaving : isModeSection ? modeBusy : Boolean(backendSection && sectionQuery.isFetching)}>
+            {isMaterial ? revision ? <KnowledgeMaterialModePanel key={`${mainLineId}:${revision.id}:${auth.user?.id}:${editable}`} ref={materialPanelRef}
+              item={item} editable={editable && !itemQuery.isError} canCreateOptions={canCreate}
+              onDirtyChange={setMaterialDirty} onSavingChange={setMaterialSaving} onSaveErrorChange={setMaterialSaveError} onAnnouncement={setAnnouncement} /> : <PageState state="empty" message="This item has no revision to display." /> : activeSection === "design" ? (
               revision ? <KnowledgeDesignRulesPanel key={`${mainLineId}:${revision.id}`} ref={metadataPanelRef} item={item} revisionId={revision.id} editable={editable && !itemQuery.isError} vendors={masters.vendors} vendorState={vendorCatalogState} onDirtyChange={setMetadataDirty} onSavingChange={setMetadataSaving} onUnknownOutcomeChange={setMetadataUnknownOutcome} /> : <PageState state="empty" message="Create a draft revision to configure Design rules." />
             ) : isClosureSection ? (
               <Surface as="section" className="knowledge-workspace-section">
@@ -842,6 +827,7 @@ export function KnowledgeItemWorkspacePage() {
           dirty={activeDirty} saving={activeSaving}>{savedDetails}</KnowledgeReferenceContextRail>
           : <KnowledgeWorkspaceRail section={activeSection}>{savedDetails}</KnowledgeWorkspaceRail>}
       </div>
+      </KnowledgeSectionNavigation>
 
       <KnowledgeBasketDeletionReturn fallbackFocusRef={workspaceRef} />
       {canPreviewClient && !isMaterial && clientPreviewLineId === mainLineId ? <KnowledgeMainLineClientPreview

@@ -63,6 +63,7 @@ export interface PublishEstimateToClientInput {
   expectedStatus: "draft" | "ready_for_client";
   submittedAt?: Date;
   approveSales?: boolean;
+  revisionReason?: string;
 }
 
 export interface PublishEstimateToClientResult {
@@ -205,7 +206,7 @@ export function createEstimatePublicationService(input: {
       const submittedReview = {
         actorId: publication.actorId,
         action: "submitted",
-        note: "",
+        note: publication.revisionReason ?? "",
         occurredAt: submittedAt
       };
       let resultEstimate = mapPublishedEstimate({
@@ -301,6 +302,7 @@ export function createEstimatePublicationService(input: {
           const roundInput = {
             _id: roundId,
             ...quotationEvidence,
+            ...(publication.revisionReason === undefined ? {} : { revisionReason: publication.revisionReason }),
             ...(currentEstimate.estimation ? { phase: currentEstimate.estimation.phase, requirementsVersion: currentEstimate.estimation.requirementsVersion, ...designBinding } : {}),
             estimateId: publication.estimateId,
             leadId: publication.leadId,
@@ -363,7 +365,7 @@ export function createEstimatePublicationService(input: {
               };
           const transition = await EstimateModel.updateOne(
             publicationEstimateFilter(publication, Boolean(currentEstimate.estimation)),
-            estimateUpdate,
+            { ...estimateUpdate, $unset: { designerDraftContext: 1 } },
             { session }
           );
           if (transition.matchedCount !== 1) publicationConflict();
@@ -398,7 +400,8 @@ export function createEstimatePublicationService(input: {
               estimateStatus: "sent_to_client",
               estimateVersion: publication.expectedEstimateVersion,
               sendGeneration,
-              deliveryStatus: "queued"
+              deliveryStatus: "queued",
+              ...(publication.revisionReason === undefined ? {} : { revisionReason: publication.revisionReason })
             }
           }, session);
           await input.audit.appendInMongoTransaction({

@@ -1,4 +1,3 @@
-import { DesignerCustomCostingTasks } from "./DesignerCustomCostingPage";
 import { ProjectId } from "../../components/projects/ProjectId";
 import {
   AlertTriangle,
@@ -236,7 +235,6 @@ function DesignerDashboardFrame({ name, assignedCount, children }: { name: strin
       description={`Good morning, ${name.split(" ")[0]}. Here’s what needs your eye across active client work.`}
       metadata={assignedCount === undefined ? undefined : <StatusBadge tone="info" label={`${assignedCount} assigned`} />}
     />
-    <DesignerCustomCostingTasks />
     {children}
   </section>;
 }

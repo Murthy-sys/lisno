@@ -1,9 +1,23 @@
 import { model, models, Schema } from "./mongoose.js";
 
+const approvedMainLineSchema = new Schema({
+  name: { type: String, required: true },
+  roomName: { type: String, default: undefined },
+  quantity: { type: Number, required: true, min: 0 },
+  unit: { type: String, default: null }
+}, { _id: false, strict: "throw" });
+
+const designWorkdaysSchema = new Schema({
+  status: { type: String, enum: ["calculated", "tentative", "unavailable"], required: true },
+  workdays: { type: Number, default: null, min: 1 }
+}, { _id: false, strict: "throw" });
+
 const previewSchema = new Schema({
   projectName: { type: String, required: true },
   projectLocation: { type: String, default: null },
   preferredLanguage: { type: String, default: null },
+  approvedMainLines: { type: [approvedMainLineSchema], default: undefined },
+  designWorkdays: { type: designWorkdaysSchema, default: undefined },
   scopeSummary: {
     itemCount: { type: Number, required: true, min: 0 },
     sectionCount: { type: Number, required: true, min: 0 },

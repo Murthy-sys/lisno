@@ -26,6 +26,7 @@ export interface KnowledgeSectionNavigationProps {
   readonly sectionLabels?: Partial<Record<KnowledgeWorkspaceTabKey, string>>;
   readonly className?: string;
   readonly showNavigation?: boolean;
+  readonly showMobileSelect?: boolean;
   readonly onActiveSectionActivate?: () => void;
   readonly onClearSelection?: () => void;
   readonly variant?: "tabs" | "radios";
@@ -43,6 +44,7 @@ export function KnowledgeSectionNavigation({
   sectionLabels = {},
   className = "",
   showNavigation = true,
+  showMobileSelect = true,
   onActiveSectionActivate,
   onClearSelection,
   variant = "tabs"
@@ -163,7 +165,7 @@ export function KnowledgeSectionNavigation({
         </div>
       </div>
 
-      <div className="knowledge-section-select">
+      {showMobileSelect ? <div className="knowledge-section-select">
         <Field id={`${id}-section-select`} label={selectLabel}>
           {(controlProps) => (
             <Select
@@ -191,7 +193,7 @@ export function KnowledgeSectionNavigation({
         {onActiveSectionActivate ? <button type="button" className="ui-button ui-button--secondary knowledge-section-select__return"
           aria-label={`Return to ${sectionLabels[activeSection] ?? KNOWLEDGE_WORKSPACE_TAB_LABELS[activeSection]}`}
           onClick={onActiveSectionActivate}>{sectionLabels[activeSection] ?? KNOWLEDGE_WORKSPACE_TAB_LABELS[activeSection]}</button> : null}
-      </div>
+      </div> : null}
       </> : null}
 
       <section

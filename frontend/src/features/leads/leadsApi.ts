@@ -139,6 +139,9 @@ export interface EstimateDraftInput {
   expectedVersion?: number;
   lineItems: EstimateLineInput[];
 }
+export interface EstimateDraftSaveInput extends EstimateDraftInput {
+  designerDraftContext?: { mode: "add" | "edit"; reason: string; line: { roomId: string; mainLineId: string } | { lineId: string } };
+}
 export type EstimateStatus = "draft" | "pending_manager_assignment" | "pending_designer_approval" | "designer_changes_requested" | "ready_for_client" | "sent_to_client" | "client_changes_requested" | "client_approved";
 export interface EstimationLifecycle {
   workflowVersion: 2 | 3;
@@ -158,6 +161,8 @@ export interface EstimationLifecycle {
   preparationSnapshotId: string | null;
 }
 export interface EstimateDraft extends Omit<EstimateDraftInput, "lineItems"> {
+  designerRemovableLineIds?: string[];
+  designerDraftContext?: { mode: "add" | "edit"; reason: string; lineId: string };
   pmcPaymentSummary?: EstimatePmcPaymentSummary;
   readonly projectNumber?: string | null;
   capabilities?: { canUnlockQuotation: boolean; canPublishQuotation?: boolean; canPrepareQuotationSubmission?: boolean; canChangePricingMode?: boolean };
@@ -194,9 +199,9 @@ export interface SavedEstimate extends EstimateDraft {
 }
 export const getLeadEstimate = (id: string) => apiClient.get<EstimateDraft | null>(`/leads/${encodeURIComponent(id)}/estimate`);
 export const getSavedEstimates = () => apiClient.get<SavedEstimate[]>("/estimates");
-export const saveLeadEstimate = (id: string, input: EstimateDraftInput) => apiClient.put<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate`, input);
-export const submitLeadEstimate = (id: string, expectedVersion?: number, approveSales = false) => apiClient.post<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/submit`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}) });
-export const sendEstimateToClient = (estimateId: string, expectedVersion?: number, approveSales = false) => apiClient.post<EstimateDraft>(`/estimates/${encodeURIComponent(estimateId)}/send-client`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}) });
+export const saveLeadEstimate = (id: string, input: EstimateDraftSaveInput) => apiClient.put<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate`, input);
+export const submitLeadEstimate = (id: string, expectedVersion?: number, approveSales = false, revisionReason?: string) => apiClient.post<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/submit`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}), ...(revisionReason ? { revisionReason } : {}) });
+export const sendEstimateToClient = (estimateId: string, expectedVersion?: number, approveSales = false, revisionReason?: string) => apiClient.post<EstimateDraft>(`/estimates/${encodeURIComponent(estimateId)}/send-client`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}), ...(revisionReason ? { revisionReason } : {}) });
 export const retryEstimateClientEmail = (
   estimateId: string,
   input: { roundId: string; version: number }

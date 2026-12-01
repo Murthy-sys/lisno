@@ -41,8 +41,11 @@ export function createEstimateCustomCostingRouter(auth: AuthService, service: Es
     validateBody(lineCommand.extend({ costs: customCostInputsSchema })),
     async (req, res, next) => { try { res.json({ data: await service.saveDraft(req.authenticatedUser!, String(req.params.estimateId), String(req.params.lineId), req.body) }); } catch (error) { next(error); } });
   router.post("/estimates/:estimateId/custom-costing/lines/:lineId/decision", authenticated, requireOperation("POST /estimates/:estimateId/custom-costing/lines/:lineId/decision"),
-    validateBody(lineCommand.extend({ decision: z.enum(["approve", "request_changes"]), note: z.string().trim().min(1).max(1000).optional() })
-      .refine(value => value.decision !== "request_changes" || !!value.note, { message: "Explain the changes required." })),
+    validateBody(lineCommand.extend({ decision: z.enum(["approve", "request_changes"]), note: z.string().trim().min(1).max(1000).optional(), costs: customCostInputsSchema.optional(), quantity: z.number().finite().positive().optional() })
+      .refine(value => value.decision !== "request_changes" || !!value.note, { message: "Explain the changes required." })
+      .refine(value => value.decision === "approve" || value.costs === undefined, { path: ["costs"], message: "Costs can only be submitted when approving." })
+      .refine(value => value.quantity === undefined || value.decision === "approve" && value.costs !== undefined,
+        { path: ["quantity"], message: "Quantity can only be submitted with a new approved cost." })),
     async (req, res, next) => { try { res.json({ data: await service.decideCost(req.authenticatedUser!, String(req.params.estimateId), String(req.params.lineId), req.body) }); } catch (error) { next(error); } });
   return router;
 }

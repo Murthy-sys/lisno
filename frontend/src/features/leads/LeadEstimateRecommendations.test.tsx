@@ -387,6 +387,53 @@ describe("estimator automatic required and probable recommendations", () => {
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
   });
 
+  it("lets Sales save a pending Custom draft when a required target needs review", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    const { savedInputs, requests } = installReads(false, null, undefined, false, undefined, true,
+      id => id === "line-pop" ? [paintRule({
+        available: false, targetDisplay: { name: "False ceiling painting", unavailableReason: "price_not_configured" }
+      })] : []);
+    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    await user.click(screen.getByRole("radio", { name: /Custom item type for .*POP false ceiling/ }));
+    await screen.findAllByText(/False ceiling painting is required and needs review/);
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems[0]).toMatchObject({
+      mainLineId: "line-pop", included: true, customizationType: "custom", ratePaise: null
+    });
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(requests.filter(request => request.method === "POST")).toEqual([]);
+  });
+
+  it("retains a saved unavailable Custom line and its quantity in the Sales draft", async () => {
+    authState.role = "estimator_sales";
+    const current = structuredClone(catalogue);
+    current.items[0]!.subBaskets[0]!.mainLines = current.items[0]!.subBaskets[0]!.mainLines.filter(item => item.mainLineId !== "line-pop");
+    const draft = savedConfiguredEstimate("old-revision");
+    const { savedInputs } = installReads(false, {
+      ...draft, status: "draft",
+      lineItems: [{ ...draft.lineItems[0], customizationType: "custom", quantity: 40, rate: null, ratePaise: null, amount: null, amountPaise: null }]
+    }, undefined, false, undefined, true, undefined, () => current);
+    const user = userEvent.setup();
+    const rendered = renderWorkspace();
+    const unavailable = await screen.findByRole("region", { name: "Saved items unavailable in current Configuration" });
+    expect(within(unavailable).getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ })).toBeDisabled();
+    expect(within(unavailable).getByText(/Restore it before requesting Designer costing/)).toBeVisible();
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems[0]).toMatchObject({
+      id: "saved-pop", mainLineId: "line-pop", quantity: 40, included: true, customizationType: "custom", ratePaise: null
+    });
+    rendered.unmount();
+    renderWorkspace();
+    const reloaded = await screen.findByRole("region", { name: "Saved items unavailable in current Configuration" });
+    expect(within(reloaded).getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ })).toHaveValue(40);
+    expect(within(reloaded).getByRole("radio", { name: /Custom item type/ })).toBeChecked();
+    await user.click(within(reloaded).getByRole("checkbox", { name: /Include POP false ceiling/ }));
+    expect(screen.queryByRole("region", { name: "Saved items unavailable in current Configuration" })).not.toBeInTheDocument();
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems).toEqual([]);
+  });
+
   it("preserves a manually selected target and its quantity after its requiring source is removed", async () => {
     const user = userEvent.setup();
     const { savedInputs } = installReads(false, null, undefined, false, undefined, true);

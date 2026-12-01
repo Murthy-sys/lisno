@@ -65,6 +65,7 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     const save = async (itemChange: any) => { line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange }); };
     await save({ operation: "add", id: "row-a", value: first });
     await save({ operation: "add", id: "row-b", value: second });
+    expect(line.draftRevision?.category).toBe("work");
     expect((await api.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([{ ...first, id: "row-a" }, { ...second, id: "row-b" }]);
     await save({ operation: "update", id: "row-a", value: { ...first, pricePaise: 12000 } });
     expect(line.draftRevision?.materialItems?.[1]).toEqual({ ...second, id: "row-b" });
@@ -171,6 +172,7 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     let line = await api.createMainLine(admin, "material-basket", { name: "History" });
     const value = await completeMaterial(api);
     for (const id of ["a", "b"]) line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange: { operation: "add", id, value: { ...value, pricePaise: id === "a" ? 10000 : 17000 } } });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material" });
     const rows = line.draftRevision!.materialItems;
     const active = await api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version });
     const historical = await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean();
@@ -179,11 +181,35 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     expect(line.draftRevision?.materialItems).toEqual(rows);
     const duplicate = await api.duplicate(admin, line.mainLineId, { expectedVersion: line.version, name: "Multiple copy" });
     expect(duplicate.draftRevision?.materialItems).toEqual(rows);
-    const { pricePaise, ...incomplete } = value;
+    const { verificationBeforeDelivery, ...incomplete } = value;
     line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", itemChange: { operation: "update", id: "b", value: incomplete } });
     expect(line.blockers).toContainEqual(expect.objectContaining({ message: expect.stringContaining("item b") }));
     await expect(api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version })).rejects.toMatchObject({ code: "KNOWLEDGE_ACTIVATION_BLOCKED" });
     expect(await AiEstimatorKnowledgeRevisionModel.findById(active.activeRevisionId).lean()).toEqual(historical);
+  });
+
+  it("reads and activates an unpriced Material draft despite stored legacy price blockers", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Optional pack price" });
+    const { pricePaise, ...unpriced } = await completeMaterial(api);
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", material: unpriced
+    });
+    const draftId = line.draftRevisionId!;
+    const legacyFinding = { code: "MATERIAL_PRICEPAISE_REQUIRED", sectionKey: "advanced",
+      message: "Price is required for item legacy-material before activation.", blocking: true };
+    await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: draftId }, { $set: { completeness: {
+      percentage: 90, sections: [{ sectionKey: "advanced", state: "needs_attention", findings: [legacyFinding] }],
+      blockers: [legacyFinding], warnings: []
+    } } });
+    const read = await api.getItem(admin, line.mainLineId);
+    expect(read.blockers).toEqual([]);
+    expect(read.draftRevision?.completeness).toMatchObject({ percentage: 100, blockers: [] });
+    const stored = await AiEstimatorKnowledgeRevisionModel.findById(draftId).lean();
+    expect(stored?.completeness.blockers).toEqual([legacyFinding]);
+    const active = await api.activate(admin, line.mainLineId, draftId, { expectedVersion: line.version });
+    expect(active.activeRevisionId).toBe(draftId);
+    expect(active.activeRevision?.materialItems[0]?.pricePaise).toBeUndefined();
   });
 
   it("validates item commands, collection IDs and row-owned references without partial writes", async () => {
@@ -290,6 +316,43 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material" });
     const context = createAiEstimatorKnowledgeContextService();
     await expect(context.resolve(admin, { mainBasketId: "material-basket", mainLineId: line.mainLineId })).rejects.toMatchObject({ code: "MATERIAL_CONFIGURATION_NOT_PRICEABLE" });
+  });
+
+  it("resolves the Work context on the same Material revision when its Work unit is configured", async () => {
+    const item = service();
+    const reference = createAiEstimatorKnowledgeReferenceService({ audit: createAuditService(createMemoryRepository()) });
+    const uom = await reference.createMaster(admin, "uoms", { code: "SQFT", name: "Square feet", decimalScale: 2 });
+    let line = await item.createMainLine(admin, "material-basket", { name: "Work with material" });
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material" });
+    await AiEstimatorKnowledgeSectionModel.updateOne({ mainLineId: line.mainLineId, revisionId: line.draftRevisionId, sectionKey: "overview" },
+      { $set: { payload: { uomId: uom.id }, applicability: "configured" } });
+    const context = createAiEstimatorKnowledgeContextService();
+    await expect(context.resolve(admin, { mainBasketId: "material-basket", mainLineId: line.mainLineId }))
+      .resolves.toMatchObject({ lineage: { revisionId: line.draftRevisionId } });
+  });
+
+  it("checks Work pricing validation when activating a Material revision with configured Work pricing", async () => {
+    const item = service();
+    let line = await item.createMainLine(admin, "material-basket", { name: "Hybrid activation" });
+    const material = await completeMaterial(item);
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", material });
+    await AiEstimatorKnowledgeSectionModel.updateOne({ mainLineId: line.mainLineId, revisionId: line.draftRevisionId, sectionKey: "advanced" },
+      { $set: { applicability: "configured", payload: { modeCalculations: { sub_vendor: { baseRatePaise: 2500 } } } } });
+    await expect(item.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version }))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR", fields: { "payload.modeCalculations.pmc": expect.any(String) } });
+  });
+
+  it("checks saved Material references when activating a Work revision", async () => {
+    const item = service();
+    let line = await item.createMainLine(admin, "material-basket", { name: "Work activation with material" });
+    const material = await completeMaterial(item);
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", itemChange: { operation: "add", id: "material-row", value: material } });
+    expect(line.draftRevision?.category).toBe("work");
+    await AiEstimatorKnowledgeMaterialOptionModel.deleteOne({ _id: material.brandId });
+    await expect(item.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version }))
+      .rejects.toMatchObject({ code: "INVALID_MATERIAL_REFERENCE", fields: { brandId: "Option is unavailable." } });
   });
 
   it("validates route bodies and protects Material endpoints", async () => {

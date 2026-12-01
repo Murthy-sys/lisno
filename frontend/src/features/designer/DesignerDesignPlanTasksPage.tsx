@@ -41,6 +41,7 @@ import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
 import { currentProjectWorkflowStage, workflowStageNextStep, workflowStageStatus } from "../workflow/projectWorkflowSelectors";
 import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQueries";
 import { DesignTeamPicker } from "./DesignTeamPicker";
+import { DesignerEstimateChangeDrawer } from "./DesignerEstimateChangeDrawer";
 
 const statusLabels: Record<DesignPlanStatus, string> = {
   pending_assignment: "Awaiting assignment",
@@ -104,6 +105,9 @@ export function DesignerDesignPlanTasksPage() {
   const { user, reviewSession } = useAuth();
   const [searchParams] = useSearchParams();
   const [timelineContainer, setTimelineContainer] = useState<HTMLDivElement | null>(null);
+  const [activeEstimateDrawer, setActiveEstimateDrawer] = useState<string | null>(null);
+  const estimateDrawerTrigger = useRef<HTMLButtonElement>(null);
+  const projectTitle = useRef<HTMLHeadingElement>(null);
   const tasks = useQuery({
     queryKey: [...projectWorkflowKeys.designerPlans, user?.id ?? null, user?.role ?? null, reviewSession?.id],
     queryFn: getDesignerPlanTasks,
@@ -139,6 +143,9 @@ export function DesignerDesignPlanTasksPage() {
   const quotationApprovalState = task?.estimationWorkflowVersion === 3
     ? task.quotationApprovalState ?? "source_issue"
     : undefined;
+  const estimateDrawerKey = task ? JSON.stringify([user?.id, reviewSession?.id, task.projectId, task.estimateId, task.leadId]) : null;
+  const canOpenEstimateDrawer = quotationApprovalState !== undefined &&
+    ["initial_current", "revision_draft", "revision_changes_requested"].includes(quotationApprovalState);
   const currentQuotationApproved = task?.estimationWorkflowVersion !== 3 || currentQuotationIsApproved(task);
   const atUploadStage = Boolean(uploadStage && currentStage?.id === uploadStage.id);
   const showDesignSection = Boolean(uploadStage && (atUploadStage || workflowStageStatus(uploadStage) === "completed"));
@@ -211,7 +218,7 @@ export function DesignerDesignPlanTasksPage() {
                   <span className="designer-plan-project__symbol"><SidebarIcon destination="/designer/design-plans" name="organization" /></span>
                   <div>
                     <p className="eyebrow">Design flow</p>
-                    <h2 id="designer-plan-project-title">{task.projectName}</h2>
+                    <h2 id="designer-plan-project-title" ref={projectTitle} tabIndex={-1}>{task.projectName}</h2>
                     <ProjectId projectNumber={task.projectNumber} />
                   </div>
                 </div>
@@ -221,7 +228,12 @@ export function DesignerDesignPlanTasksPage() {
                     : <StatusBadge tone={statusTones[task.status]} label={statusLabels[task.status]} />}
                   {task.projectId ? <><KeyCollectionHeader projectId={task.projectId} projectName={task.projectName} /><ProjectStatusButton projectId={task.projectId} projectName={task.projectName} presentation="chip" showTaskCount /></> : null}
                   {task.estimationWorkflowVersion === 2 && task.leadId ? <Link className="designer-plan-project__estimate ui-button ui-button--secondary" to={`/estimator-sales/leads/${encodeURIComponent(task.leadId)}/estimate`}>Review and edit post-estimate</Link> : null}
-                  {task.estimationWorkflowVersion === 3 && task.canEditQuotation && task.leadId && !tasks.isFetching && tasks.isFetchedAfterMount ? <Link className="designer-plan-project__estimate ui-button ui-button--primary" to={`/estimator-sales/leads/${encodeURIComponent(task.leadId)}/estimate`}>{["initial_current", "revision_draft", "revision_changes_requested"].includes(quotationApprovalState!) ? "Add / edit estimate items" : "View estimate"}</Link> : null}
+                  {task.estimationWorkflowVersion === 3 && task.canEditQuotation && task.leadId && !tasks.isFetching && tasks.isFetchedAfterMount
+                    ? canOpenEstimateDrawer
+                      ? <Button className="designer-plan-project__estimate" ref={estimateDrawerTrigger} aria-haspopup="dialog"
+                          onClick={() => setActiveEstimateDrawer(estimateDrawerKey)}>Add / edit estimate items</Button>
+                      : <Link className="designer-plan-project__estimate ui-button ui-button--primary" to={`/estimator-sales/leads/${encodeURIComponent(task.leadId)}/estimate`}>View estimate</Link>
+                    : null}
                   {task.estimationWorkflowVersion === 3 && !task.canEditQuotation ? <Link className="designer-plan-project__estimate ui-button ui-button--secondary" to={`/projects/${encodeURIComponent(task.projectId)}/quotation`}>View saved estimation</Link> : null}
                 </div>
               </div>
@@ -234,6 +246,12 @@ export function DesignerDesignPlanTasksPage() {
               {task.estimationWorkflowVersion === 2 ? <p className="designer-plan-workspace__notice">Design starts after pre-estimate approval. Initial payment is confirmed after design and final estimate approval.</p> : null}
               {task.scopeReconciliation?.required ? <DesignScopeReconciliation key={`${task.id}:${task.designPlanVersion}:${task.scopeReconciliation.designScopeRevision}`} task={task} /> : null}
             </Surface>
+            {task.estimationWorkflowVersion === 3 && task.canEditQuotation && task.leadId && activeEstimateDrawer !== null &&
+              activeEstimateDrawer === estimateDrawerKey
+              ? <DesignerEstimateChangeDrawer key={activeEstimateDrawer} leadId={task.leadId} projectId={task.projectId} estimateId={task.estimateId}
+                onClose={() => setActiveEstimateDrawer(null)}
+                  returnFocusRef={estimateDrawerTrigger} fallbackFocusRef={projectTitle} />
+              : null}
 
             {task.estimationWorkflowVersion === 3 ? <DesignTeamPicker key={`team-${task.projectId}`} projectId={task.projectId} /> : null}
 

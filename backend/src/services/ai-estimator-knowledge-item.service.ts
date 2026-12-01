@@ -783,7 +783,8 @@ export function createAiEstimatorKnowledgeItemService(
         if (!line || !revision) notFound();
         if (line.status === "archived" || line.draftRevisionId !== revisionId || revision.status !== "draft") immutableHistory();
         if (line.version !== expectedVersion) versionConflict();
-        const category = procurement ? revision.category === "material" ? "material" : "work" : command.category;
+        const editsMaterialItems = Boolean(command.itemChange || command.brandSelection);
+        const category = procurement || editsMaterialItems ? revision.category ?? "work" : command.category;
         if (command.material !== undefined && revision.materialItems !== undefined) {
           throw new ApiError(409, "MATERIAL_ITEMS_CLIENT_UPDATE_REQUIRED", "Refresh Configuration before saving Material items with this client.");
         }
@@ -1655,20 +1656,27 @@ export async function activateKnowledgeRevisionInSession(options: {
   if (line.draftRevisionId !== revisionId || revision.status !== "draft") immutableHistory();
   const rows = sectionDocuments.map((row) => asRow(row)!);
   const isMaterial = revision.category === "material";
-  if (isMaterial) {
-    for (const item of normalizedMaterialItems(revision.material as KnowledgeRevision["material"], revision.materialItems as KnowledgeRevision["materialItems"])) {
-      await validateMaterialReferences(item, mainLineId, session);
-    }
+  const material = revision.material as KnowledgeRevision["material"];
+  const materialItems = revision.materialItems as KnowledgeRevision["materialItems"];
+  for (const item of normalizedMaterialItems(material, materialItems)) {
+    await validateMaterialReferences(item, mainLineId, session);
   }
-  else {
+  const hasWorkConfiguration = !isMaterial || expandKnowledgeModeTierRows(rows).some(row =>
+    isKnowledgeModeSection(row.sectionKey) && row.applicability === "configured");
+  if (hasWorkConfiguration) {
     await fenceDimensionUom(payloadFor(rows.find(row => row.sectionKey === "overview")), session);
     await validateRevisionRelationships(mainLineId, rows, session, undefined, options.pendingGraph);
   }
-  const completeness = isMaterial ? materialCompleteness(revision.material as KnowledgeRevision["material"], revision.materialItems as KnowledgeRevision["materialItems"]) : completenessForRows(mainLineId, rows);
-  const graphIssues = isMaterial ? [] : sectionGraphIssues(rows);
-  if (graphIssues.length > 0 || completeness.blockers.length > 0) {
+  const workCompleteness = hasWorkConfiguration ? completenessForRows(mainLineId, rows) : null;
+  const completeness = isMaterial ? materialCompleteness(material, materialItems) : workCompleteness!;
+  const blockers = [...new Set([
+    ...completeness.blockers.map(finding => finding.code),
+    ...(isMaterial ? workCompleteness?.blockers.map(finding => finding.code) ?? [] : []),
+    ...(hasWorkConfiguration ? sectionGraphIssues(rows) : [])
+  ])];
+  if (blockers.length > 0) {
     throw new ApiError(422, "KNOWLEDGE_ACTIVATION_BLOCKED", "Required knowledge is incomplete or invalid.", {
-      activation: [...completeness.blockers.map((finding) => finding.code), ...graphIssues].join(",")
+      activation: blockers.join(",")
     });
   }
   const occurredAt = typeof options.occurredAt === "function" ? options.occurredAt() : options.occurredAt;
@@ -2902,7 +2910,7 @@ async function buildItemSummary(
       }).select({ vendorId: 1 }).lean().exec();
   const revision = asRow(revisionDocument);
   const overview = payloadFor(asRow(overviewDocument));
-  const completeness = revision ? completenessDto(revision.completeness, revision.category === "material") : emptyCompleteness(requiredString(line._id), line.itemType === "temporary" ? "temporary" : "main_line");
+  const completeness = revision ? revisionCompletenessDto(revision) : emptyCompleteness(requiredString(line._id), line.itemType === "temporary" ? "temporary" : "main_line");
   return {
     id: requiredString(line._id),
     basketId: requiredString(line.basketId),
@@ -2973,7 +2981,7 @@ function revisionDto(row: Row): KnowledgeRevision {
     materialItems: normalizedMaterialItems(row.material as KnowledgeRevision["material"], row.materialItems as KnowledgeRevision["materialItems"]),
     sourceRevisionId: optionalString(row.sourceRevisionId) ?? null,
     contentDigest: optionalString(row.contentDigest) ?? null,
-    completeness: completenessDto(row.completeness, row.category === "material"),
+    completeness: revisionCompletenessDto(row),
     version: requiredInteger(row.version),
     createdById: requiredString(row.createdById),
     updatedById: requiredString(row.updatedById),
@@ -3170,6 +3178,13 @@ function emptyCompleteness(mainLineId: string, itemType?: "main_line" | "tempora
       payload: {}
     }))
   });
+}
+
+function revisionCompletenessDto(row: Row): KnowledgeCompletenessSummary {
+  if (row.category === "material" && row.status === "draft") {
+    return materialCompleteness(row.material as KnowledgeRevision["material"], row.materialItems as KnowledgeRevision["materialItems"]);
+  }
+  return completenessDto(row.completeness, row.category === "material");
 }
 
 function completenessDto(value: unknown, material = false): KnowledgeCompletenessSummary {

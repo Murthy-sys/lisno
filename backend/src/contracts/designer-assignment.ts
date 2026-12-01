@@ -61,6 +61,8 @@ export interface DesignerAssignmentInboxItem {
   projectLocation: string | null;
   preferredLanguage: ProjectLanguage | null;
   scopeSummary: { itemCount: number; sectionCount: number; roomCount: number };
+  approvedMainLines?: { name: string; roomName?: string | null; quantity: number; unit?: string | null }[];
+  designWorkdays?: { status: "calculated" | "tentative" | "unavailable"; workdays: number | null };
   status: DesignerAssignmentRequestStatus;
   version: number;
   createdAt: string;

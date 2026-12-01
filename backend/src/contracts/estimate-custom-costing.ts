@@ -125,6 +125,9 @@ export interface CustomCostingLine {
   specification: string | null;
   unit: string;
   quantity: number;
+  canEditQuantity?: boolean;
+  quantityDecimalScale?: number;
+  quantityEditBlocker?: string;
   pricingMode: "sub_vendor" | "pmc" | "in_house" | null;
   modeTier: string | null;
   included: boolean;
@@ -180,10 +183,17 @@ export interface CustomCostingSuggestions {
 }
 
 /** Invitation previews do not grant access to the general estimate or project. */
+export interface CustomCostingProjectDuration {
+  status: "calculated" | "tentative" | "unavailable";
+  workdays: number | null;
+}
+
 export interface CustomCostingInboxItem extends Omit<CustomCostingRequest, "canCancel"> {
   projectLocation: string | null;
   preferredLanguage: ProjectLanguage | null;
   scopeSummary: { itemCount: number; roomCount: number };
+  projectDuration?: CustomCostingProjectDuration;
+  mainLines?: { name: string; quantity: number }[];
   canDecide: boolean;
   canOpenWorkspace: boolean;
   blockedReason: string | null;
@@ -232,5 +242,9 @@ export interface SaveCustomCostDraftInput extends CustomCostingLineCommand {
 
 export interface DecideCustomCostInput extends CustomCostingLineCommand {
   decision: "approve" | "request_changes";
+  /** Optional new costs to apply atomically with approval. */
+  costs?: CustomCostInputs;
+  /** Optional quantity to save with a newly entered price. */
+  quantity?: number;
   note?: string;
 }

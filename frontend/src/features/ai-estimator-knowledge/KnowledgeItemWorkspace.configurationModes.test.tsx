@@ -106,7 +106,7 @@ beforeEach(() => {
     const materialItems = change?.operation === "add" ? [...oldItems, { id: change.id, ...change.value }]
       : change?.operation === "update" ? oldItems.map(item => item.id === change.id ? { id: change.id, ...change.value } : item)
       : change?.operation === "remove" ? oldItems.filter(item => item.id !== change.id) : undefined;
-    row.item = { ...row.item, version: row.item.version + 1, draftRevision: { ...row.item.draftRevision!, category: input.category,
+    row.item = { ...row.item, version: row.item.version + 1, draftRevision: { ...row.item.draftRevision!, category: change || input.brandSelection ? row.item.draftRevision?.category : input.category,
       ...(input.material === undefined ? {} : { material: input.material }), ...(materialItems === undefined ? {} : { material: null, materialItems }) } };
     return structuredClone(row.item);
   });
@@ -137,25 +137,27 @@ beforeEach(() => {
 });
 
 describe("independent Configuration modes", () => {
-  it("defaults legacy items to Work and saves the Material category while preserving Work configuration", async () => {
+  it("switches between Work and Material without writing to Configuration", async () => {
     const user = userEvent.setup();
-    const work = structuredClone(store.get("line-a")!.advanced);
-    const view = renderWorkspace();
-    expect(await screen.findByRole("radio", { name: "Work" })).toBeChecked();
-    await user.click(screen.getByRole("radio", { name: "Material" }));
+    const work = structuredClone(store.get("line-a"));
+    renderWorkspace();
+    const tabList = await screen.findByRole("tablist", { name: "Main Line configuration" });
+    const workTab = within(tabList).getByRole("tab", { name: "Work", selected: true });
+    workTab.focus();
+    await user.keyboard("{ArrowRight}");
+    const materialTab = within(tabList).getByRole("tab", { name: "Material", selected: true });
+    expect(materialTab).toHaveFocus();
     await screen.findByRole("region", { name: "Material Mode" });
     expect(modeTabs()).toEqual(["Mode"]);
-    expect(store.get("line-a")!.item.draftRevision?.category).toBe("material");
-    expect(store.get("line-a")!.advanced).toEqual(work);
-    view.unmount(); renderWorkspace();
-    expect(await screen.findByRole("radio", { name: "Material" })).toBeChecked();
-    await user.click(screen.getByRole("radio", { name: "Work" }));
+    await user.click(workTab);
     await screen.findByRole("tab", { name: "Overview" });
-    expect(store.get("line-a")!.advanced).toEqual(work);
+    expect(api.updateKnowledgeMaterialConfiguration).not.toHaveBeenCalled();
+    expect(store.get("line-a")).toEqual(work);
   });
   it("saves dirty Material changes before switching to Work and restores them when reopened", async () => {
-    const user = userEvent.setup(); renderWorkspace();
-    await user.click(await screen.findByRole("radio", { name: "Material" }));
+    const user = userEvent.setup(); const view = renderWorkspace();
+    const original = structuredClone(store.get("line-a"));
+    await user.click(await screen.findByRole("tab", { name: "Material" }));
     const panel = await screen.findByRole("region", { name: "Material Mode" });
     await user.type(within(panel).getByRole("textbox", { name: "Description" }), "Delivery board");
     await user.type(within(panel).getByRole("combobox", { name: "Pack size" }), "Box of 12 XL");
@@ -164,21 +166,17 @@ describe("independent Configuration modes", () => {
     await user.click(within(panel).getByRole("checkbox", { name: /brand/i }));
     await user.keyboard("{Escape}");
     await user.type(within(panel).getByRole("textbox", { name: "MOQ (minimum order quantity)" }), "3");
-    await user.click(screen.getByRole("radio", { name: "Work" }));
+    await user.click(screen.getByRole("tab", { name: "Work" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Save changes" }));
     await screen.findByRole("tab", { name: "Overview" });
     expect(store.get("line-a")!.item.draftRevision?.materialItems?.[0]).toMatchObject({ description: "Delivery board", packSize: "Box of 12 XL", minimumOrderQuantity: 3 });
-    await user.click(screen.getByRole("radio", { name: "Material" }));
+    expect(api.updateKnowledgeMaterialConfiguration).toHaveBeenCalledTimes(1);
+    expect(store.get("line-a")!.item.draftRevision?.category).toBe(original?.item.draftRevision?.category);
+    expect(store.get("line-a")!.advanced).toEqual(original?.advanced);
+    view.unmount(); view.client.clear(); renderWorkspace();
+    await user.click(await screen.findByRole("tab", { name: "Material" }));
     expect(await screen.findByRole("textbox", { name: "Description" })).toHaveValue("");
     expect(within(screen.getByRole("table", { name: "Saved material items" })).getByRole("row", { name: /Delivery board/ })).toHaveTextContent("Box of 12 XL");
-  });
-  it("keeps the current category when a category save fails", async () => {
-    const user = userEvent.setup(); renderWorkspace();
-    vi.mocked(api.updateKnowledgeMaterialConfiguration).mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT", "Stale item"));
-    await user.click(await screen.findByRole("radio", { name: "Material" }));
-    await screen.findByText("This configuration changed elsewhere. Refresh the saved item before changing its type.");
-    expect(screen.getByRole("radio", { name: "Work" })).toBeChecked();
-    expect(screen.queryByRole("region", { name: "Material Mode" })).not.toBeInTheDocument();
   });
   it.each(["main_line", "temporary"] as const)("saves and reopens both selection-needed choices for a %s without changing other Main Lines or modes", async itemType => {
     const row = store.get("line-a")!;
@@ -443,7 +441,7 @@ describe("independent Configuration modes", () => {
     expect(within(inner).getByRole("radio", { name: "Signature Mode" })).toHaveAttribute("tabindex", "0");
     expect(screen.queryByRole("tablist", { name: "Mode selection" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Configuration mode" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    expect(within(screen.getByRole("tabpanel", { name: "Work" })).getAllByRole("tabpanel")).toHaveLength(1);
     expect(screen.getByRole("tabpanel", { name: "Mode" })).toBeVisible();
     expect(screen.queryByRole("radio", { name: "Default Mode" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Default Mode" })).not.toBeInTheDocument();
@@ -459,7 +457,7 @@ describe("independent Configuration modes", () => {
     expect(screen.getByRole("button", { name: "Save Premium Mode" })).toBeDisabled();
     expect(store.get("line-a")!.advanced.premium.modeDescription).toBe("premium saved line-a");
     expect(screen.getByRole("tab", { name: "Mode" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    expect(within(screen.getByRole("tabpanel", { name: "Work" })).getAllByRole("tabpanel")).toHaveLength(1);
     expect(selector).toHaveValue("mode");
     expect(api.updateKnowledgeSection).not.toHaveBeenCalled();
   });
@@ -759,7 +757,7 @@ describe("independent Configuration modes", () => {
     else await user.click(returnControl);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Premium Mode" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    expect(within(screen.getByRole("tabpanel", { name: "Work" })).getAllByRole("tabpanel")).toHaveLength(1);
     expect(screen.getByRole("tabpanel", { name: "Mode" })).toBeVisible();
     expect(within(screen.getByRole("radiogroup", { name: "Mode selection" })).queryByRole("radio", { checked: true })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Return to Mode" })).not.toBeInTheDocument();

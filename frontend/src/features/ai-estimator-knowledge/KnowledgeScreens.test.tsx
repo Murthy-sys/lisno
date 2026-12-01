@@ -1440,7 +1440,7 @@ describe("temporary item workspace", () => {
     renderRoute(<KnowledgeItemWorkspacePage />, "/admin/configuration/estimation/items/line-1", "/admin/configuration/estimation/items/:itemId");
     await screen.findByRole("heading", { name: "Wall panelling" });
     expect(screen.getByText("Temporary item · Must be completed")).toBeVisible();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    expect(within(screen.getByRole("tablist", { name: "Configuration sections" })).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Overview", "Mode", "Recommendation & Exclusions", "Quality Parameter", "Design", "Basket closure priority"
     ]);
     await doneFocusedEditing(user);
@@ -1452,7 +1452,7 @@ describe("temporary item workspace", () => {
     const recommendations = screen.getByRole("tab", { name: "Recommendation & Exclusions" });
     expect(recommendations).toHaveFocus();
     expect(recommendations).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("tabpanel")).toHaveAccessibleName("Recommendation & Exclusions");
+    expect(await screen.findByRole("tabpanel", { name: "Recommendation & Exclusions" })).toBeVisible();
     await openSavedDetails(user);
     const saved = screen.getByRole("region", { name: "Recommendation & Exclusions saved summary" });
     await waitFor(() => expect(saved).toHaveTextContent("Not configured"));

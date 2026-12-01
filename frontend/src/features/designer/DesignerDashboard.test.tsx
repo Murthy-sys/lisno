@@ -393,43 +393,70 @@ function installDashboardApi(options?: {
 }
 
 describe("DesignerDashboard", () => {
-  it("shows Custom costing as an actionable task without any assigned design project", async () => {
+  it("opens actionable Custom costing from the header without an assigned design project", async () => {
     tokenStorage.set("designer-token");
     const api = installDashboardApi({ empty: true, customCosting: true });
     const user = userEvent.setup();
-    renderApp(["/designer"]);
-    const tasks = await screen.findByRole("region", { name: "Custom item costing" });
-    const accept = await within(tasks).findByRole("button", { name: "Accept costing request for Harbour House" });
+    const view = renderApp(["/designer"]);
+    const trigger = await screen.findByRole("button", { name: "Custom item costing (1)" });
     expect(await screen.findByText("No design projects assigned")).toBeVisible();
-    expect(within(tasks).getByRole("heading", { name: "Harbour House", level: 3 })).toBeVisible();
-    expect(within(tasks).queryByRole("link", { name: "Open costing for Harbour House" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Custom item costing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept costing request for Harbour House" })).not.toBeInTheDocument();
     expect(api.getCostingReads()).toBe(1);
+
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Custom item costing" });
+    const accept = await within(dialog).findByRole("button", { name: "Accept costing request for Harbour House" });
+    expect(within(dialog).getByRole("heading", { name: "Harbour House", level: 3 })).toBeVisible();
+    expect(within(dialog).queryByRole("link", { name: "Open costing for Harbour House" })).not.toBeInTheDocument();
+    expect(api.getCostingDecisions()).toEqual([]);
     await user.click(accept);
-    expect(await within(tasks).findByRole("link", { name: "Open costing for Harbour House" })).toHaveAttribute("href", "/designer/custom-costing/estimate-one");
+    expect(await within(dialog).findByRole("link", { name: "Open costing for Harbour House" })).toHaveAttribute("href", "/designer/custom-costing/estimate-one");
     expect(api.getCostingDecisions()).toEqual([{ decision: "accept", expectedVersion: 1, idempotencyKey: expect.any(String) }]);
-    expect(within(tasks).queryByRole("textbox", { name: /Base cost/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox", { name: /Base cost/ })).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("link", { name: "View all costing requests" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/designer/custom-costing"));
+    expect(screen.queryByRole("dialog", { name: "Custom item costing" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Open costing for Harbour House" })).toBeVisible();
   });
 
-  it("keeps Custom costing tasks available when project loading fails", async () => {
+  it("closes the costing popup and returns focus while project loading has failed", async () => {
     tokenStorage.set("designer-token");
-    installDashboardApi({ failProjectsOnce: true, customCosting: true });
+    const api = installDashboardApi({ failProjectsOnce: true, customCosting: true });
+    const user = userEvent.setup();
     renderApp(["/designer"]);
+    const trigger = await screen.findByRole("button", { name: "Custom item costing (1)" });
     expect(await screen.findByText("We couldn't load your designer workspace.")).toBeVisible();
-    expect(await screen.findByRole("button", { name: "Accept costing request for Harbour House" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Custom item costing", level: 2 })).toBeVisible();
+
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    let dialog = await screen.findByRole("dialog", { name: "Custom item costing" });
+    expect(await within(dialog).findByRole("button", { name: "Accept costing request for Harbour House" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "Custom item costing" })).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    dialog = await screen.findByRole("dialog", { name: "Custom item costing" });
+    await user.click(within(dialog).getByRole("button", { name: "Close Custom item costing" }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "Custom item costing" })).not.toBeInTheDocument();
+    expect(api.getCostingDecisions()).toEqual([]);
   });
 
-  it("removes cached costing task details when access is revoked", async () => {
+  it("removes cached costing request details when access is revoked", async () => {
     tokenStorage.set("designer-token");
     const api = installDashboardApi({ empty: true, customCosting: true });
+    const user = userEvent.setup();
     const view = renderApp(["/designer"]);
-    const tasks = await screen.findByRole("region", { name: "Custom item costing" });
-    expect(await within(tasks).findByText("Harbour House")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Custom item costing (1)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Custom item costing" });
+    expect(await within(dialog).findByText("Harbour House")).toBeVisible();
     api.revokeCostingAccess();
     await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["estimate-custom-costing"] }); });
-    expect(await within(tasks).findByText("Your current access does not allow these costing requests.")).toBeVisible();
-    expect(within(tasks).queryByText("Harbour House")).not.toBeInTheDocument();
-    expect(within(tasks).queryByRole("button", { name: /Accept costing request/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Harbour House")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Accept costing request/ })).not.toBeInTheDocument();
   });
 
   it("opens assigned projects before an approved estimate has created any design task", async () => {

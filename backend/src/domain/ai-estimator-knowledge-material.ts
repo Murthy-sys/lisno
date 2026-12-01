@@ -67,13 +67,13 @@ export function normalizedMaterialItems(material: KnowledgeMaterialConfiguration
 
 export function materialCompleteness(material: KnowledgeMaterialConfiguration | null | undefined,
   materialItems?: readonly KnowledgeMaterialItem[]): KnowledgeCompletenessSummary {
-  const labels: Record<keyof KnowledgeMaterialConfiguration, string> = {
+  const labels: Record<Exclude<keyof KnowledgeMaterialConfiguration, "pricePaise">, string> = {
     description: "Description", brandId: "Brand", packSize: "Pack size", minimumOrderQuantity: "Minimum order quantity",
     verificationBeforeDelivery: "Verification before delivery", verificationAfterDelivery: "Verification after delivery",
-    leadTime: "Lead time", stockCheckRequired: "Stock check requirement", materialTypeId: "Material type", pricePaise: "Price"
+    leadTime: "Lead time", stockCheckRequired: "Stock check requirement", materialTypeId: "Material type"
   };
   const items = normalizedMaterialItems(material, materialItems);
-  const findings = items.flatMap(item => (Object.keys(labels) as (keyof KnowledgeMaterialConfiguration)[])
+  const findings = items.flatMap(item => (Object.keys(labels) as (keyof typeof labels)[])
     .filter(key => item[key] === undefined || item[key] === null)
     .map(key => ({ code: `MATERIAL_${key.toUpperCase()}_REQUIRED`, sectionKey: "advanced" as const,
       message: `${labels[key]} is required for item ${item.id} before activation.`, blocking: true })));

@@ -648,9 +648,13 @@ async function projectLines(
       String(section.mainLineId) === id && projectKnowledgeModeTierSection(section, tier).applicability === "configured");
     const additionalModeReady = applicableTiers.some(tier => tier !== "signature" &&
       (sectionConfigured(advanced, tier) || sectionConfigured(pricing, tier)));
-    if (String(revision?.mainLineId) !== id || revision?.status !== source.status || revision.category === "material" ||
+    // Material revisions can retain the Work mode on the same revision. Their
+    // stored completeness describes Material rows, so check the Work sections.
+    const materialWorkReady = applicableTiers.some(tier => sectionConfigured(advanced, tier) || sectionConfigured(pricing, tier));
+    if (String(revision?.mainLineId) !== id || revision?.status !== source.status ||
       !Number.isSafeInteger(revision.version) || Number(revision.version) < 1 ||
-      (raw.status !== "active" && !hasReadyOverviewAndMode(revision.completeness, additionalModeReady)) || !uom ||
+      (revision.category === "material" ? !materialWorkReady
+        : raw.status !== "active" && !hasReadyOverviewAndMode(revision.completeness, additionalModeReady)) || !uom ||
       typeof uom.code !== "string" || !uom.code ||
       typeof uom.name !== "string" || !uom.name ||
       !Number.isSafeInteger(uom.decimalScale) || Number(uom.decimalScale) < 0 || Number(uom.decimalScale) > 3) continue;

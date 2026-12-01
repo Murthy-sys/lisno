@@ -2305,9 +2305,24 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       items: { type: "array", items: { $ref: "#/components/schemas/ProjectIntakeRecord" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
     } },
-    NumberedEstimateRecord: { type: "object", additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES },
+    DesignerDraftContext: {
+      type: "object", additionalProperties: false, required: ["mode", "reason", "lineId"],
+      description: "Saved working-copy context returned only to the assigned primary Designer while the matching draft is editable.",
+      properties: {
+        mode: { type: "string", enum: ["add", "edit"] },
+        reason: { type: "string", minLength: 1, maxLength: 2000 },
+        lineId: { type: "string", minLength: 1, maxLength: 128 }
+      }
+    },
+    NumberedEstimateRecord: { type: "object", additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES,
+      designerDraftContext: { $ref: "#/components/schemas/DesignerDraftContext" },
+      designerRemovableLineIds: { type: "array", uniqueItems: true, items: id,
+        description: "Working-copy lines absent from the last approved scope, including excluded draft lines that can be re-added. Scoped to the assigned Designer's editable detail and save responses. Empty when identity cannot be verified." } },
       description: "Existing authorized estimate response with its canonical Lead project number. V3 staff GET/save responses include actor-scoped capabilities: canChangePricingMode permits assigned Sales initially or the assigned primary Designer after initial Client approval, subject to edit locks and item eligibility; canPrepareQuotationSubmission permits the assigned primary Designer to begin saving and submitting an editable post-approval revision, including unsaved changes; canPublishQuotation applies only to publication of the already-saved quotation. Preparation never bypasses save or publication validation. Other estimate fields retain their existing contracts." },
-    NullableNumberedEstimateRecord: { type: "object", nullable: true, additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES },
+    NullableNumberedEstimateRecord: { type: "object", nullable: true, additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES,
+      designerDraftContext: { $ref: "#/components/schemas/DesignerDraftContext" },
+      designerRemovableLineIds: { type: "array", uniqueItems: true, items: id,
+        description: "Working-copy lines absent from the last approved scope, including excluded draft lines that can be re-added. Scoped to the assigned Designer's editable detail and save responses. Empty when identity cannot be verified." } },
       description: "The existing estimate with its canonical Lead project number, or null before an estimate exists. V3 staff reads include actor-scoped capabilities.canChangePricingMode for assigned Sales initially or the primary Designer after initial Client approval, and capabilities.canPrepareQuotationSubmission for the assigned primary Designer's editable post-approval save-and-submit action; capabilities.canPublishQuotation remains the authority to publish the already-saved quotation. Capabilities are revalidated by their respective mutation paths." },
     NumberedEstimateList: { type: "array", items: { $ref: "#/components/schemas/NumberedEstimateRecord" } },
     AdminProjectStatusCounts: {
@@ -2975,6 +2990,19 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             mainBasketId: { type: "string", minLength: 1 }, classification: { type: "string", enum: ["standard", "special"] }
           } }, description: "When supplied, contains exactly one classification for every selected Main Basket. Omission preserves saved classifications or defaults new baskets to Standard." },
         expectedVersion: { type: "integer", minimum: 1, description: "Required when updating an existing configured estimate or selected Main Baskets. Rejects stale draft saves." },
+        designerDraftContext: {
+          type: "object", additionalProperties: false, required: ["mode", "reason", "line"],
+          description: "Optional resume context for the assigned primary Designer's editable version-3 post-approval draft.",
+          properties: {
+            mode: { type: "string", enum: ["add", "edit"] },
+            reason: { type: "string", minLength: 1, maxLength: 2000 },
+            line: { oneOf: [
+              { type: "object", additionalProperties: false, required: ["lineId"], properties: { lineId: { type: "string", minLength: 1, maxLength: 128 } } },
+              { type: "object", additionalProperties: false, required: ["roomId", "mainLineId"],
+                properties: { roomId: { type: "string", minLength: 1, maxLength: 128 }, mainLineId: { type: "string", minLength: 1, maxLength: 128 } } }
+            ] }
+          }
+        },
         lineItems: { type: "array", items: { $ref: "#/components/schemas/EstimateLineInput" } }
       }
     },

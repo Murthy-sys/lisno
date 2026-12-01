@@ -125,6 +125,15 @@ describe("current-main-line default Mode configuration", { timeout: 30_000 }, ()
     expect((await base.item.getSubBasketMargins(actor, basket.id, sub.id)).modes.pmc.mismatchCount).toBeNull();
   });
 
+  it("keeps Work margins from the same current revision categorized as Material", async () => {
+    const { basket, sub, source } = await fixture();
+    const before = await base.item.getSubBasketMargins(actor, basket.id, sub.id);
+    await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: source.draftRevisionId }, { $set: { category: "material" } });
+    const after = await base.item.getSubBasketMargins(actor, basket.id, sub.id);
+    expect(after.source?.mainLineId).toBe(source.mainLineId);
+    expect(after.sourceConfiguration).toEqual(before.sourceConfiguration);
+  });
+
   it("projects source revision prices and inherited UOM in the reviewed snapshot", async () => {
     const { basket, sub, source } = await fixture();
     const uom = await sourceUom(source);

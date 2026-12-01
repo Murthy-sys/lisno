@@ -13,6 +13,7 @@ export function LineItemRow({
   specification,
   options,
   disabled,
+  selectionEditable = true,
   onToggle,
   onSpecChange,
   onQuantityChange,
@@ -31,6 +32,7 @@ export function LineItemRow({
   specification: string;
   options: readonly string[];
   disabled?: boolean;
+  selectionEditable?: boolean;
   onToggle: () => void;
   onSpecChange: (value: string) => void;
   onQuantityChange: (value: number) => void;
@@ -53,14 +55,14 @@ export function LineItemRow({
   return (
     <div className={`estimate-line-row flex flex-col gap-2 border-b border-[var(--color-primary)]/8 px-4 py-2 last:border-b-0 md:flex-row md:flex-wrap md:items-center md:gap-3 ${included ? "" : "opacity-50"}`}>
       <label className="estimate-line-row__include flex items-start gap-3 md:contents">
-        <input
+        {selectionEditable ? <input
           type="checkbox"
           checked={included}
           disabled={disabled}
           onChange={onToggle}
           aria-label={`Include ${description} (${catalogueId})`}
           className="mt-1 h-4 w-4 shrink-0 shadow-none accent-[var(--color-primary)] md:mt-0"
-        />
+        /> : null}
         <span className="min-w-0 flex-1 md:min-w-[10rem]">
           <span className="block font-semibold text-[var(--color-primary)]">
             {description} <span className="text-xs font-normal text-[var(--color-text-muted)]">{catalogueId}</span>
@@ -97,14 +99,14 @@ export function LineItemRow({
           <span className="text-xs text-[var(--color-text-muted)]">{unit}</span>
         </div>
         <strong className="ml-auto shrink-0 text-[var(--color-primary)]" aria-label={`Amount for ${description}${pricesIncludeGst ? ", including 18% GST" : ""}`}>{included ? amount : "—"}{pricesIncludeGst && included ? <small className="block text-xs font-normal">incl. GST</small> : null}</strong>
-        <IconButton
+        {selectionEditable ? <IconButton
           label={`Remove ${description}`}
           disabled={disabled}
           variant="quiet"
           icon={<Trash2 size={16} aria-hidden="true" />}
           onClick={onRemove}
           className="shrink-0 text-[var(--color-text-muted)] shadow-none hover:text-[var(--color-primary)]"
-        />
+        /> : null}
       </div>
     </div>
   );

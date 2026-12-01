@@ -1,0 +1,9 @@
+# Designer estimate changes in a side panel
+
+[Approved specification](../specs/2026-12-01-designer-estimate-change-drawer-design.md)
+
+1. The root owner traces the Designer estimate action through the catalogue, Main Line editor, draft mutation, publication, PDF delivery, Client approval and project total projection. Identify where the revision reason belongs and confirm the permission and revision contracts before assigning changes.
+2. The frontend owner implements the 80%-width Designer drawer with Add new item and Edit existing item choices. Reuse existing room and catalogue data, Main Line controls and pricing. Handle dependent selections, reason validation, keyboard focus, narrow screens, unsaved changes and stale drafts. Preserve the existing read-only estimate path.
+3. The backend owner verifies that the current draft, publication, delivery and approval paths support both kinds of edits. Extend revision reason persistence and audit evidence only where needed. Preserve pricing validation, custom costing, version checks, idempotency, immutable PDFs and existing retry behavior. Verify that the approved project total changes only when the linked Client approves the exact revision.
+4. In parallel mode, backend contract changes and frontend presentation proceed under separate ownership once the API contract is agreed. The root owner integrates the drawer, publication feedback and query refreshes.
+5. Verify both edit paths end to end with two projects. Compare Main Line calculations and the revised PDF with the existing Estimation flow. Check draft and pending totals, approval and changes requested, failed email and retry, cross-project access, and conflicting saves. Run focused frontend and backend tests, applicable replica-set integration tests, typechecks, builds, desktop and mobile browser checks, and git diff --check. Use mocked delivery for verification.
