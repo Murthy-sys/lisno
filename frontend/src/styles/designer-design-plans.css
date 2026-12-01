@@ -47,7 +47,7 @@
 .designer-plan-workspace {
   display: grid;
   min-inline-size: 0;
-  gap: var(--space-4);
+  gap: var(--space-2);
   scroll-margin-block-start: calc(var(--workspace-toolbar-size, 56px) + var(--space-2));
 }
 
@@ -362,4 +362,198 @@
 .ui-app-shell[data-role="designer"] .estimate-design-uploads__group h3,
 .ui-app-shell[data-role="designer"] .estimate-design-uploads__misc h3 {
   color: var(--color-primary);
+}
+
+.designer-plan-project {
+  --designer-header-ink: #25482f;
+  --designer-header-tint: color-mix(in srgb, var(--designer-header-ink) 8%, var(--color-surface));
+  --designer-header-inset: var(--space-3);
+  min-inline-size: 0;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-2);
+  border-radius: var(--radius-card);
+}
+
+.designer-plan-project > :not(.designer-plan-project__heading) {
+  margin-inline: var(--designer-header-inset);
+  min-inline-size: 0;
+}
+
+.designer-plan-project__heading {
+  align-items: center;
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--designer-header-inset);
+  background: var(--designer-header-tint);
+  border-block-end: 1px solid var(--color-border);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+.designer-plan-project__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.designer-plan-project__identity > div {
+  display: grid;
+  gap: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.designer-plan-project__identity .eyebrow {
+  color: var(--designer-header-ink);
+}
+
+.designer-plan-project__symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.5rem;
+  aspect-ratio: 1;
+  border-radius: var(--radius-field);
+  background: color-mix(in srgb, var(--designer-header-ink) 12%, var(--color-surface));
+  color: var(--designer-header-ink);
+}
+
+.designer-plan-project__symbol svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.designer-plan-project__actions {
+  flex: 0 1 auto;
+  gap: var(--space-2);
+}
+
+.designer-plan-project__actions .designer-plan-project__assignment {
+  padding-inline: var(--space-3);
+  background: #f2e8d6;
+  color: #65471b;
+}
+
+.designer-plan-project__assignment::before {
+  content: "";
+  inline-size: .45em;
+  block-size: .45em;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.designer-plan-project__actions .project-status-button.project-status-chip {
+  position: relative;
+  margin-inline-start: 0;
+  padding-inline-end: 2rem;
+  background: var(--color-surface);
+}
+
+.designer-plan-project__actions .project-status-chip::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: .875rem;
+  inline-size: .45rem;
+  block-size: .45rem;
+  border-block-start: 2px solid currentColor;
+  border-inline-end: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.designer-plan-project__estimate {
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.designer-plan-project__estimate.ui-button--primary {
+  --button-variant-bg: var(--designer-header-ink);
+  --button-variant-border: var(--designer-header-ink);
+  --button-variant-fg: #f7faf5;
+  background: var(--designer-header-ink);
+  border-color: var(--designer-header-ink);
+  color: #f7faf5;
+}
+
+.designer-plan-project .designer-plan-project__facts {
+  padding: 0 0 var(--space-2);
+  border-block-start: 0;
+  border-block-end: 1px solid var(--color-border);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.designer-plan-project .designer-plan-project__facts > div {
+  position: relative;
+  padding-inline-start: 2rem;
+}
+
+.designer-plan-project__facts > div:nth-child(2) {
+  border-inline-start: 1px solid var(--color-border);
+  padding-inline-start: 2.75rem;
+}
+
+.designer-plan-project__facts dt svg {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: .125rem;
+  color: var(--designer-header-ink);
+}
+
+.designer-plan-project__facts > div:nth-child(2) svg { inset-inline-start: .75rem; }
+.designer-plan-project__facts .designer-plan-project__change-request { grid-column: 1 / -1; padding-inline-start: 0; }
+
+.designer-plan-project > .designer-plan-workspace__notice--approved {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--designer-header-tint);
+  border-color: color-mix(in srgb, var(--designer-header-ink) 20%, var(--color-border));
+  color: var(--designer-header-ink);
+  font-weight: 650;
+}
+
+.designer-plan-workspace .designer-plan-workspace__notice {
+  padding: var(--space-2) var(--space-3);
+}
+
+.designer-plan-workspace .estimate-design-uploads--designer {
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.designer-plan-workspace .estimate-design-uploads--designer .estimate-design-uploads__header {
+  padding-block-end: var(--space-2);
+}
+
+.designer-plan-workspace .estimate-design-uploads--designer :is(.estimate-design-uploads__results, .estimate-design-uploads__readiness, .plan-documents, .estimate-design-uploads__placement, .estimate-design-uploads__group, .estimate-design-uploads__misc) {
+  gap: var(--space-2);
+}
+
+.designer-plan-workspace .estimate-design-uploads--designer :is(.estimate-design-uploads__readiness, .plan-documents) {
+  padding-block: var(--space-2);
+}
+
+.designer-plan-workspace .estimate-design-uploads--designer :is(.estimate-design-uploads__placement, .estimate-design-uploads__group, .estimate-design-uploads__misc) {
+  padding: var(--space-2) var(--space-3);
+}
+
+.designer-plan-workspace__notice--approved::before {
+  content: "";
+  flex: 0 0 .5rem;
+  block-size: .875rem;
+  margin-inline-end: var(--space-1);
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+@media (max-width: 48rem) {
+  .designer-plan-project__heading { align-items: stretch; }
+  .designer-plan-project__identity { flex: 0 1 auto; }
+  .designer-plan-project__actions { margin-inline-start: 0; justify-content: flex-start; }
+  .designer-plan-project .designer-plan-project__facts { grid-template-columns: minmax(0, 1fr); }
+  .designer-plan-project__facts > div:nth-child(2) {
+    padding-inline-start: 2rem;
+    border-inline-start: 0;
+  }
+  .designer-plan-project__facts > div:nth-child(2) svg { inset-inline-start: 0; }
 }

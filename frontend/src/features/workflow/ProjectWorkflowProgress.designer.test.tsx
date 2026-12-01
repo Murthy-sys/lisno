@@ -282,14 +282,22 @@ describe("Designer workflow stage panels", () => {
       const region = screen.getByRole("region", { name: `${name} details` });
       expect(within(region).getByRole("button", { name: `Collapse ${name}` })).toHaveAttribute("aria-expanded", "true");
       expect(within(region).queryByText(`Purpose of ${name}`)).not.toBeInTheDocument();
-      expect(within(region).getByText(`Required evidence for ${name}`)).not.toBeVisible();
-      const information = within(region).getByText(`Required evidence for ${name}`).closest("details")!.querySelector("summary")!;
-      await user.click(information);
-      expect(within(information.closest("details")!).getByText("Follow the saved workflow order.")).toBeVisible();
-      expect(within(region).getByText(`Required evidence for ${name}`)).toBeVisible();
-      const requirements = within(information.closest("details")!).getByRole("region", { name: "Stage requirements" });
+      const measurement = stageTypes[index] === "site_measurement";
+      if (measurement) {
+        expect(within(region).getByRole("heading", { name: "Project Information" })).toBeVisible();
+        expect(within(region).queryByText("Stage information")).not.toBeInTheDocument();
+      } else {
+        expect(within(region).getByText(`Required evidence for ${name}`)).not.toBeVisible();
+        const information = within(region).getByText(`Required evidence for ${name}`).closest("details")!.querySelector("summary")!;
+        await user.click(information);
+      }
+      const evidence = within(region).getByText(`Required evidence for ${name}`);
+      expect(evidence).toBeVisible();
+      const requirements = evidence.closest("section")!;
+      expect(requirements).toHaveAccessibleName(measurement ? "Project Information" : "Stage requirements");
+      expect(within(requirements).getByText("Follow the saved workflow order.")).toBeVisible();
       expect(within(requirements).getByText("Owner")).toBeVisible();
-      expect(within(requirements).getByText("To complete")).toBeVisible();
+      expect(within(requirements).getByText(measurement ? "Description" : "To complete")).toBeVisible();
       if (index < 2 || index === 3) expect(within(requirements).getByText("Saved stage target")).toBeVisible();
       else expect(within(requirements).queryByText("Target")).not.toBeInTheDocument();
       for (const removed of ["Trigger", "Service levels and clock rules", "SLA disabled", "Internal clock attribution", "Long clock policy.", "Repeated pause policy.", "Repeated dependency explanation.", "Client progress explanation.", "Client congratulations message.", "Manager reminder policy.", "Repeated additional instructions.", "Escalation threshold"]) {
@@ -298,6 +306,17 @@ describe("Designer workflow stage panels", () => {
       expect(within(region).queryByRole("form")).not.toBeInTheDocument();
       expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
       expect(screen.getAllByRole("timer")).toHaveLength(1);
+      if (measurement) {
+        const toggle = within(region).getByRole("button", { name: `Collapse ${name}` });
+        toggle.focus();
+        await user.keyboard("{Enter}");
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        expect(toggle).toHaveFocus();
+        expect(requirements).not.toBeVisible();
+        await user.keyboard(" ");
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        expect(within(region).getByRole("region", { name: "Project Information" })).toBeVisible();
+      }
       if (stageTypes[index] === "client_kickoff") {
         const disclosure = within(region).getByText("Existing furniture", { selector: "summary" });
         expect(disclosure.closest("details")).not.toHaveAttribute("open");

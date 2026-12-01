@@ -1,0 +1,110 @@
+.designer-handoff__details { display: contents; }
+
+.designer-handoff.designer-workflow-card,
+.execution-choice.designer-workflow-card {
+  --designer-card-tint: #edf3ea;
+  --designer-card-ink: #315b2b;
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.designer-workflow-card__heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: var(--designer-card-tint);
+}
+
+.designer-workflow-card__heading > div {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.designer-workflow-card__heading > div > p,
+.designer-workflow-card__fact span:not(.designer-workflow-card__icon) {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.designer-workflow-card__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.25rem;
+  block-size: 2.25rem;
+  border-radius: var(--radius-control);
+  background: #e2ecde;
+  color: var(--designer-card-ink);
+}
+
+.designer-workflow-card__icon svg,
+.designer-workflow-card__phase svg,
+.designer-workflow-card__saved-badge svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.designer-workflow-card > :not(header) { margin-inline: var(--space-3); }
+.designer-workflow-card__appointment { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.designer-workflow-card__appointment > :not(.designer-workflow-card__fact) { flex: 1 1 100%; }
+.designer-workflow-card__fact { display: flex; align-items: center; gap: var(--space-3); min-inline-size: 0; }
+.designer-workflow-card__fact > div { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+.designer-workflow-card__saved-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid #bfd3b8;
+  border-radius: var(--radius-pill);
+  color: var(--designer-card-ink);
+  font-weight: 650;
+}
+
+.execution-choice .designer-workflow-card__sequence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.designer-workflow-card__sequence li { display: flex; align-items: center; gap: var(--space-2); padding: 0; }
+.designer-workflow-card__phase {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--designer-card-tint);
+  font-weight: 650;
+}
+.designer-workflow-card__arrow { color: var(--designer-card-ink); }
+
+.designer-plan-workspace .designer-workflow-card__heading { padding-block: var(--space-1); }
+.designer-plan-workspace .designer-workflow-card__fact { gap: var(--space-2); }
+.designer-plan-workspace .designer-workflow-card__fact > div { gap: 0; }
+
+:is(.designer-workflow-card__phase, .designer-workflow-card__saved-badge) svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  flex: none;
+  color: var(--designer-card-ink);
+}
+
+@media (min-width: 48rem) {
+  .designer-workflow-card__fact + .designer-workflow-card__fact {
+    padding-inline-start: var(--space-5);
+    border-inline-start: 1px solid var(--color-border);
+  }
+}

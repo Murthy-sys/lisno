@@ -6,7 +6,7 @@ import { UserModel } from "../../src/models/User.js";
 import { designSignoffDigest } from "../../src/domain/design-signoff.js";
 import { readDesignSignoff } from "../../src/services/design-signoff.service.js";
 
-/** Explicit synthetic approved evidence for existing positive Procurement fixtures. */
+/** Synthetic pre-Client-signoff evidence for tests focused on already-released work. */
 export async function seedApprovedDesignSignoff(projectId: string, at: Date, options: { unsigned?: boolean } = {}) {
   const estimate = await EstimateModel.findOne({ projectId }).lean();
   const project = await ProjectModel.findById(projectId).lean();
@@ -35,7 +35,9 @@ export async function seedApprovedDesignSignoff(projectId: string, at: Date, opt
   } as any);
   const view = await readDesignSignoff(projectId, undefined, { id: designerId, role: "designer" });
   if (options.unsigned) return view;
-  if (!view.source || !view.canSignOff && !view.procurementAllowed)
+  const readyForLegacyFixture = view.state === "awaiting_client_signoff" && view.responsibleDesigner?.id === designerId &&
+    (project.estimationWorkflowVersion !== 3 || !project.primaryDesignerId || project.primaryDesignerId === designerId);
+  if (!view.source || !readyForLegacyFixture && !view.canSignOff && !view.procurementAllowed)
     throw new Error(`Approved signoff fixture is inconsistent: ${view.blockers.map(blocker => blocker.message).join(" ")}`);
   if (view.procurementAllowed) return view;
   const source = view.source;

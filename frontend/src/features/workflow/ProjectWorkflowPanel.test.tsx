@@ -63,8 +63,14 @@ describe("ProjectWorkflowPanel", () => {
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: workflow })), http.get("/api/v1/projects/project-ui/material-selections", readMaterials));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><ProjectWorkflowPanel projectId="project-ui" presentation="client" showDesignRequirements={false} /></QueryClientProvider>);
-    expect(await screen.findByRole("heading", { name: "Material selections awaiting your approval" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: /Material selections awaiting your approval/, expanded: false }));
+    expect(await screen.findByRole("heading", { name: /Material selections awaiting your approval/ })).toBeVisible();
+    const disclosure = screen.getByRole("button", { name: /Material selections awaiting your approval/, expanded: false });
+    expect(await screen.findByText("1 pending")).toBeVisible();
+    const user = userEvent.setup();
+    disclosure.focus();
+    await user.keyboard("{Enter}");
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(disclosure).toHaveFocus();
     expect(await screen.findByText("Kitchen joinery")).toBeVisible(); expect(readMaterials).toHaveBeenCalledOnce();
     expect(screen.queryByRole("heading", { name: "Selections requiring your approval" })).not.toBeInTheDocument();
   });
@@ -395,7 +401,7 @@ describe("ProjectWorkflowPanel", () => {
     setup("client");
     if (paired) {
       const section = await screen.findByRole("region", { name: kickoff.name });
-      const toggle = within(section).getByText("Existing furniture", { selector: "summary" });
+      const toggle = within(section).getByText("Existing furniture").closest("summary")!;
       expect(toggle.parentElement).not.toHaveAttribute("open");
       await userEvent.click(toggle);
       expect(screen.queryByRole("heading", { name: furniture.name })).toBeNull();
@@ -425,11 +431,11 @@ describe("ProjectWorkflowPanel", () => {
     );
     setup("client");
     const section = await screen.findByRole("region", { name: kickoff.name });
-    const toggle = within(section).getByText("Existing furniture", { selector: "summary" });
+    const toggle = within(section).getByText("Existing furniture").closest("summary")!;
     const user = userEvent.setup();
     if (status !== "completed") expect(within(section).getByRole("button", {name: "Complete Client Kick off"})).toHaveAccessibleDescription("Confirm existing furniture before completing Client kickoff.");
     await user.click(toggle);
-    await user.selectOptions(within(section).getByLabelText(/Do you have existing furniture/), "false");
+    await user.click(within(within(section).getByRole("radiogroup", { name: /Do you have existing furniture/ })).getByRole("radio", { name: "No" }));
     await user.click(within(section).getByRole("button", { name: "Confirm furniture needs" }));
     expect(await within(section).findByText("The Client confirmed there is no existing furniture.")).toBeVisible();
     expect(within(section).queryByText("Confirm existing furniture before completing Client kickoff.")).toBeNull();

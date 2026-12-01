@@ -1,0 +1,8 @@
+# Client Execution agreement and payments
+
+[Approved specification](../specs/2026-12-01-client-execution-agreement-payments-design.md)
+
+1. Trace current design approval, execution progress, approved commercial amounts, Finance receipt confirmation, document storage and available payment configuration. Establish the agreement source and approved template before enabling acceptance. Confirm which financial record each verified payment credits.
+2. The backend owner implements versioned agreement acceptance and project-scoped receipt submission, history and staff verification. Reuse secure document storage and existing Finance records. Validate approval and agreement versions, payment references, amounts and permissions. Use transactional duplicate detection and prevent double credit across retries and concurrent verification. Preserve historical transactions and existing release rules.
+3. The frontend owner implements Work Progress, Agreement and Payments in Client Execution, including the agreement viewer, acceptance, Online and UPI instructions, receipt submission and status history. Integrate the staff review action with the existing Finance workflow. Frontend and backend work can proceed in parallel after the root owner settles the API and data contracts.
+4. Verify access across two projects and different roles, revised agreements, missing configuration, partial and duplicate payments, upload failures, rejection and resubmission, and reconciliation with Finance. Verify that work progress remains visible under its existing rules. Run focused frontend and backend tests, replica-set integration, typechecks, builds, mobile and keyboard checks, and git diff --check.

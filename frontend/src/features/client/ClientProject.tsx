@@ -24,6 +24,7 @@ import { ClientSiteCompletionReview } from "./ClientSiteCompletionReview";
 import { ClientEstimationWorkspace } from "./ClientEstimationWorkspace";
 import { ClientProjectPhasePanel } from "./ClientProjectPhasePanel";
 import { useDesignWorkflowQuery } from "../workflow/useDesignWorkflowQuery";
+import { ClientDesignSignoffSection } from "../workflow/ClientDesignSignoffSection";
 import "./clientWorkflow.css";
 
 export function ClientProject() {
@@ -73,6 +74,7 @@ function ProjectContent() {
       error={reviews.isError ? "Submitted design access could not be verified. Refresh before reviewing."
         : matchingReviews.length > 1 ? "The current design for this project could not be verified. Refresh or contact your Sales team." : null}
       onRefresh={() => void refreshDesignReview()} revealKey={location.hash === "#design-review" ? location.key : undefined} />
+    {initialApproved ? <ClientDesignSignoffSection projectId={projectId} /> : null}
     {project.floors.length ? <details key={`floors-${projectId}`} className="ui-expansion-panel client-project-disclosure">
       <summary className="ui-expansion-trigger">Floors <span>{project.floors.length} {project.floors.length === 1 ? "floor" : "floors"}</span></summary>
       <section className="client-floor-progress" aria-label="Floors">
@@ -84,10 +86,13 @@ function ProjectContent() {
     {versions.length ? <ApprovedDocuments key={`documents-${projectId}`} versions={versions} /> : null}
     </ClientProjectPhasePanel>
     <ClientProjectPhasePanel key={`execution-phase-${projectId}`} title="Execution" enabled={initialApproved}>
-      {handoff?.executionAvailable ? <>
+      {initialApproved ? <section aria-labelledby="client-work-progress-title">
+        <h3 id="client-work-progress-title">Work Progress</h3>
+        {handoff?.executionAvailable ? <>
         <ClientSiteCompletionReview key={`site-completion-${projectId}`} projectId={projectId} />
         <ClientVendorWorkReview key={`vendor-work-${projectId}`} projectId={projectId} />
-      </> : initialApproved ? <p>{handoff?.state === "source_issue" ? "Execution availability could not be confirmed. Refresh the project to try again." : "Execution will be available after design approval."}</p> : null}
+        </> : <p>{handoff?.state === "source_issue" ? "Execution availability could not be confirmed. Refresh the project to try again." : "Work progress will appear here once the project is released for execution."}</p>}
+      </section> : null}
     </ClientProjectPhasePanel>
   </section>;
 }

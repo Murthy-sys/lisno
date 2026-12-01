@@ -301,6 +301,7 @@ export const AUDIT_ACTIONS = [
   "procurement_basket_source_reconciled",
   "design_plan_scope_reconciled",
   "design_plan_signed_off",
+  "client_design_signed_off",
   "estimate_custom_cost_request_created",
   "estimate_custom_cost_request_cancelled",
   "estimate_custom_cost_request_decided",

@@ -17,6 +17,7 @@ import { isRetiredDesignWorkflowAction, type DesignWorkflowStage } from "./proje
 import { DesignerHandoff } from "./DesignerHandoff";
 import { ProjectExecutionChoice } from "./ProjectExecutionChoice";
 import { ProjectMaterialSelectionsPanel } from "./ProjectMaterialSelectionsPanel";
+import "./clientDesignFlow.css";
 
 interface ProjectWorkflowPanelProps {
   projectId: string;
@@ -66,7 +67,7 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
   function renderStageActions(stage: DesignWorkflowStage) {
     if (!data) return null;
     return <><WorkflowStageActions key={`${data.projectId}:${stage.id}`} workflow={data} stage={stage} expandKickoff={stage.type === "internal_kickoff"} presentation={presentation} refreshError={workflow.isError} refreshing={workflow.isFetching} />
-      {stage.type === "client_kickoff" ? <a href="#material-selections">Open material selections</a> : null}</>;
+      {stage.type === "client_kickoff" && (presentation !== "client" || !stage.operational?.submittedDocument) ? <a href="#material-selections">Open material selections</a> : null}</>;
   }
 
   function standaloneActions(stage: DesignWorkflowStage, floor?: { id: string; name: string }) {
@@ -88,11 +89,12 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
     if (!showOwnContent && !kickoffFurniture?.operational) return null;
     const title = floor ? `${floor.name} · ${stage.name}` : stage.name;
     return <section key={JSON.stringify([user?.id, projectId, floor?.id, stage.id])} aria-label={title}
+      className={presentation === "client" ? "client-design-flow__stage" : undefined}
       ref={linkedKeys ? keyCollectionSection : undefined} tabIndex={linkedKeys ? -1 : undefined}>
       <h4>{title}</h4>
       {linkedKeys && !hasAction && operational?.blockingReasons[0] ? <p>{operational.blockingReasons[0]}</p> : null}
       {showOwnContent ? renderStageActions(stage) : null}
-      {kickoffFurniture?.operational ? <ExistingFurnitureDisclosure>
+      {kickoffFurniture?.operational ? <ExistingFurnitureDisclosure clientLayout={presentation === "client"}>
         {renderStageActions(kickoffFurniture)}
       </ExistingFurnitureDisclosure> : null}
     </section>;
@@ -103,7 +105,7 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
   ].filter(Boolean) : [];
 
   return (
-    <div className="project-workflow-panel" id="key-collection" ref={container} tabIndex={-1}>
+    <div className={presentation === "client" ? "project-workflow-panel client-design-flow" : "project-workflow-panel"} id="key-collection" ref={container} tabIndex={-1}>
       {!canRead ? <Surface as="section" aria-label="Project workflow"><p>Project stages are unavailable for your current access.</p></Surface> : workflow.isPending ? (
         <Surface as="section" aria-label="Project workflow">
           <p role="status">Loading project stages and deadlines…</p>
@@ -119,7 +121,7 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
         <>
           {workflow.isError ? <p role="alert">The latest workflow refresh failed. Saved information is shown; your open form has been kept. <Button variant="secondary" size="compact" onClick={() => void workflow.refetch()}>Retry refresh</Button></p> : null}
           {data ? <DesignerHandoff workflow={data} presentation={presentation} refreshing={workflow.isFetching} refreshError={workflow.isError} showTimer={showAppointmentTimer} /> : null}
-          {data ? <ProjectExecutionChoice workflow={data} refreshing={workflow.isFetching} refreshError={workflow.isError} onRefresh={async () => {
+          {data ? <ProjectExecutionChoice designerPresentation={presentation === "designer"} workflow={data} refreshing={workflow.isFetching} refreshError={workflow.isError} onRefresh={async () => {
             const result = await workflow.refetch();
             return result.isSuccess ? result.data ?? null : null;
           }} /> : null}

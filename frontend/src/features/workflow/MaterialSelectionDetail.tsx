@@ -16,7 +16,7 @@ const photoTypes = ["image/jpeg", "image/png", "image/webp"];
 const date = (value: string) => new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const roundLabels = { draft: "Draft", published: "Awaiting Client", approved: "Approved", changes_requested: "Changes requested", withdrawn: "Withdrawn" };
 interface DetailProps {
-  detail: Detail; designerTable?: boolean; clientTable?: boolean; canPrepare: boolean; readOnly: boolean; refreshing: boolean;
+  detail: Detail; designerTable?: boolean; designerLayout?: boolean; clientTable?: boolean; canPrepare: boolean; readOnly: boolean; refreshing: boolean;
   onSaved: (next: Detail) => Promise<void>; onRefresh: () => Promise<unknown>;
 }
 export function MaterialSelectionDetail(props: DetailProps) {
@@ -43,7 +43,10 @@ export function MaterialSelectionDetail(props: DetailProps) {
     return <div className="material-selection-material-rows">
       {detail.issues.length > 0 && <InlineMessage tone="warning">{detail.issues.join(" ")}</InlineMessage>}
       {current.length > 0 && <ClientMaterialReviewTable label={`Materials for ${detail.lineName}`}>{current}</ClientMaterialReviewTable>}
-      {previous.length > 0 && <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">Previous revisions ({previous.length})</summary>
+      {previous.length > 0 && <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">
+        <svg className="material-selection-history-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 7v5h5m4-5v5l3 2" /></svg>
+        Previous revisions ({previous.length})
+      </summary>
         <ClientMaterialReviewTable label={`Previous revisions for ${detail.lineName}`}>{previous.reverse()}</ClientMaterialReviewTable>
       </details>}
       {!current.length && !previous.length && <p>No options have been submitted yet.</p>}
@@ -75,17 +78,27 @@ export function MaterialSelectionDetail(props: DetailProps) {
     const duplicates = rows.filter(other => other.generation === row.generation && (other.material?.materialTypeName ?? configuredMaterials.find(item => item.id === other.materialItemId)?.materialTypeName) === material?.materialTypeName).length > 1;
     return duplicates ? [type, material?.brandName, material?.description].filter(Boolean).join(" · ") : type;
   }
+  const designerHistory = [
+    ...detail.rounds.map(round => ({ round })),
+    ...rows.flatMap(row => row.rounds
+      .filter(round => history.includes(row) || round.id !== row.currentRoundId)
+      .map(round => ({
+        round, material: row.material, rowKey: JSON.stringify([row.generation, row.materialItemId]),
+        action: inactiveHistory.includes(row) && round.id === row.currentRoundId && row.availableActions.includes("withdraw")
+          ? <SelectionController {...props} materialRow={row} canPrepare={false} historyActionOnly /> : undefined
+      })))
+  ];
   return <div className="material-selection-material-rows">
     {detail.issues.length ? <InlineMessage tone="warning">{detail.issues.join(" ")}</InlineMessage> : null}
-    {designer && current.length > 0 ? <table className={hasGroups ? "material-selection-table material-selection-brand-table" : "material-selection-table"} aria-label={`Materials for ${detail.lineName}`}>
-      <thead><tr><th scope="col">Material type</th>{hasGroups && <th scope="col">Brand</th>}<th scope="col">Upload photos</th><th scope="col">Uploaded images</th><th scope="col">Action</th></tr></thead>
-      <tbody>{Array.from(groups, ([key, variants]) => {
+    {designer && current.length > 0 ? <table role="table" className={hasGroups ? "material-selection-table material-selection-brand-table" : "material-selection-table"} aria-label={`Materials for ${detail.lineName}`}>
+      <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Material type</th>{hasGroups && <th role="columnheader" scope="col">Brand</th>}<th role="columnheader" scope="col">{props.designerLayout ? "Photos / Reference" : "Upload photos"}</th><th role="columnheader" scope="col">Uploaded images</th><th role="columnheader" scope="col">Action</th></tr></thead>
+      <tbody role="rowgroup">{Array.from(groups, ([key, variants]) => {
         const first = variants[0]!;
         const rowKey = `${first.generation}:${key}`;
         if (!hasGroups) return <SelectionController key={rowKey} {...props} materialRow={first} tableLabel={label(first, true)} />;
         const representative = variants.find(row => row.selectedForType) ?? first;
         const typeName = configuredMaterials.find(item => item.id === representative.materialItemId)?.materialTypeName ?? "Material type unavailable";
-        return <MaterialBrandChoice key={rowKey} detail={detail} variants={variants} typeName={typeName}
+        return <MaterialBrandChoice key={rowKey} detail={detail} variants={variants} typeName={typeName} designerLayout={props.designerLayout}
           disabled={!props.canPrepare || props.readOnly || props.refreshing} onSaved={props.onSaved} onRefresh={props.onRefresh}
           renderRow={(selected, brandCell, changing) => <SelectionController key={selected.materialItemId} {...props}
             refreshing={props.refreshing || changing} materialRow={selected} tableLabel={typeName} brandCell={brandCell} />} />;
@@ -94,13 +107,13 @@ export function MaterialSelectionDetail(props: DetailProps) {
       <strong className="material-selection-material-name">{label(row, true)}{row.material?.brandName && <span className="material-selection-review-brand">{row.material.brandName}</span>}</strong>
       <SelectionController {...props} materialRow={row} />
     </section>)}
-    {history.length || detail.rounds.length ? <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">Previous material selections</summary>
+    {props.designerLayout ? <DesignerMaterialHistory detail={detail} entries={designerHistory} /> : history.length || detail.rounds.length ? <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">Previous material selections</summary>
       {history.map(row => <section key={`${row.generation}:${row.materialItemId}`} aria-label={label(row)}><strong>{label(row)}</strong><SelectionController {...props} materialRow={row} readOnly={props.readOnly || !inactiveHistory.includes(row) || !row.availableActions.includes("withdraw")} canPrepare={false} /></section>)}
       {detail.rounds.map(round => <details className="ui-expansion-panel" key={round.id}><summary className="ui-expansion-trigger">Revision {round.number} · {roundLabels[round.status]}</summary><RoundView detail={detail} round={round} disabled /></details>)}
     </details> : null}
   </div>;
 }
-function SelectionController({ detail, materialRow, clientTable, tableLabel, brandCell, canPrepare, readOnly, refreshing, onSaved, onRefresh }: DetailProps & { materialRow?: MaterialSelectionRowDetail; tableLabel?: string; brandCell?: (busy: boolean) => ReactNode }) {
+function SelectionController({ detail, materialRow, clientTable, designerLayout, historyActionOnly, tableLabel, brandCell, canPrepare, readOnly, refreshing, onSaved, onRefresh }: DetailProps & { materialRow?: MaterialSelectionRowDetail; historyActionOnly?: boolean; tableLabel?: string; brandCell?: (busy: boolean) => ReactNode }) {
   const state = materialRow ?? detail;
   const configuredMaterials = detail.configuredMaterials ?? [];
   const id = useId(); const mounted = useRef(true); const lock = useRef(false); const abort = useRef<AbortController | null>(null);
@@ -303,7 +316,7 @@ function SelectionController({ detail, materialRow, clientTable, tableLabel, bra
   const replaceFiles = replacement?.key === choiceKey ? replacement.files : null;
   const canSend = completePair && allowed("publish") && (tableLabel !== undefined || imagesReady) &&
     !needsRowPreparation && !(configured && needsConfiguration) && !replaceFiles;
-  const sendButton = <Button size="compact" disabled={disabled || !canSend} onClick={() => act("publish")}>Send to Client</Button>;
+  const sendButton = <Button className={designerLayout ? "material-selection-send" : undefined} size="compact" disabled={disabled || !canSend} onClick={() => act("publish")}>Send to Client</Button>;
   const feedback = <>
     {conflict ? <div role="alert"><p>This selection changed. Load the latest details before continuing.</p><Button variant="secondary" disabled={busy || refreshing} onClick={() => { setConflict(false); setError(""); setChosen(null); }}>Use latest details</Button></div> : null}
     {error ? <InlineMessage tone="error" role="alert">{error}</InlineMessage> : null}
@@ -323,12 +336,20 @@ function SelectionController({ detail, materialRow, clientTable, tableLabel, bra
       </div>
     </ClientMaterialReviewRow>;
   }
+  const secondaryActions = !readOnly && needsReason ? <details className="ui-expansion-panel material-selection-secondary"><summary className="ui-expansion-trigger">{designerLayout && tableLabel !== undefined ? <><span aria-hidden="true">⋮</span><span className="sr-only">More actions</span></> : "More actions"}</summary>
+    <Field id={`${id}-reason`} label="Reason" hint={allowed("request_changes") && !allowed("withdraw") && !allowed("revise") ? "Explain what you would like changed." : "Explain why these options need to be withdrawn or revised."}>{props => <Textarea {...props} maxLength={2000} disabled={disabled} value={reason} onChange={event => setReason(event.target.value)} />}</Field>
+    <div className="material-selection-actions">
+      {allowed("request_changes") ? <Button variant="secondary" disabled={disabled} onClick={() => act("request_changes")}>Request changes</Button> : null}
+      {allowed("withdraw") ? <Button variant="secondary" disabled={disabled} onClick={() => act("withdraw")}>Withdraw options</Button> : null}
+      {allowed("revise") ? <Button variant="secondary" disabled={disabled} onClick={() => act("revise")}>Start new revision</Button> : null}
+    </div></details> : null;
+  if (historyActionOnly) return <>{secondaryActions}{feedback}</>;
   const actions = <div className="material-selection-detail" aria-busy={busy || undefined}>
     {state.issues.length ? <InlineMessage tone="warning"><ul>{state.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></InlineMessage> : null}
     {showEditor && tableLabel !== undefined ? <>
       <input type="file" hidden multiple accept={photoTypes.join(",")} ref={photoPicker} aria-label="Choose photos" disabled={photoUploadDisabled}
         onChange={event => { choosePhotos(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-      <Button variant="secondary" size="compact" disabled={photoUploadDisabled} onClick={() => photoPicker.current?.click()}>Upload photos</Button>
+      <Button variant="secondary" size="compact" className="material-selection-upload" disabled={photoUploadDisabled} onClick={() => photoPicker.current?.click()}>Upload photos</Button>
       {replaceFiles ? <div className="material-selection-actions">
         {replaceFiles.length === 2
           ? <Button variant="secondary" size="compact" disabled={disabled} onClick={() => uploadRow(slots.map((optionId, index) => ({ optionId, file: replaceFiles[index]! })))}>Replace both photos</Button>
@@ -367,28 +388,24 @@ function SelectionController({ detail, materialRow, clientTable, tableLabel, bra
       onReady={(imageId, ready) => setReadyImages(current => current[`${round.id}:${imageId}`] === ready ? current : { ...current, [`${round.id}:${imageId}`]: ready })} />
       {allowed("approve") && !readOnly ? <div className="material-selection-primary-action"><Button size="compact" aria-label="Approve selected material" disabled={disabled || !chosen || !imagesReady} onClick={() => act("approve")}>Approve</Button></div> : null}
     </div> : <p>No options have been submitted yet.</p>}
-    {!readOnly && needsReason ? <details className="ui-expansion-panel material-selection-secondary"><summary className="ui-expansion-trigger">More actions</summary>
-    <Field id={`${id}-reason`} label="Reason" hint={allowed("request_changes") && !allowed("withdraw") && !allowed("revise") ? "Explain what you would like changed." : "Explain why these options need to be withdrawn or revised."}>{props => <Textarea {...props} maxLength={2000} disabled={disabled} value={reason} onChange={event => setReason(event.target.value)} />}</Field>
-    <div className="material-selection-actions">
-      {allowed("request_changes") ? <Button variant="secondary" disabled={disabled} onClick={() => act("request_changes")}>Request changes</Button> : null}
-      {allowed("withdraw") ? <Button variant="secondary" disabled={disabled} onClick={() => act("withdraw")}>Withdraw options</Button> : null}
-      {allowed("revise") ? <Button variant="secondary" disabled={disabled} onClick={() => act("revise")}>Start new revision</Button> : null}
-    </div></details> : null}
+    {designerLayout && tableLabel !== undefined ? null : secondaryActions}
     {progress !== undefined ? <p role="status">Uploading image: {progress}%</p> : null}
     {pendingFile && !busy && !retry && !conflict ? <p>Image retained: {pendingFile.file.name} {(allowed("upload_image") || allowed("initialize_images") || allowed("configure_materials") || allowed("prepare")) ? <Button variant="secondary" disabled={disabled} onClick={() => upload(pendingFile.optionId, pendingFile.file)}>Retry image upload</Button> : null}</p> : null}
     {feedback}
-    {state.rounds.some(value => value.id !== state.currentRoundId) ? <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">Previous revisions ({state.rounds.filter(value => value.id !== state.currentRoundId).length})</summary>
+    {designerLayout && !materialRow ? <DesignerMaterialHistory detail={detail} entries={state.rounds.filter(value => value.id !== state.currentRoundId).map(round => ({ round }))} /> : !designerLayout && state.rounds.some(value => value.id !== state.currentRoundId) ? <details className="ui-expansion-panel material-selection-history"><summary className="ui-expansion-trigger">Previous revisions ({state.rounds.filter(value => value.id !== state.currentRoundId).length})</summary>
       {state.rounds.filter(value => value.id !== state.currentRoundId).slice().reverse().map(value => <details className="ui-expansion-panel" key={value.id}><summary className="ui-expansion-trigger">Revision {value.number} · {roundLabels[value.status]}</summary><RoundView detail={detail} round={value} disabled /></details>)}
     </details> : null}
   </div>;
   if (tableLabel === undefined) return actions;
-  return <tr>
-    <th scope="row">{tableLabel}</th>
-    {brandCell && <td>{brandCell(busy || Boolean(retry) || conflict)}</td>}
-    <td>{actions}</td>
-    <td>{round && !showEditor ? <RoundView detail={detail} round={round} disabled /> :
-      <div className="material-selection-table-thumbnails">{slots.map(draftThumbnail)}</div>}</td>
-    <td>{showEditor ? sendButton : round ? roundLabels[round.status] : null}</td>
+  return <tr role="row">
+    <th role="rowheader" scope="row"><span className="material-selection-type-label">{designerLayout && <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></svg>}{tableLabel}</span></th>
+    {brandCell && <td role="cell" data-label="Brand">{brandCell(busy || Boolean(retry) || conflict)}</td>}
+    <td role="cell" data-label="Photos / Reference">{actions}</td>
+    <td role="cell" data-label="Uploaded images">{round && !showEditor ? <RoundView detail={detail} round={round} disabled /> :
+      <div className="material-selection-table-thumbnails">{designerLayout && !round?.options.some(option => option.image)
+        ? <span className="material-selection-empty-images">No images yet</span>
+        : slots.map(draftThumbnail)}</div>}</td>
+    <td role="cell" data-label="Action"><div className="material-selection-row-actions">{showEditor ? sendButton : round ? roundLabels[round.status] : null}{designerLayout ? secondaryActions : null}</div></td>
   </tr>;
 }
 
@@ -409,10 +426,77 @@ function RoundView({ detail, round, chosen, choose, disabled, onReady }: {
       </article>)}</div>
     </fieldset>
     <details className="ui-expansion-panel material-selection-round-details"><summary className="ui-expansion-trigger">Details</summary>
-      <p>Revision {round.number} · {roundLabels[round.status]}{round.submittedAt ? ` · Sent ${date(round.submittedAt)}` : ""}</p>
+      <RecordedRoundDetails round={round} />
+    </details>
+  </section>;
+}
+
+function RecordedRoundDetails({ round }: { round: MaterialSelectionRound }) {
+  return <>
+    <p>Revision {round.number} · {roundLabels[round.status]}{round.submittedAt ? ` · Sent ${date(round.submittedAt)}` : ""}</p>
       {round.approvedAt ? <p>Approved {date(round.approvedAt)}</p> : null}
       {round.decisionNote ? <p><strong>Decision note:</strong> {round.decisionNote}</p> : null}
       {round.options.map(option => option.configuredMaterial || option.material ? <p key={option.id}>{(option.configuredMaterial ?? option.material)!.description} · {(option.configuredMaterial ?? option.material)!.brandName} · {(option.configuredMaterial ?? option.material)!.materialTypeName} · Pack size: {(option.configuredMaterial ?? option.material)!.packSize ?? "Not set"}{option.configuredMaterial ? ` · MOQ: ${option.configuredMaterial.minimumOrderQuantity ?? "Not set"}` : ""}</p> : null)}
-    </details>
-  </section>;
+  </>;
+}
+
+type HistoryEntry = {
+  round: MaterialSelectionRound;
+  material?: MaterialSelectionRowDetail["material"];
+  rowKey?: string;
+  action?: ReactNode;
+};
+
+function DesignerMaterialHistory({ detail, entries }: { detail: Detail; entries: HistoryEntry[] }) {
+  if (!entries.length) return null;
+  const rounds = new Map<string, HistoryEntry[]>();
+  for (const entry of entries) {
+    const group = rounds.get(entry.round.id);
+    if (group) group.push(entry);
+    else rounds.set(entry.round.id, [entry]);
+  }
+  const timestamp = (round: MaterialSelectionRound) => round.submittedAt ?? round.createdAt;
+  const sorted = [...rounds.values()].sort(([a], [b]) =>
+    (Date.parse(timestamp(b!.round)) || 0) - (Date.parse(timestamp(a!.round)) || 0) || b!.round.number - a!.round.number);
+  return <details className="ui-expansion-panel material-selection-history designer-material-history">
+    <summary className="ui-expansion-trigger">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 7v5h5m4-5v5l3 2" /></svg>
+      Previous material selections <span className="material-selection-revision-count">{rounds.size} {rounds.size === 1 ? "revision" : "revisions"}</span>
+    </summary>
+    <div className="designer-material-history__list">{sorted.map((group, index) => {
+      const { round } = group[0]!;
+      const recordedAt = timestamp(round);
+      return <article key={round.id} className="designer-material-history__card" aria-label={`Revision ${round.number}`}>
+        <header>
+          <strong>Revision {round.number}</strong>
+          {index === 0 && <span className="material-selection-revision-count">Latest</span>}
+          {Number.isFinite(Date.parse(recordedAt)) && <time dateTime={recordedAt}>{date(recordedAt)}</time>}
+          <span className="designer-material-history__status" data-approved={round.status === "approved"}>{roundLabels[round.status]}</span>
+        </header>
+        {group.map(({ round: rowRound, material, rowKey, action: rowAction }) => {
+          const recorded = rowRound.optionMode === "material_pair"
+            ? rowRound.options.find(option => option.configuredMaterial)?.configuredMaterial ?? material
+            : material;
+          return <div key={rowKey ?? rowRound.id} className="designer-material-history__row">
+            <div className="designer-material-history__identity">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></svg>
+              <div><strong>{recorded?.materialTypeName ?? detail.lineName}</strong>{recorded?.brandName && <p>Brand: {recorded.brandName}</p>}</div>
+            </div>
+            <div className="designer-material-history__photos">{rowRound.options.map((option, optionIndex) => {
+              const approved = rowRound.status === "approved" && rowRound.selectedOptionId === option.id;
+              return <figure key={option.id} data-approved={approved}>
+                {option.image ? <MaterialSelectionImage projectId={detail.projectId} selectionId={detail.id} image={option.image} alt={`Option ${optionIndex + 1} material`} /> : <p>Image not provided.</p>}
+                <figcaption>Option {optionIndex + 1}{approved && <span className="material-selection-revision-count">Approved material</span>}</figcaption>
+              </figure>;
+            })}</div>
+            <details className="designer-material-history__details">
+              <summary className="ui-button ui-button--secondary">View details</summary>
+              <RecordedRoundDetails round={rowRound} />
+            </details>
+            {rowAction && <div className="designer-material-history__actions">{rowAction}</div>}
+          </div>;
+        })}
+      </article>;
+    })}</div>
+  </details>;
 }

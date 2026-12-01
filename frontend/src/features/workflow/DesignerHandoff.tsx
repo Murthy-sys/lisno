@@ -11,6 +11,7 @@ import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import "../designer/designerHandoff.css";
 import { collectionCountdown, useServerAdjustedClock } from "./keyCollectionClock";
 import { designWorkflowQueryKey } from "./useDesignWorkflowQuery";
+import "./designerWorkflowCards.css";
 import { ClientDesignerCard } from "./ClientDesignerCard";
 
 const indiaOffsetMs = 330 * 60_000;
@@ -26,38 +27,47 @@ export function indiaDateTimeToUtc(value: string): string | null {
 export function DesignerHandoff({ workflow, presentation, refreshing = false, refreshError = false, showTimer = true }: {
   workflow: DesignWorkflowView; presentation: "client" | "designer" | "full"; refreshing?: boolean; refreshError?: boolean; showTimer?: boolean;
 }) {
+  const { user } = useAuth();
   const handoff = workflow.designerHandoff;
   const now = useServerAdjustedClock(workflow.serverNow, workflow.receivedAt);
   if (!handoff) return presentation === "client" && workflow.estimateApprovalStatus === "approved"
     ? <section className="designer-handoff" aria-label="Designer handoff"><p role="status">Designer assignment details are unavailable. Refresh the project to try again.</p></section> : null;
   if (handoff.state === "awaiting_approval") return null;
-  // Annotated boolean keeps `presentation` un-narrowed so the shared designer/full markup below compiles unchanged.
-  const clientCard: boolean = presentation === "client";
-  if (clientCard) return <ClientDesignerCard handoff={handoff} now={now} showTimer={showTimer}
+  if (presentation === "client") return <ClientDesignerCard handoff={handoff} now={now} showTimer={showTimer}
     schedule={handoff.state === "awaiting_client_schedule" && handoff.canSchedule ? <KeyCollectionSchedule key={workflow.projectId} workflow={workflow} handoff={handoff} now={now} refreshing={refreshing} refreshError={refreshError} /> : null} />;
   const appointment = handoff.appointment;
   const received = appointment?.receivedAt;
   const complete = handoff.state === "completed" || Boolean(appointment?.completedAt);
   const deadline = appointment ? Date.parse(appointment.deadlineAt) : NaN;
   const remaining = deadline - now;
-  return <section className="designer-handoff" aria-label="Designer handoff">
-    <h3>{presentation === "client" ? "Your designer" : "Key collection appointment"}</h3>
-    {handoff.state === "source_issue" ? <p role="status">Designer assignment details need attention. Refresh the project before scheduling key collection.</p>
-      : handoff.state === "awaiting_designer" ? <p>Your estimate is approved. We’ll assign your designer soon.</p>
-      : handoff.designer ? <p>{presentation === "client" ? `Your designer, ${handoff.designer.name}, is assigned.` : `Assigned Designer: ${handoff.designer.name}`}
-        {presentation === "client" && handoff.state === "awaiting_client_schedule" ? " Please confirm key collection within 48 hours or choose a date and time that works for you." : ""}</p> : <p>Designer assignment details are unavailable.</p>}
-    {complete ? <p role="status">Key collection completed.</p>
-      : received || handoff.state === "received" ? <p role="status">The Designer has received the keys. {appointment?.handedOverAt ? "" : "Client handover confirmation is still required."}</p>
-      : appointment && Number.isFinite(deadline) && Number.isFinite(now) ? <>
-        <p>Key collection by <time dateTime={appointment.deadlineAt}>{appointmentDate.format(deadline)}</time> (Asia/Kolkata)</p>
-        {showTimer ? <time className="designer-handoff__timer" role="timer" aria-live="off" aria-label={remaining < 0 ? "Key collection overdue" : remaining === 0 ? "Key collection due now" : "Time until key collection"} dateTime={appointment.deadlineAt}>
-          {collectionCountdown(deadline, now)}
-        </time> : null}
-        <p>This appointment deadline continues while kickoff tasks are pending.</p>
-      </> : handoff.state === "awaiting_client_schedule" ? <p>The countdown starts when the Client confirms a time.</p>
-        : handoff.state === "scheduled" ? <p role="status">The collection deadline is unavailable. Refresh the project before continuing.</p> : null}
-    {handoff.blockers.length ? <div><p>Before key collection:</p><ul className="designer-handoff__blockers">{handoff.blockers.map((blocker, index) => <li key={`${index}:${blocker}`}>{blocker}</li>)}</ul></div> : null}
-    {presentation === "client" && handoff.state === "awaiting_client_schedule" && handoff.canSchedule ? <KeyCollectionSchedule key={workflow.projectId} workflow={workflow} handoff={handoff} now={now} refreshing={refreshing} refreshError={refreshError} /> : null}
+  const designerCard = presentation === "designer";
+  return <section className={designerCard ? "designer-handoff designer-workflow-card" : "designer-handoff"} aria-label="Designer handoff">
+    {designerCard ? <header className="designer-workflow-card__heading">
+      <span className="designer-workflow-card__icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3a6 6 0 0 0-5.5 8.4L3 17v4h4v-3h3v-3l2.6-2.6A6 6 0 1 0 14 3Z"/><circle cx="16" cy="7" r="1"/></svg></span>
+      <div><h3>Key collection appointment</h3><p>Key collection details and status.</p></div>
+    </header> : <h3>Key collection appointment</h3>}
+    <div className={designerCard ? "designer-workflow-card__body designer-workflow-card__appointment" : "designer-handoff__details"}>
+      {handoff.state === "source_issue" ? <p role="status">Designer assignment details need attention. Refresh the project before scheduling key collection.</p>
+        : handoff.state === "awaiting_designer" ? <p>Your estimate is approved. We’ll assign your designer soon.</p>
+        : handoff.designer && designerCard ? <div className="designer-workflow-card__fact">
+          <span className="designer-workflow-card__icon"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span>
+          <div><span>{user?.role === "designer" && handoff.designer.id === user.id ? "Assigned to you" : "Assigned Designer"}</span><strong>{handoff.designer.name}</strong></div>
+        </div> : handoff.designer ? <p>Assigned Designer: {handoff.designer.name}</p> : <p>Designer assignment details are unavailable.</p>}
+      {complete && designerCard ? <div className="designer-workflow-card__fact">
+        <span className="designer-workflow-card__icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span>
+        <div><span>Status</span><strong role="status">Key collection completed.</strong></div>
+      </div> : complete ? <p role="status">Key collection completed.</p>
+        : received || handoff.state === "received" ? <p role="status">The Designer has received the keys. {appointment?.handedOverAt ? "" : "Client handover confirmation is still required."}</p>
+        : appointment && Number.isFinite(deadline) && Number.isFinite(now) ? <>
+          <p>Key collection by <time dateTime={appointment.deadlineAt}>{appointmentDate.format(deadline)}</time> (Asia/Kolkata)</p>
+          {showTimer ? <time className="designer-handoff__timer" role="timer" aria-live="off" aria-label={remaining < 0 ? "Key collection overdue" : remaining === 0 ? "Key collection due now" : "Time until key collection"} dateTime={appointment.deadlineAt}>
+            {collectionCountdown(deadline, now)}
+          </time> : null}
+          <p>This appointment deadline continues while kickoff tasks are pending.</p>
+        </> : handoff.state === "awaiting_client_schedule" ? <p>The countdown starts when the Client confirms a time.</p>
+          : handoff.state === "scheduled" ? <p role="status">The collection deadline is unavailable. Refresh the project before continuing.</p> : null}
+      {handoff.blockers.length ? <div><p>Before key collection:</p><ul className="designer-handoff__blockers">{handoff.blockers.map((blocker, index) => <li key={`${index}:${blocker}`}>{blocker}</li>)}</ul></div> : null}
+    </div>
   </section>;
 }
 

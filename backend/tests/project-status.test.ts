@@ -171,6 +171,22 @@ describe("collaborative project status responsibility", () => {
 });
 
 describe("project status commercial responsibility", () => {
+  it("assigns Client signoff before surfacing Designer signoff", () => {
+    const input = fixture();
+    through(input, "design");
+    const signoff = { ...input.designSignoff!, signoff: null, procurementAllowed: false };
+    input.designSignoff = { ...signoff, state: "awaiting_client_signoff", blockers: [
+      { code: "CLIENT_DESIGN_SIGNOFF_REQUIRED", message: "Awaiting Client signoff." }
+    ] };
+    expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({
+      id: "project-a:design:round-a:client-signoff", responsibleRole: "client", people: [{ id: "client-a" }]
+    });
+    input.designSignoff = { ...signoff, state: "awaiting_designer_signoff" };
+    expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({
+      id: "project-a:design:round-a:designer-signoff", responsibleRole: "designer", people: [{ id: "designer-b" }]
+    });
+  });
+
   it("shows assigned Sales before any estimate without leaking future work", () => {
     const input = fixture(); input.estimate = null; input.commercial = { state: "none", estimateId: null, estimateVersion: null };
     expect(deriveProjectStatus(input)).toMatchObject({ state: "active", currentStage: { key: "estimate_preparation" }, pendingActions: [{ responsibleRole: "estimator_sales", people: [{ id: "sales-a" }] }] });

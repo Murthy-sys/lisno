@@ -154,6 +154,7 @@ const genericJsonRequestBody: OpenApiRequestBody = {
 };
 
 const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
+  "POST /projects/:projectId/design-plan/client-signoff": jsonRequest("ClientDesignSignoffCommand"),
   "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),
   ...ESTIMATE_COLLABORATION_REQUESTS,
   ...QUOTATION_REQUESTS,
@@ -364,6 +365,8 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...DESIGNER_ASSIGNMENT_RESPONSES,
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
   "GET /designer/design-plan-tasks": "DesignPlanTaskList",
+  "GET /projects/:projectId/design-plan/client-signoff": "ClientDesignSignoffView",
+  "POST /projects/:projectId/design-plan/client-signoff": "ClientDesignSignoffView",
   "POST /projects/:projectId/design-plan/signoff": "DesignSignoffView",
   "PUT /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/draft": "MaterialSelectionDetail",
   "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/actions": "MaterialSelectionDetail",
@@ -523,6 +526,8 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "POST /admin/projects/:projectId/design-assignment":
     "Retired immediate assignment: returns 409 DESIGNER_ACCEPTANCE_REQUIRED",
   "GET /designer/design-plan-tasks": "List the current Designer's plan work",
+  "GET /projects/:projectId/design-plan/client-signoff": "Read Client design signoff",
+  "POST /projects/:projectId/design-plan/client-signoff": "Sign off the current approved design as the linked Client",
   "POST /projects/:projectId/design-plan/signoff": "Sign off the current Client-approved design as its responsible Designer",
   "GET /admin/estimate-client-response-tasks/:roundId":
     "Read the estimate response task. A null assignedAdmin indicates shared Super Admin ownership.",
@@ -3140,11 +3145,25 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" }, expectedAssignmentDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
         confirmation: { type: "boolean", enum: [true] }, note: { type: "string", nullable: true, maxLength: 2000 }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
     },
+    ClientDesignSignoffCommand: {
+      type: "object", additionalProperties: false,
+      required: ["expectedReviewRoundId", "expectedDesignPlanVersion", "expectedDesignLifecycleVersion", "expectedSourceDigest", "confirmation", "idempotencyKey"],
+      properties: { expectedReviewRoundId: id, expectedDesignPlanVersion: { type: "integer", minimum: 1 }, expectedDesignLifecycleVersion: { type: "integer", minimum: 0 },
+        expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        confirmation: { type: "boolean", enum: [true] }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
+    },
+    ClientDesignSignoffView: {
+      type: "object", required: ["projectId", "estimateId", "state", "source", "clientSignoff", "canClientSignOff", "blockers"],
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_client_signoff", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+        source: { type: "object", nullable: true, additionalProperties: true }, clientSignoff: { type: "object", nullable: true, additionalProperties: true },
+        canClientSignOff: { type: "boolean" }, previousClientSignoff: { type: "object", nullable: true, additionalProperties: true }, blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
+    },
     DesignSignoffView: {
       type: "object", required: ["projectId", "estimateId", "state", "responsibleDesigner", "source", "clientApproval", "signoff", "canSignOff", "procurementAllowed", "blockers"],
-      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_client_signoff", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
         responsibleDesigner: { type: "object", nullable: true, additionalProperties: true }, source: { type: "object", nullable: true, additionalProperties: true }, clientApproval: { type: "object", nullable: true, additionalProperties: true },
-        signoff: { type: "object", nullable: true, additionalProperties: true }, canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
+        signoff: { type: "object", nullable: true, additionalProperties: true }, clientSignoff: { type: "object", nullable: true, additionalProperties: true },
+        canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
         blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
     },
     DesignPlanTask: {

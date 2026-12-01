@@ -14,3 +14,153 @@
 .existing-furniture-panel .ui-button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .existing-furniture-panel :is(.ui-button__stack, .ui-button__content, .ui-button__content > span) { min-inline-size: 0; }
 @media (max-width: 600px) { .existing-furniture__item { grid-template-columns: minmax(0, 1fr); } .existing-furniture__actions > button { flex: 1 1 auto; } }
+
+.existing-furniture-disclosure--client {
+  --furniture-tint: #edf2e9;
+  --furniture-green: #315b2b;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  margin-block: var(--space-2) 0;
+}
+
+.existing-furniture-disclosure--client > .ui-expansion-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) calc(var(--space-4) + 1.25rem) var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--furniture-tint);
+}
+
+.existing-furniture-disclosure--client > .ui-expansion-trigger::before {
+  inset-inline-start: auto;
+  inset-inline-end: var(--space-4);
+}
+
+.existing-furniture-disclosure__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.75rem;
+  block-size: 2.75rem;
+  border-radius: var(--radius-control);
+  background: #dce8d8;
+  color: var(--furniture-green);
+}
+
+.existing-furniture-disclosure--client > summary strong,
+.existing-furniture-disclosure--client > summary strong + span { display: block; }
+.existing-furniture-disclosure--client > summary strong { font: var(--type-section-title); }
+.existing-furniture-disclosure--client > summary strong + span { color: var(--color-text-muted); font: var(--type-body); }
+
+.existing-furniture-disclosure--client > .existing-furniture { padding: var(--space-3) var(--space-4); }
+.existing-furniture__form--client > fieldset { gap: 0; }
+.existing-furniture__form--client :is(.ui-radio, .ui-checkbox) {
+  accent-color: var(--furniture-green, #315b2b);
+}
+
+.existing-furniture__question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.existing-furniture__question > span { font-weight: 650; }
+.existing-furniture__question > span > span { color: #a82d29; }
+.existing-furniture__answers { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.existing-furniture__answers > label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--form-choice-target-size);
+  min-inline-size: 6.25rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  font-weight: 650;
+}
+
+.existing-furniture__answers > label:has(input:checked) {
+  border-color: var(--furniture-green, #315b2b);
+  background: var(--furniture-tint, #edf2e9);
+}
+
+.existing-furniture__picker { position: relative; min-inline-size: 0; }
+.existing-furniture__picker-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+.existing-furniture__picker-field:focus-within { border-color: var(--furniture-green, #315b2b); }
+
+.existing-furniture__picker-trigger {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  padding: var(--space-2) calc(var(--space-3) + 1rem) var(--space-2) var(--space-2);
+  text-align: start;
+  color: var(--color-text-muted);
+  background: transparent;
+  border: 0;
+}
+.existing-furniture__picker-trigger::before { inset-inline-start: auto; inset-inline-end: var(--space-2); }
+.existing-furniture__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--furniture-tint, #edf2e9);
+}
+.existing-furniture__chip > button {
+  flex: none;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+.existing-furniture__picker-options:not([hidden]) {
+  display: grid;
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  inset-block-start: 100%;
+  max-block-size: 15rem;
+  overflow: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-1);
+}
+.existing-furniture__picker-options > label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--form-choice-target-size);
+  padding: var(--space-1) var(--space-2);
+}
+.existing-furniture__picker-options > label:has(input:checked) { background: var(--furniture-tint, #edf2e9); }
+
+.existing-furniture__form--client .existing-furniture__fee {
+  margin-block-start: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+.existing-furniture__fee > strong { color: var(--furniture-green, #315b2b); }
+.existing-furniture__form--client button[type="submit"] { margin-block-start: var(--space-3); }
+
+@media (min-width: 720px) {
+  .existing-furniture__question { grid-template-columns: minmax(12rem, 26%) minmax(0, 1fr); }
+}

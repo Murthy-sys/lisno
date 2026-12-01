@@ -28,7 +28,7 @@ describe("private lifecycle evidence", () => {
     const f = await seedLifecycleFixture("unsigned-evidence", { unsigned: true });
     const { storage, files } = memoryFiles(); const service = createLifecycleEvidenceService(storage);
     const input = { entityId: "unsigned-visit", purpose: "inspection" };
-    await expect(service.upload(f.buyer, f.projectId, input, [], proof)).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    await expect(service.upload(f.buyer, f.projectId, input, [], proof)).rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(files.size).toBe(0);
     await seedApprovedDesignSignoff(f.projectId, new Date("2026-11-28T00:00:00Z"));
     const first = await service.upload(f.buyer, f.projectId, input, [], proof);
@@ -36,7 +36,7 @@ describe("private lifecycle evidence", () => {
     expect(await service.upload(f.buyer, f.projectId, input, [], proof)).toEqual(first);
     expect(files.size).toBe(1);
     const changed = { ...proof, data: Buffer.from("%PDF-1.7\nDifferent evidence") };
-    await expect(service.upload(f.buyer, f.projectId, input, [], changed)).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+    await expect(service.upload(f.buyer, f.projectId, input, [], changed)).rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(files.size).toBe(1);
     const downloaded = await service.read(f.buyer, f.projectId, first.items[0]!.id);
     downloaded.stream.destroy();
@@ -45,7 +45,7 @@ describe("private lifecycle evidence", () => {
     const f = await seedLifecycleFixture("signoff-race");
     const { storage, files } = memoryFiles(async () => { await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId }); });
     await expect(createLifecycleEvidenceService(storage).upload(f.buyer, f.projectId, { entityId: "visit", purpose: "inspection" }, [], proof))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(files.size).toBe(0);
     expect(await ProcurementLifecycleEvidenceModel.countDocuments()).toBe(0);
   });

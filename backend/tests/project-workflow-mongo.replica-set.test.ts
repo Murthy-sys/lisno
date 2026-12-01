@@ -2002,6 +2002,10 @@ describe("approved Design plan operational queues", () => {
     expect(openFinance).not.toHaveBeenCalled();
     const designer = { id: "workflow-designer", name: "Responsible Designer", email: "designer@example.test", role: "designer" as const };
     await UserModel.collection.insertOne({ _id: designer.id, ...designer, active: true, deletedAt: null } as never);
+    const client = { id: "workflow-approved-client", name: "Client", email: "client-signoff@example.test", role: "client" as const };
+    await UserModel.collection.insertOne({ _id: client.id, ...client, emailNormalized: client.email, active: true, deletedAt: null } as never);
+    expect(await readDesignSignoff(projectId, undefined, designer)).toMatchObject({ state: "awaiting_client_signoff", canSignOff: false, procurementAllowed: false });
+    await signOffAsLinkedClient(workflow, client, projectId);
     const pendingSignoff = await readDesignSignoff(projectId, undefined, designer);
     expect(pendingSignoff).toMatchObject({ state: "awaiting_designer_signoff", canSignOff: true, procurementAllowed: false });
     const signoffCommand = commandFromSignoff(pendingSignoff);
@@ -3691,6 +3695,8 @@ describe("collaborative Design approval boundary", () => {
       designApproval: { reviewRoundId: "evidence-round", estimateReviewRoundId: "quotation-final", designScopeRevision: 1 } } });
     expect(await QuotationDesignHandoffModel.countDocuments({ estimateId: "evidence-estimate" })).toBe(0);
     expect(await ProjectModel.findById("evidence-project").lean()).toMatchObject({ status: "planning" });
+    await UserModel.collection.insertOne({ _id: f.client.id, ...f.client, emailNormalized: f.client.email, active: true, deletedAt: null } as never);
+    await signOffAsLinkedClient(f.workflow, f.client, "evidence-project");
     const signoff = await readDesignSignoff("evidence-project", undefined, f.designer);
     await f.workflow.signOffDesign(f.designer, "evidence-project", commandFromSignoff(signoff));
     expect(await QuotationDesignHandoffModel.countDocuments({ estimateId: "evidence-estimate" })).toBe(1);
@@ -3814,4 +3820,14 @@ function commandFromSignoff(view: Awaited<ReturnType<typeof readDesignSignoff>>)
     expectedDesignLifecycleVersion: view.source.designLifecycleVersion, expectedSourceDigest: view.source.sourceDigest,
     expectedAssignmentDigest: view.source.assignmentDigest, confirmation: true as const, note: null,
     idempotencyKey: `workflow-signoff-${view.projectId}` };
+}
+
+async function signOffAsLinkedClient(workflow: ReturnType<typeof createProjectWorkflowService>, actor: Parameters<typeof workflow.readClientDesignSignoff>[0], projectId: string) {
+  const { source } = await workflow.readClientDesignSignoff(actor, projectId);
+  if (!source) throw new Error("Missing Client-approved design.");
+  await workflow.signOffClientDesign(actor, projectId, {
+    expectedReviewRoundId: source.reviewRoundId, expectedDesignPlanVersion: source.designPlanVersion,
+    expectedDesignLifecycleVersion: source.designLifecycleVersion, expectedSourceDigest: source.sourceDigest,
+    confirmation: true, idempotencyKey: `client-signoff-${projectId}`
+  });
 }

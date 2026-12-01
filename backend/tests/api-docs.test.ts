@@ -1488,7 +1488,19 @@ describe("OpenAPI and Swagger UI", () => {
     }
   });
 
-  it("contains all 635 routes without versioning paths twice", () => {
+  it("documents revision-bound Client design signoff separately from Designer signoff", () => {
+    const path = openApiDocument.paths["/projects/{projectId}/design-plan/client-signoff"]!;
+    expect(path.get).toBeDefined();
+    expect(path.post).toBeDefined();
+    expect(openApiDocument.components.schemas.ClientDesignSignoffCommand).toHaveProperty("additionalProperties", false);
+    expect(openApiDocument.components.schemas.ClientDesignSignoffCommand).toHaveProperty("required", [
+      "expectedReviewRoundId", "expectedDesignPlanVersion", "expectedDesignLifecycleVersion", "expectedSourceDigest", "confirmation", "idempotencyKey"
+    ]);
+    expect(openApiDocument.components.schemas.DesignSignoffView).toHaveProperty("properties.state.enum",
+      expect.arrayContaining(["awaiting_client_signoff", "awaiting_designer_signoff"]));
+  });
+
+  it("contains all 637 routes without versioning paths twice", () => {
     const methods = new Set(["get", "post", "put", "patch", "delete"]);
     const operationCount = Object.values(openApiDocument.paths).reduce(
       (total, pathItem) =>
@@ -1497,7 +1509,7 @@ describe("OpenAPI and Swagger UI", () => {
     );
 
     expect(operationCount).toBe(HUMAN_JWT_OPERATION_LIST.length + 21);
-    expect(operationCount).toBe(635);
+    expect(operationCount).toBe(637);
     expect(Object.keys(openApiDocument.paths).some((path) =>
       path.startsWith("/api/v1")
     )).toBe(false);

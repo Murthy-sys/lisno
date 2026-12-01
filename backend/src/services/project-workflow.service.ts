@@ -1,6 +1,6 @@
 import { snapshotExecutionPriorityDeadlines } from "./execution-priority-deadlines.js";
-import type { DesignSignoffCommand, DesignSignoffView } from "../contracts/design-signoff.js";
-import { readDesignSignoff, signOffDesign, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
+import type { ClientDesignSignoffCommand, ClientDesignSignoffView, DesignSignoffCommand, DesignSignoffView } from "../contracts/design-signoff.js";
+import { readClientDesignSignoff, signOffClientDesign, readDesignSignoff, signOffDesign, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignLayoutSubmission } from "./design-layout-requirements.service.js";
 import { readProjectNumber, projectNumberStateConflict } from "../domain/project-number.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
@@ -188,6 +188,8 @@ export interface ProjectWorkflowSectionAssignmentDto {
 }
 
 export interface ProjectWorkflowService {
+  readClientDesignSignoff(actor: PublicUser, projectId: string): Promise<ClientDesignSignoffView>;
+  signOffClientDesign(actor: PublicUser, projectId: string, command: ClientDesignSignoffCommand): Promise<ClientDesignSignoffView>;
   signOffDesign(actor: PublicUser, projectId: string, command: DesignSignoffCommand): Promise<DesignSignoffView>;
   reconcileDesignScope(actor: PublicUser, projectId: string, expectedDesignPlanVersion: number, expectedScopeRevision: number): Promise<{ designPlanVersion: number; designScopeRevision: number }>;
   listAssignableDesigners(
@@ -296,6 +298,10 @@ export function createProjectWorkflowService(input: {
   const planDocuments = createEstimatePlanDocumentService({ storage: input.storage, now });
 
   const service: ProjectWorkflowService = {
+    readClientDesignSignoff,
+    async signOffClientDesign(actor, projectId, command) {
+      return signOffClientDesign({ actor, projectId, command, audit: input.audit, now });
+    },
     async signOffDesign(actor, projectId, command) {
       return signOffDesign({ actor, projectId, command, audit: input.audit, now, release: async (estimate, at, session) => {
         if (estimate.estimation?.workflowVersion === 3) {

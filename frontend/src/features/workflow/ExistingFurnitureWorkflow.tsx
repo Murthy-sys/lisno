@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
-import { Checkbox, Field, FileInput, Input, Select, Textarea } from "../../components/ui/Field";
+import { Checkbox, Field, FileInput, Input, Radio, Select, Textarea } from "../../components/ui/Field";
 import { FurnitureRequirementsReview } from "./FurnitureRequirementsReview";
 import { getFurnitureUoms, performDesignWorkflowAction, projectWorkflowKeys, type DesignWorkflowAction, type DesignWorkflowStage, type DesignWorkflowView } from "./projectWorkflowApi";
 import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
@@ -15,8 +15,8 @@ interface PersonalItem {
 }
 const newItem = (): PersonalItem => ({ id: crypto.randomUUID(), name: "", uomId: "", measurementType: "dimensions", length: "", width: "", height: "", quantity: "" });
 
-export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = false, refreshing = false }: {
-  workflow: DesignWorkflowView; stage: DesignWorkflowStage; refreshError?: boolean; refreshing?: boolean;
+export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = false, refreshing = false, presentation }: {
+  workflow: DesignWorkflowView; stage: DesignWorkflowStage; refreshError?: boolean; refreshing?: boolean; presentation?: "full" | "client" | "designer";
 }) {
   const [selected, setSelected] = useState<DesignWorkflowAction | null>(null);
   const [notice, setNotice] = useState("");
@@ -30,7 +30,7 @@ export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = fals
   return <section className="existing-furniture" aria-label="Existing furniture collection">
     {notice ? <p role="status">{notice}</p> : null}
     {choice ? <FurnitureChoiceForm key={`${workflow.projectId}:${stage.id}:${request?.responseEventId ?? request?.requestEventId ?? ""}:${choiceRevision}`} workflow={workflow} stage={stage} action={choice} onReset={() => resetChoice(value => value + 1)}
-      blocked={refreshing || refreshError} /> : request?.hasFurniture == null ? <p>Awaiting the Client’s furniture confirmation.</p> : null}
+      blocked={refreshing || refreshError} clientLayout={presentation === "client"} /> : request?.hasFurniture == null ? <p>Awaiting the Client’s furniture confirmation.</p> : null}
     {request?.hasFurniture === false ? <p>The Client confirmed there is no existing furniture.</p> : request?.hasFurniture === true ? <div>
       <p>Rooms: {names?.join(", ") || "Room details unavailable"}</p>
       <p>{request.needsAssistance ? "Lisno assistance requested. Additional charges: to be determined." : "The Client will provide the existing furniture dimensions."}</p>
@@ -43,8 +43,8 @@ export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = fals
   </section>;
 }
 
-function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
-  workflow: DesignWorkflowView; stage: DesignWorkflowStage; action: DesignWorkflowAction; blocked: boolean; onReset: () => void;
+function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset, clientLayout }: {
+  workflow: DesignWorkflowView; stage: DesignWorkflowStage; action: DesignWorkflowAction; blocked: boolean; onReset: () => void; clientLayout: boolean;
 }) {
   const id = useId();
   const refresh = useRefreshDesignWorkflow();
@@ -67,7 +67,19 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
     onSettled: () => { submitting.current = false; }
   });
   const disabled = blocked || stale || Boolean(action.disabledReason) || mutation.isPending || mutation.isSuccess;
-  return <form className="existing-furniture__form" aria-label={action.label} noValidate onSubmit={event => {
+  const [roomsOpen, setRoomsOpen] = useState(false);
+  const roomTrigger = useRef<HTMLButtonElement>(null);
+  const updateChoice = (setter: (value: string) => void, value: string) => {
+    setDraftVersion(operational.version);
+    setter(value);
+    setError("");
+  };
+  const toggleRoom = (roomId: string, checked: boolean) => {
+    setDraftVersion(operational.version);
+    setRoomIds(previous => checked ? [...previous, roomId] : previous.filter(value => value !== roomId));
+    setError("");
+  };
+  return <form className={clientLayout ? "existing-furniture__form existing-furniture__form--client" : "existing-furniture__form"} aria-label={action.label} noValidate onSubmit={event => {
     event.preventDefault();
     if (disabled || submitting.current) return;
     if (!hasFurniture) { setError("Choose Yes or No."); return; }
@@ -80,6 +92,40 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
     mutation.mutate({ data, idempotencyKey: command.current.key });
   }}>
     <fieldset disabled={disabled}>
+      {clientLayout ? <>
+        <FurnitureAnswer label="Do you have existing furniture?" name={`${id}-furniture`} value={hasFurniture}
+          onChange={value => { updateChoice(setHasFurniture, value); if (value === "false") setRoomsOpen(false); }} />
+        {hasFurniture === "true" ? <>
+          <div className="existing-furniture__question" role="group" aria-labelledby={`${id}-rooms-label`}>
+            <span id={`${id}-rooms-label`}>Rooms with existing furniture</span>
+            {rooms.length ? <div className="existing-furniture__picker" onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setRoomsOpen(false);
+            }} onKeyDown={event => {
+              if (event.key === "Escape" && roomsOpen) {
+                event.preventDefault();
+                event.stopPropagation();
+                setRoomsOpen(false);
+                roomTrigger.current?.focus();
+              }
+            }}>
+              <div className="existing-furniture__picker-field">
+                {rooms.filter(room => roomIds.includes(room.id)).map(room => <span className="existing-furniture__chip" key={room.id}>
+                  {room.name}
+                  <button type="button" aria-label={`Remove ${room.name}`} onClick={() => { toggleRoom(room.id, false); roomTrigger.current?.focus(); }}>×</button>
+                </span>)}
+                <button ref={roomTrigger} type="button" className="existing-furniture__picker-trigger ui-expansion-trigger"
+                  aria-expanded={roomsOpen} aria-controls={`${id}-rooms`} onClick={() => setRoomsOpen(open => !open)}>Select rooms</button>
+              </div>
+              <div id={`${id}-rooms`} className="existing-furniture__picker-options" hidden={!roomsOpen}>
+                {rooms.map(room => <label key={room.id}><Checkbox checked={roomIds.includes(room.id)}
+                  onChange={event => toggleRoom(room.id, event.currentTarget.checked)} />{room.name}</label>)}
+              </div>
+            </div> : <p>No approved project rooms are available.</p>}
+          </div>
+          <FurnitureAnswer label="Need Lisno assistance?" name={`${id}-assistance`} value={assistance} onChange={value => updateChoice(setAssistance, value)} />
+          {assistance === "true" ? <p className="existing-furniture__fee">Additional fee <strong>₹3,000</strong> per visit. This will be added to your invoice or quotation.</p> : null}
+        </> : null}
+      </> : <>
       <Field id={`${id}-furniture`} label="Do you have existing furniture?" required>{props => <Select {...props} value={hasFurniture} onChange={event => { setDraftVersion(operational.version); setHasFurniture(event.target.value); setError(""); }}>
         <option value="">Select</option><option value="true">Yes</option><option value="false">No</option>
       </Select>}</Field>
@@ -95,6 +141,7 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
         </Select>}</Field>
         {assistance === "true" ? <p>Additional fee 3000 will charge per visit and this will be updated in invoice/quotaion.</p> : null}
       </> : null}
+      </>}
       <div><Button type="submit" busy={mutation.isPending} disabled={disabled}>{action.label}</Button></div>
     </fieldset>
     {stale ? <p role="alert">The project workflow changed. <Button variant="quiet" onClick={onReset}>Review current furniture details</Button></p> : null}
@@ -102,6 +149,18 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset }: {
     {error ? <p role="alert">{error}</p> : null}
     {mutation.isError ? <p role="alert">{mutation.error instanceof Error ? mutation.error.message : "The furniture choice could not be saved."}</p> : null}
   </form>;
+}
+
+function FurnitureAnswer({ label, name, value, onChange }: {
+  label: string; name: string; value: string; onChange: (value: string) => void;
+}) {
+  return <div className="existing-furniture__question" role="radiogroup" aria-labelledby={`${name}-label`} aria-required="true">
+    <span id={`${name}-label`}>{label} <span aria-hidden="true">*</span></span>
+    <div className="existing-furniture__answers">
+      <label><Radio name={name} value="true" checked={value === "true"} onChange={() => onChange("true")} />Yes</label>
+      <label><Radio name={name} value="false" checked={value === "false"} onChange={() => onChange("false")} />No</label>
+    </div>
+  </div>;
 }
 
 function FurnitureActionForm({ action, workflow, stage, blocked, onClose, onSaved }: {

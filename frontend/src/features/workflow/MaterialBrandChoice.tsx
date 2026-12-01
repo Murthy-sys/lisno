@@ -8,12 +8,13 @@ interface Props {
   variants: MaterialSelectionRowDetail[];
   typeName: string;
   disabled: boolean;
+  designerLayout?: boolean;
   onSaved: (detail: MaterialSelectionDetail) => Promise<void>;
   onRefresh: () => Promise<unknown>;
   renderRow: (selected: MaterialSelectionRowDetail, brandCell: (busy: boolean) => ReactNode, changing: boolean) => ReactNode;
 }
 
-export function MaterialBrandChoice({ detail, variants, typeName, disabled, onSaved, onRefresh, renderRow }: Props) {
+export function MaterialBrandChoice({ detail, variants, typeName, disabled, designerLayout, onSaved, onRefresh, renderRow }: Props) {
   const selected = variants.find(row => row.selectedForType);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -92,7 +93,8 @@ export function MaterialBrandChoice({ detail, variants, typeName, disabled, onSa
   const issues = [...new Set(variants.flatMap(row => row.issues))];
   return <tr>
     <th scope="row">{typeName}</th><td>{brandCell(false)}{issues.length > 0 && <p>{issues.join(" ")}</p>}</td>
-    <td><Button variant="secondary" size="compact" disabled>Upload photos</Button></td>
-    <td></td><td><Button size="compact" disabled>Send to Client</Button></td>
+    <td data-label="Photos / Reference"><Button variant="secondary" size="compact" className={designerLayout ? "material-selection-upload" : undefined} disabled>Upload photos</Button></td>
+    <td data-label="Uploaded images">{designerLayout && <span className="material-selection-empty-images">No images yet</span>}</td>
+    <td data-label="Action"><Button size="compact" className={designerLayout ? "material-selection-send" : undefined} disabled>Send to Client</Button></td>
   </tr>;
 }

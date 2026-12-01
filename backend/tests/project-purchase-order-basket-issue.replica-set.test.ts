@@ -363,7 +363,7 @@ describe("approved basket award issuance", () => {
     const command = { expectedVersion: ready.awardVersion, idempotencyKey: "issue-design-signoff" };
     await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
     await expect(issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId, command))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
     await seedApprovedDesignSignoff("project-a", at);
     const issued = await issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId, command);

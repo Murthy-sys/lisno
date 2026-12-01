@@ -1,9 +1,10 @@
 import mongoose, { type ClientSession } from "mongoose";
-import type { DesignSignoffCommand, DesignSignoffSummary, DesignSignoffView } from "../contracts/design-signoff.js";
+import type { ClientDesignSignoffCommand, ClientDesignSignoffSummary, ClientDesignSignoffView, DesignSignoffCommand, DesignSignoffSummary, DesignSignoffView } from "../contracts/design-signoff.js";
 import { requiredDesignLayoutTypes } from "../contracts/design-layout-requirements.js";
-import { DESIGN_SIGNOFF_DECLARATION_VERSION, designSignoffDigest, designSignoffSchema } from "../domain/design-signoff.js";
+import { clientDesignSignoffSchema, DESIGN_SIGNOFF_DECLARATION_VERSION, designSignoffDigest, designSignoffSchema } from "../domain/design-signoff.js";
 import { ApiError } from "../middleware/errors.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
+import { ClientDesignSignoffModel } from "../models/ClientDesignSignoff.js";
 import { DesignPlanReviewRoundModel } from "../models/DesignPlanReviewRound.js";
 import { DesignPlanSignoffModel } from "../models/DesignPlanSignoff.js";
 import { DesignWorkflowStateModel } from "../models/DesignWorkflowState.js";
@@ -83,7 +84,17 @@ export async function readDesignSignoff(projectId: string, session?: ClientSessi
   view.source = { reviewRoundId: String(round._id), designPlanVersion: Number(round.designPlanVersion), designScopeRevision: round.designScopeRevision ?? null,
     designLifecycleVersion: Number(estimate.designLifecycleVersion ?? 0), sourceDigest, assignmentDigest };
   const current = latest?.sourceDigest === sourceDigest ? latest : await DesignPlanSignoffModel.findOne({ projectId, sourceDigest }).session(session ?? null).lean();
-  if (current) { view.signoff = summary(current); view.state = "signed_off"; view.procurementAllowed = true; return view; }
+  if (current && !current.clientSignoffId) {
+    view.signoff = summary(current); view.state = "signed_off"; view.procurementAllowed = true; return view;
+  }
+  const clientSignoff = await ClientDesignSignoffModel.findOne({ projectId, estimateId: estimate._id,
+    sourceDigest, signerId: project.clientId }).session(session ?? null).lean();
+  view.clientSignoff = clientSignoff ? summarizeClientSignoff(clientSignoff) : null;
+  if (current?.clientSignoffId && current.clientSignoffId === view.clientSignoff?.id) {
+    view.signoff = summary(current); view.state = "signed_off"; view.procurementAllowed = true; return view;
+  }
+  if (current) return block("source_issue", "DESIGN_SIGNOFF_CLIENT_CHANGED", "The Client changed. Reconcile the approved design scope before new Designer signoff.");
+  if (!clientSignoff) return block("awaiting_client_signoff", "CLIENT_DESIGN_SIGNOFF_REQUIRED", "Awaiting Client signoff on the approved design.");
   if (!designer || project.estimationWorkflowVersion === 3 && project.primaryDesignerId !== estimate.designPlanDesignerId)
     return block("source_issue", "DESIGN_SIGNOFF_ASSIGNMENT_REQUIRED", "Reconcile the responsible Designer assignment before signoff.");
   if (project.status === "completed") return block(latest ? "stale" : "awaiting_designer_signoff",
@@ -140,7 +151,7 @@ export async function signOffDesign(input: { actor: PublicUser; projectId: strin
     const row = { _id: `design-signoff-${designSignoffDigest({ projectId: input.projectId, sourceDigest: source.sourceDigest })}`,
       projectId: input.projectId, estimateId: String(estimate._id), reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion,
       designScopeRevision: source.designScopeRevision, sourceDigest: source.sourceDigest, assignmentDigest: source.assignmentDigest,
-      signerId: input.actor.id, signerName: String(actor.name), signedAt: at, declarationVersion: DESIGN_SIGNOFF_DECLARATION_VERSION,
+      clientSignoffId: view.clientSignoff!.id, signerId: input.actor.id, signerName: String(actor.name), signedAt: at, declarationVersion: DESIGN_SIGNOFF_DECLARATION_VERSION,
       note: command.note || null, idempotencyKey: command.idempotencyKey, commandDigest,
       estimateReviewRoundId: estimate.estimation?.designApproval?.estimateReviewRoundId ?? estimate.estimation?.finalApproval?.reviewRoundId ?? null };
     const result: DesignSignoffView = { ...view, state: "signed_off", canSignOff: false, procurementAllowed: true, blockers: [], signoff: summary(row) };
@@ -148,6 +159,73 @@ export async function signOffDesign(input: { actor: PublicUser; projectId: strin
     await input.audit.appendInMongoTransaction({ actorId: input.actor.id, action: "design_plan_signed_off", entityType: "estimate", entityId: String(estimate._id),
       occurredAt: at.toISOString(), newValues: { projectId: input.projectId, signoffId: row._id, reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion } }, session);
     await input.release(estimate, at, session);
+    return result;
+  }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });
+}
+
+function summarizeClientSignoff(row: Row): ClientDesignSignoffSummary {
+  return { id: String(row._id), reviewRoundId: row.reviewRoundId, designPlanVersion: row.designPlanVersion,
+    designScopeRevision: row.designScopeRevision ?? null, sourceDigest: row.sourceDigest,
+    signerId: row.signerId, signedAt: new Date(row.signedAt).toISOString() };
+}
+
+function projectClientSignoff(view: DesignSignoffView, canClientSignOff: boolean): ClientDesignSignoffView {
+  const { projectId, estimateId, state, source, blockers } = view;
+  return { projectId, estimateId, state, blockers, canClientSignOff, clientSignoff: view.clientSignoff ?? null,
+    source: source && { reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion,
+      designScopeRevision: source.designScopeRevision, designLifecycleVersion: source.designLifecycleVersion, sourceDigest: source.sourceDigest } };
+}
+
+async function readLinkedClientProject(actor: Pick<PublicUser, "id" | "role">, projectId: string, session?: ClientSession) {
+  if (actor.role !== "client") return missing();
+  const user = await UserModel.exists({ _id: actor.id, role: "client", active: true, deletedAt: null }).session(session ?? null);
+  const project = await ProjectModel.findOne({ _id: projectId, clientId: actor.id }).select({ status: 1 }).session(session ?? null).lean();
+  if (!user || !project) return missing();
+  return project;
+}
+
+export async function readClientDesignSignoff(actor: PublicUser, projectId: string): Promise<ClientDesignSignoffView> {
+  await readLinkedClientProject(actor, projectId);
+  const view = await readDesignSignoff(projectId);
+  const previous = await ClientDesignSignoffModel.findOne({ projectId, signerId: actor.id,
+    ...(view.source ? { sourceDigest: { $ne: view.source.sourceDigest } } : {}) }).sort({ signedAt: -1, _id: -1 }).lean();
+  // Recheck linkage before returning a non-transactional projection.
+  const project = await readLinkedClientProject(actor, projectId);
+  return { ...projectClientSignoff(view, project.status !== "completed" && view.state === "awaiting_client_signoff"),
+    previousClientSignoff: previous ? summarizeClientSignoff(previous) : null };
+}
+
+export async function signOffClientDesign(input: { actor: PublicUser; projectId: string; command: ClientDesignSignoffCommand; audit: AuditService; now?: () => Date }): Promise<ClientDesignSignoffView> {
+  const parsed = clientDesignSignoffSchema.safeParse(input.command);
+  if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Confirm the current approved design before signing off.");
+  const command = parsed.data;
+  const commandDigest = designSignoffDigest(command);
+  return mongoose.connection.transaction(async session => {
+    await AuthorizationCoordinationModel.updateOne({ _id: "authorization" }, { $inc: { revision: 1 }, $set: { updatedAt: new Date() } }, { upsert: true, session });
+    const project = await readLinkedClientProject(input.actor, input.projectId, session);
+    const previous = await ClientDesignSignoffModel.findOne({ projectId: input.projectId, signerId: input.actor.id, idempotencyKey: command.idempotencyKey }).session(session).lean();
+    if (previous) {
+      if (previous.commandDigest !== commandDigest) conflict("IDEMPOTENCY_KEY_CONFLICT", "This signoff key was already used for different details.");
+      return previous.result as ClientDesignSignoffView;
+    }
+    if (project.status === "completed") conflict("PROJECT_COMPLETED", "Completed projects are read-only.");
+    const view = await readDesignSignoff(input.projectId, session);
+    const source = view.source;
+    if (!source || !view.estimateId || source.reviewRoundId !== command.expectedReviewRoundId ||
+      source.designPlanVersion !== command.expectedDesignPlanVersion || source.designLifecycleVersion !== command.expectedDesignLifecycleVersion ||
+      source.sourceDigest !== command.expectedSourceDigest) return conflict("DESIGN_SIGNOFF_SOURCE_CHANGED", "The approved design changed. Refresh before signing.");
+    if (view.state !== "awaiting_client_signoff") return conflict("CLIENT_DESIGN_SIGNOFF_UNAVAILABLE", "This approved design does not require Client signoff.");
+    await fenceSource(view, session);
+    const at = (input.now ?? (() => new Date()))();
+    const row = { _id: `client-design-signoff-${designSignoffDigest({ projectId: input.projectId, sourceDigest: source.sourceDigest, signerId: input.actor.id })}`,
+      projectId: input.projectId, estimateId: view.estimateId, reviewRoundId: source.reviewRoundId,
+      designPlanVersion: source.designPlanVersion, designScopeRevision: source.designScopeRevision, sourceDigest: source.sourceDigest,
+      signerId: input.actor.id, signedAt: at, idempotencyKey: command.idempotencyKey, commandDigest };
+    const clientSignoff = summarizeClientSignoff(row);
+    const result = projectClientSignoff({ ...view, state: "awaiting_designer_signoff", blockers: [], clientSignoff }, false);
+    await ClientDesignSignoffModel.create([{ ...row, result }], { session });
+    await input.audit.appendInMongoTransaction({ actorId: input.actor.id, action: "client_design_signed_off", entityType: "estimate", entityId: view.estimateId,
+      occurredAt: at.toISOString(), newValues: { projectId: input.projectId, signoffId: row._id, reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion } }, session);
     return result;
   }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });
 }

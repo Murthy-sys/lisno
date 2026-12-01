@@ -23,6 +23,7 @@ import "./projectExecutionChoice.css";
 
 interface Props {
   workflow: DesignWorkflowView;
+  designerPresentation?: boolean;
   refreshing?: boolean;
   refreshError?: boolean;
   onRefresh: () => Promise<DesignWorkflowView | null>;
@@ -31,8 +32,21 @@ interface Props {
 const savedDate = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 const unavailable = "Execution choice is unavailable. Refresh the project to load the current options.";
 
-function Sequence({ phases, label }: { phases: readonly ExecutionChoicePhase[]; label: string }) {
-  return <ol className="execution-choice__sequence" aria-label={label}>{phases.map(phase => <li key={phase.id}>{phase.label}</li>)}</ol>;
+const phaseIconPaths: Record<ExecutionChoicePhase["id"], string> = {
+  layout_2d: "M3 3h18v18H3zM3 16l5-5 4 4 3-3 6 6",
+  layout_3d: "M12 3l9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8",
+  selections: "m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  renders: "M3 3h18v18H3zM3 16l5-5 4 4 3-3 6 6",
+  production: "M3 21V4h4v10l6-4v4l7-4v11z"
+};
+
+function Sequence({ phases, label, tiles = false }: { phases: readonly ExecutionChoicePhase[]; label: string; tiles?: boolean }) {
+  return <ol className={tiles ? "execution-choice__sequence designer-workflow-card__sequence" : "execution-choice__sequence"} aria-label={label}>
+    {phases.map((phase, index) => <li key={phase.id}>
+      {tiles && index > 0 ? <span className="designer-workflow-card__arrow" aria-hidden="true">→</span> : null}
+      <span className={tiles ? "designer-workflow-card__phase" : undefined}>{tiles ? <svg aria-hidden="true" viewBox="0 0 24 24"><path d={phaseIconPaths[phase.id]} /></svg> : null}{phase.label}</span>
+    </li>)}
+  </ol>;
 }
 
 /** Remount drafts and pending commands when the project or authenticated session changes. */
@@ -49,7 +63,7 @@ export function ProjectExecutionChoice(props: Props) {
   return <ExecutionChoiceContent key={`${props.workflow.projectId}:${user?.id}:${user?.role}:${reviewSession?.id ?? "none"}`} {...props} permitted={permitted} onAccessDenied={suppressWorkflow} />;
 }
 
-function ExecutionChoiceContent({ workflow, refreshing = false, refreshError = false, onRefresh, permitted, onAccessDenied }: Props & { permitted: boolean; onAccessDenied: () => Promise<void> }) {
+function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = false, refreshError = false, onRefresh, permitted, onAccessDenied }: Props & { permitted: boolean; onAccessDenied: () => Promise<void> }) {
   const id = useId();
   const refresh = useRefreshDesignWorkflow();
   const [accessUnverified, setAccessUnverified] = useState(false);
@@ -153,11 +167,15 @@ function ExecutionChoiceContent({ workflow, refreshing = false, refreshError = f
     } else setError("The current choice could not be loaded. Refresh before continuing.");
   };
 
-  return <section className="execution-choice" aria-labelledby={`${id}-title`} ref={section} tabIndex={-1}>
-    <h3 id={`${id}-title`}>Execution choice</h3>
+  return <section className={designerPresentation ? "execution-choice designer-workflow-card" : "execution-choice"} aria-labelledby={`${id}-title`} ref={section} tabIndex={-1}>
+    {designerPresentation ? <header className="designer-workflow-card__heading">
+      <span className="designer-workflow-card__icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg></span>
+      <div><h3 id={`${id}-title`}>Execution choice</h3><p>The project execution flow selected for this client.</p></div>
+      {selection ? <p role="status" className="designer-workflow-card__saved-badge"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Saved permanently</p> : null}
+    </header> : <h3 id={`${id}-title`}>Execution choice</h3>}
     {selection ? <div className="execution-choice__saved">
-      <p role="status"><strong>{selection.optionLabel}</strong> · Saved permanently</p>
-      <Sequence phases={selection.phases} label="Planned sequence" />
+      {designerPresentation ? null : <p role="status"><strong>{selection.optionLabel}</strong> · Saved permanently</p>}
+      <Sequence phases={selection.phases} label="Planned sequence" tiles={designerPresentation} />
       <p className="execution-choice__note">Saved <time dateTime={selection.selectedAt}>{savedDate.format(Date.parse(selection.selectedAt))}</time> (Asia/Kolkata). This choice cannot be changed or revoked.</p>
     </div> : acknowledged ? <p role="status">Your execution choice is saved permanently. Loading the saved details.</p>
       : !source ? <p role="status">{unavailable}</p>

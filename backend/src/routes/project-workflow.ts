@@ -1,4 +1,4 @@
-import { designSignoffSchema } from "../domain/design-signoff.js";
+import { clientDesignSignoffSchema, designSignoffSchema } from "../domain/design-signoff.js";
 import { Router } from "express";
 import { z } from "zod";
 
@@ -80,6 +80,20 @@ export function createProjectWorkflowRouter(
 ): Router {
   const router = Router();
   const protectedRoute = authenticate(auth);
+
+  router.get("/projects/:projectId/design-plan/client-signoff", protectedRoute,
+    requireOperation("GET /projects/:projectId/design-plan/client-signoff"),
+    async (request, response, next) => {
+      try { response.json({ data: await service.readClientDesignSignoff(request.authenticatedUser!, String(request.params.projectId)) }); }
+      catch (error) { next(error); }
+    });
+
+  router.post("/projects/:projectId/design-plan/client-signoff", protectedRoute,
+    requireOperation("POST /projects/:projectId/design-plan/client-signoff"), validateBody(clientDesignSignoffSchema),
+    async (request, response, next) => {
+      try { response.json({ data: await service.signOffClientDesign(request.authenticatedUser!, String(request.params.projectId), request.body) }); }
+      catch (error) { next(error); }
+    });
 
   router.post("/projects/:projectId/design-plan/signoff", protectedRoute,
     requireOperation("POST /projects/:projectId/design-plan/signoff"), validateBody(designSignoffSchema),

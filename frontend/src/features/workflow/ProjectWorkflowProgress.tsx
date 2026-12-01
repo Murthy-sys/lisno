@@ -318,7 +318,8 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
   function stageDetails(stage: WorkflowStage) {
     if (presentation === "designer") return <>
       {stage.operational ? <StageOperationalDetails stage={stage} compact /> : null}
-      {stage.instructions ? <details key={stage.id} className="ui-expansion-panel workflow-progress__stage-information">
+      {stage.instructions && stage.type === "site_measurement" ? <WorkflowStageRequirements instructions={stage.instructions} compact measurement /> : null}
+      {stage.instructions && stage.type !== "site_measurement" ? <details key={stage.id} className="ui-expansion-panel workflow-progress__stage-information">
         <summary className="ui-expansion-trigger">Stage information</summary>
         <WorkflowStageRequirements instructions={stage.instructions} compact />
       </details> : null}
@@ -388,9 +389,9 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
           <section className="workflow-progress__floor" key={group.key} aria-labelledby={localHeadingId}>
             {timelineContainer === undefined ? navigation : timelineContainer ? createPortal(navigation, timelineContainer, group.key) : null}
             {timelineContainer !== undefined ? <h3 id={localHeadingId} className="sr-only">{group.name} actions and details</h3> : null}
-            {selectedStage && presentation === "designer" ? <section id={panelId} className="ui-expansion-panel workflow-progress__disclosure" aria-label={`${selectedStage.name} details`} onKeyDown={handleStageKeyDown}>
+            {selectedStage && presentation === "designer" ? <section id={panelId} className="ui-expansion-panel workflow-progress__disclosure" data-measurement={selectedStage.type === "site_measurement" || undefined} aria-label={`${selectedStage.name} details`} onKeyDown={handleStageKeyDown}>
               <h4 className="workflow-progress__disclosure-heading"><button ref={disclosureButton} type="button" className="ui-expansion-trigger workflow-progress__disclosure-toggle" data-furniture={selectedStage.type === "existing_furniture_dimensions" || undefined} aria-label={`${selected?.collapsed ? "Expand" : "Collapse"} ${selectedStage.name}`} aria-expanded={!selected?.collapsed} aria-controls={`${panelId}-body`} onClick={() => setSelected((selection) => selection ? { ...selection, collapsed: !selection.collapsed } : null)}>
-                <span>{selectedStage.name}</span><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} />
+                <span>{selectedStage.type === "site_measurement" ? <svg className="workflow-progress__measurement-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><ellipse cx="9" cy="7" rx="6" ry="3.5" /><ellipse cx="9" cy="7" rx="2" ry="1" /><path d="M3 7v8c0 2 2.7 3.5 6 3.5s6-1.5 6-3.5V7m0 5h6v6h-8m-6-3v2m4-2v2m7-2v2" /></svg> : null}{selectedStage.name}</span><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} />
               </button></h4>
               <div id={`${panelId}-body`} className="workflow-progress__disclosure-body" hidden={Boolean(selected?.collapsed)}>
                 {renderStageActions?.(selectedStage)}

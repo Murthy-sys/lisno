@@ -11,6 +11,7 @@ const schema = new Schema({
   sourceDigest: { ...text, match: /^[a-f0-9]{64}$/u },
   assignmentDigest: { ...text, match: /^[a-f0-9]{64}$/u },
   signerId: text,
+  clientSignoffId: { type: String, immutable: true },
   signerName: text,
   signedAt: { type: Date, required: true, immutable: true },
   declarationVersion: { type: Number, required: true, immutable: true, enum: [1] },

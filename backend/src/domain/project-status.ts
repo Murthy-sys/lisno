@@ -355,9 +355,14 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
     const earlierActions = result.pendingActions;
     result.pendingActions = [];
     result.currentStage = null;
-    add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:designer-signoff`,
-      "Sign off the Client-approved design before Procurement proceeds.", "designer", [estimate.designPlanDesignerId],
-      { blocker: input.designSignoff?.blockers.map(item => item.message).join(" ") || "Awaiting designer signoff." });
+    if (input.designSignoff?.state === "awaiting_client_signoff") {
+      add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:client-signoff`,
+        "Sign off on the approved design.", "client", clientIds);
+    } else {
+      add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:designer-signoff`,
+        "Sign off the Client-approved design before Procurement proceeds.", "designer", [estimate.designPlanDesignerId],
+        { blocker: input.designSignoff?.blockers.map(item => item.message).join(" ") || "Awaiting designer signoff." });
+    }
     result.pendingActions.push(...earlierActions);
     return finish();
   }

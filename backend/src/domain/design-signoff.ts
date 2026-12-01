@@ -14,6 +14,8 @@ export const designSignoffSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128)
 }).strict();
 
+export const clientDesignSignoffSchema = designSignoffSchema.omit({ expectedAssignmentDigest: true, note: true });
+
 /** Canonical keys keep immutable-source digests independent of BSON property order. */
 export function designSignoffDigest(value: unknown): string {
   function canonical(value: unknown): unknown {

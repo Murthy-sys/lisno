@@ -45,6 +45,15 @@ beforeEach(() => {
 });
 
 describe("ProjectExecutionChoice", () => {
+  it.each(EXECUTION_CHOICE_OPTIONS)("renders the saved Designer sequence for $label in order", option => {
+    access.role = "designer";
+    renderWithQuery(<ProjectExecutionChoice workflow={locked(option.id)} designerPresentation onRefresh={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Saved permanently");
+    const phases = within(screen.getByRole("list", { name: "Planned sequence" })).getAllByRole("listitem");
+    expect(phases.map(phase => phase.querySelector(".designer-workflow-card__phase")?.textContent)).toEqual(option.phases.map(phase => phase.label));
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
   it("starts unselected and describes the exact two different phase orders", () => {
     renderWithQuery(<ProjectExecutionChoice workflow={initial} onRefresh={vi.fn()} />);
     expect(screen.getByRole("group", { name: "Choose an execution option before Client kickoff" })).toBeVisible();

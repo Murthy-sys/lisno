@@ -281,10 +281,13 @@ describe("DesignerDesignPlanTasksPage", () => {
       http.get("/api/v1/estimates/estimate-1/design-uploads", () => HttpResponse.json({ data: emptyWorkspace() }))
     );
     renderPage();
-    expect(await screen.findByText("Initial estimate approved. No quotation changes require Client review.")).toBeVisible();
+    const projectHeader = within(await screen.findByRole("region", { name: task.projectName }));
+    expect(projectHeader.getByText("Design flow", { exact: false })).toBeVisible();
+    expect(projectHeader.getByText(task.clientName)).toBeVisible();
+    expect(await projectHeader.findByText("Initial estimate approved. No quotation changes require Client review.")).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
     if (primary) {
-      expect(screen.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
+      expect(projectHeader.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
       expect(screen.queryByRole("link", { name: "View saved estimation" })).not.toBeInTheDocument();
     } else {
       expect(screen.queryByRole("link", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
@@ -1059,6 +1062,11 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(screen.queryByText(/Aurora Designer/)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /Project status for/ })).toHaveLength(1);
     expect(statusRequests).toEqual(["project-1", "project-2"]);
+    secondChip.focus();
+    await userEvent.keyboard("{Enter}");
+    const statusDrawer = await screen.findByRole("dialog", { name: "Project status" });
+    expect(within(statusDrawer).getByRole("heading", { name: "Design planning" })).toBeVisible();
+    expect(within(statusDrawer).getByText("Prepare design")).toBeVisible();
   });
 
   it.each(["empty", "denied", "unlinked", "tasks_denied"] as const)("does not disclose a project-owner chip for %s selected-project evidence", async state => {

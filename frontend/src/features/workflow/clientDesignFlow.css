@@ -1,0 +1,246 @@
+.project-workflow-panel.client-design-flow {
+  container: client-design-flow / inline-size;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+
+.client-design-flow .client-designer-card {
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.client-design-flow .client-designer-card__monogram {
+  border-color: transparent;
+  background: #e3ebe0;
+}
+
+.client-design-flow .client-designer-card__collection {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: #edf2eb;
+}
+
+.client-design-flow .client-designer-card__collection h4 {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.client-design-flow .client-designer-card__collection-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--radius-control);
+  background: #dce8d9;
+  color: #294f2b;
+}
+
+.client-design-flow .client-designer-card__collection-details {
+  grid-column: 2;
+  min-inline-size: 0;
+  font-size: var(--text-sm);
+}
+
+.client-design-flow .client-designer-card__due time {
+  font-weight: 700;
+}
+
+.client-design-flow .client-designer-card__blockers {
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.client-design-flow .client-designer-card__blockers h4 {
+  padding: var(--space-3);
+  background: #edf2eb;
+  color: #294f2b;
+}
+
+.client-design-flow .client-designer-card__blocker-details {
+  padding: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.client-design-flow .client-designer-card__blockers li::before {
+  inset-block-start: .3em;
+  inline-size: .85em;
+  block-size: .85em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+
+.client-design-flow .client-designer-card__note {
+  padding-inline-start: calc(16px + var(--space-2));
+  margin-block-start: var(--space-1);
+}
+
+.client-design-flow .execution-choice {
+  gap: var(--space-3);
+  padding-block: var(--space-3) 0;
+  border-block-end: 0;
+}
+
+.client-design-flow .execution-choice h3,
+.client-design-flow__stage > h4 {
+  margin: 0;
+  font: var(--type-section-title);
+}
+
+.client-design-flow .execution-choice__options {
+  gap: var(--space-3);
+}
+
+.client-design-flow .execution-choice__options legend {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.client-design-flow .execution-choice__option {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+
+.client-design-flow .execution-choice__option:has(input:checked) {
+  border-color: #3d6238;
+  background: #edf2eb;
+}
+
+.client-design-flow__stage {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.client-design-flow__stage + .client-design-flow__stage {
+  margin-block-start: var(--space-3);
+}
+
+.client-design-flow .workflow-submitted-document {
+  gap: var(--space-2);
+}
+
+.client-design-flow__stage > .workflow-stage-actions--client {
+  margin-block-start: 0;
+}
+
+.client-design-flow .workflow-submitted-document__caption {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.client-design-flow .workflow-submitted-document__heading {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.client-design-flow .workflow-submitted-document__heading:has(.workflow-submitted-document__icon) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.client-design-flow .workflow-submitted-document__heading:has(.workflow-submitted-document__icon) > .workflow-submitted-document__buttons {
+  grid-column: 1 / -1;
+}
+
+.client-design-flow .workflow-submitted-document__icon {
+  order: -1;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--radius-control);
+  background: #f1e4e0;
+  color: #882f28;
+}
+
+.client-design-flow .workflow-submitted-document__heading a {
+  display: inline-block;
+  margin-block-start: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.client-design-flow .project-material-selections {
+  margin: 0;
+  padding: 0;
+}
+
+.client-design-flow .material-selections-heading {
+  gap: var(--space-1) var(--space-3);
+  padding-inline: var(--space-1) var(--space-3);
+  border-radius: var(--radius-control);
+  background: #f1efe6;
+}
+
+.client-design-flow .material-selections-heading h2 {
+  min-inline-size: 0;
+  font: var(--type-section-title);
+}
+
+.client-design-flow .material-selections-toggle {
+  padding-block: var(--space-2);
+}
+
+.client-design-flow .material-selections-heading p {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: #fff0d9;
+  color: #784507;
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.client-design-flow .material-selections-heading + div:not([hidden]) {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+@container client-design-flow (min-width: 42rem) {
+  .client-design-flow .client-designer-card__collection {
+    grid-template-columns: auto minmax(10rem, max-content) minmax(0, 1fr);
+  }
+
+  .client-design-flow .client-designer-card__collection-details {
+    grid-column: 3;
+    padding-inline-start: var(--space-4);
+    border-inline-start: 1px solid var(--color-border);
+  }
+
+  .client-design-flow .client-designer-card__blockers {
+    grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  }
+
+  .client-design-flow .client-designer-card__blockers h4 {
+    display: grid;
+    align-items: center;
+  }
+
+  .client-design-flow .execution-choice__options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .client-design-flow .workflow-submitted-document__heading:has(.workflow-submitted-document__icon) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .client-design-flow .workflow-submitted-document__heading:has(.workflow-submitted-document__icon) > .workflow-submitted-document__buttons {
+    grid-column: auto;
+  }
+}

@@ -116,10 +116,10 @@ describe("PM vendor and quality persistence", () => {
     await DesignPlanSignoffModel.deleteMany({ projectId: "project-a" });
     await expect(vendors.createCertification(procurement, "project-a", input)).resolves.toEqual(saved);
     await expect(vendors.createCertification(procurement, "project-a", { ...input, recordId: "cert-new", idempotencyKey: key() }))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     await expect(vendors.actCertification(site, "project-a", saved.id, { expectedVersion: saved.version,
       idempotencyKey: key(), action: "certify", sourceToken: saved.sourceToken, reason: "Inspection complete" }))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(await ProjectPaymentCertificationModel.countDocuments()).toBe(1);
     expect(await vendors.vendors(procurement, "project-a")).toHaveProperty("items");
   });
