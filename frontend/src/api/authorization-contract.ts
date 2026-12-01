@@ -288,6 +288,8 @@ export const PERMISSION_CODES = [
   "access_request.review.decide",
   "project_access_grant.revoke",
   "execution.worker_assignment.override",
+  "procurement.material_configuration.read",
+  "procurement.material_configuration.manage",
   "procurement.workspace.read",
   "procurement.expense.create",
   "procurement.document.read",

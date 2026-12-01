@@ -8,7 +8,7 @@ import { ApiError } from "../middleware/errors.js";
 import { AiEstimatorKnowledgeMainLineModel } from "../models/AiEstimatorKnowledgeMainLine.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../models/AiEstimatorKnowledgeMaterialOption.js";
 import { AiEstimatorKnowledgeSectionModel } from "../models/AiEstimatorKnowledgeSection.js";
-import type { AiEstimatorKnowledgeActorGuard } from "./ai-estimator-knowledge-actor.js";
+import type { AiEstimatorKnowledgeVendorActorGuard } from "./ai-estimator-knowledge-actor.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 
@@ -40,7 +40,7 @@ export async function currentWorkBrands(mainLineId: string, session?: ClientSess
 }
 
 export async function listMaterialOptions(actor: PublicUser, kind: KnowledgeMaterialOptionKind, mainLineId: string | undefined,
-  guard: AiEstimatorKnowledgeActorGuard): Promise<{ items: KnowledgeMaterialOption[] }> {
+  guard: AiEstimatorKnowledgeVendorActorGuard): Promise<{ items: KnowledgeMaterialOption[] }> {
   await guard.requireReadActor(actor);
   const rows = await AiEstimatorKnowledgeMaterialOptionModel.find({ kind }).sort({ normalizedName: 1, _id: 1 }).lean().exec();
   const options = new Map(rows.map(row => [String(row._id), dto(row)]));
@@ -66,7 +66,7 @@ export async function ensureMaterialOption(input: { kind: KnowledgeMaterialOptio
 }
 
 export async function createMaterialOption(actor: PublicUser, input: { kind: KnowledgeMaterialOptionKind; name: string },
-  guard: AiEstimatorKnowledgeActorGuard, audit: Audit, now: () => Date): Promise<KnowledgeMaterialOption> {
+  guard: AiEstimatorKnowledgeVendorActorGuard, audit: Audit, now: () => Date): Promise<KnowledgeMaterialOption> {
   try {
     return await mongoose.connection.transaction(async session => {
       const authorized = await guard.requireMutationActor(actor, session);

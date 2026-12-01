@@ -97,7 +97,7 @@ import type { AuditAction } from "../domain/audit-actions.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import {
-  aiEstimatorKnowledgeActorGuard,
+  aiEstimatorKnowledgeActorGuard, aiEstimatorKnowledgeMaterialActorGuard,
   type AiEstimatorKnowledgeActorGuard
 } from "./ai-estimator-knowledge-actor.js";
 import {
@@ -191,9 +191,9 @@ export interface AiEstimatorKnowledgeMainLineDeletionResult {
 }
 
 export interface AiEstimatorKnowledgeItemService {
-  updateMaterialConfiguration(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialUpdate): Promise<AiEstimatorKnowledgeItemDetail>;
-  listMaterialOptions(actor: PublicUser, kind: KnowledgeMaterialOptionKind, mainLineId?: string): Promise<{ items: KnowledgeMaterialOption[] }>;
-  createMaterialOption(actor: PublicUser, input: { kind: KnowledgeMaterialOptionKind; name: string }): Promise<KnowledgeMaterialOption>;
+  updateMaterialConfiguration(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialUpdate, procurement?: boolean): Promise<AiEstimatorKnowledgeItemDetail>;
+  listMaterialOptions(actor: PublicUser, kind: KnowledgeMaterialOptionKind, mainLineId?: string, procurement?: boolean): Promise<{ items: KnowledgeMaterialOption[] }>;
+  createMaterialOption(actor: PublicUser, input: { kind: KnowledgeMaterialOptionKind; name: string }, procurement?: boolean): Promise<KnowledgeMaterialOption>;
   getMarginMatrix(actor: PublicUser, basketId: string, subBasketId: string, inHouseScope?: "sub_basket"): Promise<MarginMatrix>;
   previewMarginDecision(actor: PublicUser, basketId: string, subBasketId: string, input: MarginPreviewInput): Promise<MarginPreview>;
   commitMarginDecision(actor: PublicUser, basketId: string, subBasketId: string, input: MarginCommitInput): Promise<MarginCommitResult>;
@@ -203,8 +203,9 @@ export interface AiEstimatorKnowledgeItemService {
   listMainLines(
     actor: PublicUser,
     basketId: string,
-    filters: { search?: string; includeArchived?: boolean },
-    pagination: KnowledgePaginationInput
+    filters: { search?: string; includeArchived?: boolean; subBasketId?: string; ungrouped?: boolean },
+    pagination: KnowledgePaginationInput,
+    procurement?: boolean
   ): Promise<KnowledgePage<Row>>;
   createMainLine(
     actor: PublicUser,
@@ -226,7 +227,7 @@ export interface AiEstimatorKnowledgeItemService {
     filters: KnowledgeItemFilters,
     pagination: KnowledgePaginationInput
   ): Promise<KnowledgePage<KnowledgeItemListItem>>;
-  getItem(actor: PublicUser, mainLineId: string): Promise<AiEstimatorKnowledgeItemDetail>;
+  getItem(actor: PublicUser, mainLineId: string, procurement?: boolean): Promise<AiEstimatorKnowledgeItemDetail>;
   history(
     actor: PublicUser,
     mainLineId: string,
@@ -390,8 +391,8 @@ export function createAiEstimatorKnowledgeItemService(
   const now = dependencies.now ?? systemClock;
   const uuid = dependencies.uuid ?? randomUUID;
 
-  async function createRevisionInSession(actor: PublicUser, mainLineId: string, input: KnowledgeExpectedVersionInput, session: ClientSession): Promise<void> {
-    const storedActor = await actorGuard.requireMutationActor(actor, session);
+  async function createRevisionInSession(actor: PublicUser, mainLineId: string, input: KnowledgeExpectedVersionInput, session: ClientSession, procurement = false): Promise<string> {
+    const storedActor = await (procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard).requireMutationActor(actor, session);
     const line = asRow(
       await AiEstimatorKnowledgeMainLineModel.findById(mainLineId)
         .session(session)
@@ -443,9 +444,9 @@ export function createAiEstimatorKnowledgeItemService(
       remapPriceEntryIds: false
     });
     const copiedSections = copyRevisionSections(
-      sourceSections, priceReferences, uuid, false, line.itemType === "temporary"
+      sourceSections, priceReferences, uuid, false, !procurement && line.itemType === "temporary"
     );
-    await removeMissingCopiedRelationships(copiedSections, session);
+    if (!procurement) await removeMissingCopiedRelationships(copiedSections, session);
     await coordinateCopiedBasketReferences(copiedSections, session);
     await coordinateCopiedSurfaceReferences(copiedSections, session, false);
     const sourceRevision = await AiEstimatorKnowledgeRevisionModel.findOne({ _id: sourceRevisionId, mainLineId }).session(session).lean().exec();
@@ -512,6 +513,7 @@ export function createAiEstimatorKnowledgeItemService(
       occurredAt: occurredAt.toISOString(),
       newValues: { mainLineId, sourceRevisionId, revisionNumber, aggregateVersion: input.expectedVersion + 1 }
     }, session);
+    return revisionId;
   }
 
   async function persistSectionInSession({ actorId, mainLineId, revisionId, sectionKey, section,
@@ -750,23 +752,38 @@ export function createAiEstimatorKnowledgeItemService(
       });
     },
 
-    async listMaterialOptions(actor, kind, mainLineId) {
-      return listMaterialOptions(actor, kind, mainLineId, actorGuard);
+    async listMaterialOptions(actor, kind, mainLineId, procurement) {
+      return listMaterialOptions(actor, kind, mainLineId, procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard);
     },
-    async createMaterialOption(actor, input) {
-      return createMaterialOption(actor, input, actorGuard, dependencies.audit, now);
+    async createMaterialOption(actor, input, procurement) {
+      return createMaterialOption(actor, input, procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard, dependencies.audit, now);
     },
-    async updateMaterialConfiguration(actor, mainLineId, revisionId, input) {
+    async updateMaterialConfiguration(actor, mainLineId, requestedRevisionId, input, procurement = false) {
       const parsed = knowledgeMaterialUpdateSchema.safeParse(input);
       if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Material configuration is invalid.");
       const command = parsed.data;
-      await mongoose.connection.transaction(async session => {
-        const authorized = await actorGuard.requireMutationActor(actor, session);
-        const line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
+      const guard = procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard;
+      if (procurement && (command.category !== "material" || !(command.itemChange || command.brandSelection) ||
+        command.itemChange && command.itemChange.operation !== "remove" && command.itemChange.value.pricePaise !== undefined ||
+        command.brandSelection?.newItemDetails?.pricePaise !== undefined)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Provide a Material item change without pricing.");
+      }
+      const save = async (session: ClientSession) => {
+        const authorized = await guard.requireMutationActor(actor, session);
+        let line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
+        if (!line) notFound();
+        let revisionId = requestedRevisionId;
+        let expectedVersion = command.expectedVersion;
+        if (procurement && !line.draftRevisionId && line.activeRevisionId === requestedRevisionId && line.status !== "archived") {
+          revisionId = await createRevisionInSession(actor, mainLineId, { expectedVersion }, session, true);
+          expectedVersion += 1;
+          line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
+        }
         const revision = asRow(await AiEstimatorKnowledgeRevisionModel.findOne({ _id: revisionId, mainLineId }).session(session).lean().exec());
         if (!line || !revision) notFound();
         if (line.status === "archived" || line.draftRevisionId !== revisionId || revision.status !== "draft") immutableHistory();
-        if (line.version !== command.expectedVersion) versionConflict();
+        if (line.version !== expectedVersion) versionConflict();
+        const category = procurement ? revision.category === "material" ? "material" : "work" : command.category;
         if (command.material !== undefined && revision.materialItems !== undefined) {
           throw new ApiError(409, "MATERIAL_ITEMS_CLIENT_UPDATE_REQUIRED", "Refresh Configuration before saving Material items with this client.");
         }
@@ -784,7 +801,11 @@ export function createAiEstimatorKnowledgeItemService(
           } else {
             if (index === -1) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
             if (change.operation === "remove") materialItems.splice(index, 1);
-            else materialItems[index] = { ...change.value, id: change.id };
+            else {
+              const pricePaise = materialItems[index]?.pricePaise;
+              materialItems[index] = { ...change.value, id: change.id,
+                ...(procurement && pricePaise !== undefined ? { pricePaise } : {}) };
+            }
           }
           material = null;
         }
@@ -801,7 +822,8 @@ export function createAiEstimatorKnowledgeItemService(
           }).map(row => {
             if (row.id !== edited?.id) return row;
             if (!details) throw new ApiError(400, "VALIDATION_ERROR", "Enter details for the edited Material item.");
-            return { ...details, id: row.id, brandId: row.brandId, materialTypeId: selection.materialTypeId };
+            return { ...details, id: row.id, brandId: row.brandId, materialTypeId: selection.materialTypeId,
+              ...(procurement && row.pricePaise !== undefined ? { pricePaise: row.pricePaise } : {}) };
           });
           const savedBrands = new Set(materialItems.filter(row => row.materialTypeId === selection.materialTypeId).map(row => row.brandId));
           const newBrands = selection.brandIds.filter(brandId => !savedBrands.has(brandId));
@@ -834,24 +856,26 @@ export function createAiEstimatorKnowledgeItemService(
         const occurredAt = now();
         if (changedValue?.packSize) await ensureMaterialOption({ kind: "pack_size", name: changedValue.packSize }, authorized.id, session, dependencies.audit, occurredAt);
         const rows = (await AiEstimatorKnowledgeSectionModel.find({ mainLineId, revisionId }).session(session).lean().exec()).map(row => asRow(row)!);
-        const completeness = command.category === "material" ? materialCompleteness(material as KnowledgeRevision["material"], materialItems) : completenessForRows(mainLineId, rows);
+        const completeness = category === "material" ? materialCompleteness(material as KnowledgeRevision["material"], materialItems) : completenessForRows(mainLineId, rows);
         const changed = await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: revisionId, mainLineId, status: "draft", version: revision.version }, {
-          $set: { category: command.category, material, ...(materialItems !== undefined ? { materialItems } : {}), completeness, updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
+          $set: { category, material, ...(materialItems !== undefined ? { materialItems } : {}), completeness, updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
         }, { session, runValidators: true });
         if (changed.modifiedCount !== 1) versionConflict();
-        const aggregate = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: mainLineId, draftRevisionId: revisionId, version: command.expectedVersion }, {
+        const aggregate = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: mainLineId, draftRevisionId: revisionId, version: expectedVersion }, {
           $set: { updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
         }, { session, runValidators: true });
         if (aggregate.modifiedCount !== 1) versionConflict();
         await advanceDirectSubBasketAggregateForLine({ line, actorId: authorized.id, occurredAt, session });
         await dependencies.audit.appendInMongoTransaction({ actorId: authorized.id, action: "ai_estimator_knowledge_material_configuration_updated",
           entityType: "ai_estimator_knowledge_revision", entityId: revisionId, occurredAt: occurredAt.toISOString(),
-          oldValues: { category: revision.category ?? "work", material: revision.material ?? null, materialItems: beforeItems, aggregateVersion: command.expectedVersion },
-          newValues: { mainLineId, category: command.category, material, materialItems: afterItems,
+          oldValues: { category: revision.category ?? "work", material: revision.material ?? null, materialItems: beforeItems, aggregateVersion: expectedVersion },
+          newValues: { mainLineId, category, material, materialItems: afterItems,
             ...(change ? { itemOperation: change.operation, itemId: change.id } : {}),
-            ...(selection ? { itemOperation: "select_brands", ...(selection.editedItemId ? { itemId: selection.editedItemId } : {}), materialTypeId: selection.materialTypeId } : {}), aggregateVersion: command.expectedVersion + 1 } }, session);
-      });
-      return getItemAfterMutation(actor, mainLineId, actorGuard);
+            ...(selection ? { itemOperation: "select_brands", ...(selection.editedItemId ? { itemId: selection.editedItemId } : {}), materialTypeId: selection.materialTypeId } : {}), aggregateVersion: expectedVersion + 1 } }, session);
+      };
+      if (procurement) await withItemCreationTransaction(save);
+      else await mongoose.connection.transaction(save);
+      return getItemAfterMutation(actor, mainLineId, guard);
     },
 
     async previewMarginDecision(actor, basketId, subBasketId, input) {
@@ -1049,9 +1073,11 @@ export function createAiEstimatorKnowledgeItemService(
       });
     },
 
-    async listMainLines(actor, basketId, filters, pagination) {
-      await actorGuard.requireReadActor(actor);
+    async listMainLines(actor, basketId, filters, pagination, procurement) {
+      await (procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard).requireReadActor(actor);
       const filter: Row = { basketId };
+      if (filters.subBasketId) filter.subBasketId = filters.subBasketId;
+      if (filters.ungrouped) filter.subBasketId = null;
       if (!filters.includeArchived) filter.status = { $ne: "archived" };
       if (filters.search) {
         filter.$or = [
@@ -1312,8 +1338,8 @@ export function createAiEstimatorKnowledgeItemService(
       };
     },
 
-    async getItem(actor, mainLineId) {
-      await actorGuard.requireReadActor(actor);
+    async getItem(actor, mainLineId, procurement) {
+      await (procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard).requireReadActor(actor);
       return loadItemDetail(mainLineId);
     },
 
@@ -2761,7 +2787,7 @@ export const loadKnowledgeItemDetailForProposalReference = loadItemDetail;
 async function getItemAfterMutation(
   actor: PublicUser,
   mainLineId: string,
-  guard: AiEstimatorKnowledgeActorGuard,
+  guard: typeof aiEstimatorKnowledgeMaterialActorGuard,
   includeArchived = false
 ): Promise<AiEstimatorKnowledgeItemDetail> {
   await guard.requireReadActor(actor);

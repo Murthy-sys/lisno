@@ -160,3 +160,7 @@ export const aiEstimatorKnowledgeActorGuard =
 
 export const aiEstimatorKnowledgeVendorActorGuard =
   createAiEstimatorKnowledgeVendorActorGuard();
+
+/** Same role eligibility as the vendor directory, applied only by material-specific callers. */
+export const aiEstimatorKnowledgeMaterialActorGuard =
+  createAiEstimatorKnowledgeVendorActorGuard();

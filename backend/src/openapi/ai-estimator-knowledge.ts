@@ -40,10 +40,13 @@ const jsonRequest = (name: string) => ({
   "x-lisno-schema-completeness": "exact"
 }) as const;
 
+const procurementMaterial = "/procurement/material-configuration";
 const admin = "/admin/ai-estimator-knowledge";
 const masterFamilies = ["uoms", "vendors", "taxes", "priorities", "surfaces", "modes"] as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, OpenApiObject>> = {
+  [`POST ${procurementMaterial}/material-options`]: jsonRequest("KnowledgeMaterialOptionCreateRequest"),
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: jsonRequest("ProcurementMaterialUpdateRequest"),
   [`POST ${admin}/material-options`]: jsonRequest("KnowledgeMaterialOptionCreateRequest"),
   [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: jsonRequest("KnowledgeMaterialUpdateRequest"),
   [`POST ${admin}/baskets/:basketId/sub-baskets/:subBasketId/margins/apply`]: jsonRequest("KnowledgeApplySubBasketMarginsRequest"),
@@ -93,6 +96,13 @@ export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, Open
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, string>> = {
+  [`GET ${procurementMaterial}/baskets`]: "KnowledgeBasketPage",
+  [`GET ${procurementMaterial}/baskets/:basketId/sub-baskets`]: "KnowledgeSubBasketPage",
+  [`GET ${procurementMaterial}/baskets/:basketId/main-lines`]: "KnowledgeMainLinePage",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId`]: "ProcurementMaterialDetail",
+  [`GET ${procurementMaterial}/material-options`]: "KnowledgeMaterialOptionList",
+  [`POST ${procurementMaterial}/material-options`]: "KnowledgeMaterialOption",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "ProcurementMaterialDetail",
   [`GET ${admin}/material-options`]: "KnowledgeMaterialOptionList",
   [`POST ${admin}/material-options`]: "KnowledgeMaterialOption",
   [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "KnowledgeItemDetail",
@@ -154,6 +164,13 @@ export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, st
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_OPERATION_SUMMARIES: Readonly<Record<string, string>> = {
+  [`GET ${procurementMaterial}/baskets`]: "List material catalogue Main Baskets",
+  [`GET ${procurementMaterial}/baskets/:basketId/sub-baskets`]: "List material catalogue Sub Baskets",
+  [`GET ${procurementMaterial}/baskets/:basketId/main-lines`]: "List material catalogue Main Lines",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId`]: "Read shared Main Line materials",
+  [`GET ${procurementMaterial}/material-options`]: "List shared Material options",
+  [`POST ${procurementMaterial}/material-options`]: "Create or reuse a shared Material option",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "Save shared Main Line material items",
   [`GET ${admin}/material-options`]: "List reusable Material options and the current item's saved Work brands",
   [`POST ${admin}/material-options`]: "Create or reuse a Material option",
   [`PUT ${admin}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "Save draft configuration category and Material fields",
@@ -203,6 +220,9 @@ export const AI_ESTIMATOR_KNOWLEDGE_OPERATION_SUMMARIES: Readonly<Record<string,
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_PAGINATION_OPERATIONS = new Set<string>([
+  `GET ${procurementMaterial}/baskets`,
+  `GET ${procurementMaterial}/baskets/:basketId/sub-baskets`,
+  `GET ${procurementMaterial}/baskets/:basketId/main-lines`,
   `GET ${admin}/baskets/:basketId/sub-baskets`,
   `GET ${admin}/baskets`,
   `GET ${admin}/baskets/:basketId/main-lines`,
@@ -238,6 +258,16 @@ const inHouseScopeParameter = { name: "inHouseScope", in: "query", required: fal
 export const AI_ESTIMATOR_KNOWLEDGE_QUERY_PARAMETERS: Readonly<
   Record<string, readonly OpenApiObject[]>
 > = {
+  [`GET ${procurementMaterial}/material-options`]: [
+    { name: "kind", in: "query", required: true, schema: { type: "string", enum: ["brand", "material_type", "pack_size"] } },
+    { name: "mainLineId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 160 }, description: "Include saved Work brands from this current Configuration item." }
+  ],
+  [`GET ${procurementMaterial}/baskets`]: [searchParameter, masterStatusParameter, includeArchivedParameter],
+  [`GET ${procurementMaterial}/baskets/:basketId/sub-baskets`]: [searchParameter],
+  [`GET ${procurementMaterial}/baskets/:basketId/main-lines`]: [searchParameter, includeArchivedParameter,
+    { name: "subBasketId", in: "query", schema: { type: "string", minLength: 1, maxLength: 128 } },
+    { name: "ungrouped", in: "query", schema: { type: "boolean" }, description: "List Main Lines without a Sub Basket. Mutually exclusive with subBasketId." }
+  ],
   [`GET ${admin}/material-options`]: [
     { name: "kind", in: "query", required: true, schema: { type: "string", enum: ["brand", "material_type", "pack_size"] } },
     { name: "mainLineId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 160 }, description: "Include saved Work brands from this current Configuration item." }
@@ -411,7 +441,36 @@ const materialConfigurationProperties = {
     pricePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
   } as const;
 
+const { pricePaise: _materialPrice, ...procurementMaterialFields } = materialConfigurationProperties;
+const { brandId: _brand, materialTypeId: _type, ...procurementBrandDetails } = procurementMaterialFields;
+
 export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, OpenApiObject>> = {
+  ProcurementMaterialFields: strictObject([], procurementMaterialFields),
+  ProcurementMaterialItem: strictObject(["id"], { id, ...procurementMaterialFields }),
+  ProcurementMaterialRevision: strictObject(["id", "revisionNumber", "status", "category", "material", "materialItems"], {
+    id, revisionNumber: { type: "integer" }, status: { type: "string", enum: ["draft", "active"] },
+    category: { type: "string", enum: ["work", "material"] },
+    material: { anyOf: [ref("ProcurementMaterialFields"), { type: "null" }] },
+    materialItems: { type: "array", items: ref("ProcurementMaterialItem") }
+  }),
+  ProcurementMaterialDetail: strictObject(["mainLineId", "name", "basketId", "subBasketId", "version", "activeRevision", "draftRevision"], {
+    mainLineId: id, name: { type: "string" }, basketId: id, subBasketId: { anyOf: [id, { type: "null" }] },
+    version: { type: "integer" }, activeRevision: { anyOf: [ref("ProcurementMaterialRevision"), { type: "null" }] },
+    draftRevision: { anyOf: [ref("ProcurementMaterialRevision"), { type: "null" }] }
+  }),
+  ProcurementMaterialUpdateRequest: { ...strictObject(["expectedVersion", "category"], {
+    expectedVersion: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    category: { type: "string", const: "material", description: "Editor marker. The stored configuration category is preserved." },
+    itemChange: { oneOf: [
+      strictObject(["operation", "id", "value"], { operation: { type: "string", enum: ["add", "update"] }, id,
+        value: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], procurementMaterialFields) }),
+      strictObject(["operation", "id"], { operation: { type: "string", const: "remove" }, id })
+    ] },
+    brandSelection: strictObject(["materialTypeId", "brandIds"], {
+      editedItemId: id, materialTypeId: id, brandIds: { type: "array", items: id, uniqueItems: true, maxItems: 100 },
+      newItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"], procurementBrandDetails)
+    })
+  }), oneOf: [{ required: ["itemChange"] }, { required: ["brandSelection"] }] },
   KnowledgeMaterialConfiguration: strictObject([], materialConfigurationProperties),
   KnowledgeMaterialItem: strictObject(["id"], { id, ...materialConfigurationProperties }),
   KnowledgeMaterialItemValue: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], materialConfigurationProperties),

@@ -1,0 +1,173 @@
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
+import { useAuth } from "../../auth/AuthProvider";
+import { hasFrontendPermission } from "../../auth/authorization";
+import { resolveMainBasketImage } from "../../components/baskets/mainBasketImages";
+import { Button } from "../../components/ui/Button";
+import { InlineMessage } from "../../components/ui/InlineMessage";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { KnowledgeBasketCard } from "../ai-estimator-knowledge/KnowledgeBasketCard";
+import { KnowledgeMaterialModePanel, type KnowledgeMaterialModePanelHandle } from "../ai-estimator-knowledge/KnowledgeMaterialModePanel";
+import { KnowledgeUnsavedChangesDialog } from "../ai-estimator-knowledge/KnowledgeUnsavedChangesDialog";
+import { useUnsavedKnowledgeGuard } from "../ai-estimator-knowledge/useUnsavedKnowledgeGuard";
+import type { KnowledgeMainLine, KnowledgePageEnvelope } from "../ai-estimator-knowledge/knowledgeTypes";
+import { procurementMaterialApi, procurementMaterialDataSource, procurementMaterialKeys } from "./procurementMaterialConfigurationApi";
+import "../ai-estimator-knowledge/ai-estimator-knowledge.css";
+import "../ai-estimator-knowledge/knowledge-configuration-ui.css";
+import "../ai-estimator-knowledge/knowledge-index.css";
+
+function useCataloguePages<T>(queryKey: readonly unknown[], load: (offset: number) => Promise<KnowledgePageEnvelope<T>>) {
+  return useInfiniteQuery({
+    queryKey, initialPageParam: 0, queryFn: ({ pageParam }) => load(pageParam),
+    getNextPageParam: ({ pagination }) => pagination.hasMore ? pagination.offset + pagination.limit : undefined
+  });
+}
+
+function CatalogueStatus({ isPending, isError, isFetchingNextPage, hasNextPage, refetch, fetchNextPage }: {
+  isPending: boolean;
+  isError: boolean;
+  isFetchingNextPage: boolean;
+  hasNextPage: boolean;
+  refetch: () => Promise<unknown>;
+  fetchNextPage: () => Promise<unknown>;
+}) {
+  if (isPending) return <p role="status">Loading catalogue…</p>;
+  if (isError) return <InlineMessage tone="error" role="alert">Could not load catalogue.{" "}
+    <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
+  </InlineMessage>;
+  return hasNextPage
+    ? <Button variant="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Load more</Button>
+    : null;
+}
+
+export function ProcurementMaterialConfigurationPage() {
+  const { authorization } = useAuth();
+  const canManage = hasFrontendPermission(authorization, "procurement.material_configuration.manage");
+  const query = useCataloguePages(procurementMaterialKeys.baskets, procurementMaterialApi.baskets);
+  const [basketId, setBasketId] = useState<string | null>(null);
+  const [selectedLine, setSelectedLine] = useState<KnowledgeMainLine | null>(null);
+  const launchControl = useRef<HTMLElement | null>(null);
+  const baskets = query.data?.pages.flatMap(page => page.items) ?? [];
+
+  function openLine(line: KnowledgeMainLine, control: HTMLElement) {
+    launchControl.current = control;
+    setSelectedLine(line);
+  }
+
+  return <>
+    <div hidden={selectedLine !== null}>
+      <section className="knowledge-page knowledge-page--index" aria-labelledby="procurement-material-title">
+        <PageHeader id="procurement-material-title" title="Material Configuration" />
+        <div className="knowledge-basket-groups">
+          {baskets.map(basket => <KnowledgeBasketCard key={basket.id} variant="main" name={basket.name}
+            panelId={`procurement-material-basket-${basket.id}`} imageUrl={resolveMainBasketImage(basket.name)} countText=""
+            expanded={basketId === basket.id} onToggle={() => setBasketId(current => current === basket.id ? null : basket.id)}
+            description={basket.description ?? undefined}>
+            {basketId === basket.id && <BasketContents basketId={basket.id} openLine={openLine} />}
+          </KnowledgeBasketCard>)}
+        </div>
+        {!query.isPending && !query.isError && !baskets.length && <p>No Main Baskets are available.</p>}
+        <CatalogueStatus {...query} />
+      </section>
+    </div>
+    {selectedLine && <MaterialEditor key={selectedLine.id} line={selectedLine} canManage={canManage} close={() => {
+      setSelectedLine(null);
+      requestAnimationFrame(() => launchControl.current?.focus());
+    }} />}
+  </>;
+}
+
+type OpenLine = (line: KnowledgeMainLine, control: HTMLElement) => void;
+
+function BasketContents({ basketId, openLine }: { basketId: string; openLine: OpenLine }) {
+  const query = useCataloguePages(procurementMaterialKeys.subBaskets(basketId), offset => procurementMaterialApi.subBaskets(basketId, offset));
+  const direct = useMainLines(basketId, null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const subBaskets = query.data?.pages.flatMap(page => page.items) ?? [];
+
+  return <div className="knowledge-basket-sections">
+    {subBaskets.map(sub => <KnowledgeBasketCard key={sub.id} variant="sub" name={sub.name}
+      panelId={`procurement-material-sub-basket-${sub.id}`} imageUrl={null} countText="" expanded={selected === sub.id}
+      onToggle={() => setSelected(current => current === sub.id ? null : sub.id)}>
+      {selected === sub.id && <MainLines basketId={basketId} subBasketId={sub.id} openLine={openLine} />}
+    </KnowledgeBasketCard>)}
+    <CatalogueStatus {...query} />
+    <DirectMainLines query={direct} openLine={openLine} />
+    {query.isSuccess && direct.isSuccess && !subBaskets.length && !direct.data.pages[0]?.items.length &&
+      <p>No Sub Baskets or Main Lines are available.</p>}
+  </div>;
+}
+
+function useMainLines(basketId: string, subBasketId: string | null) {
+  return useCataloguePages(procurementMaterialKeys.mainLines(basketId, subBasketId),
+    offset => procurementMaterialApi.mainLines(basketId, subBasketId, offset));
+}
+
+function DirectMainLines({ query, openLine }: { query: ReturnType<typeof useMainLines>; openLine: OpenLine }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  if (query.isPending || query.isError) return <CatalogueStatus {...query} />;
+  if (!query.data?.pages[0]?.items.length) return null;
+  return <KnowledgeBasketCard variant="direct" name="Items directly under Main Basket" panelId={id} imageUrl={null}
+    countText={`${query.data.pages[0].pagination.total} Main Lines`} expanded={expanded} onToggle={() => setExpanded(current => !current)}>
+    <MainLineResults query={query} openLine={openLine} />
+  </KnowledgeBasketCard>;
+}
+
+function MainLines({ basketId, subBasketId, openLine }: { basketId: string; subBasketId: string; openLine: OpenLine }) {
+  const query = useMainLines(basketId, subBasketId);
+  return <MainLineResults query={query} openLine={openLine} />;
+}
+
+function MainLineResults({ query, openLine }: { query: ReturnType<typeof useMainLines>; openLine: OpenLine }) {
+  const lines = query.data?.pages.flatMap(page => page.items) ?? [];
+  return <>
+    <div className="knowledge-item-grid">
+      {lines.map(line => <article key={line.id} className="knowledge-item-card knowledge-index-card">
+        <div className="knowledge-index-card__body">
+          <div className="knowledge-index-card__title">
+            <div className="knowledge-index-card__name">
+              <h3><Button variant="quiet" className="knowledge-item-link" onClick={event => openLine(line, event.currentTarget)}>
+                {line.name}
+              </Button></h3>
+            </div>
+          </div>
+        </div>
+      </article>)}
+    </div>
+    {!query.isPending && !query.isError && !lines.length && <p>No Main Lines are available.</p>}
+    <CatalogueStatus {...query} />
+  </>;
+}
+
+function MaterialEditor({ line, canManage, close }: { line: KnowledgeMainLine; canManage: boolean; close: () => void }) {
+  const mode = useRef<KnowledgeMaterialModePanelHandle>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const guard = useUnsavedKnowledgeGuard({
+    hasUnsavedChanges: dirty || saving,
+    onSave: () => mode.current?.save() ?? Promise.resolve(false),
+    onDiscard: () => mode.current?.discard()
+  });
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: procurementMaterialDataSource.itemKey(line.id),
+    queryFn: () => procurementMaterialDataSource.getItem(line.id)
+  });
+
+  return <section className="knowledge-page knowledge-page--item-workspace" aria-labelledby="procurement-material-item">
+    <PageHeader id="procurement-material-item" title={line.name} eyebrow="Material Configuration"
+      breadcrumb={<Button autoFocus variant="quiet" size="compact" disabled={saving}
+        onClick={() => guard.requestNavigation(close)}>Back to Main Lines</Button>} />
+    <p role="status" className="sr-only">{announcement}</p>
+    {isPending ? <p role="status">Loading materials…</p> : isError ? <InlineMessage tone="error" role="alert">
+      Could not load material settings. <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
+    </InlineMessage> : data?.draftRevision || data?.activeRevision ? <KnowledgeMaterialModePanel ref={mode} item={data}
+      dataSource={procurementMaterialDataSource} editable={canManage} canCreateOptions={canManage} onDirtyChange={setDirty}
+      onSavingChange={setSaving} onSaveErrorChange={setError} onAnnouncement={setAnnouncement} />
+      : <p>No saved revision is available for this Main Line.</p>}
+    {guard.dialogOpen && <KnowledgeUnsavedChangesDialog busy={saving || guard.busy} error={error ?? guard.error} onStay={guard.stayHere}
+      onDiscard={guard.discardAndContinue} onSave={() => void guard.saveAndContinue()} />}
+  </section>;
+}

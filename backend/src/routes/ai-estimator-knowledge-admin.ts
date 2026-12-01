@@ -449,6 +449,19 @@ const masterRoutes = [
   { path: "modes", kind: "modes", createSchema: commonMasterCreateSchema, updateSchema: commonMasterUpdateSchema }
 ] as const;
 
+function procurementMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowledgeAdminRouterServices["item"]["getItem"]>>) {
+  function materialRevision(revision: typeof detail.draftRevision) {
+    if (!revision) return null;
+    const { id, revisionNumber, status, category, material, materialItems } = revision;
+    const { pricePaise: _price, ...materialFields } = material ?? {};
+    return { id, revisionNumber, status, category, material: material ? materialFields : null,
+      materialItems: (materialItems ?? []).map(({ pricePaise: _price, ...item }) => item) };
+  }
+  const { mainLineId, mainLineName, basketId, subBasketId, version, activeRevision, draftRevision } = detail;
+  return { mainLineId, name: mainLineName, basketId, subBasketId: subBasketId ?? null, version,
+    activeRevision: materialRevision(activeRevision), draftRevision: materialRevision(draftRevision) };
+}
+
 export function createAiEstimatorKnowledgeAdminRouter(
   auth: AuthService,
   services: AiEstimatorKnowledgeAdminRouterServices
@@ -456,6 +469,53 @@ export function createAiEstimatorKnowledgeAdminRouter(
   const router = Router();
   const protectedRoute = authenticate(auth);
   const prefix = "/admin/ai-estimator-knowledge";
+  const procurement = "/procurement/material-configuration";
+  const procurementLineQuerySchema = mainLineListQuerySchema.extend({
+    subBasketId: stableIdSchema.optional(),
+    ungrouped: includeArchivedSchema
+  }).refine(query => !(query.subBasketId && query.ungrouped), "Choose either a Sub Basket or ungrouped items.");
+  router.get(`${procurement}/baskets`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/baskets"), validateQuery(basketListQuerySchema),
+    handler(async (request, response) => {
+      const { filters, pagination } = splitPagination(response.locals.validatedQuery);
+      return pageEnvelope(await services.reference.listBaskets(request.authenticatedUser!, filters, pagination), pagination);
+    }));
+  router.get(`${procurement}/baskets/:basketId/sub-baskets`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/baskets/:basketId/sub-baskets"),
+    validateQuery(z.object({ ...paginationFields, search: z.string().trim().min(1).max(240).optional() }).strict()),
+    handler(async (request, response) => {
+      const { filters, pagination } = splitPagination(response.locals.validatedQuery);
+      return pageEnvelope(await services.reference.listSubBaskets(request.authenticatedUser!, String(request.params.basketId), filters, pagination), pagination);
+    }));
+  router.get(`${procurement}/baskets/:basketId/main-lines`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/baskets/:basketId/main-lines"), validateQuery(procurementLineQuerySchema),
+    handler(async (request, response) => {
+      const { filters, pagination } = splitPagination(response.locals.validatedQuery);
+      return pageEnvelope(await services.item.listMainLines(request.authenticatedUser!, String(request.params.basketId), filters, pagination, true), pagination);
+    }));
+  router.get(`${procurement}/main-lines/:mainLineId`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/main-lines/:mainLineId"),
+    handler(async (request, response) => {
+      response.set("Cache-Control", "private, no-store");
+      return procurementMaterialDetail(await services.item.getItem(request.authenticatedUser!, String(request.params.mainLineId), true));
+    }));
+  router.get(`${procurement}/material-options`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/material-options"), validateQuery(knowledgeMaterialOptionListSchema),
+    handler(async (request, response) => {
+      response.set("Cache-Control", "private, no-store");
+      const { kind, mainLineId } = response.locals.validatedQuery;
+      return services.item.listMaterialOptions(request.authenticatedUser!, kind, mainLineId, true);
+    }));
+  router.post(`${procurement}/material-options`, protectedRoute,
+    requireOperation("POST /procurement/material-configuration/material-options"), validateBody(knowledgeMaterialOptionCreateSchema),
+    handler(async request => services.item.createMaterialOption(request.authenticatedUser!, request.body, true), 201));
+  router.put(`${procurement}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`, protectedRoute,
+    requireOperation("PUT /procurement/material-configuration/main-lines/:mainLineId/revisions/:revisionId/material-configuration"),
+    validateBody(knowledgeMaterialUpdateSchema),
+    handler(async request => procurementMaterialDetail(await services.item.updateMaterialConfiguration(
+      request.authenticatedUser!, String(request.params.mainLineId), String(request.params.revisionId), request.body, true
+    ))));
+
   router.get(`${prefix}/material-options`, protectedRoute,
     requireOperation("GET /admin/ai-estimator-knowledge/material-options"), validateQuery(knowledgeMaterialOptionListSchema),
     handler(async (request, response) => {

@@ -10,7 +10,7 @@ import { createKnowledgeMaterialOption, getKnowledgeItem, listKnowledgeMaterialO
 import { syncKnowledgeLifecycleMutation } from "./knowledgeMutationSync";
 import { knowledgeQueryKeys } from "./knowledgeQueryKeys";
 import { materialSelectionKeys } from "../workflow/materialSelectionsApi";
-import type { KnowledgeItemDetail, KnowledgeMaterialConfiguration, KnowledgeMaterialItem, KnowledgeMaterialItemChange, KnowledgeMaterialOption } from "./knowledgeTypes";
+import type { KnowledgeItemDetail, KnowledgeMaterialConfiguration, KnowledgeMaterialItem, KnowledgeMaterialItemChange, KnowledgeMaterialOption, KnowledgeRevision } from "./knowledgeTypes";
 import { KNOWLEDGE_MATERIAL_ITEM_LIMIT, normalizeKnowledgeMaterialItems } from "../../../../shared/knowledge/knowledgeMaterial";
 import { KnowledgeMaterialBrandPicker } from "./KnowledgeMaterialBrandPicker";
 import { KnowledgeMaterialItemsTable } from "./KnowledgeMaterialItemsTable";
@@ -22,8 +22,25 @@ export interface KnowledgeMaterialModePanelHandle {
   discard: () => void;
 }
 
+type MaterialRevision = Pick<KnowledgeRevision, "id" | "revisionNumber" | "status" | "category" | "material" | "materialItems">;
+export interface MaterialModeItem {
+  readonly mainLineId: string;
+  readonly version: number;
+  readonly activeRevision: MaterialRevision | null;
+  readonly draftRevision: MaterialRevision | null;
+}
+
+export interface MaterialModeDataSource {
+  readonly itemKey: (id: string) => readonly unknown[];
+  readonly listOptions: typeof listKnowledgeMaterialOptions;
+  readonly createOption: typeof createKnowledgeMaterialOption;
+  readonly getItem: (id: string) => Promise<MaterialModeItem>;
+  readonly save: (id: string, revisionId: string, input: Parameters<typeof updateKnowledgeMaterialConfiguration>[2]) => Promise<MaterialModeItem>;
+}
+
 interface Props {
-  readonly item: KnowledgeItemDetail;
+  readonly item: MaterialModeItem;
+  readonly dataSource?: MaterialModeDataSource;
   readonly editable: boolean;
   readonly canCreateOptions: boolean;
   readonly onDirtyChange: (dirty: boolean) => void;
@@ -102,11 +119,11 @@ function payloadFor(form: MaterialForm): KnowledgeMaterialConfiguration {
 }
 
 export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelHandle, Props>(function KnowledgeMaterialModePanel(
-  { item, editable, canCreateOptions, onDirtyChange, onSavingChange, onSaveErrorChange, onAnnouncement }, ref
+  { item, dataSource, editable, canCreateOptions, onDirtyChange, onSavingChange, onSaveErrorChange, onAnnouncement }, ref
 ) {
   const queryClient = useQueryClient();
   const id = useId();
-  const revision = (item.draftRevision ?? item.activeRevision)!;
+  const createOption = dataSource?.createOption ?? createKnowledgeMaterialOption;
   const [savedItem, setSavedItem] = useState(item);
   const savedRef = useRef(savedItem);
   savedRef.current = savedItem;
@@ -127,9 +144,10 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   const dirty = JSON.stringify(form) !== JSON.stringify(base.form);
   const savedRevision = (savedItem.draftRevision ?? savedItem.activeRevision)!;
   const items = normalizeKnowledgeMaterialItems(savedRevision);
+  const saveRevisionId = dataSource ? savedRevision.id : (item.draftRevision ?? item.activeRevision)!.id;
   const optionQueries = useQueries({ queries: OPTION_KINDS.map(kind => ({
-    queryKey: [...knowledgeQueryKeys.materialOptions(item.mainLineId), kind],
-    queryFn: () => listKnowledgeMaterialOptions({ kind, mainLineId: item.mainLineId })
+    queryKey: [...knowledgeQueryKeys.materialOptions(item.mainLineId), kind, ...(dataSource ? ["procurement"] : [])],
+    queryFn: () => (dataSource?.listOptions ?? listKnowledgeMaterialOptions)({ kind, mainLineId: item.mainLineId })
   })) });
   const editingDetails = Boolean(editingId) || variant;
   const originalBrandIds = brandsForType(items, form.materialTypeId);
@@ -140,7 +158,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   const unlinkingBrands = !variant && removedBrandIds.length > 0;
   const options = (kind: typeof OPTION_KINDS[number]) => optionQueries[OPTION_KINDS.indexOf(kind)]!;
 
-  function resetForm(saved: KnowledgeItemDetail, nextEditingId: string | null = null) {
+  function resetForm(saved: MaterialModeItem, nextEditingId: string | null = null) {
     const rows = normalizeKnowledgeMaterialItems((saved.draftRevision ?? saved.activeRevision)!);
     const selected = nextEditingId ? rows.find(row => row.id === nextEditingId) : undefined;
     const next = editFormFor(rows, selected);
@@ -165,13 +183,20 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
 
   type BrandSelection = NonNullable<Parameters<typeof updateKnowledgeMaterialConfiguration>[2]["brandSelection"]>;
   const saveMutation = useMutation({
-    mutationFn: async ({ itemChange, brandSelection, version }: { itemChange?: KnowledgeMaterialItemChange; brandSelection?: BrandSelection; version: number }) => updateKnowledgeMaterialConfiguration(item.mainLineId, revision.id, {
+    mutationFn: async ({ itemChange, brandSelection, version }: { itemChange?: KnowledgeMaterialItemChange; brandSelection?: BrandSelection; version: number }) => (dataSource?.save ?? updateKnowledgeMaterialConfiguration)(item.mainLineId, saveRevisionId, {
       expectedVersion: version, category: "material", ...(itemChange ? { itemChange } : { brandSelection })
     }),
     onSuccess: async (saved, { itemChange }) => {
       savedRef.current = saved; setSavedItem(saved); resetForm(saved); setRemoveTarget(null);
+      if (dataSource) queryClient.setQueryData(dataSource.itemKey(saved.mainLineId), saved);
       await Promise.all([
-        syncKnowledgeLifecycleMutation(queryClient, saved),
+        dataSource
+          ? Promise.all([
+              queryClient.invalidateQueries({ queryKey: dataSource.itemKey(saved.mainLineId) }),
+              queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.item(saved.mainLineId) }),
+              queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.itemLists() })
+            ])
+          : syncKnowledgeLifecycleMutation(queryClient, saved as KnowledgeItemDetail),
         queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
         queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all })
       ]);
@@ -247,8 +272,8 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
   async function loadSaved() {
     setReloading(true);
     try {
-      const saved = await getKnowledgeItem(item.mainLineId);
-      queryClient.setQueryData(knowledgeQueryKeys.item(item.mainLineId), saved);
+      const saved = await (dataSource?.getItem ?? getKnowledgeItem)(item.mainLineId);
+      queryClient.setQueryData(dataSource?.itemKey(item.mainLineId) ?? knowledgeQueryKeys.item(item.mainLineId), saved);
       savedRef.current = saved; setSavedItem(saved); resetForm(saved); setRemoveTarget(null);
       onAnnouncement("Saved Material values loaded.");
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Saved values could not be loaded."); }
@@ -260,7 +285,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     {editable ? <div className="knowledge-material-form" key={editingId ?? addId}>
     <h3>{editingId ? "Edit material item" : variant ? "Add material variant" : "Material items"}</h3>
     <div className="knowledge-material-grid">
-      <MaterialOptionSelect id={`${id}-type`} label="Type of material" kind="material_type" value={form.materialTypeId} query={options("material_type")}
+      <MaterialOptionSelect id={`${id}-type`} label="Type of material" kind="material_type" value={form.materialTypeId} query={options("material_type")} createOption={createOption}
         disabled={disabled} canCreate={canCreateOptions} onChange={materialTypeId => {
           const brandIds = brandsForType(items, materialTypeId);
           if (editingId && form.brandId && !brandIds.includes(form.brandId)) brandIds.push(form.brandId);
@@ -270,11 +295,11 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
           setForm(current => ({ ...current, materialTypeId, brandIds })); setError(null);
         }} />
       {variant
-        ? <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")}
+        ? <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")} createOption={createOption}
             disabled={disabled} canCreate={canCreateOptions} onChange={value => change("brandId", value)} />
         : <div><KnowledgeMaterialBrandPicker key={form.materialTypeId} options={options("brand").data?.items ?? []} selected={form.brandIds}
             disabled={disabled || !form.materialTypeId || options("brand").isPending || options("brand").isError}
-            canCreate={canCreateOptions} onCreating={setCreatingBrand} onChange={ids => change("brandIds", ids)} />
+            canCreate={canCreateOptions} createOption={createOption} onCreating={setCreatingBrand} onChange={ids => change("brandIds", ids)} />
           <OptionQueryState query={options("brand")} label="brands" /></div>}
     </div>
     {showItemDetails && <>
@@ -334,9 +359,9 @@ function OptionQueryState({ query, label }: { query: OptionQuery; label: string 
   return null;
 }
 
-function MaterialOptionSelect({ id, label, kind, value, query, disabled, canCreate, onChange }: {
+function MaterialOptionSelect({ id, label, kind, value, query, disabled, canCreate, createOption, onChange }: {
   id: string; label: string; kind: "brand" | "material_type"; value: string; query: OptionQuery;
-  disabled: boolean; canCreate: boolean; onChange: (value: string) => void;
+  disabled: boolean; canCreate: boolean; createOption: typeof createKnowledgeMaterialOption; onChange: (value: string) => void;
 }) {
   const queryClient = useQueryClient();
   const selectRef = useRef<HTMLSelectElement>(null);
@@ -348,7 +373,7 @@ function MaterialOptionSelect({ id, label, kind, value, query, disabled, canCrea
   const [created, setCreated] = useState<KnowledgeMaterialOption[]>([]);
   const available = [...(query.data?.items ?? []), ...created.filter(option => !query.data?.items.some(saved => saved.id === option.id))];
   const mutation = useMutation({
-    mutationFn: () => createKnowledgeMaterialOption({ kind, name: name.trim() }),
+    mutationFn: () => createOption({ kind, name: name.trim() }),
     onSuccess: async option => {
       if (!mounted.current) { await queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }); return; }
       setCreated(current => [...current.filter(entry => entry.id !== option.id), option]);
