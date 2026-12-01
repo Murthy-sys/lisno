@@ -105,6 +105,8 @@ const DEFAULT_PERMISSIONS_BY_ROLE = {
     "projects.design_workflow.read",
     "workflow.tasks.read",
     "workflow.tasks.update",
+    "procurement.material_configuration.read",
+    "procurement.material_configuration.manage",
     "procurement.workspace.read",
     "procurement.items.read",
     "procurement.items.manage",

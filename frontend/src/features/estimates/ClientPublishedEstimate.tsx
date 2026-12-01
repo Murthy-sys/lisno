@@ -23,11 +23,11 @@ import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 import { decideEstimateAsClient, downloadClientEstimatePdf, estimateWorkflowKeys, type EstimateQueueItem } from "./estimateWorkflowApi";
 import { quotationApprovalNeedsClient } from "./quotationApproval";
 
-export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onPdfVerificationError }: { estimate: EstimateQueueItem; decisionBlocked?: boolean; onPdfVerificationError?: () => void }) {
+export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onPdfVerificationError, summaryLayout = false }: { summaryLayout?: boolean; estimate: EstimateQueueItem; decisionBlocked?: boolean; onPdfVerificationError?: () => void }) {
   const reviewSectionRef = useRef<HTMLElement>(null);
   const review = estimate.publishedReview;
   const quotationWorkflow = (review?.workflowVersion ?? estimate.workflowVersion) === 3;
-  const displayedItemCount = review?.snapshot.lineItems.filter((item) => item.included).length ?? 0;
+  const displayedItemCount = review?.snapshot.lineItems.filter((item) => item.included && item.clientVisible !== false).length ?? 0;
   if (!review || estimate.reviewSourceIssue) return <div className="client-commercial-state" role="status">
     <strong>Submitted estimate unavailable</strong>
     <p>The submitted version could not be verified. Please ask your Sales team to submit the estimate again.</p>
@@ -41,19 +41,20 @@ export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onP
     review.phase === "post" ? estimate.quotationApprovalState === "revision_pending_client" && quotationApprovalNeedsClient(estimate)
       : lifecycle.salesApproval?.estimateVersion === review.estimateVersion && lifecycle.salesApproval?.pricedRevision === lifecycle.pricedRevision
   );
-  return <section className="client-commercial-review" aria-label="Submitted estimate" ref={reviewSectionRef} tabIndex={-1}>
+  const metadata = <div className="client-commercial-review__metadata">
+    {review.phase ? <strong>{quotationWorkflow ? review.phase === "post" ? "Post-design approval: Designer-revised quotation" : "Pre-design approval" : review.phase === "post" ? "Final post-estimate" : "Pre-estimate"}</strong> : null}
+    <span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span>
+    <span>Submitted {formatDate(review.submittedAt)}</span>
+    <span className="client-commercial-status" data-status={review.status}>{review.status === "pending" && !revisionDecisionCurrent ? "Review status unavailable" : review.status === "approved" ? "Approved" : review.status === "changes_requested" ? "Changes requested" : review.status === "superseded" ? "Review withdrawn" : "Awaiting your review"}</span>
+  </div>;
+  return <section className={summaryLayout ? "client-commercial-review client-commercial-review--summary" : "client-commercial-review"} aria-label="Submitted estimate" ref={reviewSectionRef} tabIndex={-1}>
     <ClientEstimateDecision key={`${review.id}:${review.version}`} estimate={estimate} review={review} decisionBlocked={decisionBlocked} approvalBlocked={!revisionDecisionCurrent || (review.phase === "post" && (!estimate.preApprovedReview || !estimate.changesFromPre))} fallbackRef={reviewSectionRef}
-      pdfAction={<ClientSubmittedQuotationPdf estimate={estimate} label="View quotation" onVerificationError={onPdfVerificationError} />}>
-      <div className="client-commercial-review__metadata">
-        {review.phase ? <strong>{quotationWorkflow ? review.phase === "post" ? "Post-design approval: Designer-revised quotation" : "Pre-design approval" : review.phase === "post" ? "Final post-estimate" : "Pre-estimate"}</strong> : null}
-        <span>Version {review.estimateVersion} · Submission {review.sendGeneration}</span>
-        <span>Submitted {formatDate(review.submittedAt)}</span>
-        <span className="client-commercial-status">{review.status === "pending" && !revisionDecisionCurrent ? "Review status unavailable" : review.status === "approved" ? "Approved" : review.status === "changes_requested" ? "Changes requested" : review.status === "superseded" ? "Review withdrawn" : "Awaiting your review"}</span>
-      </div>
-      <p>{review.snapshot.clientName} · {review.snapshot.location}</p>
+      actionContext={summaryLayout ? metadata : undefined} pdfAction={<ClientSubmittedQuotationPdf estimate={estimate} primary={summaryLayout} label="View quotation" onVerificationError={onPdfVerificationError} />}>
+      {!summaryLayout && metadata}
+      <p className="client-commercial-review__title">{[review.snapshot.clientName, review.snapshot.location].filter(Boolean).join(" · ")}</p>
       <p className="client-commercial-review__hint">{displayedItemCount ? `${displayedItemCount} ${displayedItemCount === 1 ? "item" : "items"} shown · ` : ""}GST included</p>
       {review.phase === "post" ? <PreEstimateComparison estimate={estimate} /> : null}
-      <PublishedEstimateDetails snapshot={review.snapshot} />
+      <PublishedEstimateDetails snapshot={review.snapshot} summaryLayout={summaryLayout} />
     </ClientEstimateDecision>
   </section>;
 }
@@ -85,7 +86,7 @@ export function PreEstimateComparison({ estimate }: { estimate: EstimateQueueIte
   </div>;
 }
 
-function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReviewSnapshot }) {
+function PublishedEstimateDetails({ snapshot, summaryLayout = false }: { snapshot: EstimateClientReviewSnapshot; summaryLayout?: boolean }) {
   const included = snapshot.lineItems.filter((item) => item.included && item.clientVisible !== false);
   const configuredDetails = (item: typeof included[number]) => item.itemType === "temporary"
     ? `${item.subBasketId === null ? item.mainBasketName ?? "Configured items" : item.subBasketName ?? "Sub Basket"} · Temporary item · ${item.roomName}`
@@ -129,7 +130,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
         <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(groupAmount(group.items))}</strong></summary>
         <div className="client-commercial-lines">
           {group.items.map((item, index) => <div className="client-commercial-line" key={`${item.catalogueId}:${item.roomName}:${index}`}>
-            <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
+            <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {summaryLayout ? <span className="client-commercial-line__tier">{KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
             <div className="client-commercial-line__quantity"><span>{hasGovernedInHousePrice(item) ? "Price including margin" : item.taxInclusiveRatePaise !== undefined ? item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate incl. GST" : "Quantity / rate incl. GST" : item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate before GST" : item.pmcPaymentSplit !== undefined ? "Quantity / vendor rate before GST" : "Quantity / rate"}</span><span>{item.quantity} {item.source === "configuration" ? item.uomName ?? item.unit : item.unit}{hasGovernedInHousePrice(item)
               ? lineAggregatePrice(item, item) ? ` · ${clientEstimateMoney(lineAggregatePrice(item, item)!.totalPaise / 100)}` : " · Price unavailable"
               : <> × {pricing(item) ? "Calculated from components" : item.taxInclusiveRatePaise !== undefined ? item.taxInclusiveRatePaise === null ? "Rate unavailable" : clientEstimateMoney(item.taxInclusiveRatePaise / 100) : item.rate === null ? "Rate unavailable" : clientEstimateMoney(item.ratePaise === undefined || item.ratePaise === null ? item.rate : item.ratePaise / 100)}</>}</span></div>
@@ -141,7 +142,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
       </details>)}
       {!included.length ? <p>No item details are available for this quotation.</p> : null}
       <PmcPaymentSummary value={snapshot.pmcPaymentSummary} />
-      <dl className="client-commercial-totals">
+      <dl className="client-commercial-totals" aria-label={summaryLayout ? "Quotation totals" : undefined}>
         {snapshot.pmcPaymentSummary?.version !== 1 ? <><div><dt>Subtotal</dt><dd>{clientEstimateMoney(snapshot.subtotalPaise === undefined ? snapshot.subtotal : snapshot.subtotalPaise / 100)}</dd></div>
         <div><dt>GST</dt><dd>{clientEstimateMoney(snapshot.gstPaise === undefined ? snapshot.gst : snapshot.gstPaise / 100)}</dd></div>
         {snapshot.roundOffPaise !== undefined && snapshot.roundOffPaise !== 0 ? <div><dt>Round off</dt><dd>{snapshot.roundOffPaise < 0 ? "−" : "+"}{clientEstimateMoney(Math.abs(snapshot.roundOffPaise) / 100)}</dd></div> : null}
@@ -152,7 +153,7 @@ function PublishedEstimateDetails({ snapshot }: { snapshot: EstimateClientReview
   </details>;
 }
 
-export function ClientEstimateDecision({ estimate, review, decisionBlocked, approvalBlocked = false, fallbackRef, approvalLabel, children, pdfAction }: { children?: ReactNode; pdfAction?: ReactNode; estimate: EstimateQueueItem; review: NonNullable<EstimateQueueItem["publishedReview"]>; decisionBlocked: boolean; approvalBlocked?: boolean; fallbackRef: RefObject<HTMLElement | null>; approvalLabel?: string }) {
+export function ClientEstimateDecision({ estimate, review, decisionBlocked, approvalBlocked = false, fallbackRef, approvalLabel, children, pdfAction, actionContext }: { actionContext?: ReactNode; children?: ReactNode; pdfAction?: ReactNode; estimate: EstimateQueueItem; review: NonNullable<EstimateQueueItem["publishedReview"]>; decisionBlocked: boolean; approvalBlocked?: boolean; fallbackRef: RefObject<HTMLElement | null>; approvalLabel?: string }) {
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<"approve" | "request_changes" | null>(null);
   const [note, setNote] = useState("");
@@ -219,9 +220,12 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, appr
   const requestButton = !requestRecorded && <Button variant="secondary" disabled={!canRequest || action.isPending || refreshing}
     aria-haspopup="dialog" onClick={(event) => openDialog("request_changes", event.currentTarget)}>Request changes</Button>;
   return <>
-    {pdfAction && <div role="group" aria-label="Quotation actions" className="client-quotation-actions">
-      {requestButton}
-      {pdfAction}
+    {pdfAction && <div className="client-commercial-review__action-row">
+      {actionContext}
+      <div role="group" aria-label="Quotation actions" className="client-quotation-actions">
+        {requestButton}
+        {pdfAction}
+      </div>
     </div>}
     {requestStateMissing && <div className="client-commercial-state">
       <p role="status">Change request availability could not be verified. Refresh the estimate to check again.</p>

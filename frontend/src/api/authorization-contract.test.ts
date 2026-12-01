@@ -89,6 +89,8 @@ const projectFinancePermissions = [
 ] as const;
 
 const procurementPermissions = [
+  "procurement.material_configuration.read",
+  "procurement.material_configuration.manage",
   "procurement.workspace.read",
   "procurement.expense.create",
   "procurement.document.read"
@@ -123,9 +125,9 @@ describe("frontend authorization contract", () => {
     );
   });
 
-  it("publishes all 253 unique permissions in canonical order", () => {
-    expect(PERMISSION_CODES).toHaveLength(253);
-    expect(new Set(PERMISSION_CODES)).toHaveLength(253);
+  it("publishes all 255 unique permissions in canonical order", () => {
+    expect(PERMISSION_CODES).toHaveLength(255);
+    expect(new Set(PERMISSION_CODES)).toHaveLength(255);
     expect(PERMISSION_CODES.slice(0, 4)).toEqual([
       "estimation.custom_costing.read", "estimation.custom_costing.manage",
       "design.custom_costing.read", "design.custom_costing.decide"
@@ -154,7 +156,7 @@ describe("frontend authorization contract", () => {
       ...invitationPermissions,
       "access_request.create"
     ]);
-    expect(historicalPermissionCodes.slice(-65)).toEqual([
+    expect(historicalPermissionCodes.slice(-67)).toEqual([
       "access_request.review.read",
       "access_request.review.decide",
       "project_access_grant.revoke",
@@ -224,8 +226,8 @@ describe("frontend authorization contract", () => {
     ).toEqual(projectFinancePermissions);
   });
 
-  it("keeps the protected frontend registry at exactly 54 routes", () => {
-    expect(ROUTE_REGISTRY).toHaveLength(54);
+  it("keeps the protected frontend registry at exactly 56 routes", () => {
+    expect(ROUTE_REGISTRY).toHaveLength(56);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).toEqual(
       expect.arrayContaining([
         "/execution", "/projects/:projectId/execution",
@@ -243,6 +245,7 @@ describe("frontend authorization contract", () => {
         "/admin/procurement/vendors",
         "/admin/procurement/vendors/:vendorId",
         "/procurement/requests",
+        "/procurement/material-configuration",
         "/procurement/vendors",
         "/procurement/vendors/:vendorId",
         "/procurement/projects/:projectId",

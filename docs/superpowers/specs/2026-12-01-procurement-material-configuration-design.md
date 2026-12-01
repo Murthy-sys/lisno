@@ -1,0 +1,11 @@
+# Material Configuration in Procurement
+
+Add Material Configuration to the Procurement side navigation as a standalone catalogue screen. Reuse Super Admin Configuration's Main Line list, hierarchy and visual presentation for Procurement. Users navigate the existing Main Basket and Sub Basket hierarchy and open a Main Line directly from its list row. There is no separate Main Line dropdown. Opening the row shows only that Main Line's Material settings, using the same Material Mode editor. Preserve the existing Super Admin Configuration screen and behavior.
+
+Each level lists children of the selected parent. Changing a basket clears the open Main Line and its editor data. Fetch the selected Main Line's saved materials by stable ID. Keep the Material Mode fields, brand multi-select, add-brand and add-material-type actions, saved items table and supported item editing behavior consistent with the existing editor. Surface save failures and conflicts and prevent an in-flight save from updating the display for another selection.
+
+Use the same shared Main Line material records that Configuration and Designer selections already consume. A save from either editor must be visible when loading the same Main Line in the other editor. Procurement saves use the existing revision and validation rules, so eligible materials saved through either editor appear in Designer selections through the current linkage. Preserve the existing selection flags, client approvals and submitted evidence. The catalogue is shared across projects because the requested linkage follows the Main Line.
+
+Give authorized Procurement users scoped access to read the basket hierarchy and manage material details. Enforce permissions server-side and validate the selected IDs and revision on save. Procurement access should cover materials and their required lookup options. Super Admin owns other configuration settings.
+
+Verify the Procurement side navigation, matching Main Line list, direct row navigation, empty states and parent changes. Save fixtures through each editor and confirm the other editor and eligible Designer selections read the same materials. Check a different Main Line for isolation, conflicting edits, rejected unauthorized writes to other settings, and keyboard and mobile behavior. Verify the existing Super Admin screen still operates as before.

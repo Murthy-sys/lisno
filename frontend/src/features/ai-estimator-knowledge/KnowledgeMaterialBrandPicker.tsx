@@ -10,11 +10,12 @@ interface Props {
   selected: readonly string[];
   disabled: boolean;
   canCreate: boolean;
+  createOption?: typeof createKnowledgeMaterialOption;
   onChange: (ids: string[]) => void;
   onCreating: (creating: boolean) => void;
 }
 
-export function KnowledgeMaterialBrandPicker({ options, selected, disabled, canCreate, onChange, onCreating }: Props) {
+export function KnowledgeMaterialBrandPicker({ options, selected, disabled, canCreate, createOption = createKnowledgeMaterialOption, onChange, onCreating }: Props) {
   const client = useQueryClient();
   const id = useId();
   const details = useRef<HTMLDetailsElement>(null);
@@ -36,7 +37,7 @@ export function KnowledgeMaterialBrandPicker({ options, selected, disabled, canC
     try {
       const normalize = (text: string) => text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
       const option = available.find(row => normalize(row.name) === normalize(name))
-        ?? await createKnowledgeMaterialOption({ kind: "brand", name: name.trim() });
+        ?? await createOption({ kind: "brand", name: name.trim() });
       void client.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() });
       if (mounted.current) {
         setCreated(previous => [...previous.filter(row => row.id !== option.id), option]);

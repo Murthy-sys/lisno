@@ -65,6 +65,7 @@ import { OperationalTaskQueue } from "../features/workflow/OperationalTaskQueue"
 import { FinanceOverviewPage } from "../features/finance/FinanceOverviewPage";
 import { FinanceProjectPage } from "../features/finance/FinanceProjectPage";
 import { ProcurementProjectPage } from "../features/procurement/ProcurementProjectPage";
+import { ProcurementMaterialConfigurationPage } from "../features/procurement/ProcurementMaterialConfigurationPage";
 import { ProcurementWorkspace } from "../features/procurement/ProcurementWorkspace";
 import { ProcurementManagementPage } from "../features/procurement/ProcurementManagementPage";
 import { ProcurementDashboardPage } from "../features/procurement/ProcurementDashboardPage";
@@ -445,6 +446,7 @@ export function AppRoutes() {
         <Route path="/work-order-approvals" element={registeredElement("/work-order-approvals", <ProcurementBasketApprovalQueue />)} />
         <Route path="/procurement/vendors" element={registeredElement("/procurement/vendors", <VendorDirectoryRoute />)} />
         <Route path="/procurement/vendors/:vendorId" element={registeredElement("/procurement/vendors/:vendorId", <VendorKpiStaffPage />)} />
+        <Route path="/procurement/material-configuration" element={registeredElement("/procurement/material-configuration", <ProcurementMaterialConfigurationPage />)} />
         <Route path="/procurement/requests" element={registeredElement("/procurement/requests", <ProcurementRequestsPage />)} />
         <Route element={<ProjectChatLayout />}>
           <Route path="/project-messages" element={registeredElement("/project-messages", <ProjectMessagesListPage />)} />

@@ -23,14 +23,14 @@ function WorkspaceForProject({ projectId, workspace, showDesignReview }: { proje
     if ((await reviews.refetch()).isSuccess) setPdfErrorRound(null);
   };
   return <section className="client-estimation-workspace" aria-labelledby="estimate-review-title">
-    <h2 id="estimate-review-title">Estimate summary</h2>
+    <h2 id="estimate-review-title">Estimate Summary</h2>
     {workspace && !error && review ? <ProjectId projectNumber={estimate?.projectNumber} /> : null}
     {error ? <p role="alert">{error}</p>
       : reviews.isPending ? <p role="status">Loading your estimate…</p>
       : !estimate || !review ? <p role="status">Your team has not shared an estimate yet.</p>
       : <>
         {pdfErrorRound === review.id ? <p role="status">Refresh the submitted estimate before making a decision.</p> : null}
-        <ClientPublishedEstimate estimate={estimate} onPdfVerificationError={() => setPdfErrorRound(review.id)} decisionBlocked={reviews.isFetching || pdfErrorRound === review.id} />
+        <ClientPublishedEstimate summaryLayout estimate={estimate} onPdfVerificationError={() => setPdfErrorRound(review.id)} decisionBlocked={reviews.isFetching || pdfErrorRound === review.id} />
         {showDesignReview ? <ClientEstimateDesignReview estimate={estimate} /> : null}
       </>}
     {error || !reviews.isPending && (!review || pdfErrorRound === review.id) ? <Button variant="secondary" disabled={reviews.isFetching} onClick={() => void refresh()}>Refresh estimate</Button> : null}

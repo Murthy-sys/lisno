@@ -3,6 +3,11 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnowledgeRevisionDigest } from "../src/domain/ai-estimator-knowledge-completeness.js";
 import { knowledgeMaterialSchema, knowledgeMaterialItemsSchema, knowledgeMaterialUpdateSchema, type KnowledgeMaterialConfiguration } from "../src/domain/ai-estimator-knowledge-material.js";
+import { ProjectModel } from "../src/models/Project.js";
+import { EstimateModel } from "../src/models/Estimate.js";
+import { mongoMaterialSelectionSource } from "../src/repositories/material-selections-mongo.js";
+import { normalizeDesignRules } from "../src/domain/main-line-design-rules.js";
+import { createAiEstimatorKnowledgeReferenceService } from "../src/services/ai-estimator-knowledge-reference.service.js";
 import { errorHandler } from "../src/middleware/errors.js";
 import { AiEstimatorKnowledgeBasketModel } from "../src/models/AiEstimatorKnowledgeBasket.js";
 import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnowledgeMainLine.js";
@@ -21,6 +26,7 @@ import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
 const admin: PublicUser = { id: "material-admin", name: "Configuration admin", email: "material-admin@example.test", role: "super_admin" };
 const estimator: PublicUser = { id: "material-estimator", name: "Estimator", email: "material-estimator@example.test", role: "estimator_sales" };
+const procurement: PublicUser = { id: "material-procurement", name: "Procurement", email: "material-procurement@example.test", role: "procurement" };
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 const service = () => createAiEstimatorKnowledgeItemService({ audit: createAuditService(createMemoryRepository()) });
 
@@ -31,7 +37,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await replica.clear();
-  for (const actor of [admin, estimator]) await UserModel.create({ _id: actor.id, name: actor.name, email: actor.email,
+  for (const actor of [admin, estimator, procurement]) await UserModel.create({ _id: actor.id, name: actor.name, email: actor.email,
     emailNormalized: actor.email, passwordHash: "integration-unused", role: actor.role, active: true,
     accountKind: "standard", version: 1, sessionVersion: 1, managerId: null, authorizedClientIds: [] });
   await AiEstimatorKnowledgeBasketModel.create({ _id: "material-basket", name: "Materials", nameNormalized: "materials", displayOrder: 1,
@@ -303,6 +309,85 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     const created = await request(appFor(admin)).post("/api/v1/admin/ai-estimator-knowledge/material-options").set("Authorization", "Bearer test").send({ kind: "brand", name: "HTTP brand" });
     expect(created.status).toBe(201);
     expect((await request(appFor(admin)).put(path).set("Authorization", "Bearer test").send({ expectedVersion: line.version, category: "material", material: { packSize: "123abc", brandId: created.body.data.id } })).status).toBe(200);
+  });
+
+  it("shares scoped Procurement saves with Super Admin and Designer while protecting the active Work revision", async () => {
+    const item = service();
+    const reference = createAiEstimatorKnowledgeReferenceService({ audit: createAuditService(createMemoryRepository()) });
+    const subBasket = await reference.createSubBasket(admin, "material-basket", { name: "Sheet materials" });
+    let line = await item.createMainLine(admin, "material-basket", { name: "Shared Main Line", subBasketId: subBasket.id });
+    const neighbor = await item.createMainLine(admin, "material-basket", { name: "Ungrouped neighbor" });
+    const initialValue = await completeMaterial(item);
+    line = await item.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "work", itemChange: { operation: "add", id: "admin-item", value: initialValue }
+    });
+    const activeRevisionId = line.draftRevisionId!;
+    const designPayload = normalizeDesignRules({ answers: { physicalSampleApproval: true } });
+    const workPayload = { brands: [{ id: "existing-work-brand", name: "Existing Work brand" }] };
+    // Seed an existing active Work revision, keeping the ordinary Main Line and section structure.
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: activeRevisionId } as never, { $set: { status: "active" } });
+    await AiEstimatorKnowledgeMainLineModel.collection.updateOne({ _id: line.mainLineId } as never,
+      { $set: { status: "active", activeRevisionId, draftRevisionId: null } });
+    for (const [sectionKey, payload] of [["overview", { selectionNeeded: true }], ["design", designPayload], ["pricing", workPayload]] as const) {
+      await AiEstimatorKnowledgeSectionModel.collection.updateOne({ mainLineId: line.mainLineId, revisionId: activeRevisionId, sectionKey }, { $set: { payload } });
+    }
+    const original = await AiEstimatorKnowledgeRevisionModel.findById(activeRevisionId).lean();
+    await ProjectModel.collection.insertOne({ _id: "project-material-sync", clientId: "client-material-sync", status: "design" } as never);
+    await EstimateModel.collection.insertOne({ _id: "estimate-material-sync", projectId: "project-material-sync", version: 2,
+      status: "client_approved", lineItems: [{ id: "approved-item", mainLineId: line.mainLineId, included: true }] } as never);
+
+    function http(actor: PublicUser) {
+      const app = express();
+      app.use(express.json());
+      const auth = { authenticate: async () => actor, authorization: () => authorizationSnapshotFor(actor.role) } as unknown as AuthService;
+      app.use("/api/v1", createAiEstimatorKnowledgeAdminRouter(auth, { item, reference } as AiEstimatorKnowledgeAdminRouterServices));
+      app.use(errorHandler);
+      return request(app);
+    }
+    const prefix = "/api/v1/procurement/material-configuration";
+    const detailPath = `${prefix}/main-lines/${line.mainLineId}`;
+    const savePath = `${detailPath}/revisions/${activeRevisionId}/material-configuration`;
+    const adminPath = `/api/v1/admin/ai-estimator-knowledge/main-lines/${line.mainLineId}`;
+    const headers = { Authorization: "Bearer test" };
+    await http(estimator).get(detailPath).set(headers).expect(403);
+    await http(procurement).get(adminPath).set(headers).expect(403);
+    await http(procurement).put(`${adminPath}/revisions/${activeRevisionId}/sections/pricing`).set(headers).send({}).expect(403);
+    const hierarchy = await http(procurement).get(`${prefix}/baskets/material-basket/main-lines?subBasketId=${subBasket.id}`).set(headers).expect(200);
+    expect(hierarchy.body.data.items.map((row: { id: string }) => row.id)).toEqual([line.mainLineId]);
+    const ungrouped = await http(procurement).get(`${prefix}/baskets/material-basket/main-lines?ungrouped=true`).set(headers).expect(200);
+    expect(ungrouped.body.data.items.map((row: { id: string }) => row.id)).toEqual([neighbor.mainLineId]);
+    const detail = await http(procurement).get(detailPath).set(headers).expect(200);
+    expect(detail.body.data).toMatchObject({ draftRevision: null, activeRevision: { category: "work", materialItems: [{ id: "admin-item" }] } });
+    expect(JSON.stringify(detail.body.data)).not.toMatch(/pricePaise|Existing Work brand/);
+
+    const { pricePaise, ...material } = initialValue;
+    const brand = await http(procurement).post(`${prefix}/material-options`).set(headers).send({ kind: "brand", name: "Procurement brand" }).expect(201);
+    const command = { expectedVersion: line.version, category: "material", itemChange: {
+      operation: "add", id: "procurement-item", value: { ...material, description: "Procurement item", brandId: brand.body.data.id }
+    } };
+    await http(estimator).put(savePath).set(headers).send(command).expect(403);
+    await http(procurement).put(savePath).set(headers).send({ ...command, category: "work" }).expect(400);
+    await http(procurement).put(savePath).set(headers).send({ ...command, itemChange: {
+      ...command.itemChange, value: { ...command.itemChange.value, pricePaise }
+    } }).expect(400);
+    await http(procurement).put(savePath).set(headers).send({ ...command, expectedVersion: line.version - 1 }).expect(409);
+    await http(procurement).put(savePath).set(headers).send({ ...command, itemChange: {
+      ...command.itemChange, value: { ...command.itemChange.value, brandId: "absent" }
+    } }).expect(422);
+    expect((await item.getItem(admin, line.mainLineId)).draftRevision).toBeNull();
+    const saved = await http(procurement).put(savePath).set(headers).send(command).expect(200);
+    const draftRevisionId = saved.body.data.draftRevision.id;
+    expect(saved.body.data.draftRevision).toMatchObject({ category: "work", materialItems: [{ id: "admin-item" }, { id: "procurement-item" }] });
+    expect(await AiEstimatorKnowledgeRevisionModel.findById(activeRevisionId).lean()).toEqual(original);
+    expect(await item.getSection(admin, line.mainLineId, draftRevisionId, "pricing")).toMatchObject({ payload: workPayload });
+    expect((await item.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([
+      { ...initialValue, id: "admin-item" }, { ...command.itemChange.value, id: "procurement-item" }
+    ]);
+    expect(await mongoMaterialSelectionSource("project-material-sync")).toMatchObject({ lines: [{
+      mainLineId: line.mainLineId, sourceRevisionId: draftRevisionId, materials: [{ id: "admin-item" }, { id: "procurement-item" }]
+    }] });
+    expect(await item.getItem(admin, neighbor.mainLineId)).toEqual(neighbor);
+    expect(await AuditEventModel.findOne({ actorId: procurement.id, action: "ai_estimator_knowledge_material_configuration_updated" }).lean()).not.toBeNull();
   });
 
   it("preserves legacy Work digests and includes retained Material changes", () => {
