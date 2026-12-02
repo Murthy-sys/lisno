@@ -24,13 +24,17 @@ export function SalesQuotationPdfAction({ estimate, selectedRevision, draftEdita
         : downloadSavedSalesQuotationPdf(id, version, signal, internalReview ? "internal-review" : undefined)} />;
   }
 
+  const approvedRound = lifecycle?.workflowVersion === 3 && !draftEditable
+    ? estimate.currentQuotationApproval ?? lifecycle.finalApproval ?? lifecycle.preApproval
+    : null;
   const submittedId = selectedRevision?.id ?? (status === "sent_to_client"
     ? lifecycle?.pendingReviewRoundId ?? estimate.clientReview?.id
-    : status === "client_approved" ? estimate.currentQuotationApproval?.reviewRoundId ?? estimate.clientReview?.id : undefined);
+    : status === "client_approved" ? approvedRound?.reviewRoundId ?? estimate.currentQuotationApproval?.reviewRoundId ?? estimate.clientReview?.id
+      : approvedRound?.reviewRoundId);
   if (!submittedId) return null;
   const submittedVersion = selectedRevision?.estimateVersion ?? (estimate.clientReview?.id === submittedId
     ? estimate.clientReview.estimateVersion : estimate.currentQuotationApproval?.reviewRoundId === submittedId
-      ? estimate.currentQuotationApproval.estimateVersion : undefined);
+      ? estimate.currentQuotationApproval.estimateVersion : approvedRound?.reviewRoundId === submittedId ? approvedRound.estimateVersion : undefined);
   return <QuotationPdfAction documentKey={JSON.stringify(["submitted", estimate.id, submittedId])}
     title={submittedVersion ? `Submitted quotation · Version ${submittedVersion}` : "Submitted quotation"}
     getFile={signal => downloadCustomerRevisionPdf(estimate.id, submittedId, signal)} />;

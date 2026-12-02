@@ -1,0 +1,10 @@
+# Implement the Sales to Design kickoff handoff
+
+[Approved specification](../specs/2026-12-03-sales-design-kickoff-handoff-design.md)
+
+1. **Confirm data and access.** Trace estimate ownership, project and lead linkage, Designer assignment, Messaging group evidence, and Internal Kick off completion. Define one shared form contract from the four PDF sections, including required answers and sign-off conditions. Resolve identities on the server and agree on versioned read, save, and acknowledgement commands.
+2. **Implement server-side handoff.** Store the draft and separate Sales and Designer acknowledgement records with actor, timestamp, and form version. Allow the handling Sales person to save and acknowledge in Estimation, then allow the assigned Designer to acknowledge that same locked version. Check permissions, ordering, version conflicts and retries in the transaction. Enforce both acknowledgements when completing Internal Kick off while preserving existing stage requirements and completed kickoff history. Keep the route-operation registry and OpenAPI inventory synchronized.
+3. **Implement the two views.** Add the editable Sales form to Estimation and the read-only review with Designer acknowledgement to Internal Kick off. Show progress, missing required fields, and save or acknowledgement feedback. Reuse existing form controls and refresh affected queries after successful changes. Backend and frontend can proceed in parallel after agreeing on the contract.
+4. **Verify the integrated flow.** Test required fields, Messaging evidence, Sales ownership, Designer assignment, order, stale versions, retries, read-only history, and the kickoff gate using separate projects and identities. Run focused backend replica-set and frontend tests, typechecks, desktop and mobile interaction checks, and `git diff --check`.
+
+Backend owns the contract, persistence, authorization and progression checks. Frontend owns Estimation and Internal Kick off presentation and interactions. Integration review and final verification follow implementation. No deployment or migration is in scope.

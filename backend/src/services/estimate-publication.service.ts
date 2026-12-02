@@ -1,3 +1,4 @@
+import { assertSalesEstimateRevisionScope, requireSalesEstimateRevisionRequest } from "./sales-estimate-revision.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
@@ -150,6 +151,8 @@ export function createEstimatePublicationService(input: {
       const preflightEstimate = await findEstimateForPublication(publication);
       if (!preflightEstimate) publicationConflict();
       await assertRevisedQuotationPublication(preflightEstimate);
+      const salesRevisionRequest = await authorizedSalesRevision(preflightEstimate, publication.actorId);
+      const revisionReason = salesRevisionRequest?.reason ?? publication.revisionReason;
       await assertEstimateCustomCostingReady(preflightEstimate);
       assertPublishableConfiguredLines(preflightEstimate);
       if (publication.expectedStatus === "draft" || preflightEstimate.estimation?.workflowVersion === 3 || preflightEstimate.lineItems.some(line => line.included && line.pricingMode === "pmc")) await assertCurrentConfiguredPublication(preflightEstimate);
@@ -206,7 +209,7 @@ export function createEstimatePublicationService(input: {
       const submittedReview = {
         actorId: publication.actorId,
         action: "submitted",
-        note: publication.revisionReason ?? "",
+        note: revisionReason ?? "",
         occurredAt: submittedAt
       };
       let resultEstimate = mapPublishedEstimate({
@@ -293,16 +296,21 @@ export function createEstimatePublicationService(input: {
                 throw new ApiError(403, "ESTIMATE_SALES_APPROVAL_REQUIRED", "The assigned Sales estimator must approve and send this quotation.");
               salesApproval = { actorId: publication.actorId, pricedRevision: lifecycle.pricedRevision,
                 estimateVersion: currentEstimate.version, sourceDigest, approvedAt: occurredAt.toISOString() };
+            } else if (actor?.role === "estimator_sales") {
+              const request = requireSalesEstimateRevisionRequest(currentEstimate, project, publication.actorId);
+              if (!isDeepStrictEqual(request, salesRevisionRequest)) publicationConflict();
+              await assertSalesEstimateRevisionScope(currentEstimate, currentEstimate, request.lineId, session);
             } else if (actor?.role !== "designer" || project?.primaryDesignerId !== publication.actorId || currentEstimate.designPlanDesignerId !== publication.actorId || !lifecycle.preApproval) {
-              throw new ApiError(403, "ESTIMATE_PRIMARY_DESIGNER_REQUIRED", "The primary Designer must submit the revised quotation.");
+              throw new ApiError(403, "ESTIMATE_PRIMARY_DESIGNER_REQUIRED", "The primary Designer or the assigned Sales estimator with a request must submit the revised quotation.");
             }
             quotationEvidence = { workflowVersion: 3, pricedRevision: lifecycle.pricedRevision, sourceDigest, designScopeRevision: lifecycle.designScopeRevision,
-              submittedById: publication.actorId, salesApproval: lifecycle.phase === "pre" ? salesApproval : null };
+              submittedById: publication.actorId, salesApproval: lifecycle.phase === "pre" ? salesApproval : null,
+              ...(salesRevisionRequest ? { salesRevisionRequest } : {}) };
           }
           const roundInput = {
             _id: roundId,
             ...quotationEvidence,
-            ...(publication.revisionReason === undefined ? {} : { revisionReason: publication.revisionReason }),
+            ...(revisionReason === undefined ? {} : { revisionReason }),
             ...(currentEstimate.estimation ? { phase: currentEstimate.estimation.phase, requirementsVersion: currentEstimate.estimation.requirementsVersion, ...designBinding } : {}),
             estimateId: publication.estimateId,
             leadId: publication.leadId,
@@ -365,7 +373,7 @@ export function createEstimatePublicationService(input: {
               };
           const transition = await EstimateModel.updateOne(
             publicationEstimateFilter(publication, Boolean(currentEstimate.estimation)),
-            { ...estimateUpdate, $unset: { designerDraftContext: 1 } },
+            { ...estimateUpdate, $unset: { designerDraftContext: 1, salesRevisionRequest: 1 } },
             { session }
           );
           if (transition.matchedCount !== 1) publicationConflict();
@@ -401,7 +409,7 @@ export function createEstimatePublicationService(input: {
               estimateVersion: publication.expectedEstimateVersion,
               sendGeneration,
               deliveryStatus: "queued",
-              ...(publication.revisionReason === undefined ? {} : { revisionReason: publication.revisionReason })
+              ...(revisionReason === undefined ? {} : { revisionReason })
             }
           }, session);
           await input.audit.appendInMongoTransaction({
@@ -487,6 +495,14 @@ async function projectQuotationApproval(estimate: Record<string, any>): Promise<
   return { ...estimate, ...quotationApprovalPublicFields(resolution) };
 }
 
+async function authorizedSalesRevision(estimate: PublicationEstimate, actorId: string) {
+  if (estimate.estimation?.workflowVersion !== 3 || estimate.estimation.phase !== "post") return null;
+  const actor = await UserModel.findOne({ _id: actorId, active: true, deletedAt: null }).select({ role: 1 }).lean();
+  if (actor?.role !== "estimator_sales") return null;
+  const project = await ProjectModel.findById(estimate.projectId).lean();
+  return requireSalesEstimateRevisionRequest(estimate, project, actorId);
+}
+
 async function assertRevisedQuotationPublication(estimate: PublicationEstimate, session?: mongoose.ClientSession) {
   if (estimate.estimation?.workflowVersion !== 3 || estimate.estimation.phase !== "post") return;
   const approval = await resolveCurrentQuotationApproval(estimate, session);
@@ -512,7 +528,7 @@ async function findEstimateForPublication(
   input: PublishEstimateToClientInput,
   session?: mongoose.ClientSession
 ): Promise<PublicationEstimate | null> {
-  const query = EstimateModel.findOne(publicationEstimateFilter(input, true));
+  const query = EstimateModel.findOne(publicationEstimateFilter(input, true)).select("+salesRevisionRequest");
   if (session) query.session(session);
   const estimate = await query.lean() as unknown as PublicationEstimate | null;
   if (estimate?.estimation) await requireEstimateStaffActor(input.actorId, estimate, session);
@@ -792,7 +808,7 @@ function mapPublishedEstimate(input: {
   compatibilityNotification: Record<string, unknown>;
   submittedReview: Record<string, unknown>;
 }): Record<string, unknown> {
-  const { _id, ...estimate } = input.estimate;
+  const { _id, salesRevisionRequest: _salesRevisionRequest, ...estimate } = input.estimate;
   return {
     ...estimate,
     id: _id,

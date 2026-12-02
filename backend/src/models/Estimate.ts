@@ -123,6 +123,8 @@ const estimateSchema = new Schema({
   rooms: { type: [Schema.Types.Mixed], required: true, default: [] }, scopes: { type: [String], required: true, default: [] },
   selectedMainBasketIds: { type: [String], required: true, default: [] },
   selectedMainBasketClassifications: { type: [selectedMainBasketClassificationSchema], default: undefined },
+  salesDesignHandoff: { type: Schema.Types.Mixed, default: undefined, select: false },
+  salesRevisionRequest: { type: Schema.Types.Mixed, default: undefined, select: false },
   designerDraftContext: { type: designerDraftContextSchema, default: undefined, select: false },
   lineItems: { type: [estimateLineSchema], required: true, default: [] },
   subtotal: { type: Number, required: true, default: 0 }, gst: { type: Number, required: true, default: 0 }, total: { type: Number, required: true, default: 0 },

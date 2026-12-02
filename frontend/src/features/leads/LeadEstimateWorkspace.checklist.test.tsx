@@ -249,16 +249,13 @@ describe("Estimator submission checklist integration", () => {
     expect(data.writes).toEqual([]);
   });
 
-  it.each(["missing", "denied", "post"] as const)("keeps Submit visible without %s publication capability", async kind => {
+  it.each(["missing", "denied"] as const)("keeps Submit visible without %s publication capability", async kind => {
     const data = setup({ workflow3: true, amendEstimate: estimate => {
       if (kind === "missing") delete estimate.capabilities;
       else estimate.capabilities = { canUnlockQuotation: false, canPublishQuotation: false };
-      if (kind === "post") estimate.estimation!.phase = "post";
     } });
     const submit = await screen.findByRole("button", { name: "Submit" });
-    await waitFor(() => expect(submit).toHaveAccessibleDescription(kind === "post"
-      ? "The assigned Designer submits revised quotations. You can still save this draft."
-      : kind === "missing" ? "Submission access could not be verified. Refresh the estimate to check your access. Your local edits are preserved."
+    await waitFor(() => expect(submit).toHaveAccessibleDescription(kind === "missing" ? "Submission access could not be verified. Refresh the estimate to check your access. Your local edits are preserved."
       : "This estimate cannot be submitted with your current access and workflow state. Refresh the estimate to check for updates."));
     expect(submit).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();

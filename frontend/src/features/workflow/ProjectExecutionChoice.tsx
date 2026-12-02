@@ -60,10 +60,11 @@ export function ProjectExecutionChoice(props: Props) {
     await queryClient.cancelQueries({ queryKey, exact: true });
     queryClient.setQueryData<DesignWorkflowView | null>(queryKey, null);
   };
-  return <ExecutionChoiceContent key={`${props.workflow.projectId}:${user?.id}:${user?.role}:${reviewSession?.id ?? "none"}`} {...props} permitted={permitted} onAccessDenied={suppressWorkflow} />;
+  return <ExecutionChoiceContent key={`${props.workflow.projectId}:${user?.id}:${user?.role}:${reviewSession?.id ?? "none"}`} {...props} permitted={permitted} clientView={user?.role === "client"} onAccessDenied={suppressWorkflow} />;
 }
 
-function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = false, refreshError = false, onRefresh, permitted, onAccessDenied }: Props & { permitted: boolean; onAccessDenied: () => Promise<void> }) {
+function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = false, refreshError = false, onRefresh, permitted, clientView, onAccessDenied }: Props & { permitted: boolean; clientView: boolean; onAccessDenied: () => Promise<void> }) {
+  const displayPhases = (phases: readonly ExecutionChoicePhase[]) => clientView ? phases.filter(phase => phase.id !== "production") : phases;
   const id = useId();
   const refresh = useRefreshDesignWorkflow();
   const [accessUnverified, setAccessUnverified] = useState(false);
@@ -175,7 +176,7 @@ function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = f
     </header> : <h3 id={`${id}-title`}>Execution choice</h3>}
     {selection ? <div className="execution-choice__saved">
       {designerPresentation ? null : <p role="status"><strong>{selection.optionLabel}</strong> · Saved permanently</p>}
-      <Sequence phases={selection.phases} label="Planned sequence" tiles={designerPresentation} />
+      <Sequence phases={displayPhases(selection.phases)} label="Planned sequence" tiles={designerPresentation} />
       <p className="execution-choice__note">Saved <time dateTime={selection.selectedAt}>{savedDate.format(Date.parse(selection.selectedAt))}</time> (Asia/Kolkata). This choice cannot be changed or revoked.</p>
     </div> : acknowledged ? <p role="status">Your execution choice is saved permanently. Loading the saved details.</p>
       : !source ? <p role="status">{unavailable}</p>
@@ -187,7 +188,7 @@ function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = f
                   <legend>{kickoffCompleted ? "Choose an execution option" : "Choose an execution option before Client kickoff"}</legend>
                   {source.options.map(option => <label key={option.id} className="execution-choice__option">
                     <Radio name={`${id}-option`} aria-label={option.label} aria-describedby={`${id}-${option.id}-sequence`} checked={draft === option.id} onChange={() => { setDraft(option.id); setError(""); }} />
-                    <span className="execution-choice__option-copy"><strong>{option.label}</strong><span id={`${id}-${option.id}-sequence`}>{option.phases.map(phase => phase.label).join(" → ")}</span></span>
+                    <span className="execution-choice__option-copy"><strong>{option.label}</strong><span id={`${id}-${option.id}-sequence`}>{displayPhases(option.phases).map(phase => phase.label).join(" → ")}</span></span>
                   </label>)}
                 </fieldset>
                 <p className="execution-choice__note">Once saved, this choice cannot be changed or revoked.</p>
@@ -205,7 +206,7 @@ function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = f
     {confirmation && !selection && !acknowledged ? <Dialog title="Save execution choice" eyebrow="Project workflow" description="Once saved, this choice cannot be changed or revoked." showCloseButton={false}
       busy={mutation.isPending} onClose={() => { if (!submissionLock.current) setConfirmation(null); }} initialFocusRef={backButton} returnFocusRef={saveButton} fallbackFocusRef={section}>
       <div className="execution-choice__confirmation">
-        <strong>{confirmation.option.label}</strong><Sequence phases={confirmation.option.phases} label="Chosen sequence" />
+        <strong>{confirmation.option.label}</strong><Sequence phases={displayPhases(confirmation.option.phases)} label="Chosen sequence" />
         {staleConfirmation ? <p role="alert">The workflow changed while this confirmation was open. Go back and review the current choice.</p> : null}
         <div className="execution-choice__actions"><Button variant="secondary" ref={backButton} disabled={mutation.isPending} onClick={() => setConfirmation(null)}>Go back</Button>
           <Button busy={mutation.isPending} busyLabel="Saving…" disabled={blocked || staleConfirmation} onClick={() => void submit()}>Save permanently</Button></div>

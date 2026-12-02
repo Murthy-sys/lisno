@@ -1,3 +1,4 @@
+import { handoffAcknowledged } from "../domain/sales-design-handoff.js";
 import { resolveProjectManagerDefault } from "./project-initiation-default-resolution.js";
 import { projectExecutionChoice } from "../domain/project-execution-choice.js";
 import type { ExecutionChoiceView } from "../contracts/project-execution-choice.js";
@@ -335,6 +336,9 @@ export function createProjectService(
           spacePlanningIssue = "The approved Design plan source is ambiguous or unavailable. Reconcile it before continuing with this stage.";
         }
       }
+      const handoffEstimate = capabilities.designer && savedStages?.some(stage => stage.type === "internal_kickoff") &&
+        !operationalState?.stages.internal_kickoff?.completedAt ? await repository.findHandoffEstimate({ projectId }) : null;
+      const salesDesignHandoffRequired = !handoffAcknowledged(handoffEstimate);
       const furnitureStageId = savedStages?.find(stage => stage.type === "existing_furniture_dimensions")?.id;
       const notices: Array<{ id: string; stageId: string; message: string }> = [];
       if (operationalState && workflowDesignStartAt(operationalState) && capabilities.client && savedStages) {
@@ -374,7 +378,7 @@ export function createProjectService(
           projectStages: ordered(savedStages).map((stage) => {
             const sources = linkedStages.filter(({ stage: actual }) => actual.workflowStageId === stage.id);
             const view = stageView({ ...stage, dependencyStageIds: [] }, sources.flatMap(({ stage: actual, floor }) => actual.tasks.map((task) => ({ ...task, floorName: floor.name }))));
-            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, { designerHandoffSource, spacePlanning, spacePlanningIssue, paymentStatus: initialPayment!.status, projectId: hierarchy.id, internalKickoffStageId: savedStages.find((configured) => configured.type === "internal_kickoff")?.id, furnitureStageId, kickoffFurnitureSourceIssue, measurementStageId: savedStages.find((configured) => configured.type === "site_measurement")?.id, measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project) });
+            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, { salesDesignHandoffRequired, designerHandoffSource, spacePlanning, spacePlanningIssue, paymentStatus: initialPayment!.status, projectId: hierarchy.id, internalKickoffStageId: savedStages.find((configured) => configured.type === "internal_kickoff")?.id, furnitureStageId, kickoffFurnitureSourceIssue, measurementStageId: savedStages.find((configured) => configured.type === "site_measurement")?.id, measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project) });
             const instructions = instructionsForStage(stage.type, hierarchy.estimationWorkflowVersion);
             // Review-backed plans require the Client's explicit acknowledgement; legacy
             // floor-only projects keep their established task-derived progress.

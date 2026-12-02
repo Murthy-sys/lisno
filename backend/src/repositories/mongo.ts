@@ -265,6 +265,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         _id: 1,
         leadId: 1,
         projectId: 1,
+        ownerId: 1,
         version: 1,
         status: 1,
         propertyType: 1,
@@ -361,6 +362,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         designPlanVersion: 1,
         sourceDigest: 1,
         submittedById: 1,
+        salesRevisionRequest: 1,
         salesApproval: 1,
         estimateSnapshot: 1
       })
@@ -422,12 +424,14 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const quotationApproval = document.estimation?.workflowVersion === 3
         ? resolveQuotationApprovalFromRounds(document, estimateRounds, {
           clientId: project?.clientId == null ? null : String(project.clientId),
-          primaryDesignerId: project?.primaryDesignerId == null ? null : String(project.primaryDesignerId)
+          primaryDesignerId: project?.primaryDesignerId == null ? null : String(project.primaryDesignerId),
+          assignedEstimatorId: project?.assignedEstimatorId ?? null
         })
         : null;
       return {
         id: idOf(document),
         leadId: String(document.leadId),
+        ownerId: document.ownerId,
         projectId: document.projectId == null ? null : String(document.projectId),
         version: Number(document.version),
         status: String(document.status),
@@ -478,6 +482,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       designScopeRevision: round.designScopeRevision,
       sourceDigest: round.sourceDigest,
       submittedById: round.submittedById,
+      salesRevisionRequest: round.salesRevisionRequest,
       salesApproval: round.salesApproval,
       proofValid: round.proofValid,
       estimateSnapshot: round.estimateSnapshot,
@@ -699,6 +704,39 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
     async findDesignWorkflowRoomOptions(projectId) {
       return (await repository.findDesignWorkflowRoomContext(projectId, true))?.rooms ?? [];
+    },
+    async findHandoffEstimate(scope) {
+      let projectId = "projectId" in scope ? scope.projectId : null;
+      if (projectId) {
+        const query = LeadModel.find({ projectId }).select({ _id: 1 });
+        if (session) query.session(session);
+        const leads = await query.lean();
+        const estimates = EstimateModel.find({ $or: [{ projectId }, { projectId: null, leadId: { $in: leads.map(lead => lead._id) } }] })
+          .select("_id leadId projectId ownerId createdAt +salesDesignHandoff").limit(2);
+        if (session) estimates.session(session);
+        const rows = await estimates.lean();
+        if (rows.length !== 1) return null;
+        const row = rows[0]!;
+        return { id: String(row._id), leadId: row.leadId, projectId, ownerId: row.ownerId, createdAt: row.createdAt?.toISOString() ?? null, handoff: row.salesDesignHandoff ?? null };
+      }
+      const query = EstimateModel.findById("estimateId" in scope ? scope.estimateId : null)
+        .select("_id leadId projectId ownerId createdAt +salesDesignHandoff");
+      if (session) query.session(session);
+      const row = await query.lean();
+      if (!row) return null;
+      projectId = row.projectId ?? null;
+      if (!projectId) {
+        const lead = LeadModel.findById(row.leadId).select("projectId");
+        if (session) lead.session(session);
+        projectId = (await lead.lean())?.projectId ?? null;
+      }
+      return { id: String(row._id), leadId: row.leadId, projectId, ownerId: row.ownerId, createdAt: row.createdAt?.toISOString() ?? null, handoff: row.salesDesignHandoff ?? null };
+    },
+    async saveSalesDesignHandoff(estimate, handoff) {
+      const versionFilter = estimate.handoff ? { "salesDesignHandoff.version": estimate.handoff.version } : { salesDesignHandoff: { $exists: false } };
+      const update = EstimateModel.updateOne({ _id: estimate.id, ownerId: estimate.ownerId, ...versionFilter }, { $set: { salesDesignHandoff: handoff } }, { timestamps: false });
+      if (session) update.session(session);
+      if (!(await update).matchedCount) throw new RepositoryConflictError("The handoff changed. Refresh and try again.");
     },
     async findDesignWorkflowState(projectId) {
       const query = DesignWorkflowStateModel.findById(projectId).select("+history");

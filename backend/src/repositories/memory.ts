@@ -121,7 +121,7 @@ function memoryAdminEstimateSummaries(state: SeedData): EstimateSummaryRecord[] 
     const project = state.projects.find(candidate => candidate.id === estimate.projectId);
     return estimate.estimation?.workflowVersion === 3
       ? { ...estimate, quotationApproval: resolveQuotationApprovalFromRounds({ ...estimate, _id: estimate.id }, rounds,
-        { clientId: project?.clientId, primaryDesignerId: project?.primaryDesignerId }) }
+        { clientId: project?.clientId, primaryDesignerId: project?.primaryDesignerId, assignedEstimatorId: project?.assignedEstimatorId }) }
       : estimate;
   });
 }
@@ -133,6 +133,7 @@ const mutationMethods = new Set<keyof AppRepository>([
   "saveDesignRequirementsState",
   "saveMaterialSelection",
   "saveDesignWorkflowState",
+  "saveSalesDesignHandoff",
   "createWorkflowUom",
   "referenceWorkflowUoms",
   "coordinateClientEmail",
@@ -446,6 +447,21 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
     async findDesignWorkflowRoomOptions(projectId) {
       return (await implementation.findDesignWorkflowRoomContext(projectId, true))?.rooms ?? [];
     },
+    async findHandoffEstimate(scope) {
+      const projectOf = (row: NonNullable<typeof state.estimateSummaries>[number]) =>
+        row.projectId ?? state.leads.find(lead => lead.id === row.leadId)?.projectId ?? null;
+      const rows = (state.estimateSummaries ?? []).filter(row => "estimateId" in scope
+        ? row.id === scope.estimateId : projectOf(row) === scope.projectId);
+      const row = rows.length === 1 ? rows[0] : undefined;
+      if (!row) return null;
+      const lead = state.leads.find(candidate => candidate.id === row.leadId);
+      return clone({ id: row.id, leadId: row.leadId, projectId: projectOf(row), ownerId: row.ownerId ?? lead?.ownerId ?? null, createdAt: row.createdAt ?? null, handoff: row.salesDesignHandoff ?? null });
+    },
+    async saveSalesDesignHandoff(estimate, handoff) {
+      const row = state.estimateSummaries?.find(candidate => candidate.id === estimate.id);
+      if (!row || (row.salesDesignHandoff?.version ?? 0) !== (estimate.handoff?.version ?? 0)) throw new RepositoryConflictError("The handoff changed. Refresh and try again.");
+      row.salesDesignHandoff = clone(handoff);
+    },
     async findDesignWorkflowState(projectId) {
       return clone(state.designWorkflowStates?.find((row) => row.projectId === projectId) ?? null);
     },
@@ -482,7 +498,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const quotationApproval = lifecycle.workflowVersion === 3
         ? resolveQuotationApprovalFromRounds({ ...estimate, _id: estimate.id }, (state.estimateReviewRounds ?? []).map(round => ({
           ...round, _id: round.id
-        })), { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId }) : null;
+        })), { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId, assignedEstimatorId: project.assignedEstimatorId }) : null;
       const memoryAssignedAt = (estimate as unknown as Record<string, unknown>).designPlanAssignedAt;
       const derivedDesignStartedAt = lifecycle.workflowVersion === 3 && quotationApproval?.currentQuotationApproval && memoryAssignedAt
         ? new Date(Math.max(Date.parse(quotationApproval.currentQuotationApproval.approvedAt), Date.parse(String(memoryAssignedAt)))).toISOString()
@@ -513,7 +529,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const estimate = estimates[0];
       if (project && estimate?.designPlanDesignerId) {
         const approval = resolveQuotationApprovalFromRounds({ ...estimate, _id: estimate.id }, state.estimateReviewRounds ?? [],
-          { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId });
+          { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId, assignedEstimatorId: project.assignedEstimatorId });
         if (approval.currentQuotationApproval && estimate.estimation?.workflowVersion === 3) {
           const assignedAt = Date.parse(String(estimate.designPlanAssignedAt ?? approval.currentQuotationApproval.approvedAt));
           const approvedAt = Date.parse(approval.currentQuotationApproval.approvedAt);

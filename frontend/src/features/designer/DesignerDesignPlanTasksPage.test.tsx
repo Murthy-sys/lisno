@@ -382,7 +382,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     let completed = false;
     let workflowReads = 0;
     const submissions: string[] = [];
-    const upload = vi.spyOn(apiClient, "postMultipartWithProgress");
+    const post = vi.spyOn(apiClient, "post");
     const reads = vi.spyOn(apiClient, "get");
     serveKickoffWorkspace(() => {
       workflowReads += 1;
@@ -420,7 +420,6 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(screen.queryByRole("heading", { name: "Acknowledgement and completion" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Internal Kick off — In progress" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText(/Meeting conducted at/)).toBeVisible();
-    expect(screen.getByLabelText(/Signed kick-off checklist/)).toBeVisible();
     const save = screen.getByRole("button", { name: "Complete and save Internal Kick off" });
     expect(save).toBeVisible();
     expect(save).toBeDisabled();
@@ -450,10 +449,8 @@ describe("DesignerDesignPlanTasksPage", () => {
 
     await user.click(checkbox);
     fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T14:30" } });
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["signed checklist"], "kickoff-checklist.pdf", { type: "application/pdf" }));
     expect(checkbox).toBeChecked();
     expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("2026-09-11T14:30");
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files?.[0]?.name).toBe("kickoff-checklist.pdf");
     expect(save).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Collapse Internal Kick off" }));
     expect(screen.getByRole("button", { name: "Expand Internal Kick off" })).toHaveAttribute("aria-expanded", "false");
@@ -462,24 +459,15 @@ describe("DesignerDesignPlanTasksPage", () => {
     await user.click(screen.getByRole("button", { name: "Expand Internal Kick off" }));
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeChecked();
     expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("2026-09-11T14:30");
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files?.[0]?.name).toBe("kickoff-checklist.pdf");
     expect(save).toBeEnabled();
-    // JSDOM does not consistently validate a user-uploaded required file input.
     fireEvent.submit(screen.getByRole("form", { name: "Complete Internal Kick off" }));
 
     await waitFor(() => expect(submissions).toHaveLength(1));
     expect(submissions).toEqual(["/api/v1/projects/project-1/design-workflow/actions"]);
-    expect(upload).toHaveBeenCalledTimes(1);
-    expect(upload.mock.calls[0]![0]).toBe("/projects/project-1/design-workflow/actions");
-    // Inspect FormData before JSDOM's XHR adapter serializes it for MSW.
-    const payload = upload.mock.calls[0]![1];
-    expect(payload.get("action")).toBe("internal_kickoff_complete");
-    expect(payload.get("stageId")).toBe("project-1:internal-kickoff");
-    expect(payload.get("expectedVersion")).toBe("1");
-    expect(JSON.parse(payload.get("data") as string)).toEqual({
-      designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T14:30").toISOString()
-    });
-    expect(payload.get("file")).toMatchObject({ name: "kickoff-checklist.pdf", type: "application/pdf" });
+    expect(post).toHaveBeenCalledWith("/projects/project-1/design-workflow/actions", expect.objectContaining({
+      action: "internal_kickoff_complete", stageId: "project-1:internal-kickoff", expectedVersion: 1,
+      data: { designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T14:30").toISOString() }
+    }), { showGlobalLoader: false });
     expect(await screen.findByRole("button", { name: "Internal Kick off — Completed" })).toBeVisible();
     await waitFor(() => expect(screen.queryByRole("timer")).not.toBeInTheDocument());
     expect(screen.queryByRole("checkbox", { name: acknowledgementLabel })).not.toBeInTheDocument();
@@ -511,22 +499,20 @@ describe("DesignerDesignPlanTasksPage", () => {
     const user = userEvent.setup();
     const { navigate } = renderPage();
     await user.click(await screen.findByRole("checkbox", { name: acknowledgementLabel }));
-    await user.type(screen.getByRole("textbox", { name: "Note" }), "Aurora draft only");
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["Aurora receipt"], "aurora-receipt.pdf", { type: "application/pdf" }));
+    fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T14:30" } });
     await act(async () => navigate("/designer/design-plans?estimate=estimate-2"));
     expect(screen.getByText("Loading project stages and deadlines…")).toBeVisible();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Aurora draft only")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("2026-09-11T14:30")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("3D layout file")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Upload design" })).not.toBeInTheDocument();
     releaseWorkflow();
     await screen.findByRole("checkbox", { name: acknowledgementLabel });
     expect(screen.getAllByRole("region", { name: "Stage actions" })).toHaveLength(1);
     expect(screen.getAllByRole("form", { name: "Complete Internal Kick off" })).toHaveLength(1);
-    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("");
+    expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("");
     expect(screen.getByRole("timer")).toHaveAttribute("dateTime", "2026-09-12T09:00:00.000Z");
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).not.toBeChecked();
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files).toHaveLength(0);
     expect(within(screen.getByRole("region", { name: "Selected project workspace" })).getByRole("heading", { name: "Coastal Apartment" })).toBeVisible();
   });
 
@@ -755,7 +741,6 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(uploadReads).toEqual(["estimate-1"]);
     await act(async () => navigate(-1));
     const file = await screen.findByLabelText<HTMLInputElement>("3D layout file");
-    expect(file.files).toHaveLength(0);
     expect(screen.getByRole("button", { name: "Upload 3D layout" })).toBeDisabled();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });

@@ -263,6 +263,7 @@ const estimateClientReviewRoundSchema = new Schema(
     pricedRevision: { type: Number, min: 1, immutable: true, default: undefined, validate: safeIntegerValidator },
     sourceDigest: { type: String, match: ESTIMATE_CLIENT_SHA256, immutable: true, default: undefined },
     submittedById: { type: String, immutable: true, default: undefined },
+    salesRevisionRequest: { type: Schema.Types.Mixed, immutable: true, default: undefined },
     revisionReason: { type: String, trim: true, minlength: 1, maxlength: 2000, immutable: true, default: undefined },
     salesApproval: { type: new Schema({
       actorId: { type: String, required: true },

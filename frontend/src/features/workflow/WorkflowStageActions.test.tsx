@@ -52,7 +52,7 @@ describe("WorkflowStageActions", () => {
 
   it("keeps the kickoff control visible with the backend payment prerequisite", async () => {
     const post = vi.spyOn(apiClient, "postMultipartWithProgress");
-    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true, disabledReason: "Awaiting initial payment received confirmation." }, true);
+    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false, disabledReason: "Awaiting initial payment received confirmation." }, true);
     const button = screen.getByRole("button", { name: "Complete Internal Kick off and save" });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Awaiting initial payment received confirmation.");
@@ -63,7 +63,7 @@ describe("WorkflowStageActions", () => {
   });
 
   it("opens enabled kickoff acknowledgement directly and lets the Designer cancel and reopen it", async () => {
-    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true }, true);
+    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false }, true);
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeVisible();
     expect(screen.getByRole("button", { name: "Complete and save Internal Kick off" })).toBeDisabled();
     const user = userEvent.setup();
@@ -74,7 +74,7 @@ describe("WorkflowStageActions", () => {
   });
 
   it("acknowledges the current Client-approved quotation without implying a mandatory Designer revision", () => {
-    const action: DesignWorkflowAction = { id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true };
+    const action: DesignWorkflowAction = { id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false };
     const { workflow, stage, rerender } = setup(action, true);
     rerender(<WorkflowStageActions
       expandKickoff
@@ -85,30 +85,26 @@ describe("WorkflowStageActions", () => {
     expect(screen.queryByText(/following approval of the Designer-revised quotation/)).not.toBeInTheDocument();
   });
 
-  it("retains unsaved inline kickoff evidence when cancellation is declined", async () => {
-    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true }, true);
+  it("retains the unsaved inline kickoff acknowledgement when cancellation is declined", async () => {
+    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false }, true);
     const user = userEvent.setup();
     await user.click(screen.getByRole("checkbox", { name: acknowledgementLabel }));
-    const file = new File(["signed"], "kickoff.pdf", { type: "application/pdf" });
-    const input = screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement;
-    await user.upload(input, file);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(input.files?.[0]).toBe(file);
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeChecked();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("blocks an already open form when the backend disables its action without changing the workflow version", async () => {
-    const action: DesignWorkflowAction = { id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true };
-    const post = vi.spyOn(apiClient, "postMultipartWithProgress");
+    const action: DesignWorkflowAction = { id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false };
+    const post = vi.spyOn(apiClient, "post");
     const { workflow, stage, rerender } = setup(action, true);
-    await userEvent.setup().type(screen.getByRole("textbox", { name: "Note" }), "Preserve the handover details");
+    await userEvent.setup().click(screen.getByRole("checkbox", { name: acknowledgementLabel }));
     rerender(<WorkflowStageActions expandKickoff workflow={workflow} stage={{ ...stage, operational: { ...stage.operational!, availableActions: [{ ...action, disabledReason: "Awaiting initial payment received confirmation." }] } }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Awaiting initial payment received confirmation.");
     expect(screen.getByRole("button", { name: "Complete and save Internal Kick off" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Preserve the handover details");
+    expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeChecked();
     fireEvent.submit(screen.getByRole("form", { name: action.label }));
     expect(post).not.toHaveBeenCalled();
   });
@@ -238,10 +234,10 @@ describe("WorkflowStageActions", () => {
     expect(screen.getByRole("button", { name: "Download evidence" })).toBeVisible();
   });
 
-  it("requires explicit design receipt acknowledgement, meeting and signed evidence before the Designer completes kickoff", async () => {
-    const post = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue({ version: 5 });
+  it("requires explicit design receipt acknowledgement and meeting without an uploaded checklist before the Designer completes kickoff", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
     const user = userEvent.setup();
-    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off", actor: "designer", requiresProof: false });
+    setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off", actor: "designer", requiresProof: true });
     await user.click(screen.getByRole("button", { name: "Complete Internal Kick off" }));
     const checkbox = screen.getByRole("checkbox", { name: acknowledgementLabel });
     const save = screen.getByRole("button", { name: "Complete and save Internal Kick off" });
@@ -251,22 +247,22 @@ describe("WorkflowStageActions", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Acknowledge receipt of the design flow");
     expect(post).not.toHaveBeenCalled();
     await user.click(checkbox);
-    fireEvent.submit(screen.getByRole("form"));
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose the required evidence file");
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["checklist"], "checklist.pdf", { type: "application/pdf" }));
+    expect(screen.queryByLabelText(/checklist|Client action proof/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Note" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Supporting evidence is required/)).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form"));
     expect(screen.getByRole("alert")).toHaveTextContent("Choose the meeting date and time");
     fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T12:30" } });
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const payload = post.mock.calls[0]![1];
-    expect(payload.get("action")).toBe("internal_kickoff_complete");
-    expect(JSON.parse(payload.get("data") as string)).toEqual({ designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() });
-    expect(payload.get("file")).toBeInstanceOf(File);
+    expect(payload).toMatchObject({ action: "internal_kickoff_complete", data: { designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() } });
+    expect(payload).not.toHaveProperty("file");
+    expect(payload).not.toHaveProperty("note");
   });
 
   it("lets the Designer acknowledge and save receipt when no Design Manager is assigned", async () => {
-    const post = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue({ version: 5 });
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
     const user = userEvent.setup();
     const { workflow } = setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off", actor: "designer", requiresProof: false });
     expect(workflow).not.toHaveProperty("kickoffManager");
@@ -276,35 +272,30 @@ describe("WorkflowStageActions", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: acknowledgementLabel }));
     fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T12:30" } });
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["checklist"], "checklist.pdf", { type: "application/pdf" }));
     expect(screen.getByRole("button", { name: "Complete and save Internal Kick off" })).toBeEnabled();
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({ designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() });
+    expect((post.mock.calls[0]![1] as { data: unknown }).data).toEqual({ designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() });
   });
 
   it("preserves the receipt acknowledgement draft when unrelated manager metadata changes", async () => {
-    const post = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue({ version: 5 });
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
     const user = userEvent.setup();
     const { workflow, stage, rerender } = setup({ id: "internal_kickoff_complete", label: "Complete Internal Kick off", actor: "designer", requiresProof: false });
     const firstLegacyWorkflow = { ...workflow, kickoffManager: { id: "manager-a", name: "Design Manager A" } };
     rerender(<WorkflowStageActions workflow={firstLegacyWorkflow} stage={stage} />);
     await user.click(screen.getByRole("button", { name: "Complete Internal Kick off" }));
     await user.click(screen.getByRole("checkbox", { name: acknowledgementLabel }));
-    await user.type(screen.getByRole("textbox", { name: "Note" }), "I received the design flow after payment.");
     fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T12:30" } });
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["checklist"], "receipt.pdf", { type: "application/pdf" }));
     const secondLegacyWorkflow = { ...workflow, kickoffManager: { id: "manager-b", name: "Design Manager B" } };
     rerender(<WorkflowStageActions workflow={secondLegacyWorkflow} stage={stage} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("I received the design flow after payment.");
     expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("2026-09-11T12:30");
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files?.[0]?.name).toBe("receipt.pdf");
     expect(screen.getByRole("button", { name: "Complete and save Internal Kick off" })).toBeEnabled();
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({ designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() });
+    expect((post.mock.calls[0]![1] as { data: unknown }).data).toEqual({ designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T12:30").toISOString() });
   });
 });
 

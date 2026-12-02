@@ -99,7 +99,7 @@ export async function estimateTierScope(actor: PublicUser, projectId: string, se
     if (session) query.session(session);
     if (!await query.select({ _id: 1 }).lean()) return notFound();
   }
-  return { project, estimate, actor, client, secondary: Boolean(secondary), canUpdate: client || sales || designer };
+  return { project, estimate, actor, client, secondary: Boolean(secondary), canUpdate: client || sales && !(estimate?.estimation?.workflowVersion === 3 && estimate.estimation.preApproval) || designer };
 }
 
 function editing(context: Awaited<ReturnType<typeof estimateTierScope>>) {

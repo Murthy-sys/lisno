@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +31,7 @@ import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { createMongoRepository } from "../src/repositories/mongo.js";
+import { readMongoProjectStatusEstimateEvidence } from "../src/repositories/project-status.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import { createEstimatePublicationService } from "../src/services/estimate-publication.service.js";
 import { createEstimateDecisionService } from "../src/services/estimate-decision.service.js";
@@ -128,7 +130,7 @@ function submissionServer() {
   const auth = { authenticate: async (token: string) => token === "designer" ? designer :
     token === "secondary" ? secondaryDesigner : token === "unrelated" ? unrelatedDesigner : sales } as any;
   const leads = { get: async () => ({ id: "collab-lead", ownerId: sales.id, projectId: "collab-project" }) } as any;
-  app.use(createEstimatesRouter(auth, leads, audit, {} as any, {} as any, publication, decisions, reviews));
+  app.use(createEstimatesRouter(auth, leads, {} as any, {} as any, audit, publication, decisions, reviews, {} as any));
   app.use(errorHandler);
   return app;
 }
@@ -345,6 +347,67 @@ describe("version 3 two-phase quotation approvals", () => {
     const resubmitted = await publishDesigner();
     await decide(resubmitted.clientReview);
     expect((await detail("designer")).capabilities).toMatchObject({ canPublishQuotation: false, canPrepareQuotationSubmission: false });
+    expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
+  });
+
+  it("authorizes only a requested existing-item revision and preserves immutable approval history", async () => {
+    const pre = await preApprove();
+    await assignPrimary();
+    const approvedHistory = await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean();
+    const app = submissionServer();
+    const path = "/leads/collab-lead/estimate";
+    const revisionPath = path + "/sales-revision-request";
+    const detail = async (actor: string) => (await request(app).get(path).set("Authorization", `Bearer ${actor}`).expect(200)).body.data;
+    const clientRevision = (version: number, quantity: number, scopes = ["interiors"], included = true) => request(app).put(path)
+      .set("Authorization", "Bearer sales").send({ expectedVersion: version, propertyType: "2BHK",
+        rooms: [{ id: "bedroom-1", label: "Bedroom 1" }], scopes, lineItems: [
+          { id: "stable-line", source: "legacy", catalogueId: "legacy-item", roomName: "Bedroom 1", specification: "Wardrobe",
+            unit: "sqft", rate: 100, quantity, included }
+        ] });
+    const initialVersion = (await detail("sales")).version;
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    await clientRevision(initialVersion, 11).expect(403);
+    await request(app).post(revisionPath).set("Authorization", "Bearer unrelated")
+      .send({ expectedVersion: initialVersion, lineId: "stable-line", reason: "Measure the wardrobe again" }).expect(404);
+
+    const draft = await saveDesignerQuantity(11);
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    await request(app).post(path + "/submit").set("Authorization", "Bearer sales")
+      .send({ expectedVersion: draft.body.data.version }).expect(403);
+    const createRequest = (expectedVersion: number) => request(app).post(revisionPath).set("Authorization", "Bearer designer")
+      .send({ expectedVersion, lineId: "stable-line", reason: "Measure the wardrobe again" });
+    await createRequest(initialVersion).expect(409);
+    let opened = await createRequest(draft.body.data.version).expect(200);
+    expect((await detail("sales")).capabilities).toMatchObject({ canSaveEstimateDraft: true, canPublishQuotation: true });
+    expect((await detail("sales")).salesRevisionRequest).toEqual({ lineId: "stable-line", reason: "Measure the wardrobe again" });
+    await clientRevision(opened.body.data.version, 12, ["Other project scope"]).expect(409);
+    await clientRevision(opened.body.data.version, 12, ["interiors"], false).expect(409);
+
+    const withdrawn = await request(app).delete(revisionPath).set("Authorization", "Bearer designer")
+      .send({ expectedVersion: opened.body.data.version }).expect(200);
+    await clientRevision(withdrawn.body.data.version, 12).expect(403);
+    opened = await createRequest(withdrawn.body.data.version).expect(200);
+    await saveDesignerQuantity(12);
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    opened = await createRequest((await detail("designer")).version).expect(200);
+    const saved = await clientRevision(opened.body.data.version, 13).expect(200);
+    expect(saved.body.data.capabilities.canSaveEstimateDraft).toBe(true);
+    const submit = () => request(app).post(path + "/submit").set("Authorization", "Bearer sales")
+      .send({ expectedVersion: saved.body.data.version, revisionReason: "Client input cannot overwrite Designer evidence" });
+    const submitted = await submit().expect(200);
+    expect((await submit()).status).toBeGreaterThanOrEqual(400);
+    const review = submitted.body.data.clientReview;
+    const round = await EstimateClientReviewRoundModel.findById(review.id).lean();
+    expect(round).toMatchObject({ submittedById: sales.id, revisionReason: "Measure the wardrobe again", salesRevisionRequest: {
+      designerId: designer.id, salesId: sales.id, baselineRoundId: pre.clientReview.id, lineId: "stable-line", estimateVersion: saved.body.data.version
+    } });
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    expect((await detail("sales")).quotationApprovalState).toBe("revision_pending_client");
+    const statusEvidence = await readMongoProjectStatusEstimateEvidence("collab-project");
+    expect(statusEvidence.estimates[0]?.quotationApproval?.quotationApprovalState).toBe("revision_pending_client");
+    expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
+    await decide(review);
+    expect((await detail("sales")).quotationApprovalState).toBe("revision_current");
     expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
   });
 
@@ -812,6 +875,9 @@ describe("explicit version 3 transition", () => {
     await preApprove(); await assignPrimary();
     expect(await ProjectWorkflowTaskModel.countDocuments({ estimateId: "collab-estimate", kind: "design_plan_upload" })).toBe(0);
     const workflow = createDesignWorkflowStateService(repository, audit, () => now);
+    await EstimateModel.updateOne({ _id: "collab-estimate" }, { $set: {
+      salesDesignHandoff: acknowledgedHandoffFixture(sales.id, designer.id, now.toISOString())
+    } });
     const input = { action: "internal_kickoff_complete" as const, stageId: createProjectDesignWorkflow("collab-project")[0].id,
       expectedVersion: 0, idempotencyKey: "transition-kickoff-check", note: "Record handover", data: { meetingAt: now.toISOString(), designHandoverAcknowledged: true } };
     const proof = { storageReference: "synthetic-kickoff", originalFilename: "kickoff.pdf", mimeType: "application/pdf" as const, byteSize: bytes.length, sha256: sha256Hex(bytes) };

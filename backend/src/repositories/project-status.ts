@@ -98,6 +98,7 @@ export interface ProjectStatusEstimateEvidence {
     workflowVersion?: number | null; pricedRevision?: number | null; sourceDigest?: string | null;
     estimateSnapshot?: Record<string, unknown>;
     submittedById?: string | null;
+    salesRevisionRequest?: import("../services/sales-estimate-revision.service.js").SalesEstimateRevisionRequest;
     salesApproval?: import("../domain/estimation-lifecycle.js").SalesQuotationApproval | null;
     requirementsVersion?: number | null; designReviewRoundId?: string | null;
     designPlanVersion?: number | null; designScopeRevision?: number | null;
@@ -113,18 +114,18 @@ function timestamp(value: unknown): string | null {
 
 /** All reads share the caller's snapshot, including immutable decision evidence. */
 export async function readMongoProjectStatusEstimateEvidence(projectId: string, session?: ClientSession): Promise<ProjectStatusEstimateEvidence> {
-  const projectQuery = ProjectModel.findById(projectId).select({ clientId: 1, primaryDesignerId: 1 });
+  const projectQuery = ProjectModel.findById(projectId).select({ clientId: 1, primaryDesignerId: 1, assignedEstimatorId: 1 });
   if (session) projectQuery.session(session);
   const project = await projectQuery.lean();
   const leadQuery = LeadModel.find({ projectId }).select("_id");
   if (session) leadQuery.session(session);
   const leads = await leadQuery.lean();
   const estimateQuery = EstimateModel.find({ $or: [{ projectId }, { leadId: { $in: leads.map(row => row._id) } }] })
-    .select("leadId projectId status version clientDecisionAt estimation propertyType bedroomCount rooms scopes selectedMainBasketIds selectedMainBasketClassifications lineItems subtotal gst total subtotalPaise gstPaise totalPaise roundOffPaise pmcPaymentSummary");
+    .select("leadId projectId ownerId designPlanDesignerId status version clientDecisionAt estimation propertyType bedroomCount rooms scopes selectedMainBasketIds selectedMainBasketClassifications lineItems subtotal gst total subtotalPaise gstPaise totalPaise roundOffPaise pmcPaymentSummary");
   if (session) estimateQuery.session(session);
   const estimates = await estimateQuery.lean();
   const roundQuery = EstimateClientReviewRoundModel.find({ $or: [{ projectId }, { estimateId: { $in: estimates.map(row => row._id) } }] })
-    .select("estimateId leadId projectId estimateVersion sendGeneration status decision decisionSource decidedById decidedAt createdAt phase workflowVersion requirementsVersion pricedRevision sourceDigest submittedById salesApproval estimateSnapshot designReviewRoundId designPlanVersion designScopeRevision");
+    .select("estimateId leadId projectId estimateVersion sendGeneration status decision decisionSource decidedById decidedAt createdAt phase workflowVersion requirementsVersion pricedRevision sourceDigest submittedById salesRevisionRequest salesApproval estimateSnapshot designReviewRoundId designPlanVersion designScopeRevision");
   const financeQuery = ProjectFinanceBucketModel.findOne({ projectId }).select("estimateId estimateVersion estimateReviewRoundId effectiveBaseline");
   if (session) { roundQuery.session(session); financeQuery.session(session); }
   const rounds = await roundQuery.lean();
@@ -143,7 +144,7 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
       decidedAt: timestamp(row.decidedAt), createdAt: timestamp(row.createdAt), phase: row.phase ?? null,
       workflowVersion: row.workflowVersion ?? null, requirementsVersion: row.requirementsVersion ?? null,
       pricedRevision: row.pricedRevision ?? null, sourceDigest: row.sourceDigest ?? null,
-      submittedById: row.submittedById ?? null, salesApproval: row.salesApproval ?? null,
+      submittedById: row.submittedById ?? null, salesRevisionRequest: row.salesRevisionRequest, salesApproval: row.salesApproval ?? null,
       estimateSnapshot: row.estimateSnapshot,
       designReviewRoundId: row.designReviewRoundId ?? null, designPlanVersion: row.designPlanVersion ?? null,
       designScopeRevision: row.designScopeRevision ?? null,
@@ -160,7 +161,8 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
       ...(row.estimation?.workflowVersion === 3 ? { quotationApproval: resolveQuotationApprovalFromRounds(row,
         roundEvidence.filter(round => round.estimateId === String(row._id)), {
           clientId: project?.clientId == null ? null : String(project.clientId),
-          primaryDesignerId: project?.primaryDesignerId == null ? null : String(project.primaryDesignerId)
+          primaryDesignerId: project?.primaryDesignerId == null ? null : String(project.primaryDesignerId),
+          assignedEstimatorId: project?.assignedEstimatorId ?? null
         }) } : {}) })),
     rounds: roundEvidence,
     financeSource: finance ? { estimateId: String(finance.estimateId), estimateVersion: Number(finance.estimateVersion), reviewRoundId: finance.estimateReviewRoundId ?? null } : null

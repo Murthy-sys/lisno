@@ -14,6 +14,7 @@ import { ExistingFurnitureDisclosure } from "./ExistingFurnitureDisclosure";
 import { WorkflowStageActions } from "./WorkflowStageActions";
 import { currentProjectWorkflowStage } from "./projectWorkflowSelectors";
 import { isRetiredDesignWorkflowAction, type DesignWorkflowStage } from "./projectWorkflowApi";
+import { SalesDesignHandoff } from "./SalesDesignHandoff";
 import { DesignerHandoff } from "./DesignerHandoff";
 import { ProjectExecutionChoice } from "./ProjectExecutionChoice";
 import { ProjectMaterialSelectionsPanel } from "./ProjectMaterialSelectionsPanel";
@@ -66,7 +67,8 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
 
   function renderStageActions(stage: DesignWorkflowStage) {
     if (!data) return null;
-    return <><WorkflowStageActions key={`${data.projectId}:${stage.id}`} workflow={data} stage={stage} expandKickoff={stage.type === "internal_kickoff"} presentation={presentation} refreshError={workflow.isError} refreshing={workflow.isFetching} />
+    return <>{stage.type === "internal_kickoff" && user?.role === "designer" ? <SalesDesignHandoff audience="designer" projectId={projectId} /> : null}
+      <WorkflowStageActions key={`${data.projectId}:${stage.id}`} workflow={data} stage={stage} expandKickoff={stage.type === "internal_kickoff"} presentation={presentation} refreshError={workflow.isError} refreshing={workflow.isFetching} />
       {stage.type === "client_kickoff" && (presentation !== "client" || !stage.operational?.submittedDocument) ? <a href="#material-selections">Open material selections</a> : null}</>;
   }
 

@@ -34,7 +34,7 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     owner: "Designer",
     trigger: "After estimate approval, Super Admin verifies the receipt and marks Initial payment received. This starts the countdown immediately (the same payment mapping / finance closure event).",
     start: "Immediately after initial-payment confirmation.",
-    completion: ["Acknowledge receipt of the design flow and project scope.", "Conduct the internal meeting and record its date.", "Upload the signed scope checklist, then complete and save Internal Kick off."],
+    completion: ["Acknowledge receipt of the design flow and project scope.", "Conduct the internal meeting and record its date.", "Complete and save Internal Kick off after Sales and the Designer acknowledge the Sales to Design handoff."],
     sla: {
       enabled: true,
       bands: [
@@ -58,7 +58,7 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     owner: "Client · Designer coordination",
     trigger: "The Designer completes and saves Internal Kick off.",
     start: "Immediately after Internal Kick off is complete.",
-    completion: ["Client reviews the Internal Kick off document and completes Client Kick off after the meeting.", "Authorized Sales Manager or Super Admin completing on behalf must review the same document and attach evidence."],
+    completion: ["The Client completes Client Kick off after the meeting and confirms the recorded Internal Kick off evidence.", "Authorized Sales Manager or Super Admin completing on behalf must attach representation evidence."],
     sla: {
       enabled: true,
       bands: [
@@ -75,7 +75,7 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     clientExperience: ["The Client can complete the kick-off task after Internal Kick off and execution choice; a separate Designer request is not required to close it.", "The first checkpoint records kick-off completion and elapsed time.", "The Client can share preferred availability, such as weekends, when confirming the meeting time."],
     clientMessage: "Congratulations, we have officially kick started.",
     managerReminders: ["The Line Manager sees Project Kick off progress.", ...reminderRules],
-    requirements: ["The Designer can send an optional meeting request; the Client then confirms the meeting time.", "The Client verifies the submitted Internal Kick off document and confirms that review before completing the kick-off task."]
+    requirements: ["The Designer can send an optional meeting request; the Client then confirms the meeting time.", "Confirm the completed Internal Kick off. Review the checklist if a document was previously uploaded."]
   },
   key_collection: {
     objective: null,

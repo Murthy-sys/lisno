@@ -172,6 +172,30 @@ describe("ClientProject", () => {
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });
 
+  it("confirms a digital handoff without requesting a document", async () => {
+    const saved: unknown[] = [];
+    installKickoffApi(() => {
+      const workflow = kickoffWorkflow(saved.length ? "keys" : "client");
+      const kickoff = workflow.projectStages?.find(stage => stage.type === "client_kickoff");
+      if (kickoff?.operational) {
+        delete kickoff.operational.submittedDocument;
+        kickoff.operational.digitalHandoff = { eventId: "internal-handoff-1" };
+      }
+      return workflow;
+    }, undefined, body => { saved.push(body); });
+    renderApp(["/client/projects/project-villa"]);
+    const complete = await screen.findByRole("button", { name: "Complete Client Kick off" });
+    expect(complete).toBeDisabled();
+    expect(screen.queryByText(/document is not available yet/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Designer’s Internal Kick off document" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("checkbox", { name: "I confirm Client Kick off is complete." }));
+    await user.click(complete);
+    await waitFor(() => expect(saved).toEqual([expect.objectContaining({
+      action: "client_kickoff_complete", expectedVersion: 2, data: { confirmedHandoffEventId: "internal-handoff-1" }
+    })]));
+  });
+
   it.each(["loading", "failed"] as const)("keeps Client Kick off available while approved documents are %s", async (state) => {
     let release!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => { release = resolve; });

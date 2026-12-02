@@ -31,7 +31,7 @@ function fixture(): DesignWorkflowView {
     {
       id: "project-a:internal", type: "internal_kickoff", name: "Internal Kick off", order: 1,
       status: "in_progress", progress: 0, dependencyStageIds: [], deadlineAt: null, deadlineTaskId: null, tasks: [],
-      operational: operational({ availableActions: [{ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true }] })
+      operational: operational({ availableActions: [{ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false }] })
     },
     {
       id: "project-a:client", type: "client_kickoff", name: "Client Kick off", order: 2,
@@ -150,24 +150,19 @@ describe("Designer workflow stage panels", () => {
     const region = screen.getByRole("region", { name: "Internal Kick off details" });
     const checkbox = within(region).getByRole("checkbox", { name: acknowledgement });
     const meeting = within(region).getByLabelText(/Meeting conducted at/);
-    const note = within(region).getByRole("textbox", { name: "Note" });
-    const fileInput = within(region).getByLabelText(/Signed kick-off checklist/) as HTMLInputElement;
-    const file = new File(["Signed checklist"], "signed-kickoff.pdf", { type: "application/pdf" });
     await user.click(checkbox);
     fireEvent.change(meeting, { target: { value: "2026-09-11T14:30" } });
-    await user.type(note, "Keep the existing living room furniture.");
-    await user.upload(fileInput, file);
     const collapse = within(region).getByRole("button", { name: "Collapse Internal Kick off" });
     const bodyId = collapse.getAttribute("aria-controls")!;
     const body = document.getElementById(bodyId)!;
-    expect(body).toContainElement(fileInput);
+    expect(body).toContainElement(meeting);
     collapse.focus();
     await user.keyboard("{Enter}");
     expect(collapse).toHaveAccessibleName("Expand Internal Kick off");
     expect(collapse).toHaveAttribute("aria-expanded", "false");
     expect(body).toHaveAttribute("hidden");
-    expect(fileInput).toBeInTheDocument();
-    expect(fileInput).not.toBeVisible();
+    expect(meeting).toBeInTheDocument();
+    expect(meeting).not.toBeVisible();
     rerender(<DesignerWorkflow workflow={{ ...structuredClone(workflow), serverNow: "2026-09-11T09:01:00.000Z", receivedAt: Date.now() }} />);
     expect(body).toHaveAttribute("hidden");
     expect(screen.getByRole("button", { name: "Expand Internal Kick off" })).toBe(collapse);
@@ -178,10 +173,6 @@ describe("Designer workflow stage panels", () => {
     expect(checkbox).toBeChecked();
     expect(within(region).getByLabelText(/Meeting conducted at/)).toBe(meeting);
     expect(meeting).toHaveValue("2026-09-11T14:30");
-    expect(within(region).getByRole("textbox", { name: "Note" })).toBe(note);
-    expect(note).toHaveValue("Keep the existing living room furniture.");
-    expect(within(region).getByLabelText(/Signed kick-off checklist/)).toBe(fileInput);
-    expect(fileInput.files?.[0]).toBe(file);
   });
 
   it("toggles the selected timeline stage without losing its draft or the single top timer", async () => {
@@ -190,20 +181,20 @@ describe("Designer workflow stage panels", () => {
     const navigation = screen.getByRole("region", { name: "Top workflow navigation" });
     const stageButton = within(navigation).getByRole("button", { name: "Internal Kick off — In progress" });
     const region = screen.getByRole("region", { name: "Internal Kick off details" });
-    const note = within(region).getByRole("textbox", { name: "Note" });
-    await user.type(note, "Unsaved handover note");
+    const meeting = within(region).getByLabelText(/Meeting conducted at/);
+    fireEvent.change(meeting, { target: { value: "2026-09-11T14:30" } });
     const timer = screen.getByRole("timer");
     expect(navigation).toContainElement(timer);
     expect(region).not.toContainElement(timer);
     await user.click(stageButton);
     expect(stageButton).toHaveAttribute("aria-expanded", "false");
-    expect(note).toBeInTheDocument();
-    expect(note).not.toBeVisible();
+    expect(meeting).toBeInTheDocument();
+    expect(meeting).not.toBeVisible();
     expect(screen.getByRole("timer")).toBe(timer);
     await user.click(stageButton);
     expect(stageButton).toHaveAttribute("aria-expanded", "true");
-    expect(within(region).getByRole("textbox", { name: "Note" })).toBe(note);
-    expect(note).toHaveValue("Unsaved handover note");
+    expect(within(region).getByLabelText(/Meeting conducted at/)).toBe(meeting);
+    expect(meeting).toHaveValue("2026-09-11T14:30");
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 

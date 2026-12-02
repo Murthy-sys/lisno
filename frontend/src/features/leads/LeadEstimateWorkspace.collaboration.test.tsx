@@ -134,6 +134,7 @@ function initialDesignerQuotation(): EstimateDraft {
 it("shows the priced required Main Line total while other selected Sales draft lines are pending", async () => {
   authState.user.role = "estimator_sales";
   const { draft, catalogue } = configuredFixture();
+  draft.estimation = { ...draft.estimation!, phase: "pre", preApproval: null };
   const group = catalogue.items[0]!.subBaskets[0]!;
   const [ceiling, lights] = group.mainLines;
   ceiling!.name = "POP false ceiling";
@@ -612,6 +613,7 @@ describe("Collaborative estimate workspace", () => {
   it("preserves local changes and the version conflict when item refresh finds a newer estimate", async () => {
     authState.user.role = "estimator_sales";
     const { draft, catalogue } = configuredFixture();
+    draft.estimation = { ...draft.estimation!, phase: "pre", preApproval: null };
     draft.capabilities = { ...draft.capabilities!, canChangePricingMode: undefined };
     const data = setup(draft, structuredClone(requirements), catalogue);
     const user = userEvent.setup();
@@ -658,22 +660,24 @@ describe("Collaborative estimate workspace", () => {
       expect(toggle).not.toBeChecked();
       expect(within(row).queryByText("Vendor")).not.toBeInTheDocument();
     }
-    expect(quantity).toBeEnabled();
+    if (role === "estimator_sales" && phase === "post") expect(quantity).toBeDisabled();
+    else expect(quantity).toBeEnabled();
     expect(data.saves).toEqual([]);
   });
 
-  it("saves the current vendor price for a quantity edit after handoff while retaining its read-only PMC mode", async () => {
+  it("saves a requested Sales quantity edit with the configured PMC fee and read-only PMC mode", async () => {
     const user = userEvent.setup();
     authState.user.role = "estimator_sales";
     const { draft, catalogue } = configuredFixture();
-    draft.capabilities = { ...draft.capabilities!, canChangePricingMode: false };
+    draft.capabilities = { ...draft.capabilities!, canSaveEstimateDraft: true, canChangePricingMode: false };
+    draft.salesRevisionRequest = { lineId: "visible-living", reason: "Confirm the updated quantity" };
     draft.lineItems = draft.lineItems.map(line => line.id === "visible-living"
       ? { ...line, classification: "special" as const, pricingMode: "pmc" as const, rateSource: "manual" as const, rate: 42, ratePaise: 4200 }
       : line);
     const data = setup(draft, structuredClone(requirements), catalogue);
-    await screen.findByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
+    const request = await screen.findByRole("region", { name: "Designer change request" });
     await waitFor(() => expect(data.getClient().isFetching()).toBe(0));
-    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
+    const quantity = within(request).getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
     const row = quantity.closest(".configured-estimate-line") as HTMLElement;
     expect(within(row).getByText("PMC")).toBeVisible();
     const toggle = within(row).getByRole("switch", { name: /PMC pricing mode/ });
@@ -681,14 +685,13 @@ describe("Collaborative estimate workspace", () => {
     expect(toggle).toBeChecked();
     await user.click(toggle);
     expect(toggle).toBeChecked();
-    expect(within(row).queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
     expect(within(row).getByRole("textbox", { name: /Selling rate/ })).toBeDisabled();
     await user.clear(quantity);
     await user.type(quantity, "4");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(data.saves).toHaveLength(1));
     expect((data.saves[0] as EstimateDraftInput).lineItems).toContainEqual(expect.objectContaining({
-      id: "visible-living", quantity: 4, classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 2000
+      id: "visible-living", quantity: 4, classification: "special", pricingMode: "pmc", rateSource: "configuration", ratePaise: 400
     }));
     expect(within(row).getByText("PMC")).toBeVisible();
   });
@@ -1148,6 +1151,7 @@ describe("Collaborative estimate workspace", () => {
   it("preserves editable rows excluded from the save payload, including after saving selected items", async () => {
     authState.user.role = "estimator_sales";
     const { draft, catalogue } = configuredFixture();
+    draft.estimation = { ...draft.estimation!, phase: "pre", preApproval: null };
     catalogue.items[0]!.subBaskets[0]!.mainLines.find(line => line.mainLineId === "internal")!.showByDefault = true;
     draft.lineItems = draft.lineItems.filter(line => line.id !== "internal-living");
     const { state, getClient, saves } = setup(draft, structuredClone(requirements), catalogue);
@@ -1169,6 +1173,7 @@ describe("Collaborative estimate workspace", () => {
   it("retains a later quantity edit while an earlier save with an incomplete price is in flight", async () => {
     authState.user.role = "estimator_sales";
     const { draft, catalogue } = configuredFixture();
+    draft.estimation = { ...draft.estimation!, phase: "pre", preApproval: null };
     draft.lineItems = draft.lineItems.map(line => line.id === "visible-living"
       ? { ...line, rateSource: "manual" as const, ratePaise: null, rate: null, amountPaise: null, amount: null } as ConfiguredEstimateLine : line);
     const { state, getClient, saves, pauseSave } = setup(draft, structuredClone(requirements), catalogue);
@@ -1197,6 +1202,7 @@ describe("Collaborative estimate workspace", () => {
   it("refreshes after the actual configured edits have been saved", async () => {
     authState.user.role = "estimator_sales";
     const { draft, catalogue } = configuredFixture();
+    draft.estimation = { ...draft.estimation!, phase: "pre", preApproval: null };
     const { state, getClient } = setup(draft, structuredClone(requirements), catalogue);
     const quantity = () => screen.getByRole("spinbutton", { name: /quantity.*visible finish.*living room/i });
     await screen.findByRole("spinbutton", { name: /quantity.*visible finish.*living room/i });
@@ -1280,15 +1286,14 @@ describe("Collaborative estimate workspace", () => {
     expect(submits).toEqual([]);
   });
 
-  it("keeps Sales post-quotation Save and read available without a save-first publication action", async () => {
+  it("keeps Sales post-quotation read-only without a Designer change request", async () => {
     authState.user.role = "estimator_sales";
     const { saves, submits } = setup({ ...estimate, capabilities: { canUnlockQuotation: false, canPublishQuotation: false }, estimation: { ...estimate.estimation!, workflowVersion: 3, pricedRevision: 2 } });
     const quantity = await screen.findByRole("spinbutton", { name: /false ceiling.*quantity/i });
-    expect(quantity).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
-    expect(saves).toEqual([]); expect(submits).toEqual([]);
-    await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
-    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(quantity).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+    expect(saves).toEqual([]);
     expect(submits).toEqual([]);
   });
 
@@ -1349,4 +1354,109 @@ describe("Collaborative estimate workspace", () => {
     expect(data.saves).toEqual([]); expect(data.submits).toEqual([]);
     expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
   });
+});
+
+it("keeps approved Sales estimates read-only until the Designer requests a saved item change", async () => {
+  authState.user.role = "estimator_sales";
+  const { draft, catalogue } = configuredFixture();
+  const data = setup(draft, structuredClone(requirements), catalogue);
+  const approval = draft.estimation!.preApproval!;
+  await act(async () => {
+    data.state.estimate = {
+      ...draft, quotationApprovalState: "initial_current", quotationApprovalSource: "initial_unchanged",
+      currentQuotationApproved: true, requiresClientReapproval: false,
+      currentQuotationApproval: { ...approval, kind: "initial_unchanged" },
+      capabilities: { canUnlockQuotation: false, canPublishQuotation: false, canSaveEstimateDraft: false }
+    };
+    await data.getClient().invalidateQueries({ queryKey: leadKeys.estimate("lead-one") });
+  });
+  expect(await screen.findByRole("button", { name: "View quotation PDF" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+
+  await act(async () => {
+    data.state.estimate = {
+      ...data.state.estimate, version: 8,
+      salesRevisionRequest: { lineId: "visible-living", reason: "Update the confirmed quantity" },
+      capabilities: { canUnlockQuotation: false, canPrepareQuotationSubmission: true, canPublishQuotation: false, canSaveEstimateDraft: true }
+    };
+    await data.getClient().invalidateQueries();
+  });
+  const request = await screen.findByRole("region", { name: "Designer change request" });
+  expect(within(request).getByText("Update the confirmed quantity")).toBeVisible();
+  expect(within(request).queryByText("Internal finish")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Submit" })).toBeVisible();
+
+  const user = userEvent.setup();
+  const quantity = within(request).getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
+  expect(screen.getAllByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ }).filter(element => element !== quantity).every(element => element.hasAttribute("disabled"))).toBe(true);
+  await user.clear(quantity);
+  await user.type(quantity, "4");
+  const submit = screen.getByRole("button", { name: "Submit" });
+  await waitFor(() => expect(submit).not.toHaveAttribute("aria-describedby"));
+  await user.click(submit);
+  const checklist = await screen.findByRole("dialog", { name: "Before submitting your estimate" });
+  for (const checkbox of within(checklist).getAllByRole("checkbox")) await user.click(checkbox);
+  await user.click(within(checklist).getByRole("button", { name: "Confirm and submit" }));
+  await waitFor(() => expect(data.submits).toEqual([{ expectedVersion: 9, revisionReason: "Update the confirmed quantity" }]));
+  expect((data.saves[0] as EstimateDraftSaveInput).lineItems.map(({ id, quantity }) => [id, quantity]))
+    .toEqual([["visible-living", 4], ["visible-bedroom", 3], ["internal-living", 1]]);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+});
+
+it("sends and withdraws a Sales change request for the Designer's selected existing item", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestSalesEstimateRevision = true;
+  const data = setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one",
+    designerChange: { mode: "edit", reason: "Confirm the ceiling quantity", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  const writes: unknown[] = [];
+  server.use(
+    http.post("/api/v1/leads/lead-one/estimate/sales-revision-request", async ({ request }) => {
+      const body = await request.json() as { lineId: string; reason: string };
+      writes.push(body);
+      data.state.estimate = { ...data.state.estimate, version: 8, salesRevisionRequest: { lineId: body.lineId, reason: body.reason } };
+      return HttpResponse.json({ data: data.state.estimate });
+    }),
+    http.delete("/api/v1/leads/lead-one/estimate/sales-revision-request", async ({ request }) => {
+      writes.push(await request.json());
+      data.state.estimate = { ...data.state.estimate, version: 9, salesRevisionRequest: undefined };
+      return HttpResponse.json({ data: data.state.estimate });
+    })
+  );
+  const user = userEvent.setup();
+  const send = await screen.findByRole("button", { name: "Request change from Sales" });
+  expect(send).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Existing item"), await screen.findByRole("option", { name: "Visible finish · Living Room" }));
+  await waitFor(() => expect(send).toBeEnabled());
+  await user.click(send);
+  await screen.findByText("Sales change requested. Confirm the ceiling quantity");
+  const withdraw = screen.getByRole("button", { name: "Withdraw Sales request" });
+  await waitFor(() => expect(withdraw).toBeEnabled());
+  await user.click(withdraw);
+  await screen.findByRole("button", { name: "Request change from Sales" });
+  expect(writes).toEqual([{ expectedVersion: 7, lineId: "visible-living", reason: "Confirm the ceiling quantity" }, { expectedVersion: 8 }]);
+  expect(data.saves).toEqual([]);
+  expect(data.submits).toEqual([]);
+});
+
+it("opens the latest approved PDF for Sales while the Designer has an unsent draft", async () => {
+  authState.user.role = "estimator_sales";
+  const { draft, catalogue } = configuredFixture();
+  draft.estimation!.finalApproval = {
+    reviewRoundId: "approved-revision", estimateVersion: 5, approvedAt: "2026-10-14T10:00:00Z",
+    requirementsVersion: 3, designReviewRoundId: null, designPlanVersion: null, designScopeRevision: 2
+  };
+  let audience: string | null = null;
+  server.use(http.get("/api/v1/estimates/estimate-one/revisions/approved-revision/pdf", ({ request }) => {
+    audience = new URL(request.url).searchParams.get("audience");
+    return new HttpResponse("%PDF-1.4", { headers: { "content-type": "application/pdf" } });
+  }));
+  setup(draft, structuredClone(requirements), catalogue);
+  await userEvent.click(await screen.findByRole("button", { name: "View quotation PDF" }));
+  expect(await screen.findByRole("dialog", { name: "Submitted quotation · Version 5" })).toBeVisible();
+  await waitFor(() => expect(audience).toBe("client"));
 });

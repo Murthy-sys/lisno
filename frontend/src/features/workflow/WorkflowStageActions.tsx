@@ -24,7 +24,7 @@ import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import { ExistingFurnitureWorkflow } from "./ExistingFurnitureWorkflow";
 export { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 
-const evidenceActions = new Set<DesignWorkflowActionId>(["internal_kickoff_complete", "furniture_upload"]);
+const evidenceActions = new Set<DesignWorkflowActionId>(["furniture_upload"]);
 const noteActions = new Set<DesignWorkflowActionId>(["measurement_access_block", "furniture_scope_return", "furniture_dimensions_return"]);
 const dimensionReviewActions = new Set<DesignWorkflowActionId>(["furniture_dimensions_approve", "furniture_dimensions_return"]);
 const inlineClientFurnitureActions = new Set<DesignWorkflowActionId>(["furniture_accept", "furniture_scope_return", ...dimensionReviewActions]);
@@ -108,7 +108,7 @@ function LegacyWorkflowStageActions({ workflow, stage, expandKickoff = false, pr
     {success ? <p role="status" className="workflow-stage-actions__success">{success}</p> : null}
     {stage.type === "space_planning_tentative_look_feel" ? <SpacePlanningCompletion workflow={workflow} stage={stage} refreshError={refreshError} refreshing={refreshing} reviewHref={presentation === "client" && operational.spacePlanning ? `/client?estimate=${encodeURIComponent(operational.spacePlanning.estimateId)}` : undefined} /> : null}
     {stage.type === "existing_furniture_dimensions" && (presentation === "client" || operational.rooms) ? <FurnitureRequirementsReview key={`${workflow.projectId}:${stage.id}:${operational.version}`} projectId={workflow.projectId} operational={operational} /> : null}
-    {document ? <WorkflowSubmittedDocument projectId={workflow.projectId} document={document} materialSelectionsLink={presentation === "client" && stage.type === "client_kickoff"} onReady={(eventId, ready) => setReadyDocument(ready ? `${workflow.projectId}:${eventId}` : undefined)} /> : stage.type === "client_kickoff" && presentation !== "designer" ? <p>The Designer’s Internal Kick off document is not available yet.</p> : null}
+    {document ? <WorkflowSubmittedDocument projectId={workflow.projectId} document={document} materialSelectionsLink={presentation === "client" && stage.type === "client_kickoff"} onReady={(eventId, ready) => setReadyDocument(ready ? `${workflow.projectId}:${eventId}` : undefined)} /> : stage.type === "client_kickoff" && !operational.digitalHandoff && presentation !== "designer" ? <p>The Designer’s Internal Kick off document is not available yet.</p> : null}
     {availableActions.length > 0 || selectedAction ? <section aria-label={`${stage.name} available actions`}>
       {presentation === "full" ? <h5>{expandKickoff ? "Acknowledgement and completion" : "Available actions"}</h5> : null}
       {selectedAction ? <StageActionForm key={selectedAction.id} action={selectedAction} workflow={workflow} stage={stage} autoFocus={focusRequested} documentReady={documentReady} presentation={presentation}
@@ -159,11 +159,13 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const [version] = useState(stage.operational!.version);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [resolutionIdempotencyKey] = useState(() => crypto.randomUUID());
+  const isInternalKickoff = action.id === "internal_kickoff_complete";
   const [note, setNote] = useState("");
   const [meetingAt, setMeetingAt] = useState("");
   const [designHandoverAcknowledged, setDesignHandoverAcknowledged] = useState(false);
   const [documentEventId] = useState(stage.operational?.submittedDocument?.eventId);
-  const [documentReviewed, setDocumentReviewed] = useState(false);
+  const [handoffEventId] = useState(stage.operational?.digitalHandoff?.eventId);
+  const [kickoffConfirmed, setKickoffConfirmed] = useState(false);
   const [designerId, setDesignerId] = useState("");
   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
   const [initialScope] = useState(() => {
@@ -208,11 +210,11 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const roomCheckboxes = useRef(new Map<string, HTMLInputElement>());
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (autoFocus) heading.current?.focus(); }, [autoFocus]);
-  useEffect(() => { setDocumentReviewed(false); }, [stage.operational?.submittedDocument?.eventId, stage.operational?.version, documentReady]);
+  useEffect(() => { setKickoffConfirmed(false); }, [stage.operational?.digitalHandoff?.eventId, stage.operational?.submittedDocument?.eventId, stage.operational?.version, documentReady]);
   const mutation = useMutation({
     mutationFn: (data: Record<string, unknown>) => performDesignWorkflowAction({
       projectId: workflow.projectId, stageId: stage.id, expectedVersion: version,
-      action: action.id, data, note: note.trim(), file: submissionFile, mediaFiles, idempotencyKey
+      action: action.id, data, ...(isInternalKickoff ? {} : { note: note.trim() }), file: submissionFile, mediaFiles, idempotencyKey
     }, setProgress),
     onSuccess: async (result) => { await refresh(); onSaved(result.version); },
     onError: async (error) => {
@@ -238,7 +240,8 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const blockedReason = stage.operational?.availableActions.find((candidate) => candidate.id === action.id)?.disabledReason;
   const isClientKickoff = action.id === "client_kickoff_complete";
   const isDimensionReview = dimensionReviewActions.has(action.id);
-  const documentChanged = isClientKickoff && stage.operational?.submittedDocument?.eventId !== documentEventId;
+  const kickoffEvidenceChanged = isClientKickoff && (stage.operational?.digitalHandoff?.eventId !== handoffEventId || stage.operational?.submittedDocument?.eventId !== documentEventId);
+  const kickoffEvidenceReady = Boolean(handoffEventId || documentEventId && documentReady);
   const dimensionsChanged = isDimensionReview && Object.entries(reviewSubmissions).some(([roomId, eventId]) => !stage.operational?.rooms?.some((room) => room.id === roomId && room.dimensions?.submissionEventId === eventId && room.dimensions.status === "pending"));
   const requirementsChanged = isScopeReview && stage.operational?.furniture?.requirementsSubmissionEventId !== requirementsSubmissionEventId;
   const missingRequirementsReference = isScopeReview && !requirementsSubmissionEventId && Boolean(stage.operational?.rooms?.some((room) => room.dimensions));
@@ -247,14 +250,13 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const unavailableItems = unavailableRoomIds.length > 0;
   const isMeasurement = action.id === "measurement_complete";
   const measurementAccessDenied = isMeasurement && mutation.error instanceof ApiError && [403, 404].includes(mutation.error.status);
-  const stale = isRetiredDesignWorkflowAction(action.id) || measurementAccessDenied || stage.operational?.version !== version || documentChanged || dimensionsChanged || requirementsChanged || missingRequirementsReference || estimateItemsChanged || Boolean(blockedReason) || !stage.operational?.availableActions.some((candidate) => candidate.id === action.id);
-  const needsFile = !isMeasurement && (action.requiresProof || evidenceActions.has(action.id) || (isScope && dimensionsNeeded));
+  const stale = isRetiredDesignWorkflowAction(action.id) || measurementAccessDenied || stage.operational?.version !== version || kickoffEvidenceChanged || dimensionsChanged || requirementsChanged || missingRequirementsReference || estimateItemsChanged || Boolean(blockedReason) || !stage.operational?.availableActions.some((candidate) => candidate.id === action.id);
+  const needsFile = !isInternalKickoff && !isMeasurement && (action.requiresProof || evidenceActions.has(action.id) || (isScope && dimensionsNeeded));
   const hasEvidence = Boolean(submissionFile || mediaFiles.length);
-  const isInternalKickoff = action.id === "internal_kickoff_complete";
   // Client decisions stay beside the submitted values and protected documents.
   const contextual = !isInternalKickoff && !isClientKickoff && !(presentation === "client" && inlineClientFurnitureActions.has(action.id));
   const scopeChanged = noFurniture !== initialScope.noFurniture || roomIds.length !== initialScope.roomIds.length || roomIds.some((roomId) => !initialScope.roomIds.includes(roomId));
-  const dirty = Boolean(note || meetingAt || designerId || mediaFiles.length || (action.id === "furniture_scope" || action.id === "furniture_upload" ? scopeChanged : roomIds.length || noFurniture) || JSON.stringify(dimensionDraft) !== JSON.stringify(initialDimensions) || file || designHandoverAcknowledged || documentReviewed);
+  const dirty = Boolean(note || meetingAt || designerId || mediaFiles.length || (action.id === "furniture_scope" || action.id === "furniture_upload" ? scopeChanged : roomIds.length || noFurniture) || JSON.stringify(dimensionDraft) !== JSON.stringify(initialDimensions) || file || designHandoverAcknowledged || kickoffConfirmed);
   const FormHeading = presentation === "full" ? "h6" : "h5";
   const needsRooms = action.id === "furniture_scope" || action.id === "furniture_upload" || isDimensionReview;
   const rooms = action.id === "furniture_scope" ? workflow.furnitureRooms ?? [] : stage.operational?.rooms?.filter((room) => isDimensionReview ? room.required && room.dimensions?.status === "pending" : canSubmitDimensions(room)) ?? [];
@@ -302,7 +304,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     event.preventDefault();
     if (inFlight.current || busy || stale || uomBusy || uomsUnavailable || normalUploadUnavailable) return;
     if (isInternalKickoff && !designHandoverAcknowledged) { setValidation("Acknowledge receipt of the design flow before completing Internal Kick off."); return; }
-    if (isClientKickoff && (!documentEventId || !documentReady || !documentReviewed)) { setValidation("Review the Designer’s submitted document and confirm your acknowledgement before completing Client Kick off."); return; }
+    if (isClientKickoff && (!kickoffEvidenceReady || !kickoffConfirmed)) { setValidation(handoffEventId ? "Confirm Client Kick off before completing this stage." : "Review the Designer’s submitted document and confirm your acknowledgement before completing Client Kick off."); return; }
     if (needsFile && !submissionFile) { setValidation("Choose the required evidence file."); fileRef.current?.focus(); return; }
     if (submissionFile && !/\.(pdf|png|jpe?g|webp)$/iu.test(submissionFile.name)) { setValidation("Choose a PDF, JPG, PNG or WebP file."); fileRef.current?.focus(); return; }
     if (isMeasurement) {
@@ -313,7 +315,10 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     if (noteActions.has(action.id) && !note.trim()) { setValidation("Add a reason for this action."); return; }
     const data: Record<string, unknown> = {};
     if (isInternalKickoff) data.designHandoverAcknowledged = true;
-    if (isClientKickoff) data.reviewedDocumentEventId = documentEventId;
+    if (isClientKickoff) {
+      if (handoffEventId) data.confirmedHandoffEventId = handoffEventId;
+      else data.reviewedDocumentEventId = documentEventId;
+    }
     if (meetingActions.has(action.id)) {
       if (!meetingAt || !Number.isFinite(Date.parse(meetingAt))) { setValidation("Choose the meeting date and time."); return; }
       const date = new Date(meetingAt).toISOString();
@@ -362,7 +367,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   }
 
   const actions = (requestClose: () => void) => {
-    const buttons = <div className="workflow-stage-actions__buttons">{!normalUploadUnavailable ? <Button type="submit" form={`${id}-action-form`} aria-describedby={entryBlocker ? `${id}-submit-blocker` : undefined} busy={mutation.isPending} busyLabel={hasEvidence && progress < 100 ? "Uploading evidence…" : "Saving action…"} disabled={busy || stale || unavailableItems || uomBusy || uomsUnavailable || (isInternalKickoff && !designHandoverAcknowledged) || (isClientKickoff && (!documentEventId || !documentReady || !documentReviewed))}>{isInternalKickoff ? "Complete and save Internal Kick off" : actionLabel(action)}</Button> : null}<Button variant="destructive-outline" onClick={requestClose} disabled={busy || uomBusy}>Cancel</Button></div>;
+    const buttons = <div className="workflow-stage-actions__buttons">{!normalUploadUnavailable ? <Button type="submit" form={`${id}-action-form`} aria-describedby={entryBlocker ? `${id}-submit-blocker` : undefined} busy={mutation.isPending} busyLabel={hasEvidence && progress < 100 ? "Uploading evidence…" : "Saving action…"} disabled={busy || stale || unavailableItems || uomBusy || uomsUnavailable || (isInternalKickoff && !designHandoverAcknowledged) || (isClientKickoff && (!kickoffEvidenceReady || !kickoffConfirmed))}>{isInternalKickoff ? "Complete and save Internal Kick off" : actionLabel(action)}</Button> : null}<Button variant="destructive-outline" onClick={requestClose} disabled={busy || uomBusy}>Cancel</Button></div>;
     return isDimensionEntry ? <div className="workflow-stage-actions__submit-footer">{entryBlocker ? <div className="workflow-stage-actions__submit-blocker">
       <p id={`${id}-submit-blocker`} role={entryBlocker.kind === "stale" ? "alert" : "status"}>{entryBlocker.message}</p>
       {entryBlocker.kind === "rooms" ? <Button size="compact" variant="quiet" onClick={reviewRooms}>Review rooms</Button> : null}
@@ -370,7 +375,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     </div> : null}{buttons}</div> : buttons;
   };
   const form = <form id={`${id}-action-form`} className={`workflow-stage-actions__form${contextual ? " workflow-stage-actions__form--panel" : ""}`} onSubmit={submit} noValidate={isDimensionEntry} aria-label={actionLabel(action)}>
-    {!contextual ? <div className={`workflow-stage-actions__form-heading${(presentation === "designer" && isInternalKickoff) || (presentation === "client" && isClientKickoff) ? " sr-only" : ""}`}><FormHeading ref={heading} tabIndex={-1}>{action.label}</FormHeading>{action.requiresProof && presentation !== "designer" ? <p>Supporting evidence is required and will be retained with this action.</p> : null}</div> : null}
+    {!contextual ? <div className={`workflow-stage-actions__form-heading${(presentation === "designer" && isInternalKickoff) || (presentation === "client" && isClientKickoff) ? " sr-only" : ""}`}><FormHeading ref={heading} tabIndex={-1}>{action.label}</FormHeading>{!isInternalKickoff && action.requiresProof && presentation !== "designer" ? <p>Supporting evidence is required and will be retained with this action.</p> : null}</div> : null}
     <fieldset disabled={busy || stale}>
       {returnedZeroValueRooms.length > 0 ? <section className="workflow-stage-actions__rooms" aria-labelledby={`${id}-zero-value-heading`}>
         <h3 id={`${id}-zero-value-heading`} style={{ margin: 0 }}>Correct returned zero-value rooms</h3>
@@ -380,12 +385,12 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
         {rooms.some((room) => !returnedZeroValueRooms.some((returned) => returned.id === room.id)) ? <p>Other returned rooms still need measurements and a furniture dimensions document below.</p> : null}
       </section> : null}
       {isClientKickoff ? <div className="workflow-stage-actions__handover">
-        <label><Checkbox required checked={documentReviewed} disabled={!documentReady || !documentEventId} onChange={(event) => setDocumentReviewed(event.target.checked)} />I have reviewed the document submitted by the Designer</label>
+        <label><Checkbox required checked={kickoffConfirmed} disabled={!kickoffEvidenceReady || stale} onChange={(event) => setKickoffConfirmed(event.target.checked)} />{handoffEventId ? "I confirm Client Kick off is complete." : "I have reviewed the document submitted by the Designer"}</label>
       </div> : null}
       {isInternalKickoff ? <div className="workflow-stage-actions__handover">
         {presentation !== "designer" ? <strong>Design handover acknowledgement</strong> : null}
         <label><Checkbox required checked={designHandoverAcknowledged} onChange={(event) => setDesignHandoverAcknowledged(event.target.checked)} />{workflow.initialPayment?.workflowVersion === 3 ? "I acknowledge the design handover for the current Client-approved quotation." : workflow.initialPayment?.workflowVersion === 2 ? "I acknowledge the design handover following pre-estimate approval." : "I acknowledge that the design flow has been handed over to me after initial payment."}</label>
-        {presentation !== "designer" ? <p>Acknowledge receipt of the design flow, attach the signed checklist, then complete and save Internal Kick off. Saving stops this stage’s countdown.</p> : null}
+        {presentation !== "designer" ? <p>Acknowledge receipt of the design flow, then complete and save Internal Kick off. Saving stops this stage’s countdown.</p> : null}
       </div> : null}
       {meetingActions.has(action.id) ? <Field id={`${id}-meeting`} label={action.id === "internal_kickoff_complete" ? "Meeting conducted at" : "Meeting date and time"} hint="Dates use your local time zone." required>{(props) => <Input {...props} type="datetime-local" value={meetingAt} onChange={(event) => setMeetingAt(event.target.value)} />}</Field> : null}
       {action.id === "measurement_assign" ? <Field id={`${id}-designer`} label="Measurement taker" required>{(props) => <Select {...props} value={designerId} onChange={(event) => setDesignerId(event.target.value)}><option value="">Select a project Designer</option>{workflow.measurementDesigners?.map((designer) => <option key={designer.id} value={designer.id}>{designer.name}</option>)}</Select>}</Field> : null}
@@ -422,8 +427,8 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
       {isDimensionEntry && !noFurniture && !normalUploadUnavailable ? <FurnitureDimensionsEditor projectId={workflow.projectId} rooms={dimensionRooms.filter((room) => roomIds.includes(room.id))} draft={dimensionDraft} onChange={(next) => { setDimensionDraft(next); setValidation(""); setDimensionErrorTarget(undefined); }}
         uoms={uoms.data ?? []} uomsLoading={uoms.isPending} uomsError={uoms.isError ? "UOMs could not be loaded. Try again." : undefined}
         onRetryUoms={() => void uoms.refetch()} onUomBusyChange={setUomBusy} disabled={stale || busy} validationTarget={dimensionErrorTarget} validationError={validation} /> : null}
-      {!normalUploadUnavailable && (needsFile || isMeasurement || isScope) ? <div hidden={isScope && !needsFile} style={{ gridColumn: "1 / -1" }}><Field id={`${id}-file`} label={action.id === "internal_kickoff_complete" ? "Signed kick-off checklist" : isMeasurement ? "As-built on-site sketch (optional)" : (action.id === "furniture_upload" || (isScope && dimensionsNeeded)) ? "Furniture dimensions document" : "Client action proof"} hint="PDF, JPG, PNG or WebP. Evidence stays in the action history." required={needsFile}>{(props) => <><FileInput {...props} ref={fileRef} accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setValidation(""); }} />{isMeasurement && file ? <Button size="compact" variant="quiet" onClick={() => { setFile(null); if (fileRef.current) { fileRef.current.value = ""; fileRef.current.focus(); } setValidation(""); }}>Remove sketch</Button> : null}</>}</Field></div> : null}
-      {!normalUploadUnavailable && !(presentation === "client" && isClientKickoff) ? <Field id={`${id}-note`} label={noteActions.has(action.id) ? "Reason" : action.id === "client_kickoff_schedule" ? "Client availability / note" : "Note"} hint={action.id === "furniture_scope_return" || action.id === "furniture_dimensions_return" ? "Explain what needs to be corrected. This feedback will be visible to the project team." : undefined} required={noteActions.has(action.id)}>{(props) => <Textarea {...props} rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />}</Field> : null}
+      {!normalUploadUnavailable && (needsFile || isMeasurement || isScope) ? <div hidden={isScope && !needsFile} style={{ gridColumn: "1 / -1" }}><Field id={`${id}-file`} label={isMeasurement ? "As-built on-site sketch (optional)" : (action.id === "furniture_upload" || (isScope && dimensionsNeeded)) ? "Furniture dimensions document" : "Client action proof"} hint="PDF, JPG, PNG or WebP. Evidence stays in the action history." required={needsFile}>{(props) => <><FileInput {...props} ref={fileRef} accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setValidation(""); }} />{isMeasurement && file ? <Button size="compact" variant="quiet" onClick={() => { setFile(null); if (fileRef.current) { fileRef.current.value = ""; fileRef.current.focus(); } setValidation(""); }}>Remove sketch</Button> : null}</>}</Field></div> : null}
+      {!normalUploadUnavailable && !isInternalKickoff && !(presentation === "client" && isClientKickoff) ? <Field id={`${id}-note`} label={noteActions.has(action.id) ? "Reason" : action.id === "client_kickoff_schedule" ? "Client availability / note" : "Note"} hint={action.id === "furniture_scope_return" || action.id === "furniture_dimensions_return" ? "Explain what needs to be corrected. This feedback will be visible to the project team." : undefined} required={noteActions.has(action.id)}>{(props) => <Textarea {...props} rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />}</Field> : null}
     </fieldset>
     {validation ? <p role="alert">{validation}</p> : null}
     {stale && !mutation.isPending && !isDimensionEntry ? <p role="alert">{staleMessage}</p> : null}
@@ -438,7 +443,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     busy={busy}
     dirty={dirty}
     onClose={() => { if (!uomBusy) onClose(); }} footer={({ requestClose }) => actions(requestClose)}>{form}</ContextPanel> : <>{form}{confirmDiscard ? <Dialog
-      title="Discard unsaved changes?" role="alertdialog" description="Your acknowledgement, notes, and selected evidence have not been saved."
+      title="Discard unsaved changes?" role="alertdialog" description={isInternalKickoff ? "Your Internal Kick off changes have not been saved." : "Your acknowledgement, notes, and selected evidence have not been saved."}
       busy={mutation.isPending} onClose={() => setConfirmDiscard(false)}>
       <div className="modal__actions ui-dialog__actions">
         <Button variant="secondary" data-dialog-initial-focus disabled={mutation.isPending} onClick={() => setConfirmDiscard(false)}>Keep editing</Button>

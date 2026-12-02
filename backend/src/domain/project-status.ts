@@ -258,7 +258,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   }
 
   if (current === "internal_kickoff") {
-    add(current, "internal-kickoff:complete", "Complete Internal Kick off and submit the signed checklist.", "designer", designerIds);
+    add(current, "internal-kickoff:complete", "Complete Internal Kick off after acknowledging the Sales to Design handoff.", "designer", designerIds);
   } else if (current === "client_kickoff") {
     const furnitureBlocker = workflowKickoffFurnitureBlocker(workflow, project.designWorkflowStages?.find(stage => stage.type === "existing_furniture_dimensions")?.id);
     if (executionChoiceIntegrityIssue(workflow)) return unavailable(current);
@@ -271,7 +271,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
       const scheduledAt = recordedDate(kickoff.scheduledAt);
       if (!scheduledAt) return unavailable(current);
       const future = Date.parse(scheduledAt) > Date.parse(input.serverNow);
-      if (future || !furnitureBlocker) add(current, "client-kickoff:complete", future ? "Client Kick off is scheduled." : "Review the Internal Kick off document and confirm Client Kick off is complete.", "client", clientIds, { scheduledAt, ...(future ? { state: "scheduled" as const, blocker: furnitureBlocker } : {}) });
+      if (future || !furnitureBlocker) add(current, "client-kickoff:complete", future ? "Client Kick off is scheduled." : "Confirm Client Kick off is complete.", "client", clientIds, { scheduledAt, ...(future ? { state: "scheduled" as const, blocker: furnitureBlocker } : {}) });
     }
     if (workflow.executionChoice && furnitureBlocker && !addClientFurnitureActions(current)) return unavailable(current);
   } else if (current === "key_collection") {
