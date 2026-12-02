@@ -80,12 +80,12 @@ describe("procurement external payment integrity", () => {
     const history = await service.history(f.finance, f.projectId);
     await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId });
     const page = await service.list(f.finance, f.projectId, { status: "overdue" });
-    expect(page.designSignoff).toMatchObject({ procurementAllowed: false, state: "awaiting_designer_signoff" });
+    expect(page.designSignoff).toMatchObject({ procurementAllowed: false, state: "awaiting_client_signoff" });
     expect(page.items[0]).toMatchObject({ paidPaise: 10000, allowedActions: [] });
     expect(await service.history(f.finance, f.projectId)).toEqual(history);
     expect(await service.command(f.buyer, f.projectId, payload)).toEqual(paid);
     await expect(command(f, { action: "reverse", transactionId: "payment-before-signoff-gate", reason: "Correction while unsigned" }))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(await ProcurementPaymentTransactionModel.countDocuments({ projectId: f.projectId })).toBe(1);
   });
   it("separates gross, withholding and net across unequal projects; reads do not initialize money", async () => {

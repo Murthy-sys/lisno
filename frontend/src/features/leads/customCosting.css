@@ -71,3 +71,38 @@
 .cost-approval-history__evidence { padding-block: 0 1.25rem; }
 @media (max-width: 720px) { .cost-approval-history__filter { max-width: none; } .cost-approval-history-panel.ui-drawer { width: 100%; max-width: 100%; } .cost-approval-history__revision summary { align-items: flex-start; flex-direction: column; gap: .35rem; } }
 @media (max-width: 600px) { .custom-costing__search label { width: 100%; } .custom-costing__actions > *, .custom-costing__search button { min-height: 44px; } .custom-costing__requests li button { display: block; margin: .5rem 0 0; } }
+
+.modal.custom-costing-dialog {
+  width: min(100%, max(35rem, 50vw));
+}
+
+@media (max-width: 48rem) {
+  .modal.custom-costing-dialog {
+    width: 100%;
+  }
+}
+
+.custom-costing--popup {
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+}
+
+.custom-costing--popup .custom-costing__queue > li {
+  padding-block: .75rem;
+}
+
+.custom-costing__workspace-item + .custom-costing__workspace-item {
+  border-block-start: 1px solid var(--color-border, #d3d5cd);
+  margin-block-start: 1rem;
+  padding-block-start: 1rem;
+}
+
+.custom-costing__workspace-item .custom-costing__item-room {
+  color: var(--color-text-muted, #596276);
+}
+
+.custom-costing__workspace-item .custom-costing__actions {
+  align-items: center;
+}

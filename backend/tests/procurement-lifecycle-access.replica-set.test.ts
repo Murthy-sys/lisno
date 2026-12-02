@@ -22,18 +22,18 @@ describe("scoped lifecycle commands and sources",()=>{
   it("keeps existing orders readable while signoff blocks new actions and preserves successful replays",async()=>{
     const f=await seedLifecycleFixture("unsigned",{unsigned:true});
     const pending=await service.get(f.buyer,f.projectId);
-    expect(pending.designSignoff).toMatchObject({state:"awaiting_designer_signoff",procurementAllowed:false});
+    expect(pending.designSignoff).toMatchObject({state:"awaiting_client_signoff",procurementAllowed:false});
     expect(pending.source.orders.map(order=>order.id)).toEqual([f.orderId]);
     expect(pending.allowedActions).toEqual([]);
     const command={expectedVersion:0,sourceDigest:pending.sourceDigest,idempotencyKey:"unsigned-lifecycle-setup",policy:{timezone:"Asia/Kolkata",reviewIntervalDays:7,inspectionCount:2},reason:"Set up existing project checks"};
-    await expect(service.setup(f.buyer,f.projectId,command)).rejects.toMatchObject({status:409,code:"DESIGN_SIGNOFF_REQUIRED"});
+    await expect(service.setup(f.buyer,f.projectId,command)).rejects.toMatchObject({status:409,code:"CLIENT_DESIGN_SIGNOFF_REQUIRED"});
     expect(await ProcurementLifecycleStateModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
     await seedApprovedDesignSignoff(f.projectId,lifecycleAt);
     const saved=await service.setup(f.buyer,f.projectId,command);
     await DesignPlanSignoffModel.deleteMany({projectId:f.projectId});
     expect(await service.setup(f.buyer,f.projectId,command)).toEqual(saved);
-    await expect(service.policy(f.buyer,f.projectId,{...command,expectedVersion:1,idempotencyKey:"unsigned-policy-change"})).rejects.toMatchObject({code:"DESIGN_SIGNOFF_REQUIRED"});
+    await expect(service.policy(f.buyer,f.projectId,{...command,expectedVersion:1,idempotencyKey:"unsigned-policy-change"})).rejects.toMatchObject({code:"CLIENT_DESIGN_SIGNOFF_REQUIRED"});
     expect(await ProcurementLifecycleCommandModel.countDocuments()).toBe(1);
   });
   it("requires current assigned Procurement and Finance identities",async()=>{

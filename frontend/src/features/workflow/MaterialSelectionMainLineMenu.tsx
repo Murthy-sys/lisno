@@ -24,7 +24,7 @@ export function MaterialSelectionMainLineMenu({ candidates, disabled, busy, labe
       onClick={() => { initialFocus.current = 0; setOpen(value => !value); }} onKeyDown={event => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); initialFocus.current = event.key === "ArrowUp" ? candidates.length - 1 : 0; setOpen(true); }
         if (event.key === "Escape") close();
-      }}><span>{label}</span><span aria-hidden="true">▾</span></button>
+      }}><span className="material-selection-add-label"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></svg>{label}</span><span aria-hidden="true">▾</span></button>
     {open && !disabled ? <div id={id} role="menu" aria-label="Add Main Line" className="absolute right-0 z-20 mt-1 max-h-72 w-max min-w-full max-w-[min(26rem,calc(100vw-4rem))] overflow-y-auto border border-[var(--color-border-strong)] bg-[var(--button-primary-ink)] p-1" onKeyDown={event => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
       const current = options.current.findIndex(option => option === document.activeElement);

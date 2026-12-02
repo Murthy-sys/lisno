@@ -54,7 +54,7 @@ describe("staff final estimate rounding", () => {
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Summary" }));
     const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section")!;
-    expect(within(summary).getByText("Total (incl. GST)").closest("span")).toHaveTextContent("Incomplete");
+    expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent("Incomplete");
     expect(within(summary).queryByText("₹0")).not.toBeInTheDocument();
     expect(within(summary).queryByText("Round off")).not.toBeInTheDocument();
   });
@@ -71,7 +71,7 @@ describe("staff final estimate rounding", () => {
     const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section")!;
     expect(within(summary).getByText("Sub-total").closest("span")).toHaveTextContent(`₹${subtotalPaise / 100}`);
     expect(within(summary).getByText("GST @ 18%").closest("span")).toHaveTextContent(`₹${gstPaise / 100}`);
-    expect(within(summary).getByText("Total (incl. GST)").closest("span")).toHaveTextContent(total);
+    expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent(total);
     expect(within(summary).getByText("Round off").closest("span")).toHaveTextContent(adjustment);
     expect(screen.getByText(`${total} total incl. GST`)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Proposal" }));
@@ -92,7 +92,7 @@ describe("staff final estimate rounding", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Summary" }));
     const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section")!;
-    expect(within(summary).getByText("Total (incl. GST)").closest("span")).toHaveTextContent("₹102.52");
+    expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent("₹102.52");
     expect(within(summary).getByText("GST @ 18%").closest("span")).toHaveTextContent("₹15.64");
     expect(within(summary).queryByText("Round off")).not.toBeInTheDocument();
   });

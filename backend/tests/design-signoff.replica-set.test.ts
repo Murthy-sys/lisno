@@ -2,7 +2,8 @@ import { layoutChoiceFixture } from "./fixtures/design-layout.js";
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DesignSignoffCommand, DesignSignoffView } from "../src/contracts/design-signoff.js";
+import type { ClientDesignSignoffView, ClientDesignSignoffCommand, DesignSignoffCommand, DesignSignoffView } from "../src/contracts/design-signoff.js";
+import { ClientDesignSignoffModel } from "../src/models/ClientDesignSignoff.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
 import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
@@ -12,12 +13,20 @@ import { UserModel } from "../src/models/User.js";
 import { createMongoRepository } from "../src/repositories/mongo.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import type { PublicUser } from "../src/services/auth.service.js";
-import { assertDesignSignoffForProcurement, readDesignSignoff, signOffDesign } from "../src/services/design-signoff.service.js";
+import { assertDesignSignoffForProcurement, readClientDesignSignoff, readDesignSignoff, signOffClientDesign, signOffDesign } from "../src/services/design-signoff.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
 const AT = new Date("2026-11-28T09:00:00.000Z");
 const designer: PublicUser = { id: "signer-a", name: "Designer A", email: "designer-a@example.test", role: "designer" };
 const other: PublicUser = { id: "signer-b", name: "Designer B", email: "designer-b@example.test", role: "designer" };
+const client: PublicUser = { id: "client", name: "Client A", email: "client-a@example.test", role: "client" };
+const otherClient: PublicUser = { id: "client-b", name: "Client B", email: "client-b@example.test", role: "client" };
+function clientCommand(view: ClientDesignSignoffView, key = "client-signoff-command-a"): ClientDesignSignoffCommand {
+  const s = view.source!;
+  return { expectedReviewRoundId: s.reviewRoundId, expectedDesignPlanVersion: s.designPlanVersion,
+    expectedDesignLifecycleVersion: s.designLifecycleVersion, expectedSourceDigest: s.sourceDigest,
+    confirmation: true, idempotencyKey: key };
+}
 function command(view: DesignSignoffView, key = "signoff-command-a"): DesignSignoffCommand {
   const s = view.source!;
   return { expectedReviewRoundId: s.reviewRoundId, expectedDesignPlanVersion: s.designPlanVersion,
@@ -31,20 +40,60 @@ describe("immutable designer signoff and Procurement fence", () => {
   const audit = createAuditService(createMongoRepository());
   const sign = async (input?: DesignSignoffCommand, actor = designer, projectId = "project-a") => signOffDesign({ actor, projectId,
     command: input ?? command(await readDesignSignoff(projectId, undefined, actor)), audit, now: () => AT, release });
-  beforeAll(async () => { database = await startMongoReplicaSet("designer_signoff"); await DesignPlanSignoffModel.createIndexes(); }, 120_000);
+  const signClient = (input: ClientDesignSignoffCommand, actor = client, projectId = "project-a") =>
+    signOffClientDesign({ actor, projectId, command: input, audit, now: () => AT });
+  beforeAll(async () => {
+    database = await startMongoReplicaSet("designer_signoff");
+    await DesignPlanSignoffModel.createIndexes();
+    await ClientDesignSignoffModel.createIndexes();
+  }, 120_000);
   afterAll(async () => { await database?.stop(); });
   beforeEach(async () => {
     await database.clear(); release.mockClear();
-    for (const [projectId, actor] of [["project-a", designer], ["project-b", other]] as const) {
+    for (const [projectId, actor, linked] of [["project-a", designer, client], ["project-b", other, otherClient]] as const) {
+      await UserModel.collection.insertOne({ _id: linked.id, name: linked.name, role: "client", active: true, deletedAt: null });
       await UserModel.collection.insertOne({ _id: actor.id, name: actor.name, role: "designer", active: true, deletedAt: null });
-      await ProjectModel.collection.insertOne({ _id: projectId, name: projectId, status: "active", primaryDesignerId: actor.id,
+      await ProjectModel.collection.insertOne({ _id: projectId, name: projectId, status: "active", clientId: linked.id, primaryDesignerId: actor.id,
         assignedDesignerIds: [actor.id], designTeamVersion: 0, estimateRequirementsVersion: 0, actualStartAt: AT });
       await EstimateModel.collection.insertOne({ _id: `estimate-${projectId}`, projectId, status: "client_approved", designPlanStatus: "approved",
         designPlanVersion: 1, designLifecycleVersion: 0, designPlanDesignerId: actor.id, designPlanAssignedAt: AT });
       await DesignPlanReviewRoundModel.collection.insertOne({ _id: `round-${projectId}`, projectId, estimateId: `estimate-${projectId}`,
-        designPlanVersion: 1, status: "approved", decision: "approve", decidedAt: AT, decidedById: "client", decidedByName: "Client",
+        designPlanVersion: 1, status: "approved", decision: "approve", decidedAt: AT, decidedById: linked.id, decidedByName: "Client",
         decisionSource: "client_portal", submittedRevisionIds: [`revision-${projectId}`], attachments: [{ uploadId: `upload-${projectId}`, sha256: "a".repeat(64) }] });
+      await signClient(clientCommand(await readClientDesignSignoff(linked, projectId)), linked, projectId);
     }
+  });
+
+  it("requires the linked Client, records a distinct signoff once, then unlocks the Designer", async () => {
+    await ClientDesignSignoffModel.deleteMany({});
+    await AuditEventModel.deleteMany({ action: "client_design_signed_off" });
+    const before = await readClientDesignSignoff(client, "project-a");
+    expect(before).toMatchObject({ state: "awaiting_client_signoff", canClientSignOff: true, clientSignoff: null });
+    await expect(sign()).rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
+    await expect(readClientDesignSignoff(otherClient, "project-a")).rejects.toMatchObject({ status: 404 });
+    const request = clientCommand(before);
+    await expect(signClient(request, otherClient)).rejects.toMatchObject({ status: 404 });
+    await expect(signClient(request, { ...client, role: "super_admin" })).rejects.toMatchObject({ status: 404 });
+    await expect(signClient({ ...request, expectedDesignPlanVersion: 2 })).rejects.toMatchObject({ code: "DESIGN_SIGNOFF_SOURCE_CHANGED" });
+    const [a, b] = await Promise.all([signClient(request), signClient(request)]);
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ state: "awaiting_designer_signoff", canClientSignOff: false, clientSignoff: { signerId: client.id } });
+    expect(await ClientDesignSignoffModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "client_design_signed_off" })).toBe(1);
+    expect(release).not.toHaveBeenCalled();
+    const signed = await sign();
+    expect(signed.procurementAllowed).toBe(true);
+    await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
+    expect(await readClientDesignSignoff(client, "project-a")).toMatchObject({ state: "awaiting_client_signoff",
+      clientSignoff: null, previousClientSignoff: { id: a.clientSignoff!.id } });
+  });
+
+  it("preserves release for an existing Designer signoff without Client signoff evidence", async () => {
+    const result = await sign();
+    await DesignPlanSignoffModel.collection.updateOne({ _id: result.signoff!.id }, { $unset: { clientSignoffId: "" } });
+    await ClientDesignSignoffModel.deleteMany({ projectId: "project-a" });
+    expect(await readDesignSignoff("project-a")).toMatchObject({ state: "signed_off", procurementAllowed: true });
+    expect(await readClientDesignSignoff(client, "project-a")).toMatchObject({ state: "signed_off", canClientSignOff: false });
   });
 
   it("blocks an already-active unsigned project, signs once and preserves Client approval and start date", async () => {
@@ -158,7 +207,7 @@ describe("immutable designer signoff and Procurement fence", () => {
     await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, { $push: {
       attachments: { uploadId: "three-dimensional", sha256: "b".repeat(64), layoutType: "layout_3d" }
     } });
-    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_designer_signoff", canSignOff: true });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_client_signoff", canSignOff: false });
   });
 
   it("rejects a signoff when a requirements change wins after the approved source was read", async () => {
@@ -181,7 +230,7 @@ describe("immutable designer signoff and Procurement fence", () => {
       await held;
       await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
       releaseFence();
-      expect(await result).toMatchObject({ code: "DESIGN_SIGNOFF_SOURCE_CHANGED" });
+      expect(await result).toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
       expect(await DesignPlanSignoffModel.countDocuments()).toBe(0);
       expect(release).not.toHaveBeenCalled();
     } finally { releaseFence(); await result; spy.mockRestore(); }
@@ -210,7 +259,7 @@ describe("immutable designer signoff and Procurement fence", () => {
     await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { designTeamVersion: 1 } });
     expect(await readDesignSignoff("project-a")).toMatchObject({ state: "signed_off", signoff: { id: signed.signoff!.id } });
     await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
-    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "stale", canSignOff: true, procurementAllowed: false,
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_client_signoff", canSignOff: false, procurementAllowed: false,
       signoff: { id: signed.signoff!.id } });
     expect(await DesignPlanSignoffModel.countDocuments()).toBe(1);
   });
@@ -222,6 +271,7 @@ describe("immutable designer signoff and Procurement fence", () => {
     await EstimateModel.collection.updateOne({ _id: "estimate-project-b" }, { $set: { estimation: { workflowVersion: 2,
       approvedDesignScopeRevision: 1, designScopeRevision: 1, editClosedAt: AT, finalApproval: { reviewRoundId: "final-approved" } } } });
     await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-b" }, { $set: { designScopeRevision: 1 } });
+    await signClient(clientCommand(await readClientDesignSignoff(otherClient, "project-b"), "client-signoff-command-b2"), otherClient, "project-b");
     await expect(sign(undefined, other, "project-b")).resolves.toMatchObject({ state: "signed_off" });
   });
 

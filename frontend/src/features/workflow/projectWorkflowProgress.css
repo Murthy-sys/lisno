@@ -50,6 +50,27 @@
 .workflow-progress--empty > .workflow-progress__floor { margin: 0; padding: 0; border: 0; }
 .workflow-progress--designer { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .workflow-progress--designer > .workflow-progress__floor:first-of-type { margin-block-start: 0; }
+
+.designer-plan-workspace .project-workflow-panel { gap: var(--space-2); }
+.designer-plan-progress .workflow-progress__floor-heading { margin-block-end: var(--space-1); }
+.designer-plan-progress .workflow-progress__navigation + .workflow-progress__navigation { margin-block-start: var(--space-2); }
+.designer-plan-progress .workflow-progress__timeline { padding-block-end: var(--space-1); }
+.designer-plan-progress .workflow-progress__stage { padding-block: var(--space-1); }
+.designer-plan-workspace .workflow-progress--designer .workflow-progress__primary-action { margin-block-end: var(--space-2); }
+.designer-plan-workspace .workflow-progress--designer .workflow-progress__details { padding: var(--space-2) var(--space-3); }
+.designer-plan-workspace .workflow-progress--designer .workflow-progress__detail-heading { padding-block-end: var(--space-2); }
+.designer-plan-workspace .workflow-progress--designer .workflow-progress__task { padding-block: var(--space-2); }
+.designer-plan-workspace .workflow-progress--designer .workflow-progress__operational { gap: var(--space-2); margin-block-end: var(--space-2); padding-block-start: var(--space-2); }
+
+@media (min-width: 641px) {
+  .designer-plan-progress .workflow-progress__step { padding-block-start: 28px; }
+}
+
+@media (max-width: 640px) {
+  .designer-plan-progress .workflow-progress__timeline { gap: var(--space-1); }
+  .designer-plan-progress .workflow-progress__step:not(:last-child)::after { block-size: calc(100% + var(--space-1) - 28px); }
+  .designer-plan-progress .workflow-progress__stage { min-block-size: 44px; }
+}
 .workflow-progress__disclosure { min-inline-size: 0; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); overflow: hidden; }
 .workflow-progress .workflow-progress__disclosure-heading { margin: 0; }
 .workflow-progress__disclosure-toggle { display: flex; align-items: center; gap: var(--space-3); inline-size: 100%; min-block-size: 44px; margin: 0; padding: var(--space-3) var(--space-4); border: 0; border-radius: 0; background: transparent; color: var(--color-text); text-align: start; font: inherit; cursor: pointer; }
@@ -59,6 +80,69 @@
 .workflow-progress__disclosure-toggle:focus-visible { outline: 2px solid var(--color-brand-violet); outline-offset: -3px; }
 .workflow-progress__disclosure-body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
 .workflow-progress__disclosure-body[hidden] { display: none; }
+.workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-toggle {
+  min-block-size: 44px;
+  gap: var(--space-2);
+  background: #edf3ea;
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-toggle[aria-expanded="true"] {
+  border-block-end: 1px solid var(--color-border);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-toggle > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.workflow-progress__measurement-icon,
+.workflow-progress__measurement-info svg {
+  box-sizing: border-box;
+  inline-size: 2rem;
+  block-size: 2rem;
+  flex: none;
+  padding: .25rem;
+  border-radius: var(--radius-control);
+  color: #315b2b;
+  background: #e2ecde;
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-body {
+  gap: var(--space-2);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-progress__facts dt { margin: 0; }
+.workflow-progress__disclosure[data-measurement] .workflow-progress__facts dd { min-inline-size: 0; font-weight: 650; }
+.workflow-progress__disclosure[data-measurement] .workflow-requirements {
+  margin: 0;
+  padding-block: var(--space-2) 0;
+  border-block-start: 1px solid var(--color-border);
+}
+.workflow-progress__measurement-info {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: #315b2b;
+  font: var(--type-section-title);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-requirements__facts--essentials {
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+.workflow-progress__disclosure[data-measurement] .workflow-requirements__list {
+  padding-inline-start: 0;
+  list-style: none;
+}
+@media (max-width: 640px) {
+  .workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-toggle { flex-wrap: wrap; }
+  .workflow-progress__disclosure[data-measurement] .workflow-progress__disclosure-toggle > span:first-child { flex-basis: 11rem; }
+}
 .workflow-progress__stage-information { border-block-start: 1px solid var(--color-border); font-size: var(--text-sm); }
 .workflow-progress__stage-information > summary { padding-block: var(--space-3); font-weight: 600; cursor: pointer; }
 .workflow-progress__stage-information > summary:focus-visible { outline: 2px solid var(--color-brand-violet); outline-offset: 2px; }
@@ -220,4 +304,29 @@
 
 @media (prefers-reduced-motion: reduce) {
   .workflow-progress__stage { transition: none; }
+}
+
+.workflow-progress__floor-heading--designer {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-2) var(--space-4);
+}
+
+.workflow-progress__current-timer--inline {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+  text-align: start;
+}
+
+.workflow-progress__current-timer--inline .workflow-progress__deadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-block-size: 0;
+  text-align: start;
 }

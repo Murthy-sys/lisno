@@ -37,7 +37,7 @@ function versionConflict(): ApiError {
   return new ApiError(409, "WORKFLOW_TIMELINES_VERSION_CONFLICT", "Timeline configuration changed. Reload the latest values before saving again.");
 }
 
-async function readConfiguration(repository: AppRepository): Promise<WorkflowTimelineConfiguration> {
+export async function readWorkflowTimelineConfiguration(repository: AppRepository): Promise<WorkflowTimelineConfiguration> {
   const record = await repository.findWorkflowTimelineConfiguration();
   return record ? { ...record, matrices: calculateWorkflowTimelines(record.bases) } : defaultWorkflowTimelines();
 }
@@ -46,7 +46,7 @@ export function createWorkflowTimelinesService(repository: AppRepository, audit:
   return {
     async read(actor) {
       await currentActor(repository, actor);
-      return readConfiguration(repository);
+      return readWorkflowTimelineConfiguration(repository);
     },
     async update(actor, input) {
       try {

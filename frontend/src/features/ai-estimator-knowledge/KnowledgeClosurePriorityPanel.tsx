@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Radio } from "../../components/ui/Field";
@@ -9,9 +9,15 @@ import { commitKnowledgeSectionMutation, invalidateKnowledgeSectionMutation } fr
 import { knowledgeQueryKeys } from "./knowledgeQueryKeys";
 import { knowledgeOverviewPayloadForUpdate } from "./knowledgeSectionPayload";
 import type { KnowledgeItemDetail, KnowledgeSectionEnvelope, KnowledgeJsonObject } from "./knowledgeTypes";
+import { PRIORITY_WORKING_DAYS } from "../../../../shared/knowledge/closurePriorityDeadline";
 
 const priorities = ["P1", "P2", "P3"] as const;
 type Priority = typeof priorities[number];
+const priorityWorkingDays: Record<Priority, number> = {
+  P1: PRIORITY_WORKING_DAYS.p1,
+  P2: PRIORITY_WORKING_DAYS.p2,
+  P3: PRIORITY_WORKING_DAYS.p3
+};
 type Overview = KnowledgeSectionEnvelope<KnowledgeJsonObject>;
 
 export interface ClosureEditorHandle {
@@ -31,6 +37,7 @@ export const KnowledgeClosurePriorityPanel = forwardRef<ClosureEditorHandle, {
   onUnknownOutcomeChange: (unknown: boolean) => void;
 }>(function KnowledgeClosurePriorityPanel({ item, overview, editable, revisionRetired, onBeginEdit, onReleaseRevision, onDirtyChange, onSavingChange, onUnknownOutcomeChange }, ref) {
   const client = useQueryClient();
+  const targetId = useId();
   const [edit, setEdit] = useState<{ choice: Priority; base: Overview } | null>(null);
   const [recovery, setRecovery] = useState<"conflict" | "unknown" | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -125,12 +132,12 @@ export const KnowledgeClosurePriorityPanel = forwardRef<ClosureEditorHandle, {
   return <>
     <fieldset className="ui-fieldset knowledge-overview__client-visibility" role="radiogroup" disabled={!editable || busy || invalid || Boolean(recovery)}>
       <legend>Closure priority</legend>
-      <div className="ui-radio-group">{priorities.map(value => <label className="knowledge-overview__visibility-option" key={value}><Radio value={value} name="closure-priority" checked={selected === value} onChange={() => {
+      <div className="ui-radio-group">{priorities.map(value => <label className="knowledge-overview__visibility-option" key={value}><Radio value={value} name="closure-priority" aria-label={value} aria-describedby={`${targetId}-${value}`} checked={selected === value} onChange={() => {
         if (value === savedValue) onReleaseRevision?.();
         else onBeginEdit?.();
         setEdit(value === savedValue ? null : { choice: value, base });
         setError(""); setNotice("");
-      }} /><span>{value}</span></label>)}</div>
+      }} /><span>{value} <span id={`${targetId}-${value}`}><span aria-hidden="true">· </span>Less than {priorityWorkingDays[value]} working days</span></span></label>)}</div>
     </fieldset>
     {invalid ? <InlineMessage tone="error" role="alert">The saved closure priority is invalid.</InlineMessage> : selected === undefined ? <p>No closure priority selected.</p> : null}
     {editable ? <Button disabled={!edit || invalid || busy || Boolean(recovery && !confirm)} onClick={() => void save()}>Save closure priority</Button> : <p>Closure priority is read-only.</p>}

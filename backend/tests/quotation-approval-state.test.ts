@@ -6,6 +6,7 @@ import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientRevi
 import { ProjectModel } from "../src/models/Project.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import {
+  readDesignerRemovableLineIds,
   resolveCurrentQuotationApproval,
   resolveQuotationApprovalFromRounds
 } from "../src/services/quotation-approval-state.service.js";
@@ -435,6 +436,33 @@ describe("effective current quotation approval", () => {
       expect(operations).toEqual(["rounds:start", "rounds:end", "project:start", "project:end"]);
     } finally {
       vi.restoreAllMocks();
+    }
+  });
+});
+
+describe("Designer draft removal identity", () => {
+  it.each(["version-derived", "duplicate across inclusion states"] as const)("rejects a %s approved line identity", async invalidIdentity => {
+    const { estimate, preRound } = fixture();
+    const approvedLine = { ...preRound.estimateSnapshot.lineItems[0], id: "approved-line" };
+    preRound.estimateSnapshot.lineItems = invalidIdentity === "version-derived"
+      ? [{ ...approvedLine, id: `legacy-estimate-line:${estimateId}:3:0` }]
+      : [approvedLine, { ...approvedLine, included: false }];
+    preRound.sourceDigest = quotationSnapshotDigest(preRound.estimateSnapshot);
+    preRound.salesApproval.sourceDigest = preRound.sourceDigest;
+    estimate.leadId = preRound.leadId = "lead-quotation-state";
+    materiallyRevise(estimate);
+    estimate.lineItems = [approvedLine, { ...approvedLine, id: "working-addition" }];
+    const approval = resolve(estimate, [preRound]);
+    expect(approval.quotationApprovalState).toBe("revision_draft");
+
+    const findRound = vi.spyOn(EstimateClientReviewRoundModel, "findOne").mockReturnValue({
+      select: () => ({ lean: async () => preRound })
+    } as never);
+    try {
+      await expect(readDesignerRemovableLineIds(estimate, approval)).resolves.toEqual([]);
+      expect(findRound).toHaveBeenCalledWith(expect.objectContaining({ _id: "pre-round", estimateId, projectId, leadId: estimate.leadId }));
+    } finally {
+      findRound.mockRestore();
     }
   });
 });

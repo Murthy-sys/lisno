@@ -38,6 +38,9 @@ interface Room {
 }
 
 type PmcToggleTarget = { pricingMode: EstimatePricingMode; classification: EstimateClassification };
+export const getPmcToggleTarget = (line: ConfiguredLineDraft): PmcToggleTarget => line.pricingMode === "pmc"
+  ? { pricingMode: "sub_vendor", classification: "standard" }
+  : { pricingMode: "pmc", classification: "special" };
 
 const itemCount = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 const vendorCurrency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
@@ -107,9 +110,6 @@ export function ConfiguredEstimateBuilder({
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const tierInfoTriggerRef = useRef<HTMLButtonElement>(null);
   const [tierInfo, setTierInfo] = useState<{ context: string; scope: ConfiguredTierGroupScope } | null>(null);
-  const getPmcToggleTarget = (line: ConfiguredLineDraft): PmcToggleTarget => line.pricingMode === "pmc"
-    ? { pricingMode: "sub_vendor", classification: "standard" }
-    : { pricingMode: "pmc", classification: "special" };
   const modeChangeRestriction = !editable ? "This estimate is read-only."
     : !pricingModeEditable ? "Your access at this estimate stage does not allow pricing mode changes."
     : availableItemsState === "error" || availableItemsState === "stale" ? "Refresh available items to load current pricing."
@@ -632,7 +632,7 @@ function ConfiguredLineCustomization({ line, disabled, onChange, showCostingStat
   </fieldset>;
 }
 
-function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy, customCostingAction }: {
+export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy, customCostingAction }: {
   modeChangeRestriction?: string;
   getPmcToggleTarget: (line: ConfiguredLineDraft) => PmcToggleTarget;
   line: ConfiguredLineDraft;
@@ -690,6 +690,7 @@ function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassi
   const selectedTier = line.rateSource === "configuration" || line.rateSource === "designer_approved" ? line.modeTier ?? "signature" : null;
   const required = line.included && Boolean(requiredBy?.length);
   const step = 10 ** -line.uomDecimalScale;
+  const quantityEditable = editable && !line.sourceMissing;
   const changeQuantity = (direction: -1 | 1) => {
     const units = Math.round((Number.isFinite(line.quantity) ? line.quantity : 0) / step);
     const minimum = line.included ? 1 : 0;
@@ -710,12 +711,12 @@ function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassi
       onTogglePmc={() => { if (!pmcUnavailableReason) onUpdateLine(line.key, getPmcToggleTarget(line)); }}
       onChange={() => {}} /> : null}
     fields={<>
-      {line.dimensionsMandatory ? <div className="configured-estimate-line__quantity configured-estimate-line__quantity--calculated"><span>Qty</span><output aria-label={`Quantity (${line.uomName}) for ${label}`}>{Number.isFinite(line.quantity) && !configuredDimensionsIssue(line) ? line.quantity : "Pending"}</output></div> : <label className="configured-estimate-line__quantity"><span>Qty</span><span className="configured-estimate-line__stepper"><button type="button" aria-label={`Decrease quantity for ${label}`} disabled={!editable || !Number.isFinite(line.quantity) || line.quantity <= (line.included ? step : 0)} onClick={() => changeQuantity(-1)}>−</button><input type="number" min={line.included ? step : 0} step={step} value={Number.isFinite(line.quantity) ? line.quantity : ""} disabled={!editable} aria-label={`Quantity (${line.uomName}) for ${label}`} aria-invalid={quantityInvalid || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined} onChange={(event) => onUpdateLine(line.key, { quantity: event.target.value === "" ? Number.NaN : Number(event.target.value) })} /><button type="button" aria-label={`Increase quantity for ${label}`} disabled={!editable} onClick={() => changeQuantity(1)}>+</button></span></label>}
+      {line.dimensionsMandatory ? <div className="configured-estimate-line__quantity configured-estimate-line__quantity--calculated"><span>Qty</span><output aria-label={`Quantity (${line.uomName}) for ${label}`}>{Number.isFinite(line.quantity) && !configuredDimensionsIssue(line) ? line.quantity : "Pending"}</output></div> : <label className="configured-estimate-line__quantity"><span>Qty</span><span className="configured-estimate-line__stepper"><button type="button" aria-label={`Decrease quantity for ${label}`} disabled={!quantityEditable || !Number.isFinite(line.quantity) || line.quantity <= (line.included ? step : 0)} onClick={() => changeQuantity(-1)}>−</button><input type="number" min={line.included ? step : 0} step={step} value={Number.isFinite(line.quantity) ? line.quantity : ""} disabled={!quantityEditable} aria-label={`Quantity (${line.uomName}) for ${label}`} aria-invalid={quantityInvalid || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined} onChange={(event) => onUpdateLine(line.key, { quantity: event.target.value === "" ? Number.NaN : Number(event.target.value) })} /><button type="button" aria-label={`Increase quantity for ${label}`} disabled={!quantityEditable} onClick={() => changeQuantity(1)}>+</button></span></label>}
       <label className="configured-estimate-line__rate" htmlFor={inputId}><span aria-hidden="true">Rate</span><span className="sr-only">{aggregateOnly ? "Price including margin" : "Selling rate"} (₹/{line.uomName}) for {label}, including 18% GST</span><input id={inputId} type="text" inputMode="decimal" value={displayPriceOverflow ? "Too large" : rateInvalid ? line.rateInput : formatRateInput(grossUnitPrice)} disabled aria-label={`${aggregateOnly ? "Price including margin" : "Selling rate"} (₹/${line.uomName}) for ${label}, including 18% GST`} aria-invalid={rateInvalid || rateRequired || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : rateInvalid || rateRequired ? `${inputId}-message` : undefined} /></label>
       <div className="configured-estimate-line__amount"><span>{includedPmc ? "Lisno total incl. GST" : "Total"}{line.included ? "" : " · Not included"}</span><output aria-label={line.included ? `Amount for ${label}, including 18% GST` : `Preview amount for ${label}, including 18% GST, not included in totals`} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined}>{amountTooLarge ? "Too large" : grossAmount === null ? "Pending" : moneyPaise(grossAmount)}</output></div>
       <EstimateLineActions name={line.mainLineName} disabled={!editable || !selectionEditable || required || !line.included && !configuredLineCanInclude(line)} included={line.included}
         onToggle={() => onUpdateLine(line.key, { included: !line.included })}
-        onResetQuantity={line.dimensionsMandatory ? undefined : () => onUpdateLine(line.key, { quantity: 1 })} />
+        onResetQuantity={line.dimensionsMandatory || !quantityEditable ? undefined : () => onUpdateLine(line.key, { quantity: 1 })} />
     </>}>
     {custom && line.included && line.itemType === "main_line" ? customCostingAction : null}
     {required ? <p className="configured-estimate-line__message">Required by {requiredBy!.join(", ")}. Remove the source item first to exclude this item.</p> : null}
@@ -728,7 +729,7 @@ function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassi
     {line.estimateNotes?.map((note, index) => <small key={index}>{note}</small>)}
     {sourceStatus === "draft" || sourceStatus === "inactive" ? <small className="configured-estimate-line__source">{sourceStatus === "draft" ? "Draft" : "Inactive"} source</small> : null}
     {componentCalculated && !aggregateOnly ? <small className="configured-estimate-line__component-rate">Calculated from configured components.</small> : line.rateSource === "manual" ? <small className="configured-estimate-line__component-rate">Saved price</small> : null}
-    {line.dimensionsMandatory ? <EstimateDimensionsFields compact label={label} dimensions={line.dimensions} rule={line.dimensionRule} quantityUnit={line.uomName} disabled={!editable}
+    {line.dimensionsMandatory ? <EstimateDimensionsFields compact label={label} dimensions={line.dimensions} rule={line.dimensionRule} quantityUnit={line.uomName} disabled={!quantityEditable}
       needsReview={line.dimensionsNeedReview} onChange={dimensions => onUpdateLine(line.key, { dimensions })}
       onConfirm={() => onUpdateLine(line.key, { dimensionsNeedReview: false, uomNeedsQuantityReview: false, previousUomName: undefined })} /> : null}
     {line.included && line.pricingMode === "in_house" && !aggregateOnly && line.inHouseComponents !== undefined ? <div className="configured-estimate-line__options">

@@ -37,6 +37,7 @@ export interface WorkflowEstimateApproval {
   estimateSnapshot?: EstimateClientReviewSnapshot;
   proofValid?: boolean;
   submittedById?: string;
+  salesRevisionRequest?: import("../services/sales-estimate-revision.service.js").SalesEstimateRevisionRequest;
   salesApproval?: import("./estimation-lifecycle.js").SalesQuotationApproval | null;
   id: string;
   estimateId: string;

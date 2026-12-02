@@ -1,0 +1,7 @@
+# Designer project header layout
+
+Redesign the selected project header in DesignerDesignPlanTasksPage to follow the supplied reference. The current panel already shows the project name and ID, assignment status, project status action, client, next action, estimate link and quotation approval notice. Use these existing data sources.
+
+On desktop, place the project identity on the left in a light green header with a building icon and Design Flow label. Align the assignment status, current task summary and Add / Edit estimate items action on the right. Use the existing project status control for task navigation and display the actual stage, owner and task count when available. Keep the current estimate link destination and permission checks, including the read-only labels. Display the client and next action in a second row, then show the initial estimate approval notice as a green confirmation banner when the current state warrants it. Preserve any change request, key collection information and other notices where applicable.
+
+Scope changes to the selected Designer project header. Use existing typography, controls and colors. On mobile, stack groups in reading order, allow long names and status text to wrap, and preserve keyboard access and visible focus. Verify assigned and other real project states, read-only access, quotation approval changes and task navigation at desktop and mobile widths. No API or workflow changes are planned.

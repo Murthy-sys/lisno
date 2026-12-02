@@ -3,5 +3,7 @@ export type {
   DesignSignoffSource,
   DesignSignoffSummary,
   DesignSignoffView,
-  DesignSignoffCommand
+  DesignSignoffCommand,
+  ClientDesignSignoffCommand,
+  ClientDesignSignoffView
 } from "../../backend/src/contracts/design-signoff";

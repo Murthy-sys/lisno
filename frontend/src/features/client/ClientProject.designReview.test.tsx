@@ -15,7 +15,7 @@ import * as designApi from "../leads/estimateDesignApi";
 import * as clientApi from "./clientApi";
 import { ClientProject } from "./ClientProject";
 
-const auth = vi.hoisted(() => ({ user: { id: "client-a", role: "client" }, status: "authenticated", reviewSession: { id: "session-a" } }));
+const auth = vi.hoisted(() => ({ user: { id: "client-a", role: "client" }, status: "authenticated", authorization: null, reviewSession: { id: "session-a" } }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => auth }));
 vi.mock("../project-status/ProjectStatusButton", () => ({ ProjectStatusButton: () => null }));
 vi.mock("../workflow/KeyCollectionHeader", () => ({ KeyCollectionHeader: () => null }));

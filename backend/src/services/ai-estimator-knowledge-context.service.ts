@@ -200,7 +200,6 @@ async function resolveContext(
   const basket = asRow(basketDocument);
   const revision = asRow(revisionDocument);
   if (!basket || !revision) unresolvedCore();
-  if (revision.category === "material") throw new ApiError(409, "MATERIAL_CONFIGURATION_NOT_PRICEABLE", "Material configuration is not available for Work pricing.");
   const basketQuality = await readBasketQualityRevision(basket, session);
 
   const sections = new Map<KnowledgeSectionKey, Row>();
@@ -225,6 +224,9 @@ async function resolveContext(
 
   const overview = projectedPayloads.get("overview")!;
   const advanced = projectedPayloads.get("advanced")!;
+  if (revision.category === "material" && !optionalString(overview.uomId)) {
+    throw new ApiError(409, "MATERIAL_CONFIGURATION_NOT_PRICEABLE", "Configure a Work unit on this Main Line before pricing it.");
+  }
   const analysisAdvanced = sections.get("advanced")?.applicability === "configured"
     ? structuredClone(advanced) : {};
   const resolvedPriority = sections.get("overview")?.applicability === "configured"

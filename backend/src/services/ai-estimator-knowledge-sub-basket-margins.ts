@@ -7,7 +7,7 @@ export { planMarginDecision } from "../domain/ai-estimator-knowledge-margin-deci
 export type { SubBasketMarginLine } from "../domain/ai-estimator-knowledge-margin-matrix.js";
 import { loadPendingMarginEdits } from "./ai-estimator-knowledge-margin-history.js";
 import { selectCurrentMainLineRevision } from "../domain/ai-estimator-knowledge-current-revision.js";
-import { knowledgeModeTierPayload, projectKnowledgeModeTierSection, type KnowledgeModeConfigurationScope } from "../domain/ai-estimator-knowledge-mode-tiers.js";
+import { KNOWLEDGE_MODE_CONFIGURATION_SCOPES, knowledgeModeTierPayload, projectKnowledgeModeTierSection, type KnowledgeModeConfigurationScope } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { SUB_BASKET_MARGIN_MODES, comparableInHouseMarginRanges, configuredInHouseMarginRanges, subBasketMarginRanges, subBasketDefaultModeCalculations, subBasketMarginPatchUnavailableReason, validSubBasketMarginRanges, withSubBasketMarginDefaults } from "../domain/ai-estimator-knowledge-sub-basket-margins.js";
 import { validateKnowledgeSectionPayload } from "../domain/ai-estimator-knowledge-validation.js";
 import { ApiError } from "../middleware/errors.js";
@@ -49,7 +49,8 @@ async function loadMarginRows(basketId: string, subBasketId: string, session: Cl
     return { line, revision: revision && revision.mainLineId === line._id && revision.status === selected?.status ? revision : null,
       section: section && section.mainLineId === line._id ? section : null };
   });
-  const workLines = lines.filter(({ revision }) => revision?.category !== "material");
+  const workLines = lines.filter(({ revision, section }) => revision?.category !== "material" ||
+    Boolean(section && KNOWLEDGE_MODE_CONFIGURATION_SCOPES.some(scope => projectKnowledgeModeTierSection(section, scope).applicability === "configured")));
   await loadPendingMarginEdits(workLines, { basketId, subBasketId }, session);
   return { basket, subBasket, lines: workLines };
 }

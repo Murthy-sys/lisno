@@ -8,7 +8,10 @@ const date = { type: "string", format: "date" };
 const ids = { type: "array", items: text };
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object", additionalProperties: false, required, properties });
 const json = (name: string) => ({ required: true, content: { "application/json": { schema: ref(name) } } });
-const page = (name: string, extra: Record<string, unknown> = {}) => object({ items: { type: "array", items: ref(name) }, total: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: integer, ...extra });
+const page = (name: string, extra: Record<string, unknown> = {}, optional: Record<string, unknown> = {}) => {
+  const required = { items: { type: "array", items: ref(name) }, total: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: integer, ...extra };
+  return object({ ...required, ...optional }, Object.keys(required));
+};
 const actions = ["setup", "acknowledge", "propose_schedule", "confirm_schedule", "report", "submit", "verify", "request_changes", "hold", "resume"];
 const updateType = { ...text, enum: ["started", "progress", "hold", "completed"] };
 const command = object({ updateType, action: { ...text, enum: actions }, expectedVersion: integer, idempotencyKey: { ...text, minLength: 8, maxLength: 128 },
@@ -16,6 +19,7 @@ const command = object({ updateType, action: { ...text, enum: actions }, expecte
   progress: { type: "integer", minimum: 0, maximum: 100 }, status: { ...text, enum: ["not_started", "in_progress", "blocked"] }, startDate: date, finishDate: date, reviewDate: date, submissionId: text, imageIds: { ...ids, maxItems: 20, uniqueItems: true }
 }, ["action", "expectedVersion", "idempotencyKey"]);
 const policyFields = { timezone: text, reminderTime: { ...text, pattern: "^[0-2][0-9]:[0-5][0-9]$" }, deadlineTime: text, escalationTime: text, effectiveDate: date };
+const priorityDeadline = object({ priority: { ...text, enum: ["p1", "p2", "p3"] }, startedAt: dateTime, originalDueAt: dateTime, timezone: text, completedAt: { ...dateTime, nullable: true }, status: { ...text, enum: ["on_track", "overdue", "completed_on_time", "completed_late"] } });
 const counts = object(Object.fromEntries(["total", "open", "reported", "verified", "clientAccepted", "missing", "blocked", "overdue", "awaitingVerification", "setupRequired"].map(key => [key, integer])));
 export const EXECUTION_SCHEMAS = {
   ExecutionCommand: { ...command, description: "Validated per action: schedule actions require dates; reports require status, progress and note. Optional report updateType accepts started (in_progress at 0%, only before work starts), progress (in_progress with current photos), hold (blocked at unchanged progress with a reason), or completed (in_progress at 100% with current photos, atomically submitted for Project Manager verification). Typed progress may keep the same percentage; downward corrections require a reason. Legacy blocked reports require reason and nextAction; typed hold requires only reason. Typed progress requires explicit current-round imageIds. All completion submissions and verification require current-round photos; stored photo exemptions do not satisfy this requirement. The obsolete exempt_evidence action is rejected, including retries. Reviews require the exact submissionId. Every mutation checks current identity, source, role, scope and expectedVersion." },
@@ -29,6 +33,7 @@ export const EXECUTION_SCHEMAS = {
     ...Object.fromEntries(["id", "projectId", "projectName", "vendorId", "vendorName", "orderId", "orderNumber", "lineId", "sourceLineItemKey", "itemName", "roomName", "description", "legacyStatus", "latestNote"].map(key => [key, text])),
     ...Object.fromEntries(["scopeType", "mainBasketId", "mainBasketName", "subBasketId", "subBasketName", "mainLineId", "uomCode"].map(key => [key, nullableText])),
     orderRevision: integer, sourceAvailable: { type: "boolean" }, quantityMilliUnits: { ...integer, nullable: true }, originalTargetDate: { ...date, nullable: true }, timezone: text,
+    priorityDeadline: { ...priorityDeadline, nullable: true },
     tracking: { ...text, enum: ["setup_required", "tracked", "legacy_review"] }, version: integer, executionRound: integer,
     status: { ...text, enum: ["assigned", "awaiting_schedule", "not_started", "in_progress", "blocked", "awaiting_verification", "site_verified", "awaiting_client", "changes_requested", "client_approved", "superseded"] }, progress: { type: "integer", minimum: 0, maximum: 100 },
     latestVendorReport: { allOf: [ref("ExecutionVendorReport")], nullable: true },
@@ -41,7 +46,7 @@ export const EXECUTION_SCHEMAS = {
     evidenceExemption: { ...object({ reason: text, grantedById: text }), nullable: true, deprecated: true, description: "Always null. Photo exemptions are disabled; historical records remain available in audit history." }, imageIds: ids, daily: ref("ExecutionDailyStatus"), flags: ids,
     nextOwner: { ...text, enum: ["vendor", "site_manager", "program_manager", "client", "super_admin", "none"] }, allowedActions: { type: "array", items: { ...text, enum: actions } }, canSubmitToClient: { type: "boolean" }
   }),
-  ExecutionPage: page("ExecutionWork", { project: { allOf: [ref("ExecutionProjectMetadata")], nullable: true }, projectCounts: { allOf: [ref("ExecutionCounts")], nullable: true }, counts: ref("ExecutionCounts"), policy: { allOf: [ref("ExecutionPolicy")], nullable: true }, canManagePolicy: { type: "boolean" } }),
+  ExecutionPage: page("ExecutionWork", { project: { allOf: [ref("ExecutionProjectMetadata")], nullable: true }, projectCounts: { allOf: [ref("ExecutionCounts")], nullable: true }, counts: ref("ExecutionCounts"), policy: { allOf: [ref("ExecutionPolicy")], nullable: true }, canManagePolicy: { type: "boolean" } }, { unissuedPriorityDeadlines: { type: "array", items: object({ id: text, mainLineId: text, sourceLineItemKey: text, itemName: text, roomName: text, priorityDeadline }) } }),
   ExecutionProject: object({ projectNumber: PROJECT_NUMBER_SCHEMA, id: text, name: text, status: text, counts: ref("ExecutionCounts") }),
   ExecutionDeliveryHealth: object({ schedulerEnabled: { type: "boolean" }, accessDeliveryEnabled: { type: "boolean" }, lastSchedulerSuccessAt: { ...dateTime, nullable: true }, lastSchedulerFailureCode: nullableText, pendingEmails: integer, failedEmails: integer }),
   ExecutionPortfolio: page("ExecutionProject", { deliveryHealth: { allOf: [ref("ExecutionDeliveryHealth")], nullable: true, description: "Super Admin only. Other roles receive null." } }),

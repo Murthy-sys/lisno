@@ -1,4 +1,5 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "sales_design_handoff_acknowledged",
   "material_selection_action_recorded",
   "procurement_lifecycle_action_recorded",
   "workflow_timelines_updated",
@@ -129,6 +130,8 @@ export const PASSWORD_RESET_AUDIT_ACTIONS = [
 
 export const ESTIMATE_CLIENT_REVIEW_AUDIT_ACTIONS = [
   "estimate_client_review_published",
+  "estimate_sales_revision_requested",
+  "estimate_sales_revision_withdrawn",
   "estimate_email_delivery_sent",
   "estimate_email_delivery_failed",
   "estimate_email_retry_requested",
@@ -301,6 +304,7 @@ export const AUDIT_ACTIONS = [
   "procurement_basket_source_reconciled",
   "design_plan_scope_reconciled",
   "design_plan_signed_off",
+  "client_design_signed_off",
   "estimate_custom_cost_request_created",
   "estimate_custom_cost_request_cancelled",
   "estimate_custom_cost_request_decided",

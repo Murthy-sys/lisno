@@ -10,6 +10,7 @@ import { UserModel } from "../src/models/User.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
 import { createDesignerAssignmentService, readDesignerAssignmentEvidence } from "../src/services/designer-assignment.service.js";
+import { createProjectService } from "../src/services/project.service.js";
 import { createProjectWorkflowService } from "../src/services/project-workflow.service.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
@@ -75,6 +76,105 @@ async function requestAssignment(target = designer, key = "request-1") {
 const accept = (id: string, target = designer, key = "accept-1") => service().decideRequest(target, id, { expectedVersion: 1, decision: "accept", idempotencyKey: key });
 
 describe("transactional Designer assignment requests", () => {
+  it("uses approved Main Line occurrences and timeline for existing invitations without exposing prices", async () => {
+    const s = await fixture();
+    const round = await EstimateClientReviewRoundModel.findById("pre-round").lean();
+    const line = (name: string, quantity: number, amountPaise: number, customizationType = "standard") => ({
+      source: "configuration", itemType: "main_line", customizationType, mainLineId: name, mainLineName: name,
+      unit: "m", quantity, included: true, amountPaise
+    });
+    const snapshot = { ...round!.estimateSnapshot, location: "Kothrud, Pune",
+      rooms: [{ id: "living", label: "Living Room" }, { id: "bedroom", name: "Bedroom" }], lineItems: [
+      { ...line("Approved wardrobe", 1, 4_000_000), roomId: "living" },
+      { ...line("Approved lighting", 2, 5_500_000), itemType: "temporary", roomName: "Kitchen" },
+      { ...line("Approved wardrobe", 4, 0), roomId: "bedroom" },
+      line("Approved Custom", 3, 500_000, "custom"),
+      { ...line("Excluded", 9, 8_000_000), included: false },
+      { ...line("Hidden lighting", 1, 0), itemType: "temporary", clientVisible: false }
+    ], subtotal: 100_000, subtotalPaise: 10_000_000, gst: 18_000, gstPaise: 1_800_000, total: 118_000, totalPaise: 11_800_000 };
+    const sourceDigest = quotationSnapshotDigest(snapshot);
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "pre-round" as never },
+      { $set: { estimateSnapshot: snapshot, sourceDigest, "salesApproval.sourceDigest": sourceDigest } });
+    await EstimateModel.collection.updateOne({ _id: "estimate" as never }, { $set: { "estimation.pricedRevision": 2 } });
+    await ProjectModel.updateOne({ _id: "project" }, { $set: { location: " " } });
+    const request = await requestAssignment();
+    const newPreview = (await s.listInbox(designer)).items[0]!;
+    expect(newPreview.approvedMainLines?.map(item => item.name)).toEqual([
+      "Approved wardrobe", "Approved lighting", "Approved wardrobe", "Approved Custom"
+    ]);
+    await DesignerAssignmentRequestModel.collection.updateOne({ _id: request.id as never },
+      { $unset: { "safePreview.approvedMainLines": "", "safePreview.designWorkdays": "" }, $set: { "safePreview.projectLocation": null } });
+
+    const preview = (await s.listInbox(designer)).items[0]!;
+    expect(preview).toMatchObject({ projectLocation: "Kothrud, Pune", preferredLanguage: "hindi",
+      approvedMainLines: [
+        { name: "Approved wardrobe", roomName: "Living Room", quantity: 1, unit: "m" },
+        { name: "Approved lighting", roomName: "Kitchen", quantity: 2, unit: "m" },
+        { name: "Approved wardrobe", roomName: "Bedroom", quantity: 4, unit: "m" },
+        { name: "Approved Custom", roomName: null, quantity: 3, unit: "m" }
+      ],
+      designWorkdays: { status: "calculated", workdays: 21 }
+    });
+    expect(JSON.stringify(preview)).not.toMatch(/amountPaise|subtotal|sourceDigest|Excluded|Hidden lighting/u);
+    expect((await s.listInbox(replacement)).items).toEqual([]);
+    const savedWorkdays = { status: "calculated", workdays: 23 };
+    await DesignerAssignmentRequestModel.collection.updateOne({ _id: request.id as never }, { $set: {
+      "safePreview.approvedMainLines": preview.approvedMainLines?.filter(item => item.name !== "Approved lighting"),
+      "safePreview.designWorkdays": savedWorkdays
+    } });
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      approvedMainLines: preview.approvedMainLines, designWorkdays: savedWorkdays
+    });
+    // A complete older list still needs room enrichment, even if the request
+    // is now blocked by a newer working estimate.
+    const roomlessRows = preview.approvedMainLines!.map(({ roomName: _roomName, ...item }) => item);
+    await DesignerAssignmentRequestModel.collection.updateOne({ _id: request.id as never },
+      { $set: { "safePreview.approvedMainLines": roomlessRows } });
+    await EstimateModel.updateOne({ _id: "estimate" }, { $inc: { version: 1 } });
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      canDecide: false, blockedReason: expect.any(String), approvedMainLines: preview.approvedMainLines,
+      designWorkdays: savedWorkdays
+    });
+
+    // A changed snapshot digest prevents enrichment, leaving only the safe
+    // stored rows and their captured workdays.
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "pre-round" as never },
+      { $set: { "estimateSnapshot.rooms.0.label": "Unverified room" } });
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      canDecide: false, approvedMainLines: roomlessRows, designWorkdays: savedWorkdays
+    });
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "pre-round" as never },
+      { $set: { "estimateSnapshot.rooms.0.label": "Living Room" } });
+    const declined = await s.decideRequest(designer, request.id,
+      { decision: "decline", expectedVersion: 1, idempotencyKey: "decline-legacy" });
+    expect(declined).toMatchObject({ status: "declined", projectLocation: "Kothrud, Pune",
+      approvedMainLines: preview.approvedMainLines, designWorkdays: savedWorkdays });
+    expect((await s.listInbox(designer, { status: "declined" })).items).toEqual([declined]);
+  });
+
+  it("recovers a confirmed city for older blocked invitations without a saved location", async () => {
+    const s = await fixture();
+    const request = await requestAssignment();
+    await DesignerAssignmentRequestModel.collection.updateOne({ _id: request.id as never },
+      { $set: { "safePreview.projectLocation": " " } });
+    await EstimateModel.updateOne({ _id: "estimate" }, { $inc: { version: 1 } });
+
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      projectLocation: "Pune", canDecide: false, blockedReason: expect.any(String)
+    });
+
+    await ProjectModel.updateOne({ _id: "project" }, { $set: { cityName: null, cityKey: null } });
+    await LeadModel.updateOne({ _id: "lead" }, { $set: { cityName: "Pune", cityKey: "pune" } });
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      projectLocation: "Pune", canDecide: false
+    });
+
+    await LeadModel.updateOne({ _id: "lead" }, { $set: { projectId: null } });
+    expect((await s.listInbox(designer)).items[0]).toMatchObject({
+      projectLocation: null, canDecide: false
+    });
+  });
+
   it("keeps a pending request private and activates all assignment effects exactly once on acceptance", async () => {
     const s = await fixture();
     const request = await requestAssignment();
@@ -91,6 +191,10 @@ describe("transactional Designer assignment requests", () => {
     await expect(s.decideRequest(admin, request.id, { expectedVersion: 1, decision: "accept", idempotencyKey: "wrong" })).rejects.toMatchObject({ status: 403 });
     const accepted = await accept(request.id);
     expect(accepted).toMatchObject({ status: "accepted", version: 2, canDecide: false });
+    expect(accepted.designWorkdays).toEqual(preview.designWorkdays);
+    expect(await DesignerAssignmentRequestModel.findById(request.id).lean()).toMatchObject({
+      acceptedDesignTiming: { duration: preview.designWorkdays, timezone: "Asia/Kolkata" }
+    });
     const project = await ProjectModel.findById("project").lean();
     const task = await ProjectWorkflowTaskModel.findOne({ estimateId: "estimate" }).lean();
     expect(project).toMatchObject({ primaryDesignerId: designer.id, assignedDesignerIds: [designer.id], secondaryDesignerIds: [], designTeamVersion: 1 });
@@ -98,7 +202,18 @@ describe("transactional Designer assignment requests", () => {
     expect(await EstimateModel.findById("estimate").lean()).toMatchObject({ designPlanDesignerId: designer.id, designPlanAssignedById: admin.id, designPlanAssignedAt: NOW });
     expect(await LeadModel.findById("lead").lean()).toMatchObject({ nextAction: "Complete Internal Kick off" });
     expect(task).toMatchObject({ assigneeUserId: designer.id, openedAt: NOW });
-    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({ pendingRequests: [], acceptedRequest: { id: request.id, designerId: designer.id } });
+    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({
+      pendingRequests: [],
+      acceptedRequest: { id: request.id, designerId: designer.id, acceptedAt: NOW.toISOString() },
+      designTiming: { duration: preview.designWorkdays, timezone: "Asia/Kolkata" }
+    });
+    const projects = createProjectService(createMongoRepository(), audit, () => clock);
+    const readWorkflow = (user: PublicUser) => runWithHumanOperation("GET /projects/:projectId/design-workflow", () => projects.designWorkflow(user, "project"));
+    expect((await readWorkflow(designer)).designerHandoff?.designCountdown).toMatchObject({
+      workdays: preview.designWorkdays!.workdays, status: "running", serverNow: NOW.toISOString()
+    });
+    expect((await readWorkflow(actor("client", "client"))).designerHandoff?.designCountdown).toBeUndefined();
+    await expect(readWorkflow(replacement)).rejects.toMatchObject({ status: 404 });
     const assignmentAudit = await AuditEventModel.findOne({ action: "design_plan_designer_assigned" }).lean();
     expect(assignmentAudit).toMatchObject({ actorId: designer.id, newValues: { proposedById: admin.id, nextAction: "Complete Internal Kick off" } });
     clock = new Date(NOW.getTime() + 86400000);
@@ -106,6 +221,21 @@ describe("transactional Designer assignment requests", () => {
     expect(await ProjectWorkflowTaskModel.findById(task!._id).lean()).toEqual(task);
     expect(await AuditEventModel.countDocuments({ action: "designer_assignment_accepted" })).toBe(1);
     expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(1);
+  });
+
+  it("uses the same verified approval to recover workdays in legacy accepted requests and workspace evidence", async () => {
+    const s = await fixture();
+    const request = await requestAssignment();
+    const accepted = await accept(request.id);
+    await DesignerAssignmentRequestModel.updateOne({ _id: request.id }, {
+      $unset: { acceptedDesignTiming: "", "safePreview.designWorkdays": "" }
+    });
+    const replay = await accept(request.id);
+    expect(replay.designWorkdays).toEqual(accepted.designWorkdays);
+    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({
+      acceptedRequest: { acceptedAt: NOW.toISOString() },
+      designTiming: { duration: replay.designWorkdays, timezone: "Asia/Kolkata" }
+    });
   });
 
   it("ranks distinct current workload before language and city and paginates after ordering", async () => {

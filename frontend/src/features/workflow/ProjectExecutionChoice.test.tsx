@@ -45,6 +45,23 @@ beforeEach(() => {
 });
 
 describe("ProjectExecutionChoice", () => {
+  it.each(EXECUTION_CHOICE_OPTIONS)("omits Production from the saved Client sequence for $label", option => {
+    renderWithQuery(<ProjectExecutionChoice workflow={locked(option.id)} onRefresh={vi.fn()} />);
+    const sequence = screen.getByRole("list", { name: "Planned sequence" });
+    expect(within(sequence).getAllByRole("listitem").map(phase => phase.textContent)).toEqual(
+      option.phases.filter(phase => phase.id !== "production").map(phase => phase.label)
+    );
+  });
+
+  it.each(EXECUTION_CHOICE_OPTIONS)("renders the saved Designer sequence for $label in order", option => {
+    access.role = "designer";
+    renderWithQuery(<ProjectExecutionChoice workflow={locked(option.id)} designerPresentation onRefresh={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Saved permanently");
+    const phases = within(screen.getByRole("list", { name: "Planned sequence" })).getAllByRole("listitem");
+    expect(phases.map(phase => phase.querySelector(".designer-workflow-card__phase")?.textContent)).toEqual(option.phases.map(phase => phase.label));
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
   it("starts unselected and describes the exact two different phase orders", () => {
     renderWithQuery(<ProjectExecutionChoice workflow={initial} onRefresh={vi.fn()} />);
     expect(screen.getByRole("group", { name: "Choose an execution option before Client kickoff" })).toBeVisible();
@@ -52,8 +69,8 @@ describe("ProjectExecutionChoice", () => {
     expect(radios).toHaveLength(2);
     radios.forEach(radio => expect(radio).not.toBeChecked());
     expect(radios[0]).toHaveAccessibleName("Option 1");
-    expect(radios[0]).toHaveAccessibleDescription("2D layout → 3D layout → Selections → Renders → Production");
-    expect(radios[1]).toHaveAccessibleDescription("3D layout → Renders → Selections → Production");
+    expect(radios[0]).toHaveAccessibleDescription("2D layout → 3D layout → Selections → Renders");
+    expect(radios[1]).toHaveAccessibleDescription("3D layout → Renders → Selections");
     expect(screen.getByRole("button", { name: "Save execution choice" })).toBeDisabled();
   });
 
@@ -75,7 +92,6 @@ describe("ProjectExecutionChoice", () => {
     await user.click(screen.getByRole("button", { name: "Save execution choice" }));
     const dialog = screen.getByRole("dialog", { name: "Save execution choice" });
     expect(dialog).toHaveAccessibleDescription("Once saved, this choice cannot be changed or revoked.");
-    expect(within(dialog).getByRole("list", { name: "Chosen sequence" })).toHaveTextContent("3D layoutRendersSelectionsProduction");
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Go back" })).toHaveFocus());
     await user.click(within(dialog).getByRole("button", { name: "Go back" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -91,12 +107,16 @@ describe("ProjectExecutionChoice", () => {
     renderWithQuery(<ProjectExecutionChoice workflow={initial} onRefresh={read} />);
     await user.click(screen.getByRole("radio", { name: optionId === "option_1" ? "Option 1" : "Option 2" }));
     await user.click(screen.getByRole("button", { name: "Save execution choice" }));
+    const expectedPhases = optionId === "option_1" ? ["2D layout", "3D layout", "Selections", "Renders"] : ["3D layout", "Renders", "Selections"];
+    const chosen = screen.getByRole("list", { name: "Chosen sequence" });
+    expect(within(chosen).getAllByRole("listitem").map(phase => phase.textContent)).toEqual(expectedPhases);
     await user.click(screen.getByRole("button", { name: "Save permanently" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved permanently"));
     expect(save).toHaveBeenCalledWith("project-one", { action: "execution_path_select", expectedVersion: 7, stageId: "project-one:keys", idempotencyKey: expect.any(String), data: { optionId, definitionVersion: 1, acknowledgedIrreversible: true } });
     expect(refresh).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledOnce();
-    expect(screen.getByRole("list", { name: "Planned sequence" }).children).toHaveLength(optionId === "option_1" ? 5 : 4);
+    const planned = screen.getByRole("list", { name: "Planned sequence" });
+    expect(within(planned).getAllByRole("listitem").map(phase => phase.textContent)).toEqual(expectedPhases);
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Save|Edit|Revoke|Undo/ })).not.toBeInTheDocument();
     expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-27T08:05:00.000Z");

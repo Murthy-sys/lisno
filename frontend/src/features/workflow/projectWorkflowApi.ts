@@ -235,6 +235,7 @@ export interface DesignStageOperational {
     evidence?: FurnitureReviewEvidence[];
     scopeReturn?: { reason: string; at: string };
   };
+  digitalHandoff?: { eventId: string };
   submittedDocument?: {
     eventId: string;
     filename: string;

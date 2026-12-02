@@ -105,6 +105,7 @@ describe("material selections expansion panel", () => {
     const user = userEvent.setup();
     setup(rowItem(), { canPrepare: true });
     const toggle = panelToggle();
+    expect(toggle).toHaveAccessibleDescription("Upload photos and share material options with the client for approval.");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Add Main Line" })).not.toBeInTheDocument();
     await act(async () => {
@@ -166,7 +167,9 @@ describe("project material selections", () => {
     vi.mocked(api.actOnMaterialSelection).mockImplementation(async () => saveResult({ ...data, version: 4, status: "approved", availableActions: [], rounds: [round("approved")] }));
     await user.click(approve);
     await waitFor(() => expect(api.actOnMaterialSelection).toHaveBeenCalledWith("project-a", "selection-a", "round-a", { expectedVersion: 3, sourceToken: "source-a", idempotencyKey: expect.any(String), action: "approve", optionId: "option-2" }));
-    expect(await screen.findByText("Walnut finish · Approved material")).toBeVisible(); expect(screen.queryByRole("button", { name: "Approve selected material" })).not.toBeInTheDocument(); expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(await screen.findByText("Approved material", { exact: true })).toBeVisible();
+    expect(screen.getByText("Walnut finish", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve selected material" })).not.toBeInTheDocument(); expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
   it("image enlargement does not select or approve, and returns focus", async () => {
@@ -219,6 +222,37 @@ describe("project material selections", () => {
     expect(history.getByText("Revision 1 · Changes requested")).toBeVisible();
     expect(history.getByRole("button", { name: "Enlarge Option 1 material" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /Approve selected|Send options|Save draft/ })).not.toBeInTheDocument();
+  });
+  it("shows historical approvals while the current material selection needs options", async () => {
+    const data: MaterialSelectionDetail = {
+      ...item("needs_options"),
+      availableActions: [],
+      currentRoundId: "draft",
+      rounds: [{ ...round("approved"), id: "previous-one" }, { ...round("changes_requested"), id: "previous-two", number: 2 },
+        { ...round("draft"), id: "draft", number: 3 }]
+    };
+    const user = userEvent.setup();
+    setupExpanded(data, { presentation: "client" });
+    await open();
+
+    expect(screen.getByText("Kitchen")).toBeVisible();
+    expect(screen.getByText("Needs options")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Materials for Joinery" })).not.toBeInTheDocument();
+
+    const disclosure = screen.getByText("Previous revisions (2)").closest("summary")!;
+    const historyName = "Previous revisions for Joinery";
+    const details = disclosure.parentElement as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    await user.click(disclosure);
+    expect(details.open).toBe(true);
+    const history = within(screen.getByRole("table", { name: historyName }));
+    expect(history.getAllByRole("columnheader").map(header => header.textContent)).toEqual(["Material", "Brand", "Material options", "Status"]);
+    expect(history.getByText("Revision 1 · Approved")).toBeVisible();
+    expect(history.getByText("Revision 2 · Changes requested")).toBeVisible();
+    expect(history.getByText("Approved material", { exact: true })).toBeVisible();
+    expect(history.queryByText(/Revision 3/)).not.toBeInTheDocument();
+    expect(history.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve selected material" })).not.toBeInTheDocument();
   });
   it("blocks approval while images fail, with an explicit retry", async () => {
     vi.mocked(apiClient.getBlob).mockRejectedValue(new Error("image unavailable")); setupExpanded(); await open();
@@ -329,7 +363,9 @@ describe("project material selections", () => {
     vi.mocked(api.actOnMaterialSelection).mockImplementation(async () => saveResult({ ...data, version: 4, status: "needs_options", currentRoundId: "round-b", rounds: [...data.rounds, { ...round("draft"), optionMode: "image_only", id: "round-b", number: 2 }], availableActions: ["save_draft", "upload_image", "publish"] }));
     await user.click(screen.getByRole("button", { name: "Start new revision" }));
     await waitFor(() => expect(api.actOnMaterialSelection).toHaveBeenCalledWith("project-a", "selection-a", "round-a", expect.objectContaining({ action: "revise", note: "Client requested another finish", expectedVersion: 3 })));
-    expect(await screen.findByLabelText("Replace image for option 1")).toBeInTheDocument(); expect(screen.getByText("Previous revisions (1)")).toBeVisible();
+    expect(await screen.findByLabelText("Replace image for option 1")).toBeInTheDocument();
+    const history = screen.getByText("Previous material selections").closest("summary")!;
+    expect(within(history).getByText("1 revision")).toBeVisible();
   });
   it("clears forms, images and cached content on project or identity change", async () => {
     const view = setupExpanded(); await open(); await loadedImages(); await userEvent.setup().click(screen.getByRole("radio", { name: /Select option 1/ }));
@@ -447,7 +483,9 @@ describe("project material selections", () => {
     data.rounds[0]!.options.forEach((option, index) => { option.image = round().options[index]!.image; });
     data.configuredMaterials = configuredRows.map(row => ({ ...row, description: "Changed current description" }));
     data.availableActions = []; setupExpanded(data, { readOnly: true }); await open(); await loadedImages();
-    expect(screen.getByText("Oak finish")).toBeVisible(); expect(screen.getByText("Walnut finish · Approved material")).toBeVisible();
+    expect(screen.getByText("Oak finish")).toBeVisible();
+    expect(screen.getByText("Walnut finish", { exact: true })).toBeVisible();
+    expect(screen.getByText("Approved material", { exact: true })).toBeVisible();
     expect(screen.queryByText("Changed current description")).not.toBeInTheDocument();
     expect(screen.queryByText("Saved materials")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument(); expect(screen.queryByLabelText(/image for option/)).not.toBeInTheDocument();
@@ -516,7 +554,7 @@ describe("independent material image pairs", () => {
     vi.stubGlobal("URL", { createObjectURL: (file: File) => `blob:${file.name}`, revokeObjectURL: revokeUrl });
     const table = within(screen.getByRole("table"));
     expect(table.getAllByRole("columnheader").map(header => header.textContent)).toEqual([
-      "Material type", "Upload photos", "Uploaded images", "Action",
+      "Material type", "Photos / Reference", "Uploaded images", "Action",
     ]);
     expect(table.getAllByRole("row")).toHaveLength(3);
     const invalidate = vi.spyOn(view.client, "invalidateQueries");
@@ -679,12 +717,13 @@ describe("independent material image pairs", () => {
     data.preparationMode = null; data.preparationSourceToken = null; data.configuredMaterials = [];
     setupExpanded(data, { presentation: "client" });
     const table = await screen.findByRole("table", { name: /Joinery/ });
-    expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Material type", "Brand", "Photo options", "Action"]);
-    expect(table).not.toHaveTextContent(/More actions|Details|MOQ|Pack size|Oak finish|Upload photos|Send to Client/i);
+    expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Material", "Brand", "Material options", "Status"]);
+    expect(table).not.toHaveTextContent(/More actions|Details|MOQ|Pack size|Upload photos|Send to Client/i);
     await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(4)); screen.getAllByRole("img").forEach(image => fireEvent.load(image));
     expect(screen.queryByRole("button", { name: /remove image for option/i })).not.toBeInTheDocument();
     const laminate = within(materialTableRow("Laminate")); const acr = within(materialTableRow("ACR"));
     expect(laminate.getAllByText("Brand A")).toHaveLength(1);
+    expect(laminate.getByText("Oak finish")).toBeVisible();
     const firstOption = laminate.getByRole("radio", { name: /Select option 1/ });
     firstOption.focus(); await user.keyboard(" "); await user.click(acr.getByRole("radio", { name: /Select option 2/ }));
     expect(laminate.getByRole("radio", { name: /Select option 1/ })).toBeChecked();
@@ -762,7 +801,10 @@ describe("independent material image pairs", () => {
     const view = setupExpanded(data, { canPrepare: true, presentation: "designer" }); await screen.findByRole("table");
     expect(screen.getAllByRole("rowheader", { name: "Laminate" })).toHaveLength(2);
     expect(screen.queryByRole("rowheader", { name: /Oak finish|Walnut finish/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Previous material selections")).toBeVisible(); expect(screen.getAllByRole("button", { name: "Upload photos" })).toHaveLength(2);
+    const historySummary = screen.getByText("Previous material selections").closest("summary")!;
+    expect(historySummary).toBeVisible();
+    expect(within(historySummary).getByText("1 revision")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Upload photos" })).toHaveLength(2);
     server.items = [{ ...data, materialRows: [], configuredMaterials: [], issues: ["Add saved materials in Configuration."] }];
     await act(async () => { await view.client.invalidateQueries({ queryKey: api.materialSelectionKeys.all }); });
     expect(screen.getByText("Add saved materials in Configuration.")).toBeVisible(); expect(screen.queryByRole("button", { name: "Upload photos" })).not.toBeInTheDocument();
@@ -776,6 +818,34 @@ describe("independent material image pairs", () => {
     await user.keyboard("{ArrowDown}"); expect(screen.getByRole("menuitem", { name: "Joinery · Study" })).toHaveFocus(); await user.keyboard("{Home}"); expect(screen.getByRole("menuitem", { name: "Joinery · Bedroom" })).toHaveFocus();
     await user.keyboard("{Escape}"); expect(trigger).toHaveFocus(); expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     await user.click(trigger); await user.click(screen.getByRole("heading", { name: "Material selections" })); expect(screen.queryByRole("menu")).not.toBeInTheDocument(); expect(api.addMaterialSelection).not.toHaveBeenCalled();
+  });
+
+  it("shows distinct Designer history rounds with the same revision number", async () => {
+    const user = userEvent.setup();
+    const data = rowItem();
+    const [first, second] = data.materialRows!;
+    const approved = round("approved");
+    const savedLaminate = { ...first!.material!, brandName: "Recorded brand" };
+    data.materialRows!.push(
+      { ...first!, material: savedLaminate, generation: 0, rounds: [{ ...approved, id: "saved-laminate", optionMode: "material_pair",
+        options: approved.options.map(option => ({ ...option, material: null, materialItemId: first!.materialItemId, configuredMaterial: savedLaminate })) }],
+        currentRoundId: "saved-laminate", availableActions: [] },
+      { ...second!, generation: 0, rounds: [{ ...round("changes_requested"), id: "saved-acrylic", submittedAt: null }], currentRoundId: "saved-acrylic", availableActions: [] }
+    );
+    setupExpanded(data, { canPrepare: true, presentation: "designer" });
+    const summary = (await screen.findByText(/Previous material selections/i)).closest("summary")!;
+    expect(within(summary).getByText("2 revisions")).toBeVisible();
+    await user.click(summary);
+    const history = within(summary.closest("details")!);
+    expect(history.getAllByText("Revision 1", { exact: true })).toHaveLength(2);
+    expect(history.getByText("Latest", { exact: true })).toBeVisible();
+    expect(history.getByText("Approved material", { exact: true })).toBeVisible();
+    expect(history.getAllByText(/Recorded brand/)[0]).toBeVisible();
+    expect(history.getAllByText("View details", { exact: true })).toHaveLength(2);
+    expect(history.queryByRole("radio")).not.toBeInTheDocument();
+    const approval = history.getAllByRole("article", { name: "Revision 1" })[0]!;
+    await user.click(within(approval).getByText("View details", { exact: true }));
+    for (const packSize of within(approval).getAllByText(/Pack size: 20 sheets/)) expect(packSize).toBeVisible();
   });
 });
 
@@ -811,7 +881,10 @@ describe("material type brand selection", () => {
     });
     vi.mocked(api.uploadMaterialSelectionRowImage).mockImplementation(saveRowUpload);
     const chooser = () => screen.getByRole("combobox", { name: "Brand for Laminate" });
-    await screen.findByRole("table");
+    const table = within(await screen.findByRole("table"));
+    expect(table.getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+      "Material type", "Brand", "Photos / Reference", "Uploaded images", "Action",
+    ]);
     expect(screen.getAllByRole("rowheader")).toHaveLength(1);
     expect(chooser()).toHaveValue("");
     expect(screen.getByRole("button", { name: "Upload photos" })).toBeDisabled();

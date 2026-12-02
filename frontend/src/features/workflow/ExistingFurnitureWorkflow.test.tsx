@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
@@ -22,16 +22,35 @@ function setup(data = fixture()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return { ...data, ...render(<WorkflowStageActions {...data} presentation="client" />, { wrapper: ({ children }) => <QueryClientProvider client={client}><FeedbackProvider>{children}</FeedbackProvider></QueryClientProvider> }) };
 }
+function furnitureRadio(name: "Yes" | "No") {
+  return within(screen.getByRole("radiogroup", { name: /Do you have existing furniture/ })).getByRole("radio", { name });
+}
+function assistanceRadio(name: "Yes" | "No") {
+  return within(screen.getByRole("radiogroup", { name: /Need Lisno assistance/ })).getByRole("radio", { name });
+}
+function roomsButton() {
+  return screen.getByRole("button", { name: /Select rooms/ });
+}
 describe("Client-owned existing furniture", () => {
   it.each([true, false])("records explicit existing furniture choice without a manufactured charge: %s", async hasFurniture => {
     const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); setup(data); const user = userEvent.setup();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), String(hasFurniture));
+    await user.click(furnitureRadio(hasFurniture ? "Yes" : "No"));
     if (hasFurniture) {
-      await user.click(screen.getByRole("checkbox", {name: "Bedroom"}));
-      await user.selectOptions(screen.getByRole("combobox", { name: "Need Lisno assistance?" }), "true");
-      expect(screen.getByText(/Additional charges: to be determined. Your team/)).toBeVisible();
+      const picker = roomsButton();
+      picker.focus();
+      await user.keyboard("{Enter}");
+      expect(picker).toHaveAttribute("aria-expanded", "true");
+      await user.click(screen.getByRole("checkbox", { name: "Living room" }));
+      await user.click(screen.getByRole("checkbox", { name: "Bedroom" }));
+      await user.keyboard("{Escape}");
+      expect(picker).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Remove Living room" }));
+      await user.click(assistanceRadio("Yes"));
+      expect(screen.getByText("₹3,000")).toBeVisible();
+    } else {
+      expect(screen.queryByRole("button", { name: /Select rooms/ })).not.toBeInTheDocument();
     }
     expect((await axe.run(screen.getByRole("form"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     fireEvent.submit(screen.getByRole("form"));
@@ -48,9 +67,25 @@ describe("Client-owned existing furniture", () => {
   it("requires a project room when the Client confirms existing furniture", async () => {
     const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
     const post = vi.spyOn(apiClient, "post"); setup(data); const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText(/Do you have existing furniture/), "true");
-    await user.selectOptions(screen.getByLabelText(/Need Lisno assistance/), "false");
+    await user.click(furnitureRadio("Yes"));
+    await user.click(assistanceRadio("No"));
     await user.click(screen.getByRole("button", { name: "Confirm existing furniture" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Select at least one room.");
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("shows an empty room list and prevents saving an incomplete furniture choice", async () => {
+    const data = fixture();
+    data.workflow.furnitureRooms = [];
+    delete data.stage.operational!.clientFurnitureRequest;
+    const post = vi.spyOn(apiClient, "post");
+    setup(data);
+    const user = userEvent.setup();
+
+    await user.click(furnitureRadio("Yes"));
+    expect(screen.getByText("No approved project rooms are available.")).toBeVisible();
+    await user.click(assistanceRadio("No"));
+    await user.click(screen.getByRole("button", { name: "Confirm existing furniture" }));
+
     expect(screen.getByRole("alert")).toHaveTextContent("Select at least one room.");
     expect(post).not.toHaveBeenCalled();
   });
@@ -107,14 +142,15 @@ describe("Client-owned existing furniture", () => {
   it("preserves an unsaved choice on a stale workflow and reloads current room selections", async () => {
     const post = vi.spyOn(apiClient, "post"); const { workflow, stage, rerender } = setup(); const user = userEvent.setup();
     const trigger = screen.getByRole("button", { name: "Confirm existing furniture" });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), "false");
+    await user.click(furnitureRadio("No"));
     rerender(<WorkflowStageActions workflow={workflow} stage={{ ...stage, operational: { ...stage.operational!, version: 9 } }} presentation="client" />);
     expect(screen.getByRole("alert")).toHaveTextContent("workflow changed");
-    expect(screen.getByRole("combobox", { name: "Do you have existing furniture?" })).toHaveValue("false");
+    expect(furnitureRadio("No")).toBeChecked();
     expect(trigger).toBeDisabled();
     fireEvent.submit(screen.getByRole("form")); expect(post).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Review current furniture details" }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Do you have existing furniture?" }), "true");
+    await user.click(furnitureRadio("Yes"));
+    await user.click(roomsButton());
     expect(screen.getByRole("checkbox", {name: "Living room"})).toBeChecked();
     expect(screen.getByRole("checkbox", {name: "Bedroom"})).not.toBeChecked();
   });

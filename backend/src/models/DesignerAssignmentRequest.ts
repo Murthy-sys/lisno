@@ -1,9 +1,28 @@
 import { model, models, Schema } from "./mongoose.js";
 
+const approvedMainLineSchema = new Schema({
+  name: { type: String, required: true },
+  roomName: { type: String, default: undefined },
+  quantity: { type: Number, required: true, min: 0 },
+  unit: { type: String, default: null }
+}, { _id: false, strict: "throw" });
+
+const designWorkdaysSchema = new Schema({
+  status: { type: String, enum: ["calculated", "tentative", "unavailable"], required: true },
+  workdays: { type: Number, default: null, min: 1 }
+}, { _id: false, strict: "throw" });
+
+const acceptedDesignTimingSchema = new Schema({
+  duration: { type: designWorkdaysSchema, required: true },
+  timezone: { type: String, required: true }
+}, { _id: false, strict: "throw" });
+
 const previewSchema = new Schema({
   projectName: { type: String, required: true },
   projectLocation: { type: String, default: null },
   preferredLanguage: { type: String, default: null },
+  approvedMainLines: { type: [approvedMainLineSchema], default: undefined },
+  designWorkdays: { type: designWorkdaysSchema, default: undefined },
   scopeSummary: {
     itemCount: { type: Number, required: true, min: 0 },
     sectionCount: { type: Number, required: true, min: 0 },
@@ -22,6 +41,7 @@ const schema = new Schema({
   proposedById: { type: String, required: true, immutable: true },
   previousDesignerId: { type: String, default: null, immutable: true },
   safePreview: { type: previewSchema, required: true, immutable: true },
+  acceptedDesignTiming: { type: acceptedDesignTimingSchema, default: undefined },
   status: { type: String, enum: ["pending", "accepted", "declined", "cancelled"], required: true },
   version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   createIdempotencyKey: { type: String, required: true, immutable: true },

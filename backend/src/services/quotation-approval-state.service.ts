@@ -1,3 +1,4 @@
+import { validSalesRevisionSubmitter } from "./sales-estimate-revision.service.js";
 import { estimatePmcPaymentsAreValid } from "../domain/estimate-pmc-payment-split.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
 import type mongoose from "mongoose";
@@ -178,13 +179,13 @@ function validHistoricalRound(round: Row | undefined, estimate: Row, reference: 
       (round.designPlanVersion ?? null) === (reference.designPlanVersion ?? null)) && validRoundSource(round));
 }
 
-function validPendingRound(round: Row | undefined, estimate: Row, primaryDesignerId?: string | null): round is Row {
+function validPendingRound(round: Row | undefined, estimate: Row, project: QuotationApprovalContext): round is Row {
   const lifecycle = estimate.estimation as QuotationLifecycle;
   return Boolean(round && String(round._id ?? round.id) === lifecycle.pendingReviewRoundId &&
     String(round.estimateId) === String(estimate._id ?? estimate.id) && String(round.projectId) === String(estimate.projectId) &&
     Number(round.estimateVersion) === Number(estimate.version) && round.workflowVersion === 3 && round.phase === "post" && round.status === "pending" &&
     round.decision === null && round.decisionSource == null && round.decidedById == null && round.decidedAt == null && round.salesApproval == null &&
-    validPendingPostSubmitter(round, primaryDesignerId) && Number(round.requirementsVersion) === lifecycle.requirementsVersion &&
+    (round.salesRevisionRequest ? validSalesRevisionSubmitter(round, estimate, project) : validPendingPostSubmitter(round, project.primaryDesignerId)) && Number(round.requirementsVersion) === lifecycle.requirementsVersion &&
     Number(round.pricedRevision) === lifecycle.pricedRevision && Number(round.designScopeRevision) === lifecycle.designScopeRevision &&
     validRoundSource(round) && roundMatchesCurrentContent(round, estimate));
 }
@@ -194,9 +195,15 @@ function validPreHistoricalRound(round: Row | undefined, estimate: Row, referenc
   return validHistoricalRound(round, estimate, reference, "pre", expectedClientId);
 }
 
+interface QuotationApprovalContext {
+  clientId?: string | null;
+  primaryDesignerId?: string | null;
+  assignedEstimatorId?: string | null;
+}
+
 /** Pure resolver used by Mongo and memory projections. Approval history remains immutable. */
 export function resolveQuotationApprovalFromRounds(estimate: Row, rounds: readonly Row[],
-  context: { clientId?: string | null; primaryDesignerId?: string | null } = {}): QuotationApprovalResolution {
+  context: QuotationApprovalContext = {}): QuotationApprovalResolution {
   if (!isQuotationEstimate(estimate)) return sourceIssue();
   const lifecycle = estimate.estimation as QuotationLifecycle;
   const byId = (id: string | undefined | null) => id ? rounds.filter(round => String(round._id ?? round.id) === id) : [];
@@ -224,7 +231,7 @@ export function resolveQuotationApprovalFromRounds(estimate: Row, rounds: readon
       const pending = byId(lifecycle.pendingReviewRoundId);
       if (pending.length !== 1 || Number(pending[0]?.estimateVersion) <= preReference.estimateVersion ||
           Number(pending[0]?.pricedRevision) <= Number(round.pricedRevision) ||
-          !validPendingRound(pending[0], estimate, context.primaryDesignerId)) return sourceIssue();
+          !validPendingRound(pending[0], estimate, context)) return sourceIssue();
     } else if (lifecycle.status === "sent_to_client") return sourceIssue();
     if (lifecycle.editClosedAt && lifecycle.status === "client_approved" && !lifecycle.pendingReviewRoundId &&
       validCommonRound(round, estimate, lifecycle.finalApproval, "post", context.clientId)) {
@@ -259,7 +266,7 @@ export function resolveQuotationApprovalFromRounds(estimate: Row, rounds: readon
     const pending = byId(lifecycle.pendingReviewRoundId);
     if (pending.length !== 1 || Number(pending[0]?.estimateVersion) <= reference.estimateVersion ||
         Number(pending[0]?.pricedRevision) <= Number(preRound.pricedRevision) ||
-        !validPendingRound(pending[0], estimate, context.primaryDesignerId)) return sourceIssue();
+        !validPendingRound(pending[0], estimate, context)) return sourceIssue();
     return revisionState(lifecycle);
   }
   if (lifecycle.status === "sent_to_client") return sourceIssue();
@@ -276,7 +283,7 @@ export async function resolveCurrentQuotationApproval(estimate: Row, session?: m
     estimate.estimation.pendingReviewRoundId].filter((value): value is string => typeof value === "string" && value.length > 0);
   const query = EstimateClientReviewRoundModel.find({ _id: { $in: ids }, estimateId: estimate._id ?? estimate.id,
     projectId: estimate.projectId }).lean();
-  const projectQuery = ProjectModel.findById(estimate.projectId).select({ clientId: 1, primaryDesignerId: 1 }).lean();
+  const projectQuery = ProjectModel.findById(estimate.projectId).select({ clientId: 1, primaryDesignerId: 1, assignedEstimatorId: 1 }).lean();
   if (session) { query.session(session); projectQuery.session(session); }
   // Parallel operations are not supported on one Mongo transaction session.
   // Keep resolver reads serial so transactional and non-transactional callers
@@ -301,8 +308,40 @@ export async function resolveCurrentQuotationApproval(estimate: Row, session?: m
   });
   return resolveQuotationApprovalFromRounds(estimate, enriched, {
     clientId: project.clientId == null ? null : String(project.clientId),
-    primaryDesignerId: project.primaryDesignerId == null ? null : String(project.primaryDesignerId)
+    primaryDesignerId: project.primaryDesignerId == null ? null : String(project.primaryDesignerId),
+    assignedEstimatorId: project.assignedEstimatorId ?? null
   });
+}
+
+/** Return stable working-copy identities absent from the validated approved scope, including draft exclusions that can be re-added. */
+export async function readDesignerRemovableLineIds(estimate: Row, approval: QuotationApprovalResolution): Promise<string[]> {
+  if (!isQuotationEstimate(estimate) || approval.quotationApprovalState === "source_issue") return [];
+  const lifecycle = estimate.estimation as QuotationLifecycle;
+  const reference = lifecycle.finalApproval ?? lifecycle.preApproval;
+  if (!reference) return [];
+  const round = await EstimateClientReviewRoundModel.findOne({
+    _id: reference.reviewRoundId, estimateId: estimate._id ?? estimate.id, projectId: estimate.projectId,
+    leadId: estimate.leadId, estimateVersion: reference.estimateVersion, workflowVersion: 3,
+    phase: lifecycle.finalApproval ? "post" : "pre", status: "approved", decision: "approve"
+  }).select({ estimateSnapshot: 1, sourceDigest: 1, decidedAt: 1 }).lean();
+  if (!round || !validRoundSource(round) || !exactDate(round.decidedAt, reference.approvedAt)) return [];
+
+  const approved = stableEstimateLineInclusions(round.estimateSnapshot?.lineItems);
+  const working = stableEstimateLineInclusions(estimate.lineItems);
+  if (!approved || !working) return [];
+  return [...working.keys()].filter(id => approved.get(id) !== true);
+}
+
+function stableEstimateLineInclusions(lines: unknown): Map<string, boolean> | undefined {
+  if (!Array.isArray(lines)) return undefined;
+  const inclusions = new Map<string, boolean>();
+  for (const line of lines) {
+    if (!line || typeof line.included !== "boolean") return undefined;
+    const id = line.id;
+    if (typeof id !== "string" || !id.trim() || id !== id.trim() || id.startsWith("legacy-estimate-line:") || inclusions.has(id)) return undefined;
+    inclusions.set(id, line.included);
+  }
+  return inclusions;
 }
 
 export function quotationApprovalPublicFields(resolution: QuotationApprovalResolution) {

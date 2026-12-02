@@ -1,3 +1,6 @@
+import { LeadModel } from "../src/models/Lead.js";
+import { createSalesDesignHandoffService } from "../src/services/sales-design-handoff.service.js";
+import { acknowledgedHandoffFixture, handoffAnswers } from "./helpers/sales-design-handoff.js";
 import { createAiEstimatorKnowledgeReferenceService } from "../src/services/ai-estimator-knowledge-reference.service.js";
 import { AiEstimatorKnowledgeUomModel } from "../src/models/AiEstimatorKnowledgeUom.js";
 import { AiEstimatorKnowledgeDisplayOrderSequenceModel } from "../src/models/AiEstimatorKnowledgeDisplayOrderSequence.js";
@@ -21,7 +24,7 @@ import { RepositoryConflictError } from "../src/repositories/types.js";
 import { demoSeedData } from "../src/seed/data.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import type { PublicUser } from "../src/services/auth.service.js";
-import { createDesignWorkflowStateService, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
+import { createDesignWorkflowStateService, projectStatusWorkflowEvidence, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
 import { createProjectService } from "../src/services/project.service.js";
 import { ensurePendingProjectFinanceBucket } from "../src/services/project-finance.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
@@ -36,7 +39,7 @@ beforeAll(async () => {
   replica = await startMongoReplicaSet("design-workflow-state-regression");
   await Promise.all([
     AiEstimatorKnowledgeUomModel.syncIndexes(), AiEstimatorKnowledgeDisplayOrderSequenceModel.syncIndexes(), ProjectModel.syncIndexes(), UserModel.syncIndexes(), DesignWorkflowStateModel.syncIndexes(),
-    AuthorizationCoordinationModel.syncIndexes(), AuditEventModel.syncIndexes(), EstimateModel.syncIndexes(),
+    AuthorizationCoordinationModel.syncIndexes(), AuditEventModel.syncIndexes(), EstimateModel.syncIndexes(), LeadModel.syncIndexes(),
     EstimateClientReviewRoundModel.syncIndexes(), ProjectFinanceBucketModel.syncIndexes()
   ]);
 }, 120_000);
@@ -78,6 +81,7 @@ async function chooseExecution(service: ReturnType<typeof createDesignWorkflowSt
 async function approvedEstimate(id: string, version: number, roomId: string) {
   await EstimateModel.create({
     _id: id, leadId: `lead-${id}`, ownerId: "sales-fixture", projectId: PROJECT_ID,
+    salesDesignHandoff: acknowledgedHandoffFixture("sales-fixture", "user-designer-ananya", BASE.toISOString()),
     version, status: "client_approved", propertyType: "residential", rooms: [{ id: roomId, label: `Room ${id}` }],
     scopes: [], lineItems: [{ id: `${roomId}-item`, catalogueId: "CUSTOM", roomName: `Room ${id}`, specification: "Existing item", unit: "nos", rate: 1000, quantity: 1, included: true, amount: 1000 }], subtotal: 1000, gst: 0, total: 1000, clientDecisionAt: BASE
   });
@@ -107,6 +111,65 @@ async function approvedSource(options: { bucketVersion?: number; roundProjectId?
 }
 
 describe("Mongo operational workflow state", () => {
+  it("requires both handoff acknowledgements before kickoff and persists one audit per actor", async () => {
+    const { repository, audit, finance, designer, client, stages, payment, kickoff } = await setup();
+    const estimateId = "workflow-approved-estimate", leadId = `lead-${estimateId}`;
+    const sales = demoSeedData.users.find(user => user.role === "estimator_sales")!;
+    const foreignDesigner = { ...demoSeedData.users.find(user => user.id === designer.id)!, id: "foreign-handoff-designer",
+      email: "foreign-handoff-designer@example.test", emailNormalized: "foreign-handoff-designer@example.test" };
+    await UserModel.create([{ ...sales, _id: sales.id }, { ...foreignDesigner, _id: foreignDesigner.id }]);
+    await LeadModel.create({ _id: leadId, ownerId: sales.id, projectId: PROJECT_ID, clientName: client.name,
+      clientEmail: client.email, clientMobile: "9000000000", projectName: "Synthetic project",
+      propertyType: "residential", source: "fixture", stage: "design", nextAction: "Handoff", nextActionAt: BASE });
+    await ProjectModel.updateOne({ _id: PROJECT_ID }, { $set: { assignedEstimatorId: sales.id } });
+    await EstimateModel.updateOne({ _id: estimateId }, { $set: { ownerId: sales.id }, $unset: { salesDesignHandoff: "" } });
+    const workflow = createDesignWorkflowStateService(repository, audit, () => DAY_TWO);
+    const service = createSalesDesignHandoffService(repository, audit, () => DAY_TWO);
+    await workflow.act(finance, PROJECT_ID, payment, null);
+    await expect(workflow.act(designer, PROJECT_ID, kickoff, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED", message: expect.stringContaining("Sales to Design handoff") });
+    const command = { expectedVersion: 0, answers: handoffAnswers, acknowledge: true };
+    await expect(service.save(client, estimateId, command)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.read(foreignDesigner, { projectId: PROJECT_ID })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.read(sales, { estimateId })).resolves.toMatchObject({ groupsCreated: null, canEdit: true });
+    await expect(service.acknowledge(designer, PROJECT_ID, { expectedVersion: 0 })).rejects.toMatchObject({ code: "SALES_DESIGN_HANDOFF_CONFLICT" });
+    await expect(service.save(sales, estimateId, { ...command, answers: { ...command.answers, intro_call_done: false } })).rejects.toMatchObject({ code: "INVALID_HANDOFF_ANSWERS" });
+    await expect(service.save(sales, estimateId, { expectedVersion: 0, answers: { family_type: "Single" } })).resolves.toMatchObject({ version: 1, canEdit: true });
+    await expect(service.read(designer, { projectId: PROJECT_ID })).resolves.toMatchObject({ version: 1, answers: {}, canAcknowledge: false });
+    await expect(service.save(sales, estimateId, command)).rejects.toMatchObject({ code: "SALES_DESIGN_HANDOFF_CONFLICT" });
+    const submit = { ...command, expectedVersion: 1 };
+    const [first, retry] = await Promise.all([service.save(sales, estimateId, submit), service.save(sales, estimateId, submit)]);
+    expect(first).toEqual(retry);
+    expect(first).toMatchObject({ version: 2, canEdit: false, salesAcknowledgement: { actorId: sales.id, version: 2 } });
+    await expect(workflow.act(designer, PROJECT_ID, kickoff, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    await expect(service.acknowledge(designer, PROJECT_ID, { expectedVersion: 2 })).resolves.toMatchObject({
+      version: 3, canAcknowledge: false, designerAcknowledgement: { actorId: designer.id, version: 2, at: DAY_TWO.toISOString() }
+    });
+    await expect(workflow.act(designer, PROJECT_ID, kickoff, null)).resolves.toMatchObject({ version: 2 });
+    await expect(service.save(sales, estimateId, { ...submit, answers: { ...submit.answers, persona_remarks: "Changed" } })).rejects.toMatchObject({ code: "SALES_DESIGN_HANDOFF_CONFLICT" });
+    expect(await AuditEventModel.countDocuments({ entityId: estimateId, action: "sales_design_handoff_acknowledged" })).toBe(2);
+    expect(await EstimateModel.findById(estimateId).lean()).not.toHaveProperty("salesDesignHandoff");
+    // Completed projects predating the form need no signatures or retroactive stage writes.
+    await EstimateModel.updateOne({ _id: estimateId }, { $unset: { salesDesignHandoff: "" } });
+    const completed = await repository.findDesignWorkflowState(PROJECT_ID);
+    await expect(service.read(designer, { projectId: PROJECT_ID })).resolves.toMatchObject({ canAcknowledge: false, version: 0 });
+    await expect(workflow.act(designer, PROJECT_ID, kickoff, null)).resolves.toMatchObject({ version: 2, replayed: true });
+    expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(completed);
+    expect(projectStatusWorkflowEvidence(completed!, stages)).toMatchObject({ workflow: false });
+    const internal = completed!.history.find(event => event.action === "internal_kickoff_complete")!;
+    expect(internal).toMatchObject({ proof: null, data: { salesDesignHandoff: { estimateId, version: 2 } } });
+    await expect(workflow.proof(client, PROJECT_ID, internal.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await chooseExecution(workflow, client, stages, 2);
+    const clientView = await createProjectService(repository, audit, () => DAY_TWO).designWorkflow(client, PROJECT_ID);
+    const clientKickoff = clientView.projectStages!.find(stage => stage.type === "client_kickoff")!.operational!;
+    expect(clientKickoff.digitalHandoff).toEqual({ eventId: internal.id });
+    expect(clientKickoff.submittedDocument).toBeUndefined();
+    const confirmation: WorkflowActionInput = { action: "client_kickoff_complete", stageId: stages.find(stage => stage.type === "client_kickoff")!.id,
+      expectedVersion: 3, idempotencyKey: "digital-client-kickoff", data: { confirmedHandoffEventId: "stale" }, note: "" };
+    await expect(workflow.act(client, PROJECT_ID, confirmation, null)).rejects.toMatchObject({ code: "KICKOFF_HANDOFF_CONFIRMATION_REQUIRED" });
+    await expect(workflow.act(client, PROJECT_ID, { ...confirmation, data: { confirmedHandoffEventId: internal.id } }, null)).resolves.toMatchObject({ version: 4 });
+    expect((await repository.findDesignWorkflowState(PROJECT_ID))!.history.at(-1)).toMatchObject({ data: { confirmedHandoffEventId: internal.id }, proof: null });
+  });
+
   it("serializes version-zero concurrent confirmations, preserves empty stages and hides history by default", async () => {
     const { repository, audit, finance, payment } = await setup();
     const service = createDesignWorkflowStateService(repository, audit, () => BASE);
@@ -175,7 +238,7 @@ describe("Mongo operational workflow state", () => {
     const sameDayKickoff = { ...kickoff, data: { ...kickoff.data, meetingAt: BASE.toISOString() } };
     const initialView = await createProjectService(repository, audit, () => BASE).designWorkflow(designer, PROJECT_ID);
     expect(initialView.projectStages![0]!.operational).toMatchObject({ status: "in_progress", timing: { state: "running", startsAt: BASE.toISOString() } });
-    expect(initialView.projectStages![0]!.operational!.availableActions.find((action) => action.id === "internal_kickoff_complete")).toEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true });
+    expect(initialView.projectStages![0]!.operational!.availableActions.find((action) => action.id === "internal_kickoff_complete")).toEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false });
     expect(initialView).not.toHaveProperty("kickoffManager");
     // A management change after opening the form is unrelated to the Designer's receipt.
     await ProjectModel.updateOne({ _id: PROJECT_ID }, { $set: { managerId: null } });

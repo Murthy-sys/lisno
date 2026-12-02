@@ -154,6 +154,7 @@ const genericJsonRequestBody: OpenApiRequestBody = {
 };
 
 const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
+  "POST /projects/:projectId/design-plan/client-signoff": jsonRequest("ClientDesignSignoffCommand"),
   "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),
   ...ESTIMATE_COLLABORATION_REQUESTS,
   ...QUOTATION_REQUESTS,
@@ -195,6 +196,10 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": multipartRequest("MaterialSelectionImageUpload"),
   "DELETE /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image": jsonRequest("MaterialSelectionCommand"),
   "POST /projects/:projectId/design-requirements/actions": jsonRequest("DesignRequirementAction"),
+  "POST /leads/:leadId/estimate/sales-revision-request": jsonRequest("SalesEstimateRevisionRequest"),
+  "DELETE /leads/:leadId/estimate/sales-revision-request": jsonRequest("SalesEstimateRevisionWithdrawal"),
+  "PUT /estimates/:estimateId/sales-design-handoff": jsonRequest("GenericJsonObject"),
+  "POST /projects/:projectId/sales-design-handoff": jsonRequest("GenericJsonObject"),
   "POST /projects/:projectId/design-workflow/furniture-uoms": jsonRequest("FurnitureUomCreate"),
   "POST /projects/:projectId/design-workflow/actions": { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/DesignWorkflowActionRequest" } }, "multipart/form-data": { schema: { $ref: "#/components/schemas/DesignWorkflowActionRequest" } } } },
   "POST /auth/login": jsonRequest("LoginRequest"),
@@ -364,6 +369,8 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...DESIGNER_ASSIGNMENT_RESPONSES,
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
   "GET /designer/design-plan-tasks": "DesignPlanTaskList",
+  "GET /projects/:projectId/design-plan/client-signoff": "ClientDesignSignoffView",
+  "POST /projects/:projectId/design-plan/client-signoff": "ClientDesignSignoffView",
   "POST /projects/:projectId/design-plan/signoff": "DesignSignoffView",
   "PUT /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/draft": "MaterialSelectionDetail",
   "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/actions": "MaterialSelectionDetail",
@@ -383,6 +390,12 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "POST /projects/:projectId/design-requirements/actions": "DesignRequirements",
   "GET /projects/:projectId/design-workflow": "DesignWorkflow",
   "GET /projects/:projectId/status": "ProjectStatusSummary",
+  "POST /leads/:leadId/estimate/sales-revision-request": "NumberedEstimateRecord",
+  "DELETE /leads/:leadId/estimate/sales-revision-request": "NumberedEstimateRecord",
+  "GET /estimates/:estimateId/sales-design-handoff": "GenericJsonObject",
+  "PUT /estimates/:estimateId/sales-design-handoff": "GenericJsonObject",
+  "GET /projects/:projectId/sales-design-handoff": "GenericJsonObject",
+  "POST /projects/:projectId/sales-design-handoff": "GenericJsonObject",
   "GET /projects/:projectId/design-workflow/furniture-uoms": "FurnitureUomOptions",
   "POST /projects/:projectId/design-workflow/furniture-uoms": "FurnitureUomCreateResult",
   "POST /projects/:projectId/design-workflow/actions": "DesignWorkflowActionResult",
@@ -523,6 +536,8 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "POST /admin/projects/:projectId/design-assignment":
     "Retired immediate assignment: returns 409 DESIGNER_ACCEPTANCE_REQUIRED",
   "GET /designer/design-plan-tasks": "List the current Designer's plan work",
+  "GET /projects/:projectId/design-plan/client-signoff": "Read Client design signoff",
+  "POST /projects/:projectId/design-plan/client-signoff": "Sign off the current approved design as the linked Client",
   "POST /projects/:projectId/design-plan/signoff": "Sign off the current Client-approved design as its responsible Designer",
   "GET /admin/estimate-client-response-tasks/:roundId":
     "Read the estimate response task. A null assignedAdmin indicates shared Super Admin ownership.",
@@ -2300,10 +2315,36 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       items: { type: "array", items: { $ref: "#/components/schemas/ProjectIntakeRecord" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
     } },
-    NumberedEstimateRecord: { type: "object", additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES },
-      description: "Existing authorized estimate response with its canonical Lead project number. V3 staff GET/save responses include actor-scoped capabilities: canChangePricingMode permits assigned Sales initially or the assigned primary Designer after initial Client approval, subject to edit locks and item eligibility; canPrepareQuotationSubmission permits the assigned primary Designer to begin saving and submitting an editable post-approval revision, including unsaved changes; canPublishQuotation applies only to publication of the already-saved quotation. Preparation never bypasses save or publication validation. Other estimate fields retain their existing contracts." },
-    NullableNumberedEstimateRecord: { type: "object", nullable: true, additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES },
-      description: "The existing estimate with its canonical Lead project number, or null before an estimate exists. V3 staff reads include actor-scoped capabilities.canChangePricingMode for assigned Sales initially or the primary Designer after initial Client approval, and capabilities.canPrepareQuotationSubmission for the assigned primary Designer's editable post-approval save-and-submit action; capabilities.canPublishQuotation remains the authority to publish the already-saved quotation. Capabilities are revalidated by their respective mutation paths." },
+    DesignerDraftContext: {
+      type: "object", additionalProperties: false, required: ["mode", "reason", "lineId"],
+      description: "Saved working-copy context returned only to the assigned primary Designer while the matching draft is editable.",
+      properties: {
+        mode: { type: "string", enum: ["add", "edit"] },
+        reason: { type: "string", minLength: 1, maxLength: 2000 },
+        lineId: { type: "string", minLength: 1, maxLength: 128 }
+      }
+    },
+    SalesEstimateRevisionRequest: { type: "object", additionalProperties: false, required: ["expectedVersion", "lineId", "reason"], properties: {
+      expectedVersion: { type: "integer", minimum: 1 }, lineId: id, reason: { type: "string", minLength: 1, maxLength: 2000 }
+    } },
+    SalesEstimateRevisionWithdrawal: { type: "object", additionalProperties: false, required: ["expectedVersion"], properties: {
+      expectedVersion: { type: "integer", minimum: 1 }
+    } },
+    ActiveSalesEstimateRevision: { type: "object", additionalProperties: false, required: ["lineId", "reason"], properties: {
+      lineId: id, reason: { type: "string", minLength: 1, maxLength: 2000 }
+    } },
+    NumberedEstimateRecord: { type: "object", additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES,
+      designerDraftContext: { $ref: "#/components/schemas/DesignerDraftContext" },
+      salesRevisionRequest: { $ref: "#/components/schemas/ActiveSalesEstimateRevision" },
+      designerRemovableLineIds: { type: "array", uniqueItems: true, items: id,
+        description: "Working-copy lines absent from the last approved scope, including excluded draft lines that can be re-added. Scoped to the assigned Designer's editable detail and save responses. Empty when identity cannot be verified." } },
+      description: "Existing authorized estimate response with its canonical Lead project number. V3 staff GET/save responses include actor-scoped capabilities: canChangePricingMode permits assigned Sales initially or the assigned primary Designer after initial Client approval, subject to edit locks and item eligibility; canPrepareQuotationSubmission permits the assigned primary Designer or the assigned Sales estimator with an active Designer request to begin saving and submitting an editable post-approval revision, including unsaved changes; canPublishQuotation applies only to publication of the already-saved quotation. canSaveEstimateDraft and canRequestSalesEstimateRevision are the Sales save and Designer request controls. Preparation never bypasses save or publication validation. Other estimate fields retain their existing contracts." },
+    NullableNumberedEstimateRecord: { type: "object", nullable: true, additionalProperties: true, properties: { projectNumber, ...QUOTATION_APPROVAL_PROPERTIES,
+      designerDraftContext: { $ref: "#/components/schemas/DesignerDraftContext" },
+      salesRevisionRequest: { $ref: "#/components/schemas/ActiveSalesEstimateRevision" },
+      designerRemovableLineIds: { type: "array", uniqueItems: true, items: id,
+        description: "Working-copy lines absent from the last approved scope, including excluded draft lines that can be re-added. Scoped to the assigned Designer's editable detail and save responses. Empty when identity cannot be verified." } },
+      description: "The existing estimate with its canonical Lead project number, or null before an estimate exists. V3 staff reads include actor-scoped capabilities.canChangePricingMode for assigned Sales initially or the primary Designer after initial Client approval, and capabilities.canPrepareQuotationSubmission for the assigned primary Designer or the assigned Sales estimator with an active Designer request; capabilities.canPublishQuotation remains the authority to publish the already-saved quotation. Capabilities are revalidated by their respective mutation paths." },
     NumberedEstimateList: { type: "array", items: { $ref: "#/components/schemas/NumberedEstimateRecord" } },
     AdminProjectStatusCounts: {
       type: "object",
@@ -2970,6 +3011,19 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             mainBasketId: { type: "string", minLength: 1 }, classification: { type: "string", enum: ["standard", "special"] }
           } }, description: "When supplied, contains exactly one classification for every selected Main Basket. Omission preserves saved classifications or defaults new baskets to Standard." },
         expectedVersion: { type: "integer", minimum: 1, description: "Required when updating an existing configured estimate or selected Main Baskets. Rejects stale draft saves." },
+        designerDraftContext: {
+          type: "object", additionalProperties: false, required: ["mode", "reason", "line"],
+          description: "Optional resume context for the assigned primary Designer's editable version-3 post-approval draft.",
+          properties: {
+            mode: { type: "string", enum: ["add", "edit"] },
+            reason: { type: "string", minLength: 1, maxLength: 2000 },
+            line: { oneOf: [
+              { type: "object", additionalProperties: false, required: ["lineId"], properties: { lineId: { type: "string", minLength: 1, maxLength: 128 } } },
+              { type: "object", additionalProperties: false, required: ["roomId", "mainLineId"],
+                properties: { roomId: { type: "string", minLength: 1, maxLength: 128 }, mainLineId: { type: "string", minLength: 1, maxLength: 128 } } }
+            ] }
+          }
+        },
         lineItems: { type: "array", items: { $ref: "#/components/schemas/EstimateLineInput" } }
       }
     },
@@ -3140,11 +3194,25 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" }, expectedAssignmentDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
         confirmation: { type: "boolean", enum: [true] }, note: { type: "string", nullable: true, maxLength: 2000 }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
     },
+    ClientDesignSignoffCommand: {
+      type: "object", additionalProperties: false,
+      required: ["expectedReviewRoundId", "expectedDesignPlanVersion", "expectedDesignLifecycleVersion", "expectedSourceDigest", "confirmation", "idempotencyKey"],
+      properties: { expectedReviewRoundId: id, expectedDesignPlanVersion: { type: "integer", minimum: 1 }, expectedDesignLifecycleVersion: { type: "integer", minimum: 0 },
+        expectedSourceDigest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        confirmation: { type: "boolean", enum: [true] }, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 } }
+    },
+    ClientDesignSignoffView: {
+      type: "object", required: ["projectId", "estimateId", "state", "source", "clientSignoff", "canClientSignOff", "blockers"],
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_client_signoff", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+        source: { type: "object", nullable: true, additionalProperties: true }, clientSignoff: { type: "object", nullable: true, additionalProperties: true },
+        canClientSignOff: { type: "boolean" }, previousClientSignoff: { type: "object", nullable: true, additionalProperties: true }, blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
+    },
     DesignSignoffView: {
       type: "object", required: ["projectId", "estimateId", "state", "responsibleDesigner", "source", "clientApproval", "signoff", "canSignOff", "procurementAllowed", "blockers"],
-      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
+      properties: { projectId: id, estimateId: { type: "string", nullable: true }, state: { type: "string", enum: ["awaiting_client_approval", "awaiting_client_signoff", "awaiting_designer_signoff", "signed_off", "stale", "source_issue"] },
         responsibleDesigner: { type: "object", nullable: true, additionalProperties: true }, source: { type: "object", nullable: true, additionalProperties: true }, clientApproval: { type: "object", nullable: true, additionalProperties: true },
-        signoff: { type: "object", nullable: true, additionalProperties: true }, canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
+        signoff: { type: "object", nullable: true, additionalProperties: true }, clientSignoff: { type: "object", nullable: true, additionalProperties: true },
+        canSignOff: { type: "boolean" }, procurementAllowed: { type: "boolean" },
         blockers: { type: "array", items: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } } } }
     },
     DesignPlanTask: {
@@ -3260,7 +3328,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ...EXECUTION_CHOICE_SCHEMAS,
     DesignWorkflowActionRequest: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "action", "idempotencyKey"],
-      description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, initial estimate approval, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Client kickoff request, scheduling and completion require a saved execution choice. In workflow version 3 the linked Client records furniture_choice during kickoff with hasFurniture and, for Yes, needsAssistance and applicable approved roomIds. New furniture_request writes are retired. Kickoff completion requires a recorded No or confirmed measurements for every selected room. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. A signed checklist is required. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain reviewedDocumentEventId matching Client Kick off operational.submittedDocument.eventId to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched document acknowledgements are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
+      description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, initial estimate approval, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Client kickoff request, scheduling and completion require a saved execution choice. In workflow version 3 the linked Client records furniture_choice during kickoff with hasFurniture and, for Yes, needsAssistance and applicable approved roomIds. New furniture_request writes are retired. Kickoff completion requires a recorded No or confirmed measurements for every selected room. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. space_planning_complete requires the actual project Client (no representatives), exact data {estimateId, designPlanVersion, reviewRoundId}, expectedVersion and an idempotency key. Every current image must match the immutable approved review round and its approval evidence, with no open feedback and completed prerequisites. This separately records stage completion; existing per-image Design finalization, finance and task generation are unchanged. operational.spacePlanning exposes estimateId, designPlanVersion, nullable reviewRoundId, totalImages, approvedImages, readyForCompletion and nullable completedAt. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. Both Sales-to-Design handoff acknowledgements are required. A proofless completion records the acknowledged handoff version. Previously uploaded checklists remain available. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_complete, data must contain confirmedHandoffEventId matching operational.digitalHandoff.eventId for a handoff-backed completion, or reviewedDocumentEventId matching operational.submittedDocument.eventId for a document-backed completion to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched completion confirmations are rejected. An authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",
       properties: { expectedVersion: { type: "integer", minimum: 0 }, action: { type: "string", enum: DESIGN_WORKFLOW_ACTIONS }, stageId: id, idempotencyKey: { type: "string", minLength: 8, maxLength: 120 }, note: { type: "string", maxLength: 2000 }, data: { description: "furniture_scope accepts rooms: [{id, required}], optional notApplicable, and dimensions: [{roomId, items: [{estimateItemId, length, width, uomId}]}]. For both furniture_scope and furniture_upload, an approved estimate item with measurementType count instead requires {estimateItemId, measurementType: count, quantity, uomId}: quantity is a positive safe integer, without length/width/height. Dimensional rows may include measurementType: dimensions. The server derives the required mode solely from the frozen estimate unit (pt/pts/point/points after normalization), not the selected Configuration UOM or item name. Mixed-mode fields are rejected. Legacy pending points with dimensions must be sent back and corrected before approval; completed history remains unchanged. Combined scope submissions require every required room and its selected items plus a supporting proof; they create pending dimensions without approval. Their safe projection exposes requirementsSubmissionEventId. Combined furniture_accept and furniture_scope_return require {submissionEventId} matching that current token; Client approval atomically accepts scope and approves all its dimensions, while return retains values with a mandatory reason. Scope edits replace the token and preserve history; combined required-room submissions cannot be replaced by scope-only input. Legacy scope-only flows remain supported. furniture_upload requires rooms: [{roomId, items: [{estimateItemId, length, width, uomId}]}] and a proof file; positive finite dimensions require an active Configuration UOM ID. A Designer may instead resolve accepted, returned, zero-value-only legacy rooms with {resolveReturnedZeroValueRoomIds: [roomId]} and no file; the server validates the pinned approved source and original returned submission, retains its evidence, marks only those rooms optional, and audits the change. Its code/name are snapshotted in the submission; quantity decimalScale does not round measurements. Existing submitted unit snapshots remain valid after catalog changes. Every positive-value approved-estimate item in each submitted room is required; exact zero-value items are excluded from new submissions, while historical pending reviews retain their original item set. Names and saved IDs are canonicalized by the server. Upload creates pending revisions, never approval. Pending legacy rows without estimateItemId must be returned and resubmitted before approval. furniture_dimensions_approve and furniture_dimensions_return require submissions: [{roomId, submissionEventId}] matching current pending revisions. Legacy scope-only furniture_accept and furniture_scope_return take empty data. Both return actions require a note. Assigned Designers and Clients may upload; only Client-capable actors may review, with proof for representatives. furniture_proceed is retired and rejected. Draft design preparation is unchanged; final submissions require approved current dimensions, except valid already-completed legacy stages.", oneOf: [{ type: "object", additionalProperties: true }, { type: "string", description: "JSON encoded action fields for multipart requests." }] }, file: { type: "string", format: "binary", description: "Required checklist, dimensions evidence or Client representation proof, depending on the action. The measurement sketch is optional." }, mediaFiles: { type: "array", items: { type: "string", format: "binary" }, description: "Repeated multipart parts; one or more site photos/videos required for measurement_complete, with no application media count or size cap. The optional sketch retains the configured document upload limit (25 MiB by default). New measurement data is an empty object; folder URLs are not accepted." } }
     },
     FurnitureUomOption: { type: "object", additionalProperties: false, required: ["id", "code", "name", "decimalScale"], properties: { id, code: { type: "string", minLength: 1, maxLength: 64 }, name: { type: "string", minLength: 1, maxLength: 240 }, decimalScale: { type: "integer", minimum: 0, maximum: 3, description: "Estimate quantity precision; does not round furniture measurements." } } },
@@ -3686,6 +3754,13 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
             "scopeReturn": { "type": "object", "properties": { "reason": { "type": "string" }, "at": { "type": "string", "format": "date-time" } } },
             "evidence": { "type": "array", "items": { "type": "object", "properties": { "eventId": { "type": "string" }, "mediaId": { "type": "string" }, "filename": { "type": "string" }, "mimeType": { "type": "string" }, "byteSize": { "type": "integer" }, "source": { "type": "string", "enum": ["site_measurement", "furniture_requirements", "furniture_dimensions"] } } } }
           }
+        },
+        "digitalHandoff": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "On Client Kick off, the current Internal Kick off completion backed by the digitally acknowledged handoff. Contains no handoff answers.",
+          "required": ["eventId"],
+          "properties": { "eventId": { "type": "string" } }
         },
         "submittedDocument": {
           "type": "object",

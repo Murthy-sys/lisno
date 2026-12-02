@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { DesignerHandoffView } from "../../../../shared/projects/designerAssignment";
 import { collectionCountdown, collectionStatus } from "./keyCollectionClock";
+import { SidebarIcon } from "../../components/layout/SidebarIcon";
 import "./clientDesignerCard.css";
 
 type Phase = "source_issue" | "completed" | "received" | "awaiting_designer" | "awaiting_client_schedule" | "scheduled";
@@ -44,7 +45,6 @@ export function ClientDesignerCard({ handoff, now, showTimer, schedule }: {
       <p>The countdown starts when you confirm a time.</p>
     </>
     : phase === "scheduled" ? scheduledValid && appointment ? <>
-      <p>Awaiting key collection</p>
       <p className="client-designer-card__due">Keys due by <time dateTime={appointment.deadlineAt}>{dueDate.format(deadline)}</time> IST</p>
       {showTimer ? <time className="client-designer-card__timer" role="timer" aria-live="off" aria-label={remaining < 0 ? "Key collection overdue" : remaining === 0 ? "Key collection due now" : "Time until key collection"} dateTime={appointment.deadlineAt}>
         {collectionCountdown(deadline, now)}
@@ -62,14 +62,20 @@ export function ClientDesignerCard({ handoff, now, showTimer, schedule }: {
       </div>
       <p className="client-designer-card__status" data-zone={pill.zone}><span className="sr-only">Key collection status: </span><span>{pill.label}</span></p>
     </header>
-    <div className="client-designer-card__section">
-      <h4>Key collection</h4>
-      {body}
+    <div className="client-designer-card__section client-designer-card__collection">
+      <span className="client-designer-card__collection-icon"><SidebarIcon destination="" name="key" /></span>
+      <div>
+        <h4>Key collection</h4>
+        {scheduledValid ? <p>Awaiting key collection</p> : null}
+      </div>
+      <div className="client-designer-card__collection-details">{body}</div>
     </div>
     {handoff.blockers.length > 0 ? <div className="client-designer-card__section client-designer-card__blockers">
       <h4>Before key collection</h4>
-      <ul>{handoff.blockers.map((blocker, index) => <li key={`${index}:${blocker}`}>{blocker}</li>)}</ul>
-      {scheduledValid ? <p className="client-designer-card__note">The deadline keeps running while these are open.</p> : null}
+      <div className="client-designer-card__blocker-details">
+        <ul>{handoff.blockers.map((blocker, index) => <li key={`${index}:${blocker}`}>{blocker}</li>)}</ul>
+        {scheduledValid ? <p className="client-designer-card__note">The deadline keeps running while these are open.</p> : null}
+      </div>
     </div> : null}
     {schedule}
   </section>;

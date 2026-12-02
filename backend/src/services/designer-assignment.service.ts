@@ -2,21 +2,27 @@ import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import type {
   AssignmentPagination, CancelDesignerAssignmentRequestInput, CreateDesignerAssignmentRequestInput,
-  DecideDesignerAssignmentRequestInput, DesignerAssignmentEvidence, DesignerAssignmentInboxItem,
+  DecideDesignerAssignmentRequestInput, DesignerAssignmentDesignTiming, DesignerAssignmentEvidence, DesignerAssignmentInboxItem,
   DesignerAssignmentInboxPage, DesignerAssignmentRequestPage, DesignerAssignmentRequestStatus,
   DesignerAssignmentRequestSummary, DesignerSuggestion, DesignerSuggestionsPage
 } from "../contracts/designer-assignment.js";
 import { compareDesignerSuggestions, designerAssignmentRevision, designerLanguage, designerLanguageMatch,
   designerLocationMatch, normalizeDesignerMatchText } from "../domain/designer-assignment.js";
+import { calculateDesignerCostingDuration } from "../domain/designer-custom-costing-duration.js";
 import { confirmedCity } from "../domain/procurement-city.js";
+import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
 import { ApiError } from "../middleware/errors.js";
 import { DesignerAssignmentRequestModel } from "../models/DesignerAssignmentRequest.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../models/Estimate.js";
+import { ExecutionReportingPolicyModel } from "../models/ExecutionReportingPolicy.js";
+import { LeadModel } from "../models/Lead.js";
 import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
 import { createMongoRepository } from "../repositories/mongo.js";
 import type { AuditService } from "./audit.service.js";
+import { readWorkflowTimelineConfiguration } from "./workflow-timelines.service.js";
+import { quotationSnapshotDigest } from "./quotation-digest.js";
 import type { PublicUser } from "./auth.service.js";
 import { applyAcceptedDesignerAssignment, readDesignerAssignmentSource, type DesignerAssignmentSource } from "./project-workflow.service.js";
 
@@ -37,6 +43,12 @@ function page(query: AssignmentPageQuery = {}) { return { limit: Math.max(1, Mat
 function pagination(query: AssignmentPageQuery, total: number): AssignmentPagination { const range = page(query); return { ...range, total, hasMore: range.offset + range.limit < total }; }
 function iso(value: unknown): string { return new Date(value as string | Date).toISOString(); }
 function textOrNull(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
+
+async function designTimezoneAt(projectId: string, at: Date, session?: mongoose.ClientSession): Promise<string> {
+  const policy = await ExecutionReportingPolicyModel.findOne({ projectId, effectiveAt: { $lte: at } })
+    .sort({ version: -1 }).select({ timezone: 1 }).session(session ?? null).lean();
+  return policy?.timezone ?? defaultExecutionPolicy(projectId, at).timezone;
+}
 
 async function requireRole(actor: PublicUser, role: "super_admin" | "designer", session?: mongoose.ClientSession) {
   if (actor.role !== role || !await UserModel.exists({ _id: actor.id, role, active: true, deletedAt: null }).session(session ?? null))
@@ -69,11 +81,14 @@ function summary(request: Row): DesignerAssignmentRequestSummary {
     note: request.decisionNote ?? null, closureReason: request.closureReason ?? null };
 }
 
-function inboxItem(request: Row): DesignerAssignmentInboxItem {
-  return { id: String(request._id), projectId: String(request.projectId), projectName: request.safePreview.projectName,
-    projectLocation: request.safePreview.projectLocation ?? null, preferredLanguage: designerLanguage(request.safePreview.preferredLanguage),
-    scopeSummary: { itemCount: request.safePreview.scopeSummary.itemCount, sectionCount: request.safePreview.scopeSummary.sectionCount,
-      roomCount: request.safePreview.scopeSummary.roomCount }, status: request.status, version: request.version,
+function inboxItem(request: Row, preview = request.safePreview): DesignerAssignmentInboxItem {
+  const workdays = request.acceptedDesignTiming?.duration ?? preview.designWorkdays;
+  return { id: String(request._id), projectId: String(request.projectId), projectName: preview.projectName,
+    projectLocation: preview.projectLocation ?? null, preferredLanguage: designerLanguage(preview.preferredLanguage),
+    ...(preview.approvedMainLines ? { approvedMainLines: preview.approvedMainLines } : {}),
+    ...(workdays ? { designWorkdays: workdays } : {}),
+    scopeSummary: { itemCount: preview.scopeSummary.itemCount, sectionCount: preview.scopeSummary.sectionCount,
+      roomCount: preview.scopeSummary.roomCount }, status: request.status, version: request.version,
     createdAt: iso(request.createdAt), decidedAt: request.decidedAt ? iso(request.decidedAt) : null,
     canDecide: request.status === "pending", closureReason: request.closureReason ?? null,
     blockedReason: request.status === "pending" ? null : request.closureReason === "assigned_elsewhere"
@@ -85,20 +100,99 @@ function assertSource(source: DesignerAssignmentSource, expected: string) {
     throw new ApiError(409, "DESIGN_ASSIGNMENT_SOURCE_CHANGED", source.blockedReason ?? "The project or quotation changed. Refresh the suggestions before sending or accepting a request.");
 }
 
-async function safePreview(source: DesignerAssignmentSource, session: mongoose.ClientSession) {
+function verifiedCity(row: Row | null | undefined): string | null {
+  try {
+    const city = confirmedCity(row?.cityName);
+    return city && city.key === row?.cityKey ? city.name : null;
+  } catch {
+    return null;
+  }
+}
+
+async function safePreview(source: DesignerAssignmentSource, session?: mongoose.ClientSession,
+  loadConfiguration = () => readWorkflowTimelineConfiguration(createMongoRepository(session)), savedWorkdays?: DesignerAssignmentInboxItem["designWorkdays"]) {
   const reference = source.quotationApproval?.currentQuotationApproval?.reviewRoundId ?? source.estimate?.estimation?.preApproval?.reviewRoundId;
-  const approved = reference ? await EstimateClientReviewRoundModel.findById(reference).session(session).lean() : null;
+  const approved = reference ? await EstimateClientReviewRoundModel.findById(reference).session(session ?? null).lean() : null;
   if (reference && (!approved || !approved.estimateSnapshot || approved.status !== "approved" ||
       String(approved.estimateId) !== String(source.estimate?._id) || String(approved.projectId) !== String(source.project._id)))
     throw new ApiError(409, "DESIGN_ASSIGNMENT_SOURCE_CHANGED", "The approved quotation snapshot is unavailable. Resolve the source before sending a request.");
   const scope = approved?.estimateSnapshot ?? source.estimate;
-  const lines: Row[] = (scope?.lineItems ?? []).filter((line: Row) => line.included !== false && line.clientVisible !== false);
-  return { projectName: String(source.project.name), projectLocation: textOrNull(source.project.location),
-    preferredLanguage: designerLanguage(source.lead?.preferredLanguage), scopeSummary: {
+  return { projectName: String(source.project.name),
+    projectLocation: textOrNull(source.project.location) ?? textOrNull(source.lead?.location) ??
+      verifiedCity(source.project) ?? verifiedCity(source.lead),
+    preferredLanguage: designerLanguage(source.lead?.preferredLanguage),
+    ...await approvedPreviewDetails(scope, loadConfiguration, savedWorkdays) };
+}
+
+async function approvedPreviewDetails(scope: Row | null | undefined,
+  loadConfiguration: () => ReturnType<typeof readWorkflowTimelineConfiguration>,
+  savedWorkdays?: DesignerAssignmentInboxItem["designWorkdays"]) {
+  const includedLines: Row[] = (scope?.lineItems ?? []).filter((line: Row) => line.included !== false);
+  const lines = includedLines.filter(line => line.clientVisible !== false);
+  const roomNames = new Map<string, string>();
+  for (const room of scope?.rooms ?? []) {
+    const id = textOrNull(room?.id);
+    const name = textOrNull(room?.label) ?? textOrNull(room?.name);
+    if (id && name) roomNames.set(id, name);
+  }
+  const approvedMainLines = lines.flatMap(line => {
+    const name = textOrNull(line.mainLineName);
+    const roomName = textOrNull(line.roomName) ?? roomNames.get(line.roomId) ?? null;
+    return name && Number.isFinite(line.quantity) && line.quantity >= 0
+      ? [{ name, roomName, quantity: Number(line.quantity), unit: textOrNull(line.unit) ?? textOrNull(line.uomName) }] : [];
+  });
+  const designWorkdays = savedWorkdays ?? calculateDesignerCostingDuration(
+    { lineItems: includedLines.map(line => ({ ...line, included: true })) },
+    await loadConfiguration(), { capCustomPercentage: true }
+  );
+  return { approvedMainLines, designWorkdays, scopeSummary: {
       itemCount: lines.length,
       sectionCount: new Set(lines.map(line => line.mainBasketId ?? line.category).filter(Boolean)).size,
       roomCount: new Set(lines.map(line => line.roomId ?? line.roomName).filter(Boolean)).size
     } };
+}
+
+function previewNeedsRecovery(preview: Row): boolean {
+  return !textOrNull(preview.projectLocation) || !preview.designWorkdays || !Array.isArray(preview.approvedMainLines) ||
+    preview.approvedMainLines.length < preview.scopeSummary.itemCount ||
+    preview.approvedMainLines.some((line: Row) => line.roomName === undefined);
+}
+
+async function recoverConfirmedCity(source: Row, session?: mongoose.ClientSession): Promise<string | null> {
+  const project = await ProjectModel.findOne({ _id: source.projectId, clientId: source.clientId ?? null })
+    .select({ cityName: 1, cityKey: 1 }).session(session ?? null).lean();
+  if (!project) return null;
+  const city = verifiedCity(project);
+  if (city) return city;
+
+  const leadId = textOrNull(source.leadId);
+  if (!leadId || !await EstimateModel.exists({ _id: source.estimateId, leadId,
+    $or: [{ projectId: source.projectId }, { projectId: null }]
+  }).session(session ?? null)) return null;
+  const lead = await LeadModel.findOne({ _id: leadId, projectId: source.projectId })
+    .select({ cityName: 1, cityKey: 1 }).session(session ?? null).lean();
+  return verifiedCity(lead);
+}
+
+/** Recover missing details from the pinned approved round, never a later draft. */
+async function recoverApprovedPreview(request: Row, loadConfiguration: () => ReturnType<typeof readWorkflowTimelineConfiguration>,
+  session?: mongoose.ClientSession) {
+  if (!previewNeedsRecovery(request.safePreview)) return request.safePreview;
+  const source = request.sourceSnapshot;
+  if (!source || source.estimateId !== request.estimateId || source.projectId !== request.projectId ||
+      designerAssignmentRevision(source) !== request.sourceRevision) return request.safePreview;
+  const reference = source.currentApproval ?? source.initialApproval;
+  if (!reference?.reviewRoundId) return request.safePreview;
+  const round = await EstimateClientReviewRoundModel.findOne({ _id: reference.reviewRoundId,
+    projectId: request.projectId, estimateId: request.estimateId, status: "approved", decision: "approve",
+    estimateVersion: reference.estimateVersion }).session(session ?? null).lean();
+  if (!round?.estimateSnapshot || !round.decidedAt || iso(round.decidedAt) !== reference.approvedAt ||
+      quotationSnapshotDigest(round.estimateSnapshot) !== round.sourceDigest) return request.safePreview;
+  return { ...request.safePreview,
+    projectLocation: textOrNull(request.safePreview.projectLocation) ?? textOrNull(round.estimateSnapshot.location) ??
+      await recoverConfirmedCity(source, session),
+    ...await approvedPreviewDetails(round.estimateSnapshot, loadConfiguration,
+      request.acceptedDesignTiming?.duration ?? request.safePreview.designWorkdays) };
 }
 
 export function createDesignerAssignmentService(input: { audit: AuditService; now?: () => Date }): DesignerAssignmentService {
@@ -218,14 +312,20 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
         DesignerAssignmentRequestModel.find(filter).sort({ createdAt: -1, _id: 1 }).skip(range.offset).limit(range.limit).lean(),
         DesignerAssignmentRequestModel.countDocuments(filter)
       ]);
+      let configuration: ReturnType<typeof readWorkflowTimelineConfiguration> | undefined;
+      const loadConfiguration = () => configuration ??= readWorkflowTimelineConfiguration(createMongoRepository());
       const items = await Promise.all(requests.map(async request => {
-        const item = inboxItem(request);
-        if (request.status !== "pending") return item;
+        let item = inboxItem(request);
+        if (request.status !== "pending") return inboxItem(request, await recoverApprovedPreview(request, loadConfiguration));
         try {
           const source = await readDesignerAssignmentSource(String(request.projectId));
           assertSource(source, String(request.sourceRevision));
+          if (String(source.estimate?._id) !== request.estimateId) throw conflict();
+          if (previewNeedsRecovery(request.safePreview)) return inboxItem(request,
+            await safePreview(source, undefined, loadConfiguration, request.safePreview.designWorkdays));
         } catch (error) {
           if (!(error instanceof ApiError)) throw error;
+          item = inboxItem(request, await recoverApprovedPreview(request, loadConfiguration));
           item.canDecide = false;
           item.blockedReason = "The project or quotation changed. Ask your team to cancel this request and send a new one.";
         }
@@ -242,11 +342,14 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
         const note = command.decision === "decline" ? command.note?.trim() || null : null;
         const digest = designerAssignmentRevision({ decision: command.decision, expectedVersion: command.expectedVersion, note });
         const status = command.decision === "accept" ? "accepted" : "declined";
-        if (request.status === status && request.decidedById === actor.id && request.decisionIdempotencyKey === command.idempotencyKey && request.decisionPayloadDigest === digest) return inboxItem(request);
+        const loadConfiguration = () => readWorkflowTimelineConfiguration(createMongoRepository(session));
+        if (request.status === status && request.decidedById === actor.id && request.decisionIdempotencyKey === command.idempotencyKey && request.decisionPayloadDigest === digest)
+          return inboxItem(request, await recoverApprovedPreview(request, loadConfiguration, session));
         if (request.status === "cancelled" && request.closureReason === "assigned_elsewhere")
           throw conflict("This request is no longer available because the project has been assigned. Refresh your requests.");
         if (request.status !== "pending" || request.version !== command.expectedVersion) throw conflict();
         const at = now();
+        let acceptedDesignTiming: DesignerAssignmentDesignTiming | undefined;
         if (command.decision === "accept") {
           await ProjectModel.updateOne({ _id: request.projectId }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
           if (!await UserModel.exists({ _id: request.proposedById, role: "super_admin", active: true, deletedAt: null }).session(session))
@@ -254,11 +357,14 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
           const source = await readDesignerAssignmentSource(String(request.projectId), session);
           assertSource(source, String(request.sourceRevision));
           if (String(source.estimate?._id) !== request.estimateId) throw conflict();
+          const duration = request.safePreview.designWorkdays ?? (await safePreview(source, session, loadConfiguration)).designWorkdays;
+          acceptedDesignTiming = { duration, timezone: await designTimezoneAt(request.projectId, at, session) };
           await applyAcceptedDesignerAssignment({ actor, proposerId: String(request.proposedById), designerId: actor.id,
             source, assignedAt: at, audit: input.audit }, session);
         }
         const next = await DesignerAssignmentRequestModel.findOneAndUpdate({ _id: requestId, designerId: actor.id, status: "pending", version: command.expectedVersion },
-          { $set: { status, decidedAt: at, decidedById: actor.id, decisionIdempotencyKey: command.idempotencyKey, decisionPayloadDigest: digest, decisionNote: note }, $inc: { version: 1 } },
+          { $set: { status, decidedAt: at, decidedById: actor.id, decisionIdempotencyKey: command.idempotencyKey, decisionPayloadDigest: digest, decisionNote: note,
+            ...(acceptedDesignTiming ? { acceptedDesignTiming } : {}) }, $inc: { version: 1 } },
           { returnDocument: "after", session, runValidators: true }).lean();
         if (!next) throw conflict();
         if (command.decision === "accept") {
@@ -281,7 +387,7 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
         await input.audit.appendInMongoTransaction({ actorId: actor.id, action: command.decision === "accept" ? "designer_assignment_accepted" : "designer_assignment_declined",
           entityType: "project", entityId: String(request.projectId), occurredAt: at.toISOString(), oldValues: { requestId, status: "pending" },
           newValues: { requestId, status, designerId: actor.id, proposedById: request.proposedById } }, session);
-        return inboxItem(next);
+        return inboxItem(next, await recoverApprovedPreview(next, loadConfiguration, session));
       });
     }
   };
@@ -295,6 +401,18 @@ export async function readDesignerAssignmentEvidence(projectId: string, session?
   const accepted = designerId ? await DesignerAssignmentRequestModel.findOne({ projectId, designerId, status: "accepted" }).sort({ decidedAt: -1, _id: 1 }).session(session ?? null).lean() : null;
   const assignment = accepted ? await EstimateModel.exists({ _id: accepted.estimateId, projectId, designPlanDesignerId: designerId,
     designPlanAssignedAt: accepted.decidedAt }).session(session ?? null) : null;
+  let designTiming: DesignerAssignmentDesignTiming | undefined;
+  if (accepted && assignment) {
+    designTiming = accepted.acceptedDesignTiming;
+    if (!designTiming) {
+      const duration = accepted.safePreview.designWorkdays ?? (await recoverApprovedPreview(accepted,
+        () => readWorkflowTimelineConfiguration(createMongoRepository(session)), session)).designWorkdays;
+      if (duration) designTiming = {
+        duration, timezone: await designTimezoneAt(projectId, new Date(accepted.decidedAt), session)
+      };
+    }
+  }
   return { pendingRequests: pending.map(request => ({ id: String(request._id), designerId: String(request.designerId), version: request.version, createdAt: iso(request.createdAt) })),
-    acceptedRequest: accepted && assignment ? { id: String(accepted._id), designerId: String(accepted.designerId), acceptedAt: iso(accepted.decidedAt) } : null };
+    acceptedRequest: accepted && assignment ? { id: String(accepted._id), designerId: String(accepted.designerId), acceptedAt: iso(accepted.decidedAt) } : null,
+    ...(designTiming ? { designTiming } : {}) };
 }

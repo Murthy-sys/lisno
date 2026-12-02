@@ -1,4 +1,22 @@
-import type { ExecutionAction, ExecutionStatus } from "./executionApi";
+import type { ExecutionAction, ExecutionPage, ExecutionPriorityDeadline, ExecutionStatus } from "./executionApi";
+
+export function priorityDeadlineRefreshInterval(items: readonly { priorityDeadline?: ExecutionPriorityDeadline | null }[]): number | false {
+  const deadlines = items.flatMap(({ priorityDeadline }) => priorityDeadline?.status === "on_track" ? [Date.parse(priorityDeadline.originalDueAt)] : []).filter(Number.isFinite);
+  if (!deadlines.length) return false;
+  // The browser schedules a refresh only. The server determines whether the cutoff has passed.
+  return Math.min(60_000, Math.max(15_000, Math.min(...deadlines) - Date.now()));
+}
+
+export function executionPageDeadlineRefreshInterval(page: ExecutionPage | undefined): number | false {
+  return page ? priorityDeadlineRefreshInterval([...page.items, ...(page.unissuedPriorityDeadlines ?? [])]) : false;
+}
+
+export const executionPriorityDeadlineLabels: Record<ExecutionPriorityDeadline["status"], string> = {
+  on_track: "On track",
+  overdue: "Overdue",
+  completed_on_time: "Completed on time",
+  completed_late: "Completed late"
+};
 
 export const executionStatusLabels: Record<ExecutionStatus, string> = {
   assigned: "Awaiting acknowledgement", awaiting_schedule: "Awaiting schedule", not_started: "Not started",

@@ -37,7 +37,7 @@ export function adminProjectSummary(
   const initialEstimateApproval = estimate ? validatedInitialApproval(project.id, estimate, reviewRounds) : null;
   const quotationApproval = estimate?.estimation?.workflowVersion === 3
     ? estimate.quotationApproval ?? resolveQuotationApprovalFromRounds({ ...estimate, _id: estimate.id }, reviewRounds,
-      { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId })
+      { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId, assignedEstimatorId: project.assignedEstimatorId })
     : null;
   const assignmentBlockedReason = estimate ? designerAssignmentBlockedReason(project, estimate, leads, estimates, actor, initialEstimateApproval) : null;
   const projectNumber = readProjectNumber(lead?.projectNumber);

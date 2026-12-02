@@ -75,8 +75,10 @@ export const DESIGNER_ASSIGNMENT_SCHEMAS = {
     id, projectId: id, projectName: text, projectLocation: nullableText,
     preferredLanguage: { ...language, nullable: true },
     scopeSummary: object({ itemCount: { type: "integer", minimum: 0 }, sectionCount: { type: "integer", minimum: 0 }, roomCount: { type: "integer", minimum: 0 } }),
+    approvedMainLines: { type: "array", items: object({ name: text, roomName: nullableText, quantity: { type: "number", minimum: 0 }, unit: nullableText }, ["name", "quantity"]) },
+    designWorkdays: object({ status: { type: "string", enum: ["calculated", "tentative", "unavailable"] }, workdays: { type: "integer", minimum: 1, nullable: true } }),
     status, version, createdAt: date, decidedAt: nullableDate, canDecide: bool, blockedReason: nullableText, closureReason
-  }),
+  }, ["id", "projectId", "projectName", "projectLocation", "preferredLanguage", "scopeSummary", "status", "version", "createdAt", "decidedAt", "canDecide", "blockedReason", "closureReason"]),
   DesignerAssignmentInboxPage: page("DesignerAssignmentInboxItem"),
   KeyCollectionTiming: object({
     appointmentId: id, zone: { type: "string", enum: ["green", "orange", "red"] },
@@ -109,6 +111,13 @@ export const DESIGNER_ASSIGNMENT_SCHEMAS = {
     state: { type: "string", enum: ["awaiting_approval", "awaiting_designer", "awaiting_client_schedule", "scheduled", "received", "completed", "source_issue"] },
     designer: { ...person, nullable: true }, assignmentRevision: nullableText,
     appointment: { allOf: [ref("KeyCollectionAppointmentView")], nullable: true },
-    canSchedule: bool, blockers: { type: "array", items: text }
-  })
+    canSchedule: bool, blockers: { type: "array", items: text },
+    designCountdown: object({
+      workdays: { ...version, nullable: true },
+      tentative: bool,
+      status: { type: "string", enum: ["running", "paused", "overdue", "complete", "unavailable"] },
+      remainingMs: { type: "number", minimum: 0 },
+      serverNow: date, nextTransitionAt: nullableDate
+    })
+  }, ["initialEstimateApproved", "executionAvailable", "state", "designer", "assignmentRevision", "appointment", "canSchedule", "blockers"])
 };

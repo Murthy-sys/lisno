@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
@@ -44,6 +45,7 @@ async function setup(accepted = true) {
     clientMobile: "9000000000", clientAddress: "Synthetic address", assignedDesignerIds: [designer.id], primaryDesignerId: designer.id,
     designTeamVersion: 1, estimationWorkflowVersion: 2, designWorkflowStages: stages });
   await EstimateModel.create({ _id: ESTIMATE, leadId: "appointment-lead", ownerId: "sales-fixture", projectId: PROJECT,
+    salesDesignHandoff: acknowledgedHandoffFixture("sales-fixture", designer.id, NOW.toISOString()),
     version: 4, status: "client_approved", propertyType: "residential", rooms: [], scopes: [], lineItems: [], subtotal: 100, gst: 18, total: 118,
     clientDecisionAt: NOW, designPlanDesignerId: designer.id, designPlanAssignedAt: NOW,
     estimation: { ...newEstimationLifecycle(), phase: "post", preApproval: { reviewRoundId: "appointment-round", estimateVersion: 3, approvedAt: NOW.toISOString() } } });

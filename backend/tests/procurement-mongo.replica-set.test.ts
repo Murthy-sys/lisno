@@ -87,7 +87,7 @@ describe("Procurement approved-item workspace and receipt ledger", () => {
     const replay = await service.postExpense(procurementActor(), PROJECT_ID, expenseInput(), receiptUpload());
     expect(replay).toMatchObject({ replayed: true, entry: { id: first.entry.id } });
     await expect(service.postExpense(procurementActor(), PROJECT_ID, expenseInput({ idempotencyKey: "unsigned-new-expense" }), receiptUpload()))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(storage.files.size).toBe(1);
     expect(storage.deleted).toHaveLength(0);
     expect(await FinanceLedgerEntryModel.find({ projectId: PROJECT_ID }).lean()).toEqual(before);

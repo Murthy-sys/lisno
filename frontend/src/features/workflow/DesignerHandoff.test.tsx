@@ -9,7 +9,7 @@ import type { DesignWorkflowView } from "./projectWorkflowApi";
 import { DesignerHandoff, indiaDateTimeToUtc } from "./DesignerHandoff";
 import { collectionStatus } from "./keyCollectionClock";
 
-const access = vi.hoisted(() => ({ role: "client" as "client" | "super_admin" }));
+const access = vi.hoisted(() => ({ role: "client" as "client" | "designer" | "super_admin" }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "client-one", role: access.role }, authorization: authorizationFor(access.role, ["projects.design_workflow.act"]) }) }));
 const initial: DesignWorkflowView = {
   projectId: "project-one", projectName: "Courtyard Home", serverNow: "2026-11-25T09:00:00.000Z", floors: [], estimateApprovalStatus: "approved",
@@ -390,10 +390,22 @@ describe("DesignerHandoff client card", () => {
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 
+  it("shows assignment to the signed-in Designer and the recorded completion status", () => {
+    access.role = "designer";
+    renderWithQuery(<DesignerHandoff workflow={withHandoff(initial, {
+      state: "completed",
+      designer: { id: "client-one", name: "Assigned Designer Name" }
+    })} presentation="designer" />);
+    expect(screen.getByText("Assigned to you")).toBeVisible();
+    expect(screen.getByText("Assigned Designer Name")).toBeVisible();
+    expect(screen.getByText("Key collection completed.")).toHaveAttribute("role", "status");
+  });
+
   it("leaves the designer presentation without the client card", () => {
     const view = renderWithQuery(<DesignerHandoff workflow={initial} presentation="designer" />);
     expect(screen.getByRole("heading", { name: "Key collection appointment" })).toBeVisible();
-    expect(screen.getByText(/Assigned Designer: Ananya/)).toBeVisible();
+    expect(screen.getByText("Assigned Designer")).toBeVisible();
+    expect(screen.getByText("Ananya")).toBeVisible();
     expect(screen.getByText("Before key collection:")).toBeVisible();
     expect(screen.queryByText("Your interior designer")).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Key collection progress" })).not.toBeInTheDocument();

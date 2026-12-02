@@ -1,3 +1,4 @@
+import type { ExecutionPriority } from "../domain/execution-priority-targets.js";
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
 export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
@@ -78,6 +79,8 @@ export interface ExecutionWork {
   quantityMilliUnits: number | null;
   uomCode: string | null;
   originalTargetDate: string | null;
+  priorityDeadline?: { priority: ExecutionPriority; startedAt: string; originalDueAt: string; timezone: string; completedAt: string | null;
+    status: "on_track" | "overdue" | "completed_on_time" | "completed_late" } | null;
   timezone: string;
   tracking: "setup_required" | "tracked" | "legacy_review";
   legacyStatus: string;
@@ -135,7 +138,7 @@ export interface ExecutionCounts {
 }
 export interface ExecutionQuery { limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
 export interface ExecutionPortfolioQuery extends ExecutionQuery { projectScope?: "current" | "all" }
-export interface ExecutionPage { project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
+export interface ExecutionPage { unissuedPriorityDeadlines?: Array<{ id: string; mainLineId: string; sourceLineItemKey: string; itemName: string; roomName: string; priorityDeadline: NonNullable<ExecutionWork["priorityDeadline"]> }>; project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
 export interface ExecutionHistoryPage { items: ExecutionHistoryEvent[]; total: number; limit: number; offset: number }
 export interface ExecutionProjectSummary {
   readonly projectNumber?: string | null;

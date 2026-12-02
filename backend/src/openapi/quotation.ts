@@ -39,7 +39,7 @@ export const QUOTATION_APPROVAL_PROPERTIES = {
 export const QUOTATION_SCHEMAS = {
   CurrentQuotationApproval: object({ kind: { type: "string", enum: ["initial_unchanged", "designer_revision"] },
     reviewRoundId: id, estimateVersion: version, approvedAt: { type: "string", format: "date-time" } }),
-  QuotationPublish: object({ expectedVersion: version, approveSales: { type: "boolean", description: "Must be true for the assigned Sales estimator to approve and send a version-3 pre-design quotation. The immutable review records this approval against its priced revision." } }, []),
+  QuotationPublish: object({ expectedVersion: version, approveSales: { type: "boolean", description: "Must be true for the assigned Sales estimator to approve and send a version-3 pre-design quotation. The immutable review records this approval against its priced revision." }, revisionReason: { type: "string", minLength: 1, maxLength: 2000, description: "Reason recorded on the immutable review for a version-3 post-design quotation." } }, []),
   QuotationTransition: object({ expectedVersion: version, targetVersion: { type: "integer", enum: [3] },
     reason: { type: "string", minLength: 1, maxLength: 1000 }, previewFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } }),
   QuotationTransitionPreview: { type: "object", description: "Read-only versioned eligibility preview. No project, audit, email or artifact writes. Approved/pending history or commitments require explicit reconciliation before conversion." },

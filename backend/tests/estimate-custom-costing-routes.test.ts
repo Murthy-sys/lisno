@@ -119,10 +119,17 @@ describe("custom costing HTTP boundary", () => {
     expect(service.saveDraft).toHaveBeenCalledTimes(2);
   });
 
-  it("separates approving saved costs from cost entry and requires reasoned change requests", async () => {
+  it("accepts atomic price and quantity approval and rejects quantities outside that command", async () => {
     const { app, service } = setup();
     const path = `${base}/lines/line-kitchen/decision`;
-    for (const patch of [{ decision: "approve", costs: { kind: "unit", baseCostPaise: 100 } },
+    const savePrice = { ...command, decision: "approve", costs: { kind: "unit", baseCostPaise: 100 }, quantity: 2.5 };
+    await request(app).post(path).set("Authorization", "Bearer designer").send(savePrice).expect(200);
+    expect(service.decideCost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "designer-actor" }), "estimate-a", "line-kitchen", savePrice);
+    service.decideCost.mockClear();
+    for (const patch of [{ decision: "request_changes", note: "Review", costs: savePrice.costs },
+      { decision: "approve", costs: { kind: "unit", baseCostPaise: -1 } },
+      { decision: "approve", quantity: 2.5 }, { decision: "approve", costs: savePrice.costs, quantity: 0 },
+      { decision: "request_changes", note: "Review", quantity: 2.5 },
       { decision: "approve", designerId: "designer-b" }, { decision: "request_changes" }, { decision: "request_changes", note: " " },
       { decision: "approve", expectedSourceFingerprint: "old" }, { decision: "approve", expectedLineVersion: -1 }]) {
       await request(app).post(path).set("Authorization", "Bearer designer").send({ ...command, ...patch }).expect(400);

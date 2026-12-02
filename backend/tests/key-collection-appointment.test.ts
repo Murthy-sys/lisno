@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { describe, expect, it, vi } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { CALENDAR_DAY_MS, emptyDesignWorkflowState } from "../src/domain/design-workflow-state.js";
@@ -33,7 +34,7 @@ function setup(configure?: (seed: SeedData) => void) {
   project.designWorkflowStages = createProjectDesignWorkflow(project.id);
   const estimation = { ...newEstimationLifecycle(), phase: "post" as const, preApproval: { reviewRoundId: "appointment-pre-round", estimateVersion: 3, approvedAt: ISO } };
   seed.estimateSummaries = [{ id: "appointment-estimate", leadId: "appointment-lead", projectId: project.id, version: 4, status: "client_approved", subtotal: 100, gst: 18, total: 118, clientDecisionAt: ISO,
-    clientDecisionSource: "client_portal", approvedBaseline: null, clientReview: null, assignedAdminId: admin.id, createdAt: ISO, updatedAt: ISO, estimation, rooms: [] }];
+    clientDecisionSource: "client_portal", approvedBaseline: null, clientReview: null, assignedAdminId: admin.id, createdAt: ISO, updatedAt: ISO, salesDesignHandoff: acknowledgedHandoffFixture("sales-fixture", designer.id, ISO), estimation, rooms: [] }];
   seed.projectStatusEstimateEvidence = [{ projectId: project.id, estimates: [{ id: "appointment-estimate", leadId: "appointment-lead", projectId: project.id, version: 4, status: "client_approved", clientDecisionAt: ISO, estimation }],
     rounds: [{ id: "appointment-pre-round", estimateId: "appointment-estimate", leadId: "appointment-lead", projectId: project.id, estimateVersion: 3, sendGeneration: 1,
       status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: client.id, decidedAt: ISO, createdAt: ISO, proofValid: false, phase: "pre" }], financeSource: null }];

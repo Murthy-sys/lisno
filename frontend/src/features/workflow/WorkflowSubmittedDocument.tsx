@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
+import { SidebarIcon } from "../../components/layout/SidebarIcon";
 import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
 import { DownloadButton } from "../../components/ui/DownloadButton";
@@ -11,14 +12,16 @@ const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 export function WorkflowSubmittedDocument(props: {
   projectId: string;
   document: SubmittedDocument;
+  materialSelectionsLink?: boolean;
   onReady: (eventId: string, ready: boolean) => void;
 }) {
   return <SubmittedDocumentPreview key={`${props.projectId}:${props.document.eventId}`} {...props} />;
 }
 
-function SubmittedDocumentPreview({ projectId, document, onReady }: {
+function SubmittedDocumentPreview({ projectId, document, materialSelectionsLink, onReady }: {
   projectId: string;
   document: SubmittedDocument;
+  materialSelectionsLink?: boolean;
   onReady: (eventId: string, ready: boolean) => void;
 }) {
   const id = useId();
@@ -71,8 +74,12 @@ function SubmittedDocumentPreview({ projectId, document, onReady }: {
     }} /> : null;
 
   return <section className="workflow-submitted-document" aria-labelledby={`${id}-title`}>
+    {materialSelectionsLink ? <h5 className="workflow-submitted-document__caption" id={`${id}-title`}>Designer’s Internal Kick off document</h5> : null}
     <div className="workflow-submitted-document__heading">
-      <div><h5 id={`${id}-title`}>Designer’s Internal Kick off document</h5><p>{document.filename}</p></div>
+      <div>{!materialSelectionsLink && <h5 id={`${id}-title`}>Designer’s Internal Kick off document</h5>}<p>{document.filename}</p>
+        {materialSelectionsLink ? <a href="#material-selections">Open material selections</a> : null}
+      </div>
+      {materialSelectionsLink ? <span className="workflow-submitted-document__icon"><SidebarIcon destination="" name="estimates" /></span> : null}
       <div className="workflow-submitted-document__buttons">
         <Button variant="secondary" size="compact" disabled={!preview} aria-label={`View ${document.filename}`} onClick={() => setOpen(true)}>View document</Button>
         <DownloadButton label="Download" loadingLabel="Downloading…" errorMessage="The submitted document could not be downloaded. Please try again."

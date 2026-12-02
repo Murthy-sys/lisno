@@ -158,7 +158,7 @@ async function seedHistoricalDraft(leadId: string, input: Record<string, any>[],
 }
 
 describe("Configuration-owned estimation save prices", { timeout: 30_000 }, () => {
-  it.each(["active", "draft"])("excludes a Material %s revision without borrowing retained or older Work pricing", async (status) => {
+  it.each(["active", "draft"])("uses Work pricing on the current Material %s revision without borrowing older pricing", async (status) => {
     await configureFixturePrices([configuredLine()]);
     const before = await resolveEstimatorCatalogueLines(["line-a", "line-b"]);
     expect(before.has("line-a")).toBe(true);
@@ -176,9 +176,10 @@ describe("Configuration-owned estimation save prices", { timeout: 30_000 }, () =
     }
     await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId }, { $set: { category: "material" } });
     const after = await resolveEstimatorCatalogueLines(["line-a", "line-b"]);
-    expect(after.has("line-a")).toBe(false);
+    expect(after.get("line-a")?.line).toMatchObject({ revisionId, hasConfiguredBasePrice: true });
+    await AiEstimatorKnowledgeSectionModel.deleteMany({ revisionId, sectionKey: { $in: ["advanced", "pricing"] } });
+    expect((await resolveEstimatorCatalogueLines(["line-a"])).has("line-a")).toBe(false);
     expect(after.get("line-b")).toEqual(before.get("line-b"));
-    expect(await AiEstimatorKnowledgeSectionModel.countDocuments({ revisionId, sectionKey: "advanced" })).toBeGreaterThan(0);
   });
 
   async function pricedSource() {
@@ -1944,7 +1945,7 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     });
   });
 
-  it("requires current Draft and Inactive versions on first save, then rejects an archived source", async () => {
+  it("requires current Draft and Inactive versions on first save, then retains an archived source only in drafts", async () => {
     const draftRevision = await seedFixtureItem({ id: "save-draft", status: "draft",
       itemType: "temporary", subBasketId: null, itemVersion: 5, revisionVersion: 8 });
     const inactiveRevision = await seedFixtureItem({ id: "save-inactive", status: "inactive",
@@ -1988,15 +1989,29 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
       { $inc: { version: 1 } });
     const projected = await request(server).get(path).set(bearer("estimator")).expect(200);
     expect(projected.body.data.lineItems[0]).toMatchObject({ configurationSourceUnavailable: true });
+    const archivedInput = { ...draftLine, id: saved.body.data.lineItems[0].id, itemVersion: 5, revisionVersion: 9 };
+    const liveInput = { ...inactiveLine, id: saved.body.data.lineItems[1].id, itemVersion: 6, revisionVersion: 2, quantity: 3 };
+    const requiredIds = ["basket-a"];
+    const version = saved.body.data.version;
+    const tampered = await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([{ ...archivedInput, quantity: 99 }, liveInput], requiredIds, version)).expect(409);
+    expect(tampered.body.error.code).toBe("ESTIMATE_CONFIGURATION_UNAVAILABLE");
     const retained = await request(server).put(path).set(bearer("estimator"))
-      .send(estimateInput([
-        { ...draftLine, id: saved.body.data.lineItems[0].id, itemVersion: 5, revisionVersion: 9 },
-        { ...inactiveLine, id: saved.body.data.lineItems[1].id, itemVersion: 6, revisionVersion: 2 }
-      ], ["basket-a"], saved.body.data.version)).expect(409);
-    expect(retained.body.error.code).toBe("ESTIMATE_CONFIGURATION_UNAVAILABLE");
+      .send(estimateInput([archivedInput, liveInput], requiredIds, version)).expect(200);
+    expect(retained.body.data).toMatchObject({ version: version + 1, status: "draft", isIncomplete: true });
+    const reloaded = await request(server).get(path).set(bearer("estimator")).expect(200);
+    expect(reloaded.body.data.lineItems[0]).toMatchObject({ id: archivedInput.id, quantity: 2,
+      configurationSourceUnavailable: true, amountPaise: 2002 });
+    expect(reloaded.body.data.lineItems[1]).toMatchObject({ id: liveInput.id, quantity: 3 });
     const stored = await EstimateModel.findOne({ leadId: "lead-ready-save" }).lean();
     expect(stored?.lineItems[0]).toMatchObject({ sourceItemStatus: "draft",
       sourceRevisionStatus: "draft", sourceItemVersion: 5, sourceRevisionVersion: 9 });
+    const staleSave = await request(server).put(path).set(bearer("estimator"))
+      .send(estimateInput([archivedInput, liveInput], requiredIds, version)).expect(409);
+    expect(staleSave.body.error.code).toBe("ESTIMATE_VERSION_CONFLICT");
+    const submit = await request(server).post(`${path}/submit`).set(bearer("estimator"))
+      .send({ expectedVersion: version + 1 }).expect(409);
+    expect(submit.body.error.code).toBe("ESTIMATE_CONFIGURATION_UNAVAILABLE");
   });
 
   it("rejects changed readiness or lifecycle between catalogue read and first save", async () => {

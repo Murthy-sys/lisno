@@ -258,7 +258,7 @@ export function workflowSubmissionBlockers(state: DesignWorkflowState, roomIds?:
   if (state.estimationWorkflowVersion === 3 && !state.quotationLocked) blockers.push("The Client must approve the current Designer-revised quotation before design work continues.");
   else if (!workflowDesignStartAt(state)) blockers.push(state.estimationWorkflowVersion === 2 ? "The Client must approve the pre-estimate before design starts." : "Super Admin must confirm Initial payment received after estimate approval.");
   if (workflowIsPaused(state)) blockers.push("The Client has blocked site access. Restore access to resume the workflow.");
-  if (!state.stages.internal_kickoff?.completedAt) blockers.push("Complete Internal Kick off with its signed checklist.");
+  if (!state.stages.internal_kickoff?.completedAt) blockers.push("Complete Internal Kick off.");
   if (!workflowClientKickoffCompleted(state)) blockers.push("Complete Client Kick off.");
   if (!state.stages.key_collection?.handedOverAt || !state.stages.key_collection?.receivedAt) blockers.push("The Client and Designer must both confirm key handover.");
   if (!state.stages.site_measurement?.completedAt) blockers.push("Complete site measurement with uploaded photos or videos.");

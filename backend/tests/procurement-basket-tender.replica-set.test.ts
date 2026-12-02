@@ -245,9 +245,9 @@ describe("procurement basket tender transaction flow", () => {
     expect((await enquiries.inspectVendorBoq(otherToken)).lines).toHaveLength(1);
     expect(await enquiries.submitVendorBid(input)).toEqual(receipt);
     await expect(enquiries.submitVendorBid({ ...input, token: otherToken, idempotencyKey: "unsigned-vendor-bid" }))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     await expect(enquiries.create(buyer, "project-a", "basket-a", { ...boqInput, idempotencyKey: "unsigned-enquiry" }))
-      .rejects.toMatchObject({ code: "DESIGN_SIGNOFF_REQUIRED" });
+      .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(await ProcurementBasketBidModel.countDocuments()).toBe(1);
     expect(await ProcurementBasketBoqRevisionModel.countDocuments()).toBe(1);
     expect(await ProcurementBasketInvitationModel.countDocuments({ status: "sent" })).toBe(1);

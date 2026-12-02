@@ -1,6 +1,7 @@
 /** An immutable designer attestation is separate from the Client's design approval. */
 export type DesignSignoffState =
   | "awaiting_client_approval"
+  | "awaiting_client_signoff"
   | "awaiting_designer_signoff"
   | "signed_off"
   | "stale"
@@ -45,6 +46,7 @@ export interface DesignSignoffView {
   /** Latest signature, including historical evidence when state is stale. */
   signoff: DesignSignoffSummary | null;
   canSignOff: boolean;
+  clientSignoff?: ClientDesignSignoffSummary | null;
   /** Designer gate only. Existing quotation, permission and operation checks still apply. */
   procurementAllowed: boolean;
   blockers: Array<{ code: string; message: string }>;
@@ -60,3 +62,12 @@ export interface DesignSignoffCommand {
   note: string | null;
   idempotencyKey: string;
 }
+
+export type ClientDesignSignoffSummary = Omit<DesignSignoffSummary, "signerName" | "declarationVersion" | "note">;
+export type ClientDesignSignoffView = Pick<DesignSignoffView, "projectId" | "estimateId" | "state" | "blockers"> & {
+  source: Omit<DesignSignoffSource, "assignmentDigest"> | null;
+  clientSignoff: ClientDesignSignoffSummary | null;
+  previousClientSignoff?: ClientDesignSignoffSummary | null;
+  canClientSignOff: boolean;
+};
+export type ClientDesignSignoffCommand = Omit<DesignSignoffCommand, "expectedAssignmentDigest" | "note">;

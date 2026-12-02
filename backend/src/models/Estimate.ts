@@ -94,6 +94,14 @@ const estimateNotificationSchema = new Schema({
   queuedAt: { type: Date, required: true }
 }, { _id: false });
 
+const designerDraftContextSchema = new Schema({
+  mode: { type: String, enum: ["add", "edit"], required: true },
+  reason: { type: String, required: true, maxlength: 2000 },
+  lineId: { type: String, required: true },
+  actorId: { type: String, required: true },
+  estimateVersion: { type: Number, required: true }
+}, { _id: false });
+
 const estimateSchema = new Schema({
   estimation: { type: estimationLifecycleSchema, default: undefined },
   _id: { type: String, required: true }, leadId: { type: String, ref: "Lead", required: true, unique: true }, ownerId: { type: String, ref: "User", required: true },
@@ -115,6 +123,9 @@ const estimateSchema = new Schema({
   rooms: { type: [Schema.Types.Mixed], required: true, default: [] }, scopes: { type: [String], required: true, default: [] },
   selectedMainBasketIds: { type: [String], required: true, default: [] },
   selectedMainBasketClassifications: { type: [selectedMainBasketClassificationSchema], default: undefined },
+  salesDesignHandoff: { type: Schema.Types.Mixed, default: undefined, select: false },
+  salesRevisionRequest: { type: Schema.Types.Mixed, default: undefined, select: false },
+  designerDraftContext: { type: designerDraftContextSchema, default: undefined, select: false },
   lineItems: { type: [estimateLineSchema], required: true, default: [] },
   subtotal: { type: Number, required: true, default: 0 }, gst: { type: Number, required: true, default: 0 }, total: { type: Number, required: true, default: 0 },
   subtotalPaise: { type: Number }, gstPaise: { type: Number }, totalPaise: { type: Number },

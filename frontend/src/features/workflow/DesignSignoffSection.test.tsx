@@ -39,6 +39,15 @@ describe("Designer signoff", () => {
     expect(screen.getByText("Responsible designer: Assigned Designer")).toBeInTheDocument();
   });
 
+  it("shows the Client signoff prerequisite before the Designer can sign", () => {
+    renderWithQuery(<DesignSignoffSection projectId="project-1" actorId="designer-1" view={{
+      ...pending(), state: "awaiting_client_signoff", canSignOff: false,
+      blockers: [{ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED", message: "The Client must sign off on the approved design." }]
+    }} />);
+    expect(screen.getByText("Awaiting Client signoff")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Sign off design" })).not.toBeInTheDocument();
+  });
+
   it("fails closed for missing or cross-project readiness", () => {
     expect(designSignoffAllowed(undefined, "project-1")).toBe(false);
     expect(designSignoffAllowed(designSignoffFixture("project-2"), "project-1")).toBe(false);

@@ -1,3 +1,4 @@
+import type { HandoffEstimate, SalesDesignHandoff } from "../domain/sales-design-handoff.js";
 import type { MaterialSelectionSource, MaterialSelectionState } from "../domain/material-selections.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import type { WorkflowTimelineConfigurationRecord } from "../contracts/workflow-timelines.js";
@@ -433,6 +434,8 @@ export interface EstimatorOption {
 }
 
 export interface EstimateSummaryRecord {
+  ownerId?: string;
+  salesDesignHandoff?: SalesDesignHandoff;
   pmcPaymentSummary?: import("../domain/estimate-pmc-payment-split.js").EstimatePmcPaymentSummary;
   estimation?: EstimationLifecycle | null;
   quotationApproval?: import("../services/quotation-approval-state.service.js").QuotationApprovalResolution;
@@ -1133,6 +1136,8 @@ export interface AppRepository {
   findWorkflowUomsByIdentity(codeNormalized: string, nameNormalized: string): Promise<Array<FurnitureUomOption & { status: "active" | "inactive" }>>;
   createWorkflowUom(input: NewFurnitureUom): Promise<FurnitureUomOption>;
   referenceWorkflowUoms(ids: string[]): Promise<FurnitureUomOption[]>;
+  findHandoffEstimate(scope: { estimateId: string } | { projectId: string }): Promise<HandoffEstimate | null>;
+  saveSalesDesignHandoff(estimate: HandoffEstimate, handoff: SalesDesignHandoff): Promise<void>;
   findDesignWorkflowState(projectId: string): Promise<DesignWorkflowState | null>;
   saveDesignWorkflowState(projectId: string, expectedVersion: number, state: DesignWorkflowState, options?: { purpose: "execution_choice" }): Promise<DesignWorkflowState>;
   listDesignWorkflowPaymentProjects(): Promise<ProjectRecord[]>;

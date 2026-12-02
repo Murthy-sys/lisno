@@ -9,7 +9,7 @@ const phases = {
   "Design flow": {
     key: "design",
     subtitle: "Review designs and material selections",
-    icon: <><rect x="9" y="3" width="6" height="5" rx="1" /><path d="M12 8v4M5 16v-4h14v4" /><rect x="2.5" y="16" width="5" height="5" rx="1" /><rect x="16.5" y="16" width="5" height="5" rx="1" /></>
+    icon: <path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" />
   },
   Execution: {
     key: "execution",

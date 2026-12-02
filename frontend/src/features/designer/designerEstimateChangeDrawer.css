@@ -1,0 +1,87 @@
+.ui-drawer--contextual.designer-estimate-change-drawer {
+  inline-size: 80vw;
+}
+
+.ui-drawer--contextual.designer-estimate-change-drawer .ui-drawer__header {
+  background: color-mix(in srgb, var(--button-primary-bg) 8%, var(--color-surface));
+}
+
+.ui-drawer--contextual.designer-estimate-change-drawer .ui-drawer__header::before,
+.ui-drawer--contextual.designer-estimate-change-drawer .ui-drawer__header::after {
+  content: none;
+}
+
+.designer-estimate-change__choice {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  max-inline-size: 54rem;
+}
+
+.designer-estimate-change__choice fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.designer-estimate-change__choice legend,
+.designer-estimate-change__reason {
+  color: var(--color-text);
+  font-weight: 650;
+}
+
+.designer-estimate-change__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+.designer-estimate-change__choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+  min-block-size: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.designer-estimate-change__choices label:has(input:checked) {
+  border-color: var(--button-primary-bg);
+  background: color-mix(in srgb, var(--button-primary-bg) 9%, var(--color-surface));
+}
+
+.designer-estimate-change-drawer .designer-estimate-change__choices .ui-radio {
+  accent-color: var(--button-primary-bg);
+}
+
+.designer-estimate-change__reason {
+  display: grid;
+  align-self: stretch;
+  gap: var(--space-2);
+  inline-size: 100%;
+}
+
+.designer-estimate-change__editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-3);
+}
+
+.designer-estimate-change__editor-heading p {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+@media (max-width: 767px) {
+  .ui-drawer--contextual.designer-estimate-change-drawer {
+    inline-size: 100%;
+  }
+}

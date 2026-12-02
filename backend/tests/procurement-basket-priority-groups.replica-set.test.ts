@@ -148,3 +148,55 @@ describe("authorized project basket priority projection", () => {
     expect(result.baskets[0]?.committedNetPaise).toBe(222);
   });
 });
+
+describe("execution deadline snapshots", () => {
+  it("keeps the first snapshot across configuration edits and isolates projects", async () => {
+    await seedLine("execution-main-line", "P1");
+    const lines = [sourceLine("source-line", "execution-main-line", 100)];
+    await seedProject("first", lines);
+    await seedProject("second", lines);
+    const { snapshotExecutionPriorityDeadlines, listUnissuedPriorityDeadlines } = await import("../src/services/execution-priority-deadlines.js");
+    const start = new Date("2026-11-27T09:00:00Z");
+    await mongoose.connection.transaction(session => snapshotExecutionPriorityDeadlines("first", "first-estimate", 1, lines, start, session));
+    await AiEstimatorKnowledgeSectionModel.updateOne({ _id: "execution-main-line-active-overview" }, { $set: { "payload.closurePriority": "P3" } });
+    const later = new Date("2026-11-30T09:00:00Z");
+    await mongoose.connection.transaction(async session => {
+      await snapshotExecutionPriorityDeadlines("first", "first-estimate", 2, lines, later, session);
+      await snapshotExecutionPriorityDeadlines("second", "second-estimate", 1, lines, later, session);
+      expect(await listUnissuedPriorityDeadlines("first", new Set(), later, session)).toMatchObject([{ sourceLineItemKey: "source-line",
+        priorityDeadline: { priority: "p1", startedAt: start.toISOString(), originalDueAt: "2026-12-01T09:00:00.000Z", status: "on_track" } }]);
+      expect(await listUnissuedPriorityDeadlines("second", new Set(), later, session)).toMatchObject([{ priorityDeadline: { priority: "p3", startedAt: later.toISOString() } }]);
+    });
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "first-round" } as any, { $set: { "estimateSnapshot.lineItems": [] } });
+    await mongoose.connection.transaction(async session => expect(await listUnissuedPriorityDeadlines("first", new Set(), later, session)).toEqual([]));
+  });
+});
+
+it("completes a line only after its full issued scope is site verified", async () => {
+  const { snapshotExecutionPriorityDeadlines, readExecutionPriorityDeadline } = await import("../src/services/execution-priority-deadlines.js");
+  const { VendorWorkAssignmentModel } = await import("../src/models/VendorWorkAssignment.js");
+  const { VendorExecutionStateModel } = await import("../src/models/VendorExecutionState.js");
+  const { VendorExecutionReviewModel } = await import("../src/models/VendorExecutionReview.js");
+  await seedLine("execution-line", "P1");
+  const startedAt = new Date("2026-11-27T09:00:00.000Z");
+  const dueAt = new Date("2026-12-01T09:00:00.000Z");
+  const completedEarly = new Date(dueAt.getTime() - 10_000);
+  await mongoose.connection.transaction(session => snapshotExecutionPriorityDeadlines("execution-project", "estimate", 1,
+    [sourceLine("estimate-line", "execution-line", 100, { quantity: 2, unit: "Square feet", uomId: "square-feet" })], startedAt, session));
+  async function issue(suffix: string, verifiedAt: Date) {
+    const orderId = `order-${suffix}`, id = `assignment-${suffix}`, verificationId = `review-${suffix}`;
+    await ProjectPurchaseOrderModel.collection.insertOne({ _id: orderId, projectId: "execution-project", approvedRevision: 1, approvedRevisionId: `revision-${suffix}` } as any);
+    await ProjectPurchaseOrderRevisionModel.collection.insertOne({ _id: `revision-${suffix}`, orderId, projectId: "execution-project", revision: 1, vendorId: "vendor",
+      lines: [{ id: "issued-line", procurementItemId: id, sourceLineItemKey: "estimate-line", uomCode: "SQFT", uomId: "square-feet", scopeType: "execution", quantityMilliUnits: 1000 }] } as any);
+    await VendorWorkAssignmentModel.collection.insertOne({ _id: id, projectId: "execution-project", estimateId: "estimate", sourceLineItemKey: "estimate-line",
+      scopeType: "execution", orderId, orderRevision: 1, lineId: "issued-line", procurementItemId: id, vendorId: "vendor", status: "in_progress" } as any);
+    await VendorExecutionStateModel.collection.insertOne({ _id: id, assignmentId: id, projectId: "execution-project", status: "site_verified", verificationId } as any);
+    await VendorExecutionReviewModel.collection.insertOne({ _id: verificationId, assignmentId: id, projectId: "execution-project",
+      decision: { outcome: "verified", decidedAt: verifiedAt } } as any);
+  }
+  const read = () => mongoose.connection.transaction(session => readExecutionPriorityDeadline("execution-project", "estimate", "estimate-line", dueAt, session));
+  await issue("first", completedEarly);
+  expect(await read()).toMatchObject({ completedAt: null, status: "overdue" });
+  await issue("second", dueAt);
+  expect(await read()).toMatchObject({ completedAt: dueAt.toISOString(), status: "completed_late" });
+});

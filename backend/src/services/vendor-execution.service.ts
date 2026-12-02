@@ -1,3 +1,4 @@
+import { enrollIssuedExecutionDeadlines, listUnissuedPriorityDeadlines } from "./execution-priority-deadlines.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { ExecutionCommand, ExecutionPage, ExecutionPolicy, ExecutionQuery, ExecutionHistoryPage, ExecutionPortfolio, ExecutionPortfolioQuery, ExecutionWork } from "../contracts/vendor-execution.js";
@@ -78,6 +79,7 @@ export async function invalidateExecutionVerificationForClientChanges(assignment
 /** Trusted approval hook, called after assignment insertion but potentially before the order header changes. */
 export async function initializeIssuedExecution(approval: { orderId: string; projectId: string; vendorId: string; revision: number; lines: readonly ApprovedPurchaseOrderLine[]; actorId?: string; occurredAt?: Date; approvedRevisionId?: string }, session: ClientSession): Promise<void> {
   const at = approval.occurredAt ?? new Date();
+  await enrollIssuedExecutionDeadlines(approval.projectId, approval.lines, at, session);
   const member = await UserModel.exists({ role: "vendor", vendorId: approval.vendorId, active: true }).session(session);
   const vendor = member ? await AiEstimatorKnowledgeVendorModel.findById(approval.vendorId).session(session).lean() : null;
   const accessAvailableAt = vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active" ? at : null;
@@ -139,9 +141,11 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
     await cacheLatestVendorReports(rows, stateById, session, cache);
     const items: ExecutionWork[] = [];
     const projectItems: ExecutionWork[] = [];
+    const issuedKeys = new Set<string>();
     for (const row of rows) {
       const item = await dto(actor, row, session, cache); if (item.status === "superseded") continue;
       projectItems.push(item);
+      if (item.priorityDeadline) issuedKeys.add(JSON.stringify([row.estimateId, row.sourceLineItemKey]));
       if (vendorId && item.vendorId !== vendorId) continue;
       if (status && item.status !== status || flag && !item.flags.includes(flag)) continue;
       if (q && ![item.itemName, item.roomName, item.vendorName, item.orderNumber, item.mainBasketName ?? "", item.subBasketName ?? ""].join(" ").toLocaleLowerCase().includes(q.toLocaleLowerCase())) continue;
@@ -149,6 +153,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
     }
     return { project: project ? { id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, completionAuthority: project.completionAuthority ?? "legacy_staff" } : null,
       projectCounts: project ? executionCounts(projectItems) : null, items: items.slice(offset, offset + limit), total: items.length, limit, offset, counts: executionCounts(items), policy: project ? await readPolicy(String(project._id), session) : null,
+      ...(project ? { unissuedPriorityDeadlines: await listUnissuedPriorityDeadlines(String(project._id), issuedKeys, now(), session) } : {}),
       canManagePolicy: Boolean(project && ["site_manager", "super_admin"].includes(actor.role)) };
   }
   async function commandInSession(actor: PublicUser, assignmentId: string, value: ExecutionCommand, projectId: string | undefined, session: ClientSession): Promise<ExecutionWork> {

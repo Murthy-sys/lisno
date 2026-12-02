@@ -1,0 +1,10 @@
+# Save estimate drafts for Designer costing
+
+Source: [Approved specification](../specs/2026-12-01-estimate-draft-custom-costing-design.md).
+
+1. **Trace both paths.** Follow Save draft, save on navigation and Submit in the Sales estimate workspace through request construction, current Configuration reconciliation and endpoint validation. Locate the Designer costing request eligibility checks and establish which unavailable sources can be retained and which can still be costed.
+2. **Preserve drafts safely.** Separate draft eligibility from submission readiness in the workspace. Preserve selected line identity, quantity and source when required-item data cannot be refreshed. Keep invalid input, authorization, in-flight and version checks. If backend validation prevents retaining an existing unavailable line, scope any change to draft writes and protect against introducing fabricated sources, prices or approvals. Keep existing submission validation and explain any remaining costing eligibility blocker.
+3. **Verify Designer handoff.** Confirm that the saved estimate is the source used by Designer costing and duration. Cover a saved draft with known project value and pending Custom cost, an approved Custom cost, and unavailable source information. Preserve existing pricing and timeline rules.
+4. **Verify the integrated behavior.** Cover both visible save blockers independently and together, draft reload, submission protection and a stale-version save. Run focused frontend and backend tests, typechecks, applicable builds, rendered interaction checks and git diff checks. Use replica-set coverage for changed transactional persistence. Report any checks that could not run.
+
+In parallel mode, the frontend writer owns workspace and frontend tests, and the backend writer owns endpoint/service changes and backend tests if needed. Both can trace behavior in parallel. Agree on the request contract before editing either side. The primary agent owns shared decisions and integration. Review and final verification run after the writers finish.

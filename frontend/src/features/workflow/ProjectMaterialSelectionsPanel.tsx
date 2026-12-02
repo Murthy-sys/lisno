@@ -102,23 +102,27 @@ function MaterialSelectionsContent({ projectId, identity, presentation = "full",
   }
   if (query.isSuccess && data && !data.kickoffAvailable && !data.items.length && !data.issues.length) return null;
   const title = presentation === "client" ? "Material selections awaiting your approval" : "Material selections";
+  const designerLayout = presentation === "designer";
+  const showHeaderIcon = presentation === "client" || designerLayout;
   const addMenu = canPrepare && data && !data.readOnly ? <MaterialSelectionMainLineMenu candidates={filteredCandidates}
     disabled={query.isError || query.isFetching || adding || Boolean(retryAdd) || candidates.isFetching || !candidateData?.canAdd || !filteredCandidates.length}
     busy={adding || candidates.isFetching}
     label={adding ? "Adding Main Line…" : candidates.isPending ? "Loading Main Lines…" : candidateData && !filteredCandidates.length ? "All Main Lines listed" : "Add Main Line"}
     onSelect={addSelected} /> : null;
-  return <Surface id="material-selections-surface" className={expandable ? "ui-expansion-panel project-material-selections" : "project-material-selections"}>
+  return <Surface id="material-selections-surface" className={`project-material-selections${expandable ? " ui-expansion-panel" : ""}${presentation === "client" ? " project-material-selections--client" : designerLayout ? " project-material-selections--designer" : ""}`}>
     <section id="material-selections" ref={region} tabIndex={-1} aria-labelledby={`${id}-title`}>
       <div className="material-selections-heading">
-        <h2 id={`${id}-title`}>{expandable ? <button type="button" className="ui-expansion-trigger material-selections-toggle" aria-expanded={expanded}
+        <h2 id={`${id}-title`} aria-label={showHeaderIcon ? title : undefined}>{expandable ? <button type="button" className="ui-expansion-trigger material-selections-toggle" aria-expanded={expanded} aria-label={title}
+          aria-describedby={showHeaderIcon ? `${id}-description` : undefined}
           aria-controls={`${id}-content`} onClick={() => { setDestinationId(null); setOpened(null); setExpanded(!expanded); }}>
-          {title}
+          {showHeaderIcon && <svg className="material-selections-heading-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></svg>}
+          <span>{title}{showHeaderIcon && <span className="material-selections-instruction" id={`${id}-description`}>{designerLayout ? "Upload photos and share material options with the client for approval." : "Review and approve the material options shared by your designer"}</span>}</span>
         </button> : title}</h2>
         {data && presentation !== "designer" && !data.canPrepare ? <p>{data.pendingCount} pending</p> : null}
-        {!expandable && addMenu}
+        {(!expandable || designerLayout && expanded) && addMenu}
       </div>
       <div id={`${id}-content`} hidden={expandable && !expanded}>
-        {expandable && addMenu && <div className="material-selections-heading-actions">{addMenu}</div>}
+        {expandable && !designerLayout && addMenu && <div className="material-selections-heading-actions">{addMenu}</div>}
         {query.isPending ? <p role="status">Loading material selections…</p> : null}
         {query.isError ? <InlineMessage tone="error" role="alert">Material selections could not be refreshed. Actions are unavailable until current access is confirmed.<Button variant="secondary" onClick={() => void query.refetch()}>Retry material selections</Button></InlineMessage> : null}
         {data?.issues.length ? <InlineMessage tone="warning"><ul>{data.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul></InlineMessage> : null}
@@ -145,13 +149,13 @@ function MaterialSelectionsContent({ projectId, identity, presentation = "full",
             aria-labelledby={hideLineHeading ? undefined : `${id}-${item.id}-name`}>
             {!hideLineHeading && <div className="material-selection-item-heading">
               <strong id={`${id}-${item.id}-name`}>{item.lineName}</strong>
-              {item.roomName && <span>{item.roomName}</span>}<span>{labels[item.status]}</span>
+              {item.roomName && <span>{item.roomName}</span>}<span className={presentation === "client" ? "material-selection-current-status" : undefined}>{labels[item.status]}</span>
             </div>}
             {requiresRowApi ? <InlineMessage tone="warning" role="alert">
               Refresh material selections to load uploads for each material type. If this persists, update the backend and refresh again.
               <Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh material selections</Button>
             </InlineMessage> : <MaterialSelectionDetail detail={item} clientTable={presentation === "client"} canPrepare={canPrepare} readOnly={data.readOnly}
-              refreshing={query.isFetching || query.isError} designerTable={designer} onSaved={saved} onRefresh={() => query.refetch()} />}
+              refreshing={query.isFetching || query.isError} designerTable={designer} designerLayout={designerLayout} onSaved={saved} onRefresh={() => query.refetch()} />}
           </article>;
         })}
       </div>

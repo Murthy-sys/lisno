@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,12 @@ import { sha256Hex } from "../src/domain/estimate-client-review.js";
 import { QuotationUnlockReceiptModel } from "../src/models/QuotationUnlockReceipt.js";
 import { DesignerAssignmentRequestModel } from "../src/models/DesignerAssignmentRequest.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
+import { AiEstimatorKnowledgeBasketModel as Basket } from "../src/models/AiEstimatorKnowledgeBasket.js";
+import { AiEstimatorKnowledgeSubBasketModel as SubBasket } from "../src/models/AiEstimatorKnowledgeSubBasket.js";
+import { AiEstimatorKnowledgeMainLineModel as MainLine } from "../src/models/AiEstimatorKnowledgeMainLine.js";
+import { AiEstimatorKnowledgeRevisionModel as Revision } from "../src/models/AiEstimatorKnowledgeRevision.js";
+import { AiEstimatorKnowledgeSectionModel as Section } from "../src/models/AiEstimatorKnowledgeSection.js";
+import { AiEstimatorKnowledgeUomModel as Uom } from "../src/models/AiEstimatorKnowledgeUom.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimatePreparationSnapshotModel } from "../src/models/EstimatePreparationSnapshot.js";
@@ -24,6 +31,7 @@ import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { createMongoRepository } from "../src/repositories/mongo.js";
+import { readMongoProjectStatusEstimateEvidence } from "../src/repositories/project-status.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import { createEstimatePublicationService } from "../src/services/estimate-publication.service.js";
 import { createEstimateDecisionService } from "../src/services/estimate-decision.service.js";
@@ -122,19 +130,23 @@ function submissionServer() {
   const auth = { authenticate: async (token: string) => token === "designer" ? designer :
     token === "secondary" ? secondaryDesigner : token === "unrelated" ? unrelatedDesigner : sales } as any;
   const leads = { get: async () => ({ id: "collab-lead", ownerId: sales.id, projectId: "collab-project" }) } as any;
-  app.use(createEstimatesRouter(auth, leads, audit, {} as any, {} as any, publication, decisions, reviews));
+  app.use(createEstimatesRouter(auth, leads, {} as any, {} as any, audit, publication, decisions, reviews, {} as any));
   app.use(errorHandler);
   return app;
 }
 
-async function saveDesignerQuantity(quantity: number) {
+async function saveDesignerQuantity(quantity: number, options: {
+  designerDraftContext?: { mode: "add" | "edit"; reason: string; line: { lineId: string } };
+  expectedVersion?: number;
+  status?: number;
+} = {}) {
   const current = await EstimateModel.findById("collab-estimate").lean();
   const line = current!.lineItems[0]!;
   const response = await request(submissionServer()).put("/leads/collab-lead/estimate").set("Authorization", "Bearer designer")
-    .send({ expectedVersion: current!.version, propertyType: "2BHK", rooms: [{ id: "bedroom-1", label: "Bedroom 1" }], scopes: ["interiors"],
+    .send({ expectedVersion: options.expectedVersion ?? current!.version, designerDraftContext: options.designerDraftContext, propertyType: "2BHK", rooms: [{ id: "bedroom-1", label: "Bedroom 1" }], scopes: ["interiors"],
       lineItems: [{ id: "stable-line", source: "legacy", catalogueId: "legacy-item", roomName: "Bedroom 1", specification: "Wardrobe",
         unit: "sqft", rate: line.rate, quantity, included: true }] });
-  if (response.status !== 200) throw new Error(`Designer save failed (${response.status}): ${JSON.stringify(response.body)}`);
+  if (response.status !== (options.status ?? 200)) throw new Error(`Designer save failed (${response.status}): ${JSON.stringify(response.body)}`);
   return response;
 }
 
@@ -165,6 +177,21 @@ async function createAdditionalApprovedProject(suffix: string, quantity: number)
   await decisions.decide({ estimateId, round: { id: published.clientReview.id, expectedVersion: published.clientReview.version },
     decision: "approve", note: "", context: { actor: client, source: "client_portal", proof: null } });
   return { projectId, estimateId, reviewRoundId: published.clientReview.id };
+}
+
+async function seedPaintCatalogue() {
+  await Basket.collection.insertOne({ _id: "paint" as never, name: "Painting", status: "active", displayOrder: 1, version: 1 });
+  await SubBasket.collection.insertOne({ _id: "walls" as never, basketId: "paint", name: "Walls", status: "active", displayOrder: 1, version: 1 });
+  await Uom.collection.insertOne({ _id: "sqft" as never, name: "sq-ft", code: "SQFT", decimalScale: 2, status: "active", version: 1 });
+  await MainLine.collection.insertOne({ _id: "wall-paint" as never, name: "Wall paint", basketId: "paint", subBasketId: "walls",
+    itemType: "main_line", status: "active", version: 1, activeRevisionId: "paint-revision", displayOrder: 1 });
+  await Revision.collection.insertOne({ _id: "paint-revision" as never, mainLineId: "wall-paint", status: "active", revisionNumber: 1, version: 1 });
+  await Section.collection.insertMany([
+    { _id: "paint-overview" as never, mainLineId: "wall-paint", revisionId: "paint-revision", sectionKey: "overview",
+      applicability: "configured", version: 1, payload: { uomId: "sqft", clientVisible: true, applicableTiers: ["signature"] } },
+    { _id: "paint-advanced" as never, mainLineId: "wall-paint", revisionId: "paint-revision", sectionKey: "advanced",
+      applicability: "configured", version: 1, payload: { subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 1600 } } } }
+  ]);
 }
 
 async function createProcurementReader() {
@@ -323,6 +350,153 @@ describe("version 3 two-phase quotation approvals", () => {
     expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
   });
 
+  it("authorizes only a requested existing-item revision and preserves immutable approval history", async () => {
+    const pre = await preApprove();
+    await assignPrimary();
+    const approvedHistory = await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean();
+    const app = submissionServer();
+    const path = "/leads/collab-lead/estimate";
+    const revisionPath = path + "/sales-revision-request";
+    const detail = async (actor: string) => (await request(app).get(path).set("Authorization", `Bearer ${actor}`).expect(200)).body.data;
+    const clientRevision = (version: number, quantity: number, scopes = ["interiors"], included = true) => request(app).put(path)
+      .set("Authorization", "Bearer sales").send({ expectedVersion: version, propertyType: "2BHK",
+        rooms: [{ id: "bedroom-1", label: "Bedroom 1" }], scopes, lineItems: [
+          { id: "stable-line", source: "legacy", catalogueId: "legacy-item", roomName: "Bedroom 1", specification: "Wardrobe",
+            unit: "sqft", rate: 100, quantity, included }
+        ] });
+    const initialVersion = (await detail("sales")).version;
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    await clientRevision(initialVersion, 11).expect(403);
+    await request(app).post(revisionPath).set("Authorization", "Bearer unrelated")
+      .send({ expectedVersion: initialVersion, lineId: "stable-line", reason: "Measure the wardrobe again" }).expect(404);
+
+    const draft = await saveDesignerQuantity(11);
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    await request(app).post(path + "/submit").set("Authorization", "Bearer sales")
+      .send({ expectedVersion: draft.body.data.version }).expect(403);
+    const createRequest = (expectedVersion: number) => request(app).post(revisionPath).set("Authorization", "Bearer designer")
+      .send({ expectedVersion, lineId: "stable-line", reason: "Measure the wardrobe again" });
+    await createRequest(initialVersion).expect(409);
+    let opened = await createRequest(draft.body.data.version).expect(200);
+    expect((await detail("sales")).capabilities).toMatchObject({ canSaveEstimateDraft: true, canPublishQuotation: true });
+    expect((await detail("sales")).salesRevisionRequest).toEqual({ lineId: "stable-line", reason: "Measure the wardrobe again" });
+    await clientRevision(opened.body.data.version, 12, ["Other project scope"]).expect(409);
+    await clientRevision(opened.body.data.version, 12, ["interiors"], false).expect(409);
+
+    const withdrawn = await request(app).delete(revisionPath).set("Authorization", "Bearer designer")
+      .send({ expectedVersion: opened.body.data.version }).expect(200);
+    await clientRevision(withdrawn.body.data.version, 12).expect(403);
+    opened = await createRequest(withdrawn.body.data.version).expect(200);
+    await saveDesignerQuantity(12);
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    opened = await createRequest((await detail("designer")).version).expect(200);
+    const saved = await clientRevision(opened.body.data.version, 13).expect(200);
+    expect(saved.body.data.capabilities.canSaveEstimateDraft).toBe(true);
+    const submit = () => request(app).post(path + "/submit").set("Authorization", "Bearer sales")
+      .send({ expectedVersion: saved.body.data.version, revisionReason: "Client input cannot overwrite Designer evidence" });
+    const submitted = await submit().expect(200);
+    expect((await submit()).status).toBeGreaterThanOrEqual(400);
+    const review = submitted.body.data.clientReview;
+    const round = await EstimateClientReviewRoundModel.findById(review.id).lean();
+    expect(round).toMatchObject({ submittedById: sales.id, revisionReason: "Measure the wardrobe again", salesRevisionRequest: {
+      designerId: designer.id, salesId: sales.id, baselineRoundId: pre.clientReview.id, lineId: "stable-line", estimateVersion: saved.body.data.version
+    } });
+    expect((await detail("sales")).capabilities.canSaveEstimateDraft).toBe(false);
+    expect((await detail("sales")).quotationApprovalState).toBe("revision_pending_client");
+    const statusEvidence = await readMongoProjectStatusEstimateEvidence("collab-project");
+    expect(statusEvidence.estimates[0]?.quotationApproval?.quotationApprovalState).toBe("revision_pending_client");
+    expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
+    await decide(review);
+    expect((await detail("sales")).quotationApprovalState).toBe("revision_current");
+    expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(approvedHistory);
+  });
+
+  it("persists scoped Designer draft context and clears it on replacement or publication", async () => {
+    const initial = await preApprove();
+    await assignPrimary();
+    const app = submissionServer();
+    const detail = async (actor: string) => (await request(app).get("/leads/collab-lead/estimate")
+      .set("Authorization", `Bearer ${actor}`).expect(200)).body.data;
+    const designerDraftContext = { mode: "edit" as const, reason: "  Update wardrobe area.  ", line: { lineId: "stable-line" } };
+    const expectedContext = { mode: "edit", reason: "Update wardrobe area.", lineId: "stable-line" };
+    const saved = await saveDesignerQuantity(11, { designerDraftContext });
+    expect(saved.body.data.designerDraftContext).toEqual(expectedContext);
+    expect((await detail("designer")).designerDraftContext).toEqual(expectedContext);
+    expect((await detail("sales")).designerDraftContext).toBeUndefined();
+    expect(await detail("unrelated")).toBeNull();
+
+    await saveDesignerQuantity(12, { designerDraftContext, expectedVersion: saved.body.data.version - 1, status: 409 });
+    await saveDesignerQuantity(12, { designerDraftContext: { ...designerDraftContext, line: { lineId: "other-line" } }, status: 400 });
+    expect((await detail("designer")).designerDraftContext).toEqual(expectedContext);
+
+    await saveDesignerQuantity(12);
+    expect((await detail("designer")).designerDraftContext).toBeUndefined();
+    const replacement = await saveDesignerQuantity(13, { designerDraftContext });
+    const published = await request(app).post("/leads/collab-lead/estimate/submit").set("Authorization", "Bearer designer")
+      .send({ expectedVersion: replacement.body.data.version, revisionReason: expectedContext.reason }).expect(200);
+    expect(published.body.data.designerDraftContext).toBeUndefined();
+    expect((await EstimateModel.findById("collab-estimate").select("+designerDraftContext").lean())!.designerDraftContext).toBeUndefined();
+    expect(await EstimateClientReviewRoundModel.findById(initial.clientReview.id).lean()).toMatchObject({ status: "approved" });
+  });
+
+  it("scopes removable additions, saves their removal, and protects items approved in a later round", async () => {
+    const initial = await preApprove();
+    await assignPrimary();
+    await seedPaintCatalogue();
+    const current = await EstimateModel.findById("collab-estimate").lean();
+    const reference = { roomId: "bedroom-1", mainLineId: "wall-paint" };
+    const app = submissionServer();
+    const draft = {
+      expectedVersion: current!.version, propertyType: "2BHK", rooms: [{ id: "bedroom-1", label: "Bedroom 1" }],
+      scopes: ["interiors"], selectedMainBasketIds: ["paint"],
+      lineItems: [
+        { id: "stable-line", source: "legacy", catalogueId: "legacy-item", roomName: "Bedroom 1", specification: "Wardrobe",
+          unit: "sqft", rate: 100, quantity: 10, included: true },
+        { ...reference, source: "configuration", catalogueId: "wall-paint", roomName: "Bedroom 1",
+          mainBasketId: "paint", subBasketId: "walls", revisionId: "paint-revision", uomId: "sqft", itemVersion: 1, revisionVersion: 1,
+          pricingMode: "sub_vendor", modeTier: "signature", rateSource: "configuration", quantity: 2, included: true, ratePaise: 1600 }
+      ],
+      designerDraftContext: { mode: "add", reason: "Add wall paint.", line: reference }
+    };
+    const save = (input: Record<string, unknown>) => request(app).put("/leads/collab-lead/estimate").set("Authorization", "Bearer designer").send(input);
+    const response = await save(draft);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const savedLines = response.body.data.lineItems.filter((line: { mainLineId?: string }) => line.mainLineId === "wall-paint");
+    expect(savedLines).toHaveLength(1);
+    expect(savedLines[0].id).toMatch(/^estimate-line-/);
+    const addedId = savedLines[0].id;
+    const detail = async (actor: string) => (await request(app).get("/leads/collab-lead/estimate")
+      .set("Authorization", `Bearer ${actor}`).expect(200)).body.data;
+    expect(response.body.data.designerRemovableLineIds).toEqual([addedId]);
+    expect((await detail("designer")).designerRemovableLineIds).toEqual([addedId]);
+    expect((await detail("designer")).designerDraftContext).toEqual({ mode: "add", reason: "Add wall paint.", lineId: addedId });
+    expect((await detail("sales")).designerRemovableLineIds).toBeUndefined();
+    expect(await detail("unrelated")).toBeNull();
+
+    const removal = { ...draft, expectedVersion: response.body.data.version, designerDraftContext: undefined,
+      lineItems: [draft.lineItems[0], { ...draft.lineItems[1], id: addedId, included: false }] };
+    await save({ ...removal, expectedVersion: draft.expectedVersion }).expect(409);
+    await save({ ...removal, designerDraftContext: draft.designerDraftContext }).expect(400);
+    const removed = await save(removal).expect(200);
+    expect(removed.body.data).toMatchObject({ designerRemovableLineIds: [addedId], totalPaise: 118_000 });
+    expect(removed.body.data.lineItems).toEqual(expect.arrayContaining([expect.objectContaining({ id: addedId, included: false })]));
+    expect(removed.body.data.designerDraftContext).toBeUndefined();
+    expect((await detail("designer")).designerRemovableLineIds).toEqual([addedId]);
+    expect(await EstimateClientReviewRoundModel.findById(initial.clientReview.id).lean()).toMatchObject({ status: "approved" });
+
+    const readded = await save({ ...draft, expectedVersion: removed.body.data.version }).expect(200);
+    expect(readded.body.data.designerRemovableLineIds).toEqual([addedId]);
+    const revised = await publishDesigner();
+    expect((await detail("designer")).designerRemovableLineIds).toBeUndefined();
+    await decide(revised.clientReview);
+    const approved = await EstimateModel.findById("collab-estimate").lean();
+    await collaboration.unlock(sales, "collab-estimate", {
+      expectedVersion: approved!.version, reviewRoundId: revised.clientReview.id,
+      reason: "Review the next revision", idempotencyKey: "unlock-removal-test"
+    });
+    expect((await detail("designer")).designerRemovableLineIds).toEqual([]);
+  });
+
   it("never advertises submission preparation to secondary, unrelated or removed primary Designers", async () => {
     await preApprove(); await assignPrimary();
     await ProjectModel.updateOne({ _id: "collab-project" }, { $addToSet: { assignedDesignerIds: secondaryDesigner.id } });
@@ -364,17 +538,21 @@ describe("version 3 two-phase quotation approvals", () => {
     await assignPrimary();
     await saveDesignerQuantity(11);
     const revised = await EstimateModel.findById("collab-estimate").lean();
+    await request(app).post("/leads/collab-lead/estimate/submit").set("Authorization", "Bearer designer")
+      .send({ expectedVersion: revised!.version, revisionReason: " " }).expect(400);
+    const reason = "Client requested additional ceiling work.";
     const post = await request(app).post("/leads/collab-lead/estimate/submit").set("Authorization", "Bearer designer")
-      .send({ expectedVersion: revised!.version }).expect(200);
+      .send({ expectedVersion: revised!.version, revisionReason: `  ${reason}  ` }).expect(200);
     expect(post.body.data).toMatchObject({ status: "sent_to_client", approvalRequired: false,
       estimation: { workflowVersion: 3, phase: "post", status: "sent_to_client" } });
     const postRound = await EstimateClientReviewRoundModel.findById(post.body.data.clientReview.id).lean();
-    expect(postRound).toMatchObject({ phase: "post", estimateVersion: revised!.version, submittedById: designer.id, salesApproval: null });
+    expect(postRound).toMatchObject({ phase: "post", estimateVersion: revised!.version, submittedById: designer.id, salesApproval: null, revisionReason: reason });
     await decide(post.body.data.clientReview);
     const approved = await EstimateModel.findById("collab-estimate").lean();
     expect(approved).toMatchObject({ approvalRequired: false, assignedDesignerId: null,
       designPlanVersion: 0, estimation: { editClosedAt: now.toISOString(), finalApproval: { reviewRoundId: postRound!._id } } });
     expect(approved!.reviews.some((review: any) => review.action === "designer_assigned")).toBe(false);
+    expect(approved!.reviews).toEqual(expect.arrayContaining([expect.objectContaining({ action: "submitted", actorId: designer.id, note: reason })]));
     expect(await EstimateClientReviewRoundModel.countDocuments()).toBe(2);
     expect(await DesignPlanReviewRoundModel.countDocuments()).toBe(0);
   });
@@ -697,6 +875,9 @@ describe("explicit version 3 transition", () => {
     await preApprove(); await assignPrimary();
     expect(await ProjectWorkflowTaskModel.countDocuments({ estimateId: "collab-estimate", kind: "design_plan_upload" })).toBe(0);
     const workflow = createDesignWorkflowStateService(repository, audit, () => now);
+    await EstimateModel.updateOne({ _id: "collab-estimate" }, { $set: {
+      salesDesignHandoff: acknowledgedHandoffFixture(sales.id, designer.id, now.toISOString())
+    } });
     const input = { action: "internal_kickoff_complete" as const, stageId: createProjectDesignWorkflow("collab-project")[0].id,
       expectedVersion: 0, idempotencyKey: "transition-kickoff-check", note: "Record handover", data: { meetingAt: now.toISOString(), designHandoverAcknowledged: true } };
     const proof = { storageReference: "synthetic-kickoff", originalFilename: "kickoff.pdf", mimeType: "application/pdf" as const, byteSize: bytes.length, sha256: sha256Hex(bytes) };

@@ -232,6 +232,41 @@ EstimateDesignWorkspace {
 }
 
 describe("DesignerDesignPlanTasksPage", () => {
+  it("shows the selected project's accepted workdays alongside the current stage timer", async () => {
+    server.use(
+      http.get("/api/v1/designer/design-plan-tasks", () => HttpResponse.json({ data: [assignedTask, secondTask] })),
+      http.get("/api/v1/projects/:projectId/design-workflow", ({ params }) => {
+        const projectId = String(params.projectId);
+        const serverNow = "2026-09-11T09:00:00.000Z";
+        return HttpResponse.json({ data: {
+          ...kickoffWorkflow(), projectId,
+          designerHandoff: {
+            initialEstimateApproved: true, executionAvailable: true, state: "awaiting_client_schedule", designer: null,
+            assignmentRevision: null, appointment: null, canSchedule: false, blockers: [],
+            designCountdown: { workdays: projectId === "project-1" ? 32 : 17, tentative: false, status: "running",
+              remainingMs: 86_400_000, serverNow, nextTransitionAt: null }
+          }
+        } satisfies DesignWorkflowView });
+      })
+    );
+    const view = renderPage();
+    expect(await screen.findByText("32 days")).toBeVisible();
+    const stageTimer = screen.getByRole("group", { name: "Current stage timer" });
+    const overallTiming = screen.getByLabelText("Overall design timing");
+    const workflowTitle = screen.getByRole("heading", { name: "Project workflow" });
+    const workspaceTitle = screen.getByRole("heading", { name: "Design plan workspace" });
+    expect(workspaceTitle.compareDocumentPosition(overallTiming) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(overallTiming.compareDocumentPosition(workflowTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workflowTitle.parentElement?.nextElementSibling).toBe(stageTimer);
+    expect(within(overallTiming).getByRole("timer")).toBeVisible();
+    expect(within(stageTimer).getByRole("timer")).toBeVisible();
+    expect(screen.getAllByRole("timer")).toHaveLength(2);
+
+    await act(() => view.navigate("/designer/design-plans?estimate=estimate-2"));
+    expect(await screen.findByText("17 days")).toBeVisible();
+    expect(screen.queryByText("32 days")).not.toBeInTheDocument();
+  });
+
   it.each(["primary_missing_team", "primary_assigned_team", "secondary"] as const)("uses the saved measurement stage for the %s next action without another assignment", async scenario => {
     const primary = scenario !== "secondary";
     const missingTeam = scenario === "primary_missing_team";
@@ -281,13 +316,29 @@ describe("DesignerDesignPlanTasksPage", () => {
       http.get("/api/v1/estimates/estimate-1/design-uploads", () => HttpResponse.json({ data: emptyWorkspace() }))
     );
     renderPage();
-    expect(await screen.findByText("Initial estimate approved. No quotation changes require Client review.")).toBeVisible();
+    const projectHeader = within(await screen.findByRole("region", { name: task.projectName }));
+    expect(projectHeader.getByText("Design flow", { exact: false })).toBeVisible();
+    expect(projectHeader.getByText(task.clientName)).toBeVisible();
+    expect(await projectHeader.findByText("Initial estimate approved. No quotation changes require Client review.")).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
     if (primary) {
-      expect(screen.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
+      const trigger = projectHeader.getByRole("button", { name: "Add / edit estimate items" });
+      const user = userEvent.setup();
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      const drawer = await screen.findByRole("dialog", { name: "Add / edit estimate items" });
+      expect(within(drawer).getByRole("radio", { name: "Add new item" })).toBeChecked();
+      expect(within(drawer).getByRole("button", { name: "Continue" })).toBeDisabled();
+      await user.click(within(drawer).getByRole("radio", { name: "Edit existing item" }));
+      expect(within(drawer).getByRole("radio", { name: "Edit existing item" })).toBeChecked();
+      await user.type(within(drawer).getByRole("textbox", { name: "Reason for the change" }), "Update the requested finish");
+      expect(within(drawer).getByRole("button", { name: "Continue" })).toBeEnabled();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(drawer).not.toBeInTheDocument());
+      await waitFor(() => expect(trigger).toHaveFocus());
       expect(screen.queryByRole("link", { name: "View saved estimation" })).not.toBeInTheDocument();
     } else {
-      expect(screen.queryByRole("link", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: "View saved estimation" })).toHaveAttribute("href", "/projects/project-1/quotation");
     }
   });
@@ -305,7 +356,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     );
     const view = renderPage();
     expect(await screen.findByText("Client approval is required for the revised quotation before design work continues.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Add / edit estimate items" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
+    expect(screen.getByRole("button", { name: "Add / edit estimate items" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.queryByRole("heading", { name: "Upload design" })).not.toBeInTheDocument();
     task.quotationApproved = true;
     task.quotationApprovalState = "revision_current";
@@ -316,7 +367,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     await act(async () => view.queryClient.invalidateQueries());
     expect(await screen.findByText("The revised quotation is approved. Continue the design tasks below.")).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add / edit estimate items" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View estimate" })).toHaveAttribute("href", "/estimator-sales/leads/lead-v3/estimate");
   });
 
@@ -331,7 +382,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     let completed = false;
     let workflowReads = 0;
     const submissions: string[] = [];
-    const upload = vi.spyOn(apiClient, "postMultipartWithProgress");
+    const post = vi.spyOn(apiClient, "post");
     const reads = vi.spyOn(apiClient, "get");
     serveKickoffWorkspace(() => {
       workflowReads += 1;
@@ -369,7 +420,6 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(screen.queryByRole("heading", { name: "Acknowledgement and completion" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Internal Kick off — In progress" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText(/Meeting conducted at/)).toBeVisible();
-    expect(screen.getByLabelText(/Signed kick-off checklist/)).toBeVisible();
     const save = screen.getByRole("button", { name: "Complete and save Internal Kick off" });
     expect(save).toBeVisible();
     expect(save).toBeDisabled();
@@ -399,10 +449,8 @@ describe("DesignerDesignPlanTasksPage", () => {
 
     await user.click(checkbox);
     fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T14:30" } });
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["signed checklist"], "kickoff-checklist.pdf", { type: "application/pdf" }));
     expect(checkbox).toBeChecked();
     expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("2026-09-11T14:30");
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files?.[0]?.name).toBe("kickoff-checklist.pdf");
     expect(save).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Collapse Internal Kick off" }));
     expect(screen.getByRole("button", { name: "Expand Internal Kick off" })).toHaveAttribute("aria-expanded", "false");
@@ -411,24 +459,15 @@ describe("DesignerDesignPlanTasksPage", () => {
     await user.click(screen.getByRole("button", { name: "Expand Internal Kick off" }));
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).toBeChecked();
     expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("2026-09-11T14:30");
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files?.[0]?.name).toBe("kickoff-checklist.pdf");
     expect(save).toBeEnabled();
-    // JSDOM does not consistently validate a user-uploaded required file input.
     fireEvent.submit(screen.getByRole("form", { name: "Complete Internal Kick off" }));
 
     await waitFor(() => expect(submissions).toHaveLength(1));
     expect(submissions).toEqual(["/api/v1/projects/project-1/design-workflow/actions"]);
-    expect(upload).toHaveBeenCalledTimes(1);
-    expect(upload.mock.calls[0]![0]).toBe("/projects/project-1/design-workflow/actions");
-    // Inspect FormData before JSDOM's XHR adapter serializes it for MSW.
-    const payload = upload.mock.calls[0]![1];
-    expect(payload.get("action")).toBe("internal_kickoff_complete");
-    expect(payload.get("stageId")).toBe("project-1:internal-kickoff");
-    expect(payload.get("expectedVersion")).toBe("1");
-    expect(JSON.parse(payload.get("data") as string)).toEqual({
-      designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T14:30").toISOString()
-    });
-    expect(payload.get("file")).toMatchObject({ name: "kickoff-checklist.pdf", type: "application/pdf" });
+    expect(post).toHaveBeenCalledWith("/projects/project-1/design-workflow/actions", expect.objectContaining({
+      action: "internal_kickoff_complete", stageId: "project-1:internal-kickoff", expectedVersion: 1,
+      data: { designHandoverAcknowledged: true, meetingAt: new Date("2026-09-11T14:30").toISOString() }
+    }), { showGlobalLoader: false });
     expect(await screen.findByRole("button", { name: "Internal Kick off — Completed" })).toBeVisible();
     await waitFor(() => expect(screen.queryByRole("timer")).not.toBeInTheDocument());
     expect(screen.queryByRole("checkbox", { name: acknowledgementLabel })).not.toBeInTheDocument();
@@ -460,22 +499,20 @@ describe("DesignerDesignPlanTasksPage", () => {
     const user = userEvent.setup();
     const { navigate } = renderPage();
     await user.click(await screen.findByRole("checkbox", { name: acknowledgementLabel }));
-    await user.type(screen.getByRole("textbox", { name: "Note" }), "Aurora draft only");
-    await user.upload(screen.getByLabelText(/Signed kick-off checklist/), new File(["Aurora receipt"], "aurora-receipt.pdf", { type: "application/pdf" }));
+    fireEvent.change(screen.getByLabelText(/Meeting conducted at/), { target: { value: "2026-09-11T14:30" } });
     await act(async () => navigate("/designer/design-plans?estimate=estimate-2"));
     expect(screen.getByText("Loading project stages and deadlines…")).toBeVisible();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Aurora draft only")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("2026-09-11T14:30")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("3D layout file")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Upload design" })).not.toBeInTheDocument();
     releaseWorkflow();
     await screen.findByRole("checkbox", { name: acknowledgementLabel });
     expect(screen.getAllByRole("region", { name: "Stage actions" })).toHaveLength(1);
     expect(screen.getAllByRole("form", { name: "Complete Internal Kick off" })).toHaveLength(1);
-    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("");
+    expect(screen.getByLabelText(/Meeting conducted at/)).toHaveValue("");
     expect(screen.getByRole("timer")).toHaveAttribute("dateTime", "2026-09-12T09:00:00.000Z");
     expect(screen.getByRole("checkbox", { name: acknowledgementLabel })).not.toBeChecked();
-    expect((screen.getByLabelText(/Signed kick-off checklist/) as HTMLInputElement).files).toHaveLength(0);
     expect(within(screen.getByRole("region", { name: "Selected project workspace" })).getByRole("heading", { name: "Coastal Apartment" })).toBeVisible();
   });
 
@@ -704,7 +741,6 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(uploadReads).toEqual(["estimate-1"]);
     await act(async () => navigate(-1));
     const file = await screen.findByLabelText<HTMLInputElement>("3D layout file");
-    expect(file.files).toHaveLength(0);
     expect(screen.getByRole("button", { name: "Upload 3D layout" })).toBeDisabled();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });
@@ -1059,6 +1095,11 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(screen.queryByText(/Aurora Designer/)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /Project status for/ })).toHaveLength(1);
     expect(statusRequests).toEqual(["project-1", "project-2"]);
+    secondChip.focus();
+    await userEvent.keyboard("{Enter}");
+    const statusDrawer = await screen.findByRole("dialog", { name: "Project status" });
+    expect(within(statusDrawer).getByRole("heading", { name: "Design planning" })).toBeVisible();
+    expect(within(statusDrawer).getByText("Prepare design")).toBeVisible();
   });
 
   it.each(["empty", "denied", "unlinked", "tasks_denied"] as const)("does not disclose a project-owner chip for %s selected-project evidence", async state => {

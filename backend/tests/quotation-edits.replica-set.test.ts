@@ -373,24 +373,24 @@ describe("quotation pricing-mode changes", () => {
     expect(stored.lineItems.slice(1)).toEqual(before.lineItems.slice(1));
   });
 
-  it("moves mode authority to Client and primary Designer while retaining unchanged-mode Sales edits", async () => {
+  it("moves mode authority to Client and primary Designer and blocks Sales edits after initial approval", async () => {
     await eligibleModes();
     await handoff();
     expect((await service.detail(client, "tier-project")).canChangePricingMode).toBe(true);
     expect((await service.detail(designer, "tier-project")).canChangePricingMode).toBe(true);
     expect((await service.detail(sales, "tier-project")).canChangePricingMode).toBe(false);
-    await expect(service.save(sales, "tier-project", modeChange("pmc"))).rejects.toMatchObject({ code: "ESTIMATE_PRICING_MODE_FORBIDDEN" });
+    await expect(service.save(sales, "tier-project", modeChange("pmc"))).rejects.toMatchObject({ code: "QUOTATION_NOT_FOUND" });
     expect((await EstimateModel.findById("tier-estimate").lean())!.version).toBe(1);
-    await service.save(sales, "tier-project", quantityChange(1, 3));
-    const result = await service.save(designer, "tier-project", modeChange("pmc", 2));
-    expect(result.lines[0]).toMatchObject({ pricingMode: "pmc", amountPaise: 1845 });
+    await expect(service.save(sales, "tier-project", quantityChange(1, 3))).rejects.toMatchObject({ code: "QUOTATION_NOT_FOUND" });
+    const result = await service.save(designer, "tier-project", modeChange("pmc", 1));
+    expect(result.lines[0]).toMatchObject({ pricingMode: "pmc", amountPaise: 1230 });
     const priorApproval = (await EstimateModel.findById("tier-estimate").lean())!.estimation!.preApproval;
-    const clientSaved = await service.save(client, "tier-project", modeChange("sub_vendor", 3));
-    expect(clientSaved.lines[0]).toMatchObject({ pricingMode: "sub_vendor", amountPaise: 6000 });
+    const clientSaved = await service.save(client, "tier-project", modeChange("sub_vendor", 2));
+    expect(clientSaved.lines[0]).toMatchObject({ pricingMode: "sub_vendor", amountPaise: 4000 });
     expect((await EstimateModel.findById("tier-estimate").lean())!.estimation!.preApproval).toEqual(priorApproval);
-    await expect(service.save(other, "tier-project", modeChange("pmc", 4))).rejects.toMatchObject({ code: "ESTIMATE_TIERS_NOT_FOUND" });
+    await expect(service.save(other, "tier-project", modeChange("pmc", 3))).rejects.toMatchObject({ code: "ESTIMATE_TIERS_NOT_FOUND" });
     await ProjectModel.updateOne({ _id: "tier-project" }, { $set: { primaryDesignerId: "different-designer" } });
-    await expect(service.save(designer, "tier-project", modeChange("pmc", 4))).rejects.toMatchObject({ code: "ESTIMATE_TIERS_NOT_FOUND" });
+    await expect(service.save(designer, "tier-project", modeChange("pmc", 3))).rejects.toMatchObject({ code: "ESTIMATE_TIERS_NOT_FOUND" });
   });
 
   it("supersedes a pending Client review on a mode change without rewriting its snapshot", async () => {

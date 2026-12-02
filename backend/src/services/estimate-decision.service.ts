@@ -1,3 +1,4 @@
+import { validSalesRevisionSubmitter } from "./sales-estimate-revision.service.js";
 import { estimateChangeRecipient, recordedEstimateRequest } from "./estimate-change-request.js";
 import { quotationSnapshotDigest } from "./quotation-digest.js";
 import { effectiveCommercialStatus, estimateCommercialStatusFilter, estimateCommercialStatusFields, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
@@ -191,8 +192,10 @@ export function createEstimateDecisionService(input: {
               if (!proof || proof.actorId !== estimate.ownerId || proof.pricedRevision !== estimate.estimation.pricedRevision ||
                 proof.estimateVersion !== reviewRound.estimateVersion || proof.sourceDigest !== digest ||
                 estimate.estimation.salesApproval?.sourceDigest !== digest) estimateNotReviewable();
-            } else if (!estimate.estimation.preApproval || reviewRound.submittedById !== collaborationProject?.primaryDesignerId ||
-              reviewRound.submittedById !== estimate.designPlanDesignerId) estimateNotReviewable();
+            } else if (!estimate.estimation.preApproval || (reviewRound.salesRevisionRequest
+              ? !validSalesRevisionSubmitter(reviewRound, estimate, collaborationProject)
+              : reviewRound.submittedById !== collaborationProject?.primaryDesignerId ||
+                reviewRound.submittedById !== estimate.designPlanDesignerId)) estimateNotReviewable();
           }
           if (estimate.estimation.workflowVersion === 2 && estimate.estimation.phase === "post") {
             const binding = await currentFinalDesignBinding(estimate, session);

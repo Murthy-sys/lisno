@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import express from "express";
 import request from "supertest";
@@ -46,6 +47,7 @@ function setup(_withRooms = false, configure?: (seed: SeedData) => void) {
   users.outsider = { id: outsider.id, name: outsider.name, email: outsider.email, role: outsider.role };
   seed.knowledgeUoms = [{ id: "uom-mm", code: "mm", name: "Millimetre", decimalScale: 0, status: "active", displayOrder: 0, dependencyEpoch: 0, version: 1, createdById: users.super_admin!.id, updatedById: users.super_admin!.id, createdAt: new Date(BASE).toISOString(), updatedAt: new Date(BASE).toISOString() }];
   configure?.(seed);
+  for (const estimate of seed.estimateSummaries) if (estimate.projectId === project.id) estimate.salesDesignHandoff = acknowledgedHandoffFixture(users.estimator_sales!.id, users.designer!.id, new Date(BASE).toISOString());
   const repository = createMemoryRepository(seed);
   let now = BASE;
   let sequence = 0;
@@ -227,7 +229,7 @@ describe("operational design workflow", () => {
     await act("super_admin", "confirm_initial_payment"); advance(2);
     const view = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.designer!, project.id);
     expect(view).not.toHaveProperty("kickoffManager");
-    expect(view.projectStages![0]!.operational!.availableActions).toContainEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true });
+    expect(view.projectStages![0]!.operational!.availableActions).toContainEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false });
     expect(view.projectStages![0]!.operational!.blockingReasons).toEqual([]);
     await act("designer", "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: now().toISOString() }, document);
     expect((await state())!.stages.internal_kickoff).toMatchObject({ handoverAcknowledgedById: users.designer!.id, completedAt: now().toISOString() });
@@ -296,15 +298,15 @@ describe("operational design workflow", () => {
     const projects = createProjectService(repository, createAuditService(repository), now);
     const kickoffView = async () => (await projects.designWorkflow(users.designer!, project.id)).projectStages![0]!;
     const action = (view: Awaited<ReturnType<typeof kickoffView>>) => view.operational!.availableActions.find((item) => item.id === "internal_kickoff_complete");
-    expect(action(await kickoffView())).toMatchObject({ actor: "designer", requiresProof: true, disabledReason: "Awaiting Super Admin confirmation of Initial payment received." });
+    expect(action(await kickoffView())).toMatchObject({ actor: "designer", requiresProof: false, disabledReason: "Awaiting Super Admin confirmation of Initial payment received." });
     await expect(act("designer", "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: now().toISOString() }, document)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     expect(await state()).toBeNull();
     await act("super_admin", "confirm_initial_payment");
     const active = await kickoffView();
-    expect(action(active)).toEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: true });
+    expect(action(active)).toEqual({ id: "internal_kickoff_complete", label: "Complete Internal Kick off and save", actor: "designer", requiresProof: false });
     expect(active.operational).toMatchObject({ status: "in_progress", timing: { state: "running", remainingMs: 3 * DAY, startsAt: now().toISOString() } });
     expect(active.instructions!.start).toContain("Immediately after initial-payment confirmation");
-    await expect(act("designer", "internal_kickoff_complete")).rejects.toMatchObject({ code: "WORKFLOW_PROOF_REQUIRED" });
+    await expect(act("designer", "internal_kickoff_complete")).rejects.toMatchObject({ code: "KICKOFF_HANDOVER_REQUIRED" });
     advance(1 / 24);
     await act("designer", "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: now().toISOString() }, document);
     const saved = await state();
@@ -1090,6 +1092,32 @@ describe("workflow HTTP evidence", () => {
     return { ...setupValue, app, saved, saves: () => saves };
   }
   const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  it("accepts proofless Designer Internal Kick off JSON only after both handoff acknowledgements", async () => {
+    const { app, users, project, state, now, repository, saves } = await httpSetup(false);
+    const estimate = (await repository.findHandoffEstimate({ projectId: project.id }))!;
+    const acknowledgedHandoff = estimate.handoff!;
+    await repository.saveSalesDesignHandoff(estimate, { ...acknowledgedHandoff, designerAcknowledgement: null });
+    const before = (await state())!;
+    const send = () => request(app).post(`/projects/${project.id}/design-workflow/actions`)
+      .set("Authorization", `Bearer ${users.designer!.id}`)
+      .send({ action: "internal_kickoff_complete", stageId: project.designWorkflowStages![0]!.id,
+        expectedVersion: before.version, idempotencyKey: "proofless-http-kickoff",
+        data: { designHandoverAcknowledged: true, meetingAt: now().toISOString() } });
+
+    const blocked = await send().expect(409);
+    expect(blocked.body.error.code).toBe("DESIGN_WORKFLOW_BLOCKED");
+    expect(await state()).toEqual(before);
+    const pendingEstimate = (await repository.findHandoffEstimate({ projectId: project.id }))!;
+    await repository.saveSalesDesignHandoff(pendingEstimate, acknowledgedHandoff);
+    const completed = await send().expect(200);
+    expect(completed.body.data.version).toBe(before.version + 1);
+    expect((await state())!.history.at(-1)).toMatchObject({
+      action: "internal_kickoff_complete", proof: null, note: "",
+      data: { salesDesignHandoff: { estimateId: estimate.id, version: acknowledgedHandoff.salesAcknowledgement!.version } }
+    });
+    expect(saves()).toBe(0);
+  });
+
   it("rejects retired skip JSON and multipart requests without retaining evidence", async () => {
     const f = await httpSetup(false);
     const before = await f.state(); const audits = await f.repository.listAuditEvents({});

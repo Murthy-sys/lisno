@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -8,6 +8,7 @@ import { authorizationFor } from "../../test/authFixtures";
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
 import { FeedbackProvider } from "../../components/feedback/FeedbackProvider";
+import type { DesignerAssignmentInboxItem } from "../../../../shared/projects/designerAssignment";
 import type { Role } from "../../api/types";
 import { DesignerAssignmentInbox } from "./DesignerAssignmentInbox";
 import { designerAssignmentKeys } from "./designerAssignmentApi";
@@ -16,10 +17,10 @@ const access = vi.hoisted(() => ({ canRead: true, canDecide: true, id: "designer
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: access.id, role: access.role }, reviewSession: { id: access.session }, authorization: authorizationFor(access.role, [
   ...(access.canRead ? ["design.assignment_requests.read" as const] : []), ...(access.canDecide ? ["design.assignment_requests.decide" as const] : [])
 ]) }) }));
-const request = { id: "request-one", projectId: "project-1", projectName: "Harbour Home", projectLocation: "Pune", preferredLanguage: "english", scopeSummary: { itemCount: 8, sectionCount: 3, roomCount: 2 }, status: "pending", version: 4, createdAt: "2026-11-25T09:00:00Z", decidedAt: null, canDecide: true, blockedReason: null, closureReason: null };
+const request: DesignerAssignmentInboxItem = { id: "request-one", projectId: "project-1", projectName: "Harbour Home", projectLocation: "Pune", preferredLanguage: "english", scopeSummary: { itemCount: 8, sectionCount: 3, roomCount: 2 }, status: "pending", version: 4, createdAt: "2026-11-25T09:00:00Z", decidedAt: null, canDecide: true, blockedReason: null, closureReason: null };
 const inboxUrl = "/api/v1/designer/assignment-requests";
 const decisionUrl = `${inboxUrl}/request-one/decision`;
-const page = (items = [request], total = items.length, offset = 0) => HttpResponse.json({ data: {
+const page = (items: DesignerAssignmentInboxItem[] = [request], total = items.length, offset = 0) => HttpResponse.json({ data: {
   items, pagination: { limit: 20, offset, total, hasMore: offset + 20 < total }
 } });
 function renderInbox(element = <DesignerAssignmentInbox />) {
@@ -46,12 +47,91 @@ describe("DesignerAssignmentInbox", () => {
     expect(screen.queryByText("Harbour Home")).not.toBeInTheDocument();
     await openInbox(user);
     expect(await screen.findByText("Harbour Home")).toBeVisible();
-    expect(screen.getByText("8 items · 3 sections · 2 rooms")).toBeVisible();
+    await user.click(screen.getByText("Approved scope"));
+    expect(screen.getByText("Approved item details are unavailable for this request.")).toBeVisible();
     expect(screen.queryByRole("link")).not.toBeInTheDocument(); expect(details).not.toHaveBeenCalled();
     const accept = screen.getByRole("button", { name: "Accept assignment for Harbour Home" }); await waitFor(() => expect(accept).toBeEnabled()); accept.focus(); await user.keyboard("{Enter}");
     await waitFor(() => expect(body).toEqual({ expectedVersion: 4, decision: "accept", idempotencyKey: expect.any(String) }));
     expect(await screen.findByText("Assignment accepted. Your project is now available in Assigned projects.")).toBeVisible();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project-workflow"] }); invalidate.mockRestore();
+  });
+
+  it("shows all approved item occurrences and tentative Design Workdays in the assignment popup", async () => {
+    const saved = { ...request, approvedMainLines: [
+      { name: "POP false ceiling", roomName: "Kitchen", quantity: 2, unit: "sq-ft" },
+      { name: "False Ceiling Lights", quantity: 1, unit: "no." },
+      { name: "False Ceiling Painting in Royal Emulsion", quantity: 3, unit: "sq-ft" },
+      { name: "POP false ceiling", roomName: "Living room", quantity: 4, unit: "sq-ft" }
+    ], designWorkdays: { status: "tentative" as const, workdays: 17 } };
+    server.use(http.get(inboxUrl, () => page([saved])));
+    const user = userEvent.setup();
+    renderWithQuery(<DesignerAssignmentInbox />);
+
+    await openInbox(user);
+    const disclosure = screen.getByText("Approved scope · 4 approved items");
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    await user.click(disclosure);
+    expect(disclosure.closest("details")).toHaveAttribute("open");
+    const scope = await screen.findByRole("table", { name: "Approved items" });
+    expect(screen.queryByRole("region", { name: "Scroll approved items" })).not.toBeInTheDocument();
+    expect(within(scope).getAllByRole("rowheader").map(cell => cell.textContent)).toEqual([
+      "POP false ceiling",
+      "False Ceiling Lights",
+      "False Ceiling Painting in Royal Emulsion",
+      "POP false ceiling"
+    ]);
+    expect(within(scope).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["#", "Main Line", "Room", "Quantity"]);
+    expect(within(within(scope).getByRole("row", { name: /POP false ceiling Kitchen/ })).getByText("2 sq-ft")).toBeVisible();
+    expect(within(within(scope).getByRole("row", { name: /POP false ceiling Living room/ })).getByText("4 sq-ft")).toBeVisible();
+    expect(within(scope).getAllByText("Unavailable")).toHaveLength(2);
+    expect(within(scope).getByText("4 sq-ft")).toBeVisible();
+    expect(within(scope).getByText("1 no.")).toBeVisible();
+    expect(within(scope).getByText("3 sq-ft")).toBeVisible();
+    expect(screen.getByText("Pune")).toBeVisible();
+    expect(screen.getByText("English")).toBeVisible();
+    expect(screen.getByText("Design Workdays")).toBeVisible();
+    expect(screen.getByText("17 days · Tentative")).toBeVisible();
+    expect(screen.queryByText("8 items · 3 sections · 2 rooms")).not.toBeInTheDocument();
+  });
+
+  it("shows recovered approved rows without enabling a blocked request", async () => {
+    server.use(http.get(inboxUrl, () => page([{
+      ...request, canDecide: false, blockedReason: "The project or quotation changed.",
+      approvedMainLines: [{ name: "False Ceiling Lights", roomName: "Kitchen", quantity: 3 }]
+    }])));
+    const user = userEvent.setup();
+    renderWithQuery(<DesignerAssignmentInbox />);
+    await openInbox(user);
+    await user.click(screen.getByText("Approved scope · 1 approved item"));
+    const scope = screen.getByRole("table", { name: "Approved items" });
+    expect(within(scope).getByRole("row", { name: /False Ceiling Lights Kitchen 3/ })).toBeVisible();
+    expect(screen.getByText("The project or quotation changed.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Accept assignment for Harbour Home" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Decline assignment for Harbour Home" })).toBeDisabled();
+  });
+
+  it.each([5, 6])("shows all %i approved items and scrolls only above five", async (count) => {
+    const approvedMainLines = Array.from({ length: count }, (_, index) => ({ name: `Main Line ${index + 1}`, quantity: index + 1 }));
+    server.use(http.get(inboxUrl, () => page([{ ...request, approvedMainLines }])));
+    const user = userEvent.setup();
+    renderWithQuery(<DesignerAssignmentInbox />);
+
+    await openInbox(user);
+    const disclosure = screen.getByText(`Approved scope · ${count} approved items`);
+    await user.click(disclosure);
+    const scope = screen.getByRole("table", { name: "Approved items" });
+    expect(within(scope).getAllByRole("rowheader")).toHaveLength(count);
+    if (count > 5) {
+      const scroll = screen.getByRole("region", { name: "Scroll approved items" });
+      expect(scroll).toHaveAttribute("tabindex", "0");
+      expect(scroll).toContainElement(scope);
+      expect(within(scroll).queryByRole("button")).not.toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("region", { name: "Scroll approved items" })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Accept assignment for Harbour Home" })).toBeVisible();
+    await user.click(disclosure);
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
   });
 
   it("allows decline and keeps a stale decision disabled until explicit refresh", async () => {

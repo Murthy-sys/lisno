@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -47,7 +48,7 @@ function setup(options: { locked?: boolean; primary?: boolean; designApproved?: 
   const lines = [{ id: "quoted-new-work", catalogueId: "CUSTOM", roomId: "living", roomName: "Living room", specification: "New work", unit: "nos", quantity: 1, included: true, amount: 1_000 }];
   seed.estimateSummaries = [{ id: "furniture-estimate", leadId: "furniture-lead", projectId: project.id, version: 5,
     status: "client_approved", propertyType: "2BHK", subtotal: 1_000, gst: 0, total: 1_000, subtotalPaise: 100_000, gstPaise: 0, totalPaise: 100_000, clientDecisionAt: AT, clientDecisionSource: "client_portal",
-    assignedAdminId: actors.super_admin.id, approvedBaseline: null, clientReview: null, createdAt: AT, updatedAt: AT,
+    assignedAdminId: actors.super_admin.id, approvedBaseline: null, clientReview: null, createdAt: AT, updatedAt: AT, salesDesignHandoff: acknowledgedHandoffFixture(actors.estimator_sales.id, actors.designer.id, AT),
     rooms: [{ id: "living", label: "Living room" }, { id: "personal-only", label: "Study" }], lineItems: lines, estimation: lifecycle }];
   const snapshot = { clientName: "Synthetic Client", projectName: "Synthetic project", location: "Synthetic location", propertyType: "2BHK",
     rooms: seed.estimateSummaries[0]!.rooms!, scopes: [], lineItems: lines, subtotal: 1_000, gst: 0, total: 1_000, subtotalPaise: 100_000, gstPaise: 0, totalPaise: 100_000 };

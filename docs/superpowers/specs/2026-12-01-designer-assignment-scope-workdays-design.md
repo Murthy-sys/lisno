@@ -1,0 +1,9 @@
+# Show approved scope and Design Workdays in Designer assignment requests
+
+The Designer assignment popup already shows a location, language, and scope counts. Its backend resolves the approved quotation snapshot but only projects counts and reads the project location directly.
+
+Show the saved project location, falling back to the linked lead's location or confirmed city if blank, and the saved project language. Under Approved scope, list each included client-visible Main Line from the approved estimate with its saved name and quantity. Keep separate occurrences of the same Main Line. Resolve by verified project and estimate identity and retain existing invitation permissions and response actions. Do not expose item prices in the invitation.
+
+Show total Design Workdays using the project value band and Design Workdays matrix in Configuration → Design & execution timelines. Use saved pre-GST values and existing PMC value treatment. Use 0% when there are no included Custom items. Use the 5% column as tentative when a Custom item is selected but its cost is pending and usable project value exists. For priced Custom work, divide total estimated amount by the sum of included Custom item amounts and use the quotient directly as the column number. Use the next configured column for intermediate values, with a 5% minimum for positive results and a 30% cap. For example, ₹1,00,000 ÷ ₹5,000 selects 20%. Preserve existing project-value boundaries and show unavailable when the required saved value or band cannot be determined.
+
+Support existing invitations when their approved source can be verified. Keep the Custom item costing view and its separate duration behavior outside scope. Verify the 0%, tentative 5%, intermediate, exact 20%, and capped 30% cases, approved versus draft isolation, recipient authorization, and responsive popup rendering. No deployment or migration is in scope.

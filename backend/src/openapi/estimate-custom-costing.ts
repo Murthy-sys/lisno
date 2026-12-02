@@ -35,10 +35,27 @@ export const CUSTOM_COSTING_SCHEMAS = {
   CancelCustomCostingRequest: object({ expectedVersion: { type: "integer", minimum: 1 }, idempotencyKey: key }),
   DecideCustomCostingRequest: object({ expectedVersion: { type: "integer", minimum: 1 }, decision: { type: "string", enum: ["accept", "decline"] }, note: { ...text, maxLength: 1000 }, idempotencyKey: key }, ["expectedVersion", "decision", "idempotencyKey"]),
   SaveCustomCostDraft: object({ ...line, costs: ref("CustomCostInputs") }),
-  DecideCustomCost: object({ ...line, decision: { type: "string", enum: ["approve", "request_changes"] }, note: { ...text, minLength: 1, maxLength: 1000 } }, [...Object.keys(line), "decision"]),
+  DecideCustomCost: { oneOf: [
+    { ...object({ ...line, decision: { type: "string", enum: ["approve"] }, note: { ...text, minLength: 1, maxLength: 1000 },
+      costs: { allOf: [ref("CustomCostInputs")], description: "New costs to save and approve atomically. Omit to approve the current saved draft." },
+      quantity: { type: "number", minimum: 0, exclusiveMinimum: true, description: "Optional quantity to save with new approved costs. Omit to keep the current quantity." } },
+    [...Object.keys(line), "decision"]), anyOf: [{ not: { required: ["quantity"] } }, { required: ["costs"] }] },
+    object({ ...line, decision: { type: "string", enum: ["request_changes"] }, note: { ...text, minLength: 1, maxLength: 1000 } })
+  ] },
   CustomCostingRequest: projection("Purpose-specific estimate costing request. Does not appoint a project Designer or grant general project access."),
-  CustomCostingInboxItem: projection("Safe own-request preview, with decision and accepted-workspace availability."),
-  CustomCostingInboxPage: projection("Paginated own pending invitations and accepted assignments with unfinished costing unless status is supplied. Completed entries in explicit status views are read-only."),
+  CustomCostingInboxItem: {
+    ...projection("Safe own-request preview, with decision and accepted-workspace availability."),
+    properties: {
+      projectLocation: { ...text, nullable: true }, preferredLanguage: { ...text, nullable: true },
+      projectDuration: object({ status: { type: "string", enum: ["calculated", "tentative", "unavailable"] },
+        workdays: { type: "integer", minimum: 1, nullable: true } }),
+      mainLines: { type: "array", items: object({ name: text, quantity: { type: "number", minimum: 0 } }) }
+    }
+  },
+  CustomCostingInboxPage: {
+    ...projection("Paginated own pending invitations and accepted assignments with unfinished costing unless status is supplied. Completed entries in explicit status views are read-only."),
+    properties: { items: { type: "array", items: ref("CustomCostingInboxItem") } }
+  },
   CustomCostingDecisionContext: object({ requestId: { ...id, nullable: true }, projectId: { ...id, nullable: true },
     projectName: { ...text, nullable: true }, itemName: { ...text, nullable: true }, roomName: { ...text, nullable: true },
     quantity: { type: "number", minimum: 0, nullable: true }, unit: { ...text, nullable: true },
@@ -57,5 +74,9 @@ export const CUSTOM_COSTING_SCHEMAS = {
     description: "Read-only own final costing decisions with stored pre-GST integer-paise evidence. Missing legacy context is explicit and prices are never recalculated." },
   CustomCostingSuggestions: projection("Scoped Designer matching with workload, language, location, source revision and assignment version."),
   CustomCostingWorkspace: { ...projection("Protected custom-cost workspace. Private drafts are null for actors without cost access. Readiness covers only custom costing."),
-    properties: { estimateId: id, sourceRevision: fingerprint, assignmentVersion: version, readyToSend: bool, canReadCosts: bool } }
+    properties: { estimateId: id, sourceRevision: fingerprint, assignmentVersion: version, readyToSend: bool, canReadCosts: bool,
+      lines: { type: "array", items: { ...projection("Custom item costing row."), properties: {
+        quantity: { type: "number", minimum: 0 }, canEditQuantity: bool, quantityDecimalScale: { type: "integer", minimum: 0, maximum: 3 },
+        quantityEditBlocker: text
+      } } } } }
 };

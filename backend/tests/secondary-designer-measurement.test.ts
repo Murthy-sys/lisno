@@ -1,3 +1,4 @@
+import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { describe, expect, it } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { emptyDesignWorkflowState } from "../src/domain/design-workflow-state.js";
@@ -41,7 +42,7 @@ function fixture(configure?: (seed: SeedData) => void) {
     grantedById: "super", grantedAt: AT, revokedAt: null, revokedById: null, revocationReason: null, version: 1, createdAt: AT, updatedAt: AT, accessRequestId: null }];
   seed.estimateSummaries = seed.projects.map((project, index) => ({ id: `estimate-${project.id}`, leadId: `lead-${project.id}`, projectId: project.id, version: 5,
     status: "client_approved", propertyType: "2BHK", subtotal: 1000 * (index + 1), gst: 0, total: 1000 * (index + 1), subtotalPaise: 100_000 * (index + 1), gstPaise: 0, totalPaise: 100_000 * (index + 1), clientDecisionAt: AT, clientDecisionSource: "client_portal",
-    assignedAdminId: "super", approvedBaseline: null, clientReview: null, createdAt: AT, updatedAt: AT,
+    assignedAdminId: "super", approvedBaseline: null, clientReview: null, createdAt: AT, updatedAt: AT, salesDesignHandoff: acknowledgedHandoffFixture("sales", project.primaryDesignerId!, AT),
     rooms: [{ id: `room-${project.id}`, label: "Synthetic room" }], lineItems: [{ id: `line-${project.id}`, catalogueId: "CUSTOM", roomId: `room-${project.id}`, roomName: "Synthetic room", specification: "Synthetic work", unit: "nos", quantity: index + 1, included: true, amount: 1000 * (index + 1) }],
     estimation: { ...newQuotationLifecycle(), phase: "post", status: "client_approved", pricedRevision: 2, designStartedAt: AT, editClosedAt: AT,
       preApproval: { reviewRoundId: `pre-${project.id}`, estimateVersion: 2, approvedAt: AT },

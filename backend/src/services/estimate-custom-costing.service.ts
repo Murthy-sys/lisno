@@ -6,7 +6,9 @@ import type { CancelCustomCostingRequestInput, CustomCostingDecisionContext, Cus
   DecideCustomCostingRequestInput, RequestCustomCostingInput, SaveCustomCostDraftInput } from "../contracts/estimate-custom-costing.js";
 import { compareDesignerSuggestions, designerLanguage, designerLanguageMatch, designerLocationMatch, normalizeDesignerMatchText } from "../domain/designer-assignment.js";
 import { customCostDigest, customCostInputsSchema, customCostInputsComplete, customCostRoundClosed, isCustomCostLine, clearCustomCostSelling } from "../domain/estimate-custom-costing.js";
-import { estimateWorkingCopyEditable } from "../domain/estimation-lifecycle.js";
+import { parseScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
+import { calculateDesignerCostingDuration } from "../domain/designer-custom-costing-duration.js";
+import { estimateWorkingCopyEditable, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { confirmedCity } from "../domain/procurement-city.js";
 import { ApiError } from "../middleware/errors.js";
 import { EstimateModel } from "../models/Estimate.js";
@@ -22,6 +24,7 @@ import type { PublicUser } from "./auth.service.js";
 import { assertEstimateEditable, fenceCollaborativeEstimate, requireEstimateStaffActor } from "./estimate-collaboration-policy.service.js";
 import { resolveEstimatorCatalogueLines } from "./estimator-catalogue.service.js";
 import { approvedCustomCostSelling, calculateCustomCostSelling, customCostEstimateTotals, customCostPricingContext, customCostCurrentFields, type CustomCostSource } from "./estimate-custom-costing-pricing.js";
+import { readWorkflowTimelineConfiguration } from "./workflow-timelines.service.js";
 import { readCustomCostingHistory } from "./estimate-custom-costing-history.js";
 
 type Row = Record<string, any>;
@@ -74,6 +77,29 @@ function editable(current: Context) { return current.project?.status !== "comple
 function requireEditable(current: Context) {
   if (current.project?.status === "completed") throw conflict("Completed projects cannot receive new costing decisions.");
   assertEstimateEditable(current.estimate);
+}
+const measuredQuantityBlocker = "This quantity is calculated from measurements. Update the measurements in the estimate.";
+function quantityIsMeasured(line: Row, source: CustomCostSource): boolean {
+  return line.dimensionsMandatory === true || source.line.dimensionsMandatory;
+}
+function validateCustomCostQuantity(quantity: number, scale: number): void {
+  try {
+    const units = parseScaledDecimal(String(quantity), scale);
+    if (units > 0n && units <= BigInt(Number.MAX_SAFE_INTEGER)) return;
+  } catch {
+    // Decimal shape and precision share the estimate quantity error.
+  }
+  throw new ApiError(400, "ESTIMATE_QUANTITY_INVALID", "Enter a positive quantity within the configured unit precision and estimate limits.");
+}
+const unavailableRequestSource = "Restore current Configuration for the selected Custom items before requesting Designer costing.";
+function includedCustomLines(current: Context): Row[] {
+  return current.estimate.lineItems.filter((line: Row) => line.included && isCustomCostLine(line));
+}
+
+async function customRequestSourceUnavailable(current: Context, session?: ClientSession): Promise<boolean> {
+  const lines = includedCustomLines(current);
+  const sources = await resolveEstimatorCatalogueLines(lines.map(line => line.mainLineId), session);
+  return lines.some(line => !sources.has(line.mainLineId));
 }
 function scopeRevision(current: Context): string {
   return customCostDigest({ estimateId: String(current.estimate._id), projectId: current.estimate.projectId ?? null,
@@ -132,7 +158,7 @@ async function currentLineReview(current: Context, line: Row, source: CustomCost
   return { working, fingerprint, components, blockers, selling, closed };
 }
 
-async function hasUnfinishedCosting(current: Context, session?: ClientSession): Promise<boolean> {
+async function costingReviewStatus(current: Context, session?: ClientSession, unpricedLines?: Set<string>): Promise<boolean> {
   if (!editable(current)) return false;
   const lines: Row[] = current.estimate.lineItems.filter((line: Row) => line.included && isCustomCostLine(line));
   if (!lines.length) return false;
@@ -142,29 +168,63 @@ async function hasUnfinishedCosting(current: Context, session?: ClientSession): 
     EstimateCustomCostDecisionModel.find({ estimateId: current.estimate._id, _id: { $in: decisionIds } }).session(session ?? null).lean()
   ]);
   const byId = new Map(decisions.map(decision => [String(decision._id), decision]));
+  let unfinished = false;
   for (const line of lines) {
     const working = current.state?.lines?.find((row: Row) => row.lineId === line.id);
     const review = await currentLineReview(current, line, sources.get(line.mainLineId), byId.get(working?.decisionId) ?? null, session);
-    if (!review.closed) return true;
+    if (!review.selling) unpricedLines?.add(line.id);
+    if (!review.closed) {
+      if (!unpricedLines) return true;
+      unfinished = true;
+    }
   }
-  return false;
+  return unfinished;
 }
 
 export function createEstimateCustomCostingService(input: { audit: AuditService; now?: () => Date }): EstimateCustomCostingService {
   const now = input.now ?? (() => new Date());
-  async function inboxItem(request: Row, actor: PublicUser, session?: ClientSession): Promise<CustomCostingInboxItem> {
+  async function inboxItem(request: Row, actor: PublicUser, session?: ClientSession,
+    loadConfiguration?: () => ReturnType<typeof readWorkflowTimelineConfiguration>): Promise<CustomCostingInboxItem> {
     const { canCancel: _cancel, ...summary } = requestSummary(request);
     let canDecide = false, canOpenWorkspace = false, blockedReason: string | null = null;
+    let projectLocation = request.safePreview.projectLocation;
+    let preferredLanguage = request.safePreview.preferredLanguage;
+    let mainLines: CustomCostingInboxItem["mainLines"];
+    let projectDuration: CustomCostingInboxItem["projectDuration"];
     try {
       const current = await context(request.estimateId, session);
-      canOpenWorkspace = request.status === "accepted" && current.state?.designerId === actor.id &&
-        current.state?.requestId === request._id && await hasUnfinishedCosting(current, session);
       canDecide = request.status === "pending" && editable(current) && scopeRevision(current) === request.sourceRevision &&
         (current.state?.assignmentVersion ?? 0) === request.assignmentVersion;
+      const currentAssignment = request.status === "accepted" && current.state?.designerId === actor.id &&
+        current.state?.requestId === request._id;
+      // A request accepted before project creation can follow its own estimate when
+      // context() has verified the current lead and project linkage.
+      const sameProject = (request.projectId ?? null) === (current.estimate.projectId ?? null);
+      const acceptedBeforeProjectLink = currentAssignment && request.projectId == null && current.project !== null;
+      const canReadDetails = loadConfiguration && (sameProject || acceptedBeforeProjectLink) && (canDecide || currentAssignment);
+      const unpricedLines = canReadDetails ? new Set<string>() : undefined;
+      const unfinished = currentAssignment || canReadDetails ? await costingReviewStatus(current, session, unpricedLines) : false;
+      canOpenWorkspace = currentAssignment && unfinished;
+      if (canReadDetails && unpricedLines) {
+        projectLocation = text(current.project?.location) ?? text(current.lead.location) ??
+          text(current.project?.cityName) ?? text(current.lead.cityName) ?? projectLocation;
+        preferredLanguage = designerLanguage(current.lead.preferredLanguage) ?? preferredLanguage;
+        const selectedMainLines: Row[] = current.estimate.lineItems.filter((line: Row) =>
+          line.included && text(line.mainLineId) && Number.isFinite(line.quantity) && line.quantity >= 0);
+        const missingNameIds = [...new Set<string>(selectedMainLines.filter(line => !text(line.mainLineName)).map(line => line.mainLineId))];
+        const currentSources = missingNameIds.length ? await resolveEstimatorCatalogueLines(missingNameIds, session) : undefined;
+        mainLines = selectedMainLines.flatMap(line => {
+          const name = text(line.mainLineName) ?? text(currentSources?.get(line.mainLineId)?.line.name);
+          return name ? [{ name, quantity: line.quantity }] : [];
+        });
+        const lineItems = current.estimate.lineItems.map((line: Row) => unpricedLines.has(line.id) ? clearCustomCostSelling(line) : line);
+        projectDuration = calculateDesignerCostingDuration({ lineItems }, await loadConfiguration());
+      }
       if (request.status === "pending" && !canDecide) blockedReason = "The estimate or assignment changed. Ask for a new costing request.";
       if (request.status === "accepted" && !canOpenWorkspace) blockedReason = "No costing action is currently required. Recorded decisions remain in Cost approval history.";
     } catch (error) { if (!(error instanceof ApiError)) throw error; blockedReason = "This estimate is no longer available."; }
-    return { ...summary, projectLocation: request.safePreview.projectLocation, preferredLanguage: request.safePreview.preferredLanguage,
+    return { ...summary, projectLocation, preferredLanguage,
+      ...(mainLines ? { mainLines, projectDuration } : {}),
       scopeSummary: request.safePreview.scopeSummary, canDecide, canOpenWorkspace, blockedReason };
   }
   async function workspace(actor: PublicUser, estimateId: string): Promise<CustomCostingWorkspace> {
@@ -184,8 +244,9 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
     for (const line of savedLines) {
       const workingDecisionId = current.state?.lines?.find((row: Row) => row.lineId === line.id)?.decisionId;
       const history = decisions.filter(row => row.lineId === line.id).map(decisionSummary);
+      const source = sources.get(line.mainLineId);
       const { working, fingerprint, components, blockers, selling, closed } = await currentLineReview(current, line,
-        sources.get(line.mainLineId), decisions.find(row => String(row._id) === workingDecisionId) ?? null);
+        source, decisions.find(row => String(row._id) === workingDecisionId) ?? null);
       const state: CustomCostingLine["state"] = !line.included ? "not_required" : selling ? "approved" :
         working && working.sourceFingerprint !== fingerprint || line.customCostApproval ? "stale" :
         closed ? "changes_requested" :
@@ -195,7 +256,11 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
       if (closed && !selling) blockers.push("Changes were requested. Revised scope or a new accepted costing assignment is required before another decision.");
       lines.push({ lineId: line.id, roomId: line.roomId ?? null, roomName: line.roomName, mainLineId: line.mainLineId,
         name: sources.get(line.mainLineId)?.line.name ?? line.mainLineName, specification: line.specification ?? null,
-        unit: line.unit, quantity: line.quantity, pricingMode: line.pricingMode ?? null, modeTier: line.modeTier ?? null,
+        unit: line.unit, quantity: line.quantity,
+        canEditQuantity: canAct && !!source && !quantityIsMeasured(line, source),
+        ...(source ? { quantityDecimalScale: source.line.uom.decimalScale,
+          ...(quantityIsMeasured(line, source) ? { quantityEditBlocker: measuredQuantityBlocker } : {}) } : {}),
+        pricingMode: line.pricingMode ?? null, modeTier: line.modeTier ?? null,
         included: !!line.included, state, sourceFingerprint: fingerprint, version: working?.version ?? 0, components,
         draft: canReadCosts ? working?.costs ?? null : null, unitRatePaise: selling?.pmcMarginSnapshot?.vendorUnitRatePaise ?? selling?.ratePaise ?? null,
         amountPaise: selling?.pmcMarginSnapshot?.vendorAmountPaise ?? selling?.amountPaise ?? null,
@@ -203,15 +268,17 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         canRequestChanges: canAct, blockers });
     }
     const requiredCount = lines.filter(line => line.included).length;
+    const unavailableSource = savedLines.some(line => line.included && !sources.has(line.mainLineId));
     const approvedCount = lines.filter(line => line.included && line.state === "approved").length;
     const blockers = requiredCount === approvedCount ? [] : ["The Designer must approve the current cost of every included Custom item before sending."];
+    if (unavailableSource) blockers.push(unavailableRequestSource);
     if (!editable(current)) blockers.push(current.project?.status === "completed" ? "This project is completed." : "Open the estimate for editing before changing custom costs.");
     return { estimateId, leadId: String(current.estimate.leadId), projectId: current.estimate.projectId ?? null,
       projectName: preview(current).projectName, estimateVersion: current.estimate.version, assignmentVersion: current.state?.assignmentVersion ?? 0,
       sourceRevision: scopeRevision(current), serverNow: now().toISOString(), assignment: current.state?.designerId ? {
         requestId: current.state.requestId, designer: { id: current.state.designerId, name: current.state.designerName }, acceptedAt: iso(current.state.acceptedAt) } : null,
       requests: requests.map(row => requestSummary(row, editor && editable(current))), lines, requiredCount, approvedCount,
-      readyToSend: requiredCount === approvedCount, canRequestDesigner: editor && editable(current) && requiredCount > 0, canReadCosts, blockers };
+      readyToSend: requiredCount === approvedCount, canRequestDesigner: editor && editable(current) && requiredCount > 0 && !unavailableSource, canReadCosts, blockers };
   }
   async function lineMutation(actor: PublicUser, estimateId: string, lineId: string, command: SaveCustomCostDraftInput | DecideCustomCostInput,
     action: "draft_saved" | "approved" | "changes_requested") {
@@ -231,7 +298,7 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
       if ((working?.version ?? 0) !== command.expectedLineVersion) throw conflict();
       const source = (await resolveEstimatorCatalogueLines([line.mainLineId], session)).get(line.mainLineId);
       if (!source) throw conflict("Current Configuration is unavailable.");
-      const pricing = await customCostPricingContext(estimateId, line, source, session, true);
+      let pricing = await customCostPricingContext(estimateId, line, source, session, true);
       if (pricing.fingerprint !== command.expectedSourceFingerprint) throw conflict("This item's scope or pricing rules changed. Review its current inputs.");
       const [currentApproval, priorDecision] = await Promise.all([
         approvedCustomCostSelling(estimateId, line, pricing, session),
@@ -241,16 +308,29 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         assignmentVersion: current.state.assignmentVersion, workingDecisionId: working?.decisionId ?? null, decision: priorDecision })) {
         throw conflict("This costing review is complete. Its recorded decision is read-only until a new review is required.");
       }
-      const costs = action === "draft_saved" ? customCostInputsSchema.parse((command as SaveCustomCostDraftInput).costs) : working?.costs ?? null;
+      if (action === "changes_requested" && command.costs !== undefined) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Costs can only be submitted when approving.");
+      }
+      const costs = command.costs !== undefined ? customCostInputsSchema.parse(command.costs) : working?.costs ?? null;
       if (costs && (line.pricingMode === "in_house" ? costs.kind !== "components" || costs.components.length !== pricing.components.length || costs.components.some((item: Row) => !pricing.components.some(component => component.id === item.componentId)) : costs.kind !== "unit")) throw conflict("Cost inputs do not match the selected pricing mode and components.");
-      if (action === "approved" && (!costs || working.sourceFingerprint !== pricing.fingerprint)) throw conflict("Save the current base costs before approving this item.");
-      const note = action === "changes_requested" ? (command as DecideCustomCostInput).note?.trim() : null;
+      if (action === "approved" && (!costs || command.costs === undefined && working?.sourceFingerprint !== pricing.fingerprint)) throw conflict("Save the current base costs before approving this item.");
+      const note = "decision" in command && (action === "changes_requested" || action === "approved" && command.costs !== undefined)
+        ? command.note?.trim() || null : null;
       if (action === "changes_requested" && !note) throw new ApiError(400, "CUSTOM_COST_NOTE_REQUIRED", "Explain what needs to change.");
+      const quantity = "quantity" in command ? command.quantity : undefined;
+      if (quantity !== undefined && (action !== "approved" || command.costs === undefined)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Quantity can only be submitted with a new approved cost.");
+      }
+      const quantityChanged = quantity !== undefined && quantity !== line.quantity;
+      if (quantityChanged && quantityIsMeasured(line, source)) throw conflict(measuredQuantityBlocker);
+      if (quantity !== undefined) validateCustomCostQuantity(quantity, source.line.uom.decimalScale);
+      const pricedLine = quantityChanged ? { ...line, quantity } : line;
+      if (quantityChanged) pricing = await customCostPricingContext(estimateId, pricedLine, source, session);
       const at = now(), decisionId = `custom-cost-decision-${randomUUID()}`;
-      const selling = action === "approved" ? calculateCustomCostSelling(line, pricing, costs!) : null;
+      const selling = action === "approved" ? calculateCustomCostSelling(pricedLine, pricing, costs!) : null;
       const decisionContext: CustomCostingDecisionContext | null = action === "draft_saved" ? null : {
         requestId: current.state.requestId, projectId: current.estimate.projectId ?? null, projectName: preview(current).projectName,
-        itemName: source.line.name, roomName: line.roomName ?? null, quantity: line.quantity, unit: source.line.uom.name,
+        itemName: source.line.name, roomName: line.roomName ?? null, quantity: pricedLine.quantity, unit: source.line.uom.name,
         pricingMode: line.pricingMode, modeTier: pricing.modeTier, components: pricing.components.map(row => ({ id: row.id, name: row.name })),
         itemNameProvenance: "recorded", roomNameProvenance: line.roomName ? "recorded" : "unavailable"
       };
@@ -262,12 +342,16 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         decisionId, updatedById: actor.id, updatedAt: at };
       const nextLines = [...(current.state.lines ?? []).filter((item: Row) => item.lineId !== lineId), nextWorking];
       await EstimateCustomCostingModel.updateOne({ _id: estimateId, assignmentVersion: current.state.assignmentVersion, designerId: actor.id }, { $set: { lines: nextLines } }, { session, runValidators: true });
-      const lineItems = current.estimate.lineItems.map((item: Row) => item.id !== lineId ? item : { ...clearCustomCostSelling(item), ...customCostCurrentFields(source),
+      const lineItems = current.estimate.lineItems.map((item: Row) => item.id !== lineId ? item : { ...clearCustomCostSelling(pricedLine), ...customCostCurrentFields(source),
         ...(selling ? { ...selling, rateSource: "designer_approved", customCostApproval: { decisionId, sourceFingerprint: pricing.fingerprint } } : {}) });
       const fields = customCostEstimateTotals(lineItems);
+      if (quantityChanged && isCollaborativeEstimate(current.estimate)) {
+        fields["estimation.designScopeRevision"] = current.estimate.estimation.designScopeRevision + 1;
+      }
       if (current.estimate.estimation?.workflowVersion === 3) {
         fields["estimation.pricedRevision"] = current.estimate.estimation.pricedRevision + 1;
         fields["estimation.salesApproval"] = null;
+        if (quantityChanged) fields["estimation.pendingReviewRoundId"] = null;
       }
       const clearPaymentSummary = fields.pmcPaymentSummary === undefined;
       if (clearPaymentSummary) delete fields.pmcPaymentSummary;
@@ -278,7 +362,8 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
       await input.audit.appendInMongoTransaction({ actorId: actor.id,
         action: action === "approved" ? "estimate_custom_cost_approved" : action === "changes_requested" ? "estimate_custom_cost_changes_requested" : "estimate_custom_cost_draft_saved",
         entityType: "estimate", entityId: estimateId, occurredAt: at.toISOString(),
-        newValues: { lineId, decisionId, sourceFingerprint: pricing.fingerprint, assignmentVersion: current.state.assignmentVersion }, reason: note }, session);
+        newValues: { lineId, decisionId, sourceFingerprint: pricing.fingerprint, assignmentVersion: current.state.assignmentVersion,
+          ...(quantityChanged ? { previousQuantity: line.quantity, quantity: pricedLine.quantity } : {}) }, reason: note }, session);
     });
     return workspace(actor, estimateId);
   }
@@ -286,8 +371,11 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
     workspace,
     async suggestions(actor, estimateId, query = {}) {
       const current = await context(estimateId); await requireEditor(actor, current);
-      const available = editable(current) && current.estimate.lineItems.some((line: Row) => line.included && isCustomCostLine(line));
-      const blockedReason = available ? null : "Save an editable estimate with included Custom items first.";
+      const canManage = editable(current) && includedCustomLines(current).length > 0;
+      const unavailableSource = canManage && await customRequestSourceUnavailable(current);
+      const blockedReason = !canManage ? "Save an editable estimate with included Custom items first." :
+        unavailableSource ? unavailableRequestSource : null;
+      const available = blockedReason === null;
       const [designers, counts, pending] = await Promise.all([
         UserModel.find({ role: "designer", active: true, deletedAt: null }).select({ _id: 1, name: 1, location: 1, languagesKnown: 1, preferredLanguage: 1 }).lean(),
         ProjectModel.aggregate<{ _id: string; count: number }>([
@@ -315,7 +403,7 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
       return { estimateId, sourceRevision: scopeRevision(current), assignmentVersion: current.state?.assignmentVersion ?? 0,
         projectPreferredLanguage: language, projectLocation: location, projectCity: city,
         currentDesigner: current.state?.designerId ? { id: current.state.designerId, name: current.state.designerName } : null,
-        pendingRequests: pending.map(row => requestSummary(row, available)), canRequest: available, blockedReason,
+        pendingRequests: pending.map(row => requestSummary(row, canManage)), canRequest: available, blockedReason,
         items: items.slice(page.offset, page.offset + page.limit), pagination: pagination(query, items.length) };
     },
     async createRequest(actor, estimateId, command) {
@@ -326,7 +414,8 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         if (replay) { if (replay.createPayloadDigest !== digest) throw conflict("This retry key was used for a different request."); return requestSummary(replay, editable(current)); }
         requireEditable(current); await lock(current, session);
         if (scopeRevision(current) !== command.expectedSourceRevision || (current.state?.assignmentVersion ?? 0) !== command.expectedAssignmentVersion) throw conflict();
-        if (!current.estimate.lineItems.some((line: Row) => line.included && isCustomCostLine(line))) throw conflict("There are no included Custom items to review.");
+        if (includedCustomLines(current).length === 0) throw conflict("There are no included Custom items to review.");
+        if (await customRequestSourceUnavailable(current, session)) throw conflict(unavailableRequestSource);
         const designer = await UserModel.findOne({ _id: command.designerId, role: "designer", active: true, deletedAt: null }).session(session).lean();
         if (!designer || current.state?.designerId === command.designerId) throw conflict("Choose an available Designer who is not already assigned.");
         const at = now(), request = { _id: `custom-cost-request-${randomUUID()}`, estimateId, projectId: current.estimate.projectId ?? null,
@@ -364,12 +453,14 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
       await actorActive(actor, undefined, true);
       const filter = { designerId: actor.id, status: query.status ?? { $in: ["pending", "accepted"] } };
       const page = range(query);
+      let configuration: ReturnType<typeof readWorkflowTimelineConfiguration> | undefined;
+      const loadConfiguration = () => configuration ??= readWorkflowTimelineConfiguration(createMongoRepository());
       if (query.status) {
         const [requests, total] = await Promise.all([
           EstimateCustomCostRequestModel.find(filter).sort({ createdAt: -1, _id: 1 }).skip(page.offset).limit(page.limit).lean(),
           EstimateCustomCostRequestModel.countDocuments(filter)
         ]);
-        return { items: await Promise.all(requests.map(request => inboxItem(request, actor))), pagination: pagination(query, total) };
+        return { items: await Promise.all(requests.map(request => inboxItem(request, actor, undefined, loadConfiguration))), pagination: pagination(query, total) };
       }
       // Completion depends on current scope/Configuration. Scan bounded request batches, retaining
       // only the requested active page, rather than filtering an already paginated database result.
@@ -380,7 +471,7 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
           { createdAt: { $lt: after.createdAt } }, { createdAt: after.createdAt, _id: { $gt: after.id } }
         ] } : {}) }).sort({ createdAt: -1, _id: 1 }).limit(50).lean();
         for (const request of batch) {
-          const item = await inboxItem(request, actor);
+          const item = await inboxItem(request, actor, undefined, loadConfiguration);
           if (item.status !== "pending" && !item.canOpenWorkspace) continue;
           if (total >= page.offset && items.length < page.limit) items.push(item);
           total += 1;

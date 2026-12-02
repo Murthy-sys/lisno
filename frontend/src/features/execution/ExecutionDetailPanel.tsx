@@ -18,10 +18,18 @@ import { VendorProgressForm } from "../vendor/VendorProgressForm";
 import { VendorWorkflowSummary } from "../vendor/VendorWorkflowSummary";
 import { VendorReviewContext } from "../vendor/VendorReviewContext";
 import { currentVendorReport, vendorWorkflowPresentation } from "../vendor/vendorWorkflowPresentation";
-import { executionApi, executionKeys, type ExecutionAction, type ExecutionCommand, type ExecutionWork } from "./executionApi";
-import { executionActionLabels, executionDate, executionLabel, executionStatusLabels, executionTime } from "./executionPresentation";
+import { executionApi, executionKeys, type ExecutionAction, type ExecutionCommand, type ExecutionPriorityDeadline, type ExecutionWork } from "./executionApi";
+import { executionActionLabels, executionDate, executionLabel, executionPriorityDeadlineLabels, priorityDeadlineRefreshInterval, executionStatusLabels, executionTime } from "./executionPresentation";
 
 type Draft = { action: ExecutionAction; version: number; note: string; reason: string; nextAction: string; progress: string; status: "not_started" | "in_progress" | "blocked"; startDate: string; finishDate: string; reviewDate: string; submissionId?: string };
+
+function PriorityDeadlineFacts({ deadline }: { deadline: ExecutionPriorityDeadline }) {
+  const { timezone } = deadline;
+  return <>
+    <div><dt>Priority deadline ({timezone})</dt><dd>{deadline.priority.toUpperCase()} · Due <time dateTime={deadline.originalDueAt}>{executionTime(deadline.originalDueAt, timezone)}</time></dd></div>
+    <div><dt>Priority completion status</dt><dd>{executionPriorityDeadlineLabels[deadline.status]}{deadline.completedAt ? <> · <time dateTime={deadline.completedAt}>{executionTime(deadline.completedAt, timezone)}</time></> : null}</dd></div>
+  </>;
+}
 function makeDraft(work: ExecutionWork, action: ExecutionAction): Draft {
   const schedule = action === "confirm_schedule" ? work.proposedSchedule : work.proposedSchedule ?? work.schedule;
   return { action, version: work.version, note: "", reason: "", nextAction: "", progress: String(work.progress), status: work.status === "blocked" ? "blocked" : work.progress === 0 ? "not_started" : "in_progress", startDate: schedule?.startDate ?? "", finishDate: schedule?.finishDate ?? "", reviewDate: "", submissionId: work.submission?.id };
@@ -29,7 +37,12 @@ function makeDraft(work: ExecutionWork, action: ExecutionAction): Draft {
 
 export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLegacy, compact = false, managerMonitoring = false, initialAction, expectedProjectId, onDirty, onBusy }: { assignmentId: string; vendor: boolean; timezone?: string; onClose: () => void; renderLegacy?: (id: string, close: () => void) => ReactNode; compact?: boolean; managerMonitoring?: boolean; initialAction?: ExecutionAction; expectedProjectId?: string; onDirty?: (dirty: boolean) => void; onBusy?: (busy: boolean) => void }) {
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: executionKeys.detail(assignmentId), queryFn: ({ signal }) => executionApi.detail(assignmentId, signal) });
+  const query = useQuery({
+    queryKey: executionKeys.detail(assignmentId), queryFn: ({ signal }) => executionApi.detail(assignmentId, signal),
+    refetchInterval: ({ state: { data, error } }) => data && (!expectedProjectId || data.projectId === expectedProjectId) &&
+      !(error instanceof ApiError && [401,403,404].includes(error.status)) ? priorityDeadlineRefreshInterval([data]) : false,
+    refetchIntervalInBackground: false
+  });
   const [draft,setDraft] = useState<Draft | null>(null);
   const [notice,setNotice] = useState("");
   const [validation,setValidation] = useState("");
@@ -125,6 +138,7 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
     {query.isPending ? <PageState state="loading" message="Loading assignment…" /> : denied ? <PageState state="error" message="You no longer have access to this assignment." /> : !work ? <PageState state="error" message={procurementError(query.error,"Assignment could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <div className="execution__detail">
       {query.isError ? <InlineMessage tone="warning">Refresh failed. This assignment may be out of date.</InlineMessage> : null}
       <div><p className="execution__muted">{work.projectName} · {work.vendorName}</p><ProjectId projectNumber={work.projectNumber} /><p>{[work.mainBasketName,work.subBasketName,work.roomName].filter(Boolean).join(" · ")}</p></div>
+      {work.priorityDeadline ? <dl className="execution__facts"><PriorityDeadlineFacts deadline={work.priorityDeadline} /></dl> : null}
       {managerMonitoring && !vendor ? <><div className="execution__actions"><Button size="compact" variant="secondary" busy={query.isFetching} onClick={refreshAssignment}>Refresh assignment</Button></div><ManagerWorkMonitor work={work} disabled={query.isError} onSaved={executionSaved} onDirty={setManagerDirty} onBusy={setManagerBusy} photos={<ExecutionEvidence work={work} vendor={false} managerPhotos disabled={managerBusy || query.isError} onDirty={setUploadDirty} onBusy={setUploadBusy} />} history={<LazyExecutionDisclosure label="Activity history"><ExecutionHistory assignmentId={assignmentId} timezone={timezone} compact showProgress={false} /></LazyExecutionDisclosure>} /></> : <>
       <div className="execution__actions">{!vendor ? <span className="execution__status" data-status={work.status}>{work.tracking === "legacy_review" && work.legacyStatus === "submitted_for_client" ? "With Client (existing review)" : executionStatusLabels[work.status]}</span> : null}<Button size="compact" variant="secondary" busy={query.isFetching} onClick={refreshAssignment}>Refresh assignment</Button></div>
       {vendor ? <><VendorWorkflowSummary work={work} disabled={query.isError || stale || mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy} onAction={focusNextAction} /><VendorReviewContext work={work} /></> : null}

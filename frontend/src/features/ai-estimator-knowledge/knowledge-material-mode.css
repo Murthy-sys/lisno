@@ -27,7 +27,15 @@
 .knowledge-material-choice label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; }
 .knowledge-material-option, .knowledge-material-add { display: grid; gap: 10px; min-inline-size: 0; }
 .knowledge-material-add > div:last-child, .knowledge-material-actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.knowledge-category-choice { margin-block: 0 18px; }
+@media (max-width: 768px) {
+  .knowledge-configuration-views > .knowledge-section-tabs-shell {
+    display: block;
+  }
+
+  .knowledge-configuration-views > .knowledge-section-tabs-shell > .knowledge-section-tabs {
+    display: flex;
+  }
+}
 .knowledge-workspace-layout.knowledge-workspace-layout--material { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 900px) { .knowledge-material-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .knowledge-material-grid, .knowledge-material-grid--price { grid-template-columns: minmax(0, 1fr); } }

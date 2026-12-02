@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Building2, CalendarDays, Check, Languages, Layers, MapPin, X } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
@@ -95,7 +96,7 @@ function AssignmentReminder({ actor, canDecide, fallbackFocusRef }: DesignerAssi
       onClick={() => void showRequests()}>
       {requests.isError ? "Assignment requests · Retry" : `Assignment requests (${total})`}
     </button> : null}
-    {open ? <Dialog title="Assignment requests" description="Review the project summary. Accept an assignment to open its design workflow."
+    {open ? <Dialog title="Assignment requests" description="Review the project summary and accept an assignment to open its design workflow."
       className="designer-assignment-dialog" busy={decision.isPending} onClose={() => setOpen(false)}
       returnFocusRef={trigger} fallbackFocusRef={fallbackFocusRef}>
     <div className="designer-request-inbox designer-request-inbox--dialog">
@@ -106,16 +107,47 @@ function AssignmentReminder({ actor, canDecide, fallbackFocusRef }: DesignerAssi
     {changedNotice && !decision.isSuccess && !decision.isError ? <p role="status">Some assignment requests have closed or changed. Review the current requests below.</p> : null}
     {data?.items.length === 0 ? <p>No pending assignment requests.</p> : null}
     <ul className="designer-request-inbox__list">{data?.items.map(request => <li className="designer-request" key={request.id}>
-      <h3>{request.projectName}</h3>
-      <dl><div><dt>Location</dt><dd>{request.projectLocation || "Not provided"}</dd></div>
-        <div><dt>Project language</dt><dd>{PROJECT_LANGUAGE_OPTIONS.find(option => option.value === request.preferredLanguage)?.label ?? "Not provided"}</dd></div>
-        <div><dt>Approved scope</dt><dd>{request.scopeSummary.itemCount} items · {request.scopeSummary.sectionCount} sections · {request.scopeSummary.roomCount} rooms</dd></div></dl>
-      {request.closureReason === "assigned_elsewhere" ? <p>This assignment request has closed because the project has been assigned.</p> : request.blockedReason ? <p>{request.blockedReason}</p> : null}
+      <div className="designer-request__summary">
+        <h3><span className="designer-request__project-icon"><Building2 aria-hidden="true" /></span>{request.projectName}</h3>
+        <dl>
+          <div><dt><MapPin aria-hidden="true" />Location</dt><dd>{request.projectLocation || "Not provided"}</dd></div>
+          <div><dt><Languages aria-hidden="true" />Project language</dt><dd>{PROJECT_LANGUAGE_OPTIONS.find(option => option.value === request.preferredLanguage)?.label ?? "Not provided"}</dd></div>
+          <div><dt><CalendarDays aria-hidden="true" />Design Workdays</dt><dd>
+            <span className="designer-request__workdays">{request.designWorkdays?.workdays != null && request.designWorkdays.status !== "unavailable"
+              ? `${request.designWorkdays.workdays} ${request.designWorkdays.workdays === 1 ? "day" : "days"}${request.designWorkdays.status === "tentative" ? " · Tentative" : ""}`
+              : "Unavailable"}</span>
+          </dd></div>
+        </dl>
+      </div>
+      <details className="designer-request__scope ui-expansion-panel">
+        <summary className="ui-expansion-trigger"><Layers aria-hidden="true" /><span>Approved scope{request.approvedMainLines
+          ? ` · ${request.approvedMainLines.length} ${request.approvedMainLines.length === 1 ? "approved item" : "approved items"}` : ""}</span></summary>
+        {request.approvedMainLines?.length ? <div className={request.approvedMainLines.length > 5
+          ? "designer-request__scope-content designer-request__scope-scroll" : "designer-request__scope-content"}
+          tabIndex={request.approvedMainLines.length > 5 ? 0 : undefined}
+          role={request.approvedMainLines.length > 5 ? "region" : undefined}
+          aria-label={request.approvedMainLines.length > 5 ? "Scroll approved items" : undefined}>
+          <table className="designer-request__scope-table" aria-label="Approved items">
+            <thead><tr><th scope="col">#</th><th scope="col">Main Line</th><th scope="col">Room</th><th scope="col">Quantity</th></tr></thead>
+            <tbody>{request.approvedMainLines.map((line, index) => <tr key={index}>
+              <td><span className="designer-request__row-index">{index + 1}</span></td>
+              <th scope="row">{line.name}</th>
+              <td>{line.roomName?.trim() || "Unavailable"}</td>
+              <td><span className="designer-request__quantity">{line.quantity}{line.unit ? ` ${line.unit}` : ""}</span></td>
+            </tr>)}</tbody>
+          </table>
+        </div> : request.approvedMainLines ? <p>No approved items.</p>
+          : <p>Approved item details are unavailable for this request.</p>}
+      </details>
+      {request.closureReason === "assigned_elsewhere" ? <p className="designer-request__blocked">This assignment request has closed because the project has been assigned.</p> : request.blockedReason ? <p className="designer-request__blocked">{request.blockedReason}</p> : null}
       <div className="designer-assignment-actions">
         {(["accept", "decline"] as const).map(choice => <Button key={choice} variant={choice === "accept" ? "primary" : "secondary"}
           aria-label={`${choice === "accept" ? "Accept" : "Decline"} assignment for ${request.projectName}`}
           disabled={!canDecide || request.status !== "pending" || !request.canDecide || requests.isFetching || refreshingOnOpen || requests.isError || decision.isPending || conflict}
-          onClick={() => decision.mutate({ request, choice })}>{choice === "accept" ? "Accept assignment" : "Decline"}</Button>)}
+          onClick={() => decision.mutate({ request, choice })}>
+          {choice === "accept" ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
+          {choice === "accept" ? "Accept assignment" : "Decline"}
+        </Button>)}
       </div>
     </li>)}</ul>
     {data && (offset > 0 || data.pagination.total > assignmentPageSize) ? <nav className="designer-assignment-pagination" aria-label="Assignment request pages">
