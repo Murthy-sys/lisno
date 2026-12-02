@@ -305,3 +305,28 @@
 @media (prefers-reduced-motion: reduce) {
   .workflow-progress__stage { transition: none; }
 }
+
+.workflow-progress__floor-heading--designer {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-2) var(--space-4);
+}
+
+.workflow-progress__current-timer--inline {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+  text-align: start;
+}
+
+.workflow-progress__current-timer--inline .workflow-progress__deadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-block-size: 0;
+  text-align: start;
+}

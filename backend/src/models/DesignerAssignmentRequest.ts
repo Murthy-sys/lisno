@@ -12,6 +12,11 @@ const designWorkdaysSchema = new Schema({
   workdays: { type: Number, default: null, min: 1 }
 }, { _id: false, strict: "throw" });
 
+const acceptedDesignTimingSchema = new Schema({
+  duration: { type: designWorkdaysSchema, required: true },
+  timezone: { type: String, required: true }
+}, { _id: false, strict: "throw" });
+
 const previewSchema = new Schema({
   projectName: { type: String, required: true },
   projectLocation: { type: String, default: null },
@@ -36,6 +41,7 @@ const schema = new Schema({
   proposedById: { type: String, required: true, immutable: true },
   previousDesignerId: { type: String, default: null, immutable: true },
   safePreview: { type: previewSchema, required: true, immutable: true },
+  acceptedDesignTiming: { type: acceptedDesignTimingSchema, default: undefined },
   status: { type: String, enum: ["pending", "accepted", "declined", "cancelled"], required: true },
   version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   createIdempotencyKey: { type: String, required: true, immutable: true },

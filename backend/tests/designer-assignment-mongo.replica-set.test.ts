@@ -10,6 +10,7 @@ import { UserModel } from "../src/models/User.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
 import { createDesignerAssignmentService, readDesignerAssignmentEvidence } from "../src/services/designer-assignment.service.js";
+import { createProjectService } from "../src/services/project.service.js";
 import { createProjectWorkflowService } from "../src/services/project-workflow.service.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
@@ -190,6 +191,10 @@ describe("transactional Designer assignment requests", () => {
     await expect(s.decideRequest(admin, request.id, { expectedVersion: 1, decision: "accept", idempotencyKey: "wrong" })).rejects.toMatchObject({ status: 403 });
     const accepted = await accept(request.id);
     expect(accepted).toMatchObject({ status: "accepted", version: 2, canDecide: false });
+    expect(accepted.designWorkdays).toEqual(preview.designWorkdays);
+    expect(await DesignerAssignmentRequestModel.findById(request.id).lean()).toMatchObject({
+      acceptedDesignTiming: { duration: preview.designWorkdays, timezone: "Asia/Kolkata" }
+    });
     const project = await ProjectModel.findById("project").lean();
     const task = await ProjectWorkflowTaskModel.findOne({ estimateId: "estimate" }).lean();
     expect(project).toMatchObject({ primaryDesignerId: designer.id, assignedDesignerIds: [designer.id], secondaryDesignerIds: [], designTeamVersion: 1 });
@@ -197,7 +202,18 @@ describe("transactional Designer assignment requests", () => {
     expect(await EstimateModel.findById("estimate").lean()).toMatchObject({ designPlanDesignerId: designer.id, designPlanAssignedById: admin.id, designPlanAssignedAt: NOW });
     expect(await LeadModel.findById("lead").lean()).toMatchObject({ nextAction: "Complete Internal Kick off" });
     expect(task).toMatchObject({ assigneeUserId: designer.id, openedAt: NOW });
-    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({ pendingRequests: [], acceptedRequest: { id: request.id, designerId: designer.id } });
+    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({
+      pendingRequests: [],
+      acceptedRequest: { id: request.id, designerId: designer.id, acceptedAt: NOW.toISOString() },
+      designTiming: { duration: preview.designWorkdays, timezone: "Asia/Kolkata" }
+    });
+    const projects = createProjectService(createMongoRepository(), audit, () => clock);
+    const readWorkflow = (user: PublicUser) => runWithHumanOperation("GET /projects/:projectId/design-workflow", () => projects.designWorkflow(user, "project"));
+    expect((await readWorkflow(designer)).designerHandoff?.designCountdown).toMatchObject({
+      workdays: preview.designWorkdays!.workdays, status: "running", serverNow: NOW.toISOString()
+    });
+    expect((await readWorkflow(actor("client", "client"))).designerHandoff?.designCountdown).toBeUndefined();
+    await expect(readWorkflow(replacement)).rejects.toMatchObject({ status: 404 });
     const assignmentAudit = await AuditEventModel.findOne({ action: "design_plan_designer_assigned" }).lean();
     expect(assignmentAudit).toMatchObject({ actorId: designer.id, newValues: { proposedById: admin.id, nextAction: "Complete Internal Kick off" } });
     clock = new Date(NOW.getTime() + 86400000);
@@ -205,6 +221,21 @@ describe("transactional Designer assignment requests", () => {
     expect(await ProjectWorkflowTaskModel.findById(task!._id).lean()).toEqual(task);
     expect(await AuditEventModel.countDocuments({ action: "designer_assignment_accepted" })).toBe(1);
     expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(1);
+  });
+
+  it("uses the same verified approval to recover workdays in legacy accepted requests and workspace evidence", async () => {
+    const s = await fixture();
+    const request = await requestAssignment();
+    const accepted = await accept(request.id);
+    await DesignerAssignmentRequestModel.updateOne({ _id: request.id }, {
+      $unset: { acceptedDesignTiming: "", "safePreview.designWorkdays": "" }
+    });
+    const replay = await accept(request.id);
+    expect(replay.designWorkdays).toEqual(accepted.designWorkdays);
+    expect(await readDesignerAssignmentEvidence("project")).toMatchObject({
+      acceptedRequest: { acceptedAt: NOW.toISOString() },
+      designTiming: { duration: replay.designWorkdays, timezone: "Asia/Kolkata" }
+    });
   });
 
   it("ranks distinct current workload before language and city and paginates after ordering", async () => {

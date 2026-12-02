@@ -232,6 +232,41 @@ EstimateDesignWorkspace {
 }
 
 describe("DesignerDesignPlanTasksPage", () => {
+  it("shows the selected project's accepted workdays alongside the current stage timer", async () => {
+    server.use(
+      http.get("/api/v1/designer/design-plan-tasks", () => HttpResponse.json({ data: [assignedTask, secondTask] })),
+      http.get("/api/v1/projects/:projectId/design-workflow", ({ params }) => {
+        const projectId = String(params.projectId);
+        const serverNow = "2026-09-11T09:00:00.000Z";
+        return HttpResponse.json({ data: {
+          ...kickoffWorkflow(), projectId,
+          designerHandoff: {
+            initialEstimateApproved: true, executionAvailable: true, state: "awaiting_client_schedule", designer: null,
+            assignmentRevision: null, appointment: null, canSchedule: false, blockers: [],
+            designCountdown: { workdays: projectId === "project-1" ? 32 : 17, tentative: false, status: "running",
+              remainingMs: 86_400_000, serverNow, nextTransitionAt: null }
+          }
+        } satisfies DesignWorkflowView });
+      })
+    );
+    const view = renderPage();
+    expect(await screen.findByText("32 days")).toBeVisible();
+    const stageTimer = screen.getByRole("group", { name: "Current stage timer" });
+    const overallTiming = screen.getByLabelText("Overall design timing");
+    const workflowTitle = screen.getByRole("heading", { name: "Project workflow" });
+    const workspaceTitle = screen.getByRole("heading", { name: "Design plan workspace" });
+    expect(workspaceTitle.compareDocumentPosition(overallTiming) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(overallTiming.compareDocumentPosition(workflowTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workflowTitle.parentElement?.nextElementSibling).toBe(stageTimer);
+    expect(within(overallTiming).getByRole("timer")).toBeVisible();
+    expect(within(stageTimer).getByRole("timer")).toBeVisible();
+    expect(screen.getAllByRole("timer")).toHaveLength(2);
+
+    await act(() => view.navigate("/designer/design-plans?estimate=estimate-2"));
+    expect(await screen.findByText("17 days")).toBeVisible();
+    expect(screen.queryByText("32 days")).not.toBeInTheDocument();
+  });
+
   it.each(["primary_missing_team", "primary_assigned_team", "secondary"] as const)("uses the saved measurement stage for the %s next action without another assignment", async scenario => {
     const primary = scenario !== "secondary";
     const missingTeam = scenario === "primary_missing_team";

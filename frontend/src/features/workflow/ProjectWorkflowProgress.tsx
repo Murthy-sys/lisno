@@ -313,7 +313,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
     event.preventDefault();
     closeDetails();
   };
-  const currentTimer = timerStage ? <div className="workflow-progress__current-timer" role="group" aria-label="Current stage timer"><strong>{timerStage.name}</strong><StageDeadline stage={timerStage} now={now} serverNow={workflow.serverNow} id={deadlineId} /></div> : null;
+  const currentTimer = timerStage ? <div className={presentation === "designer" ? "workflow-progress__current-timer workflow-progress__current-timer--inline" : "workflow-progress__current-timer"} role="group" aria-label="Current stage timer"><strong>{timerStage.name}</strong><StageDeadline stage={timerStage} now={now} serverNow={workflow.serverNow} id={deadlineId} /></div> : null;
 
   function stageDetails(stage: WorkflowStage) {
     if (presentation === "designer") return <>
@@ -360,7 +360,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
         const localHeadingId = timelineContainer === undefined ? `${id}-group-${groupIndex}` : `${id}-group-${groupIndex}-content`;
         const navigationLabel = <><NavigationHeading id={`${id}-group-${groupIndex}`}>{group.name}</NavigationHeading><span>{group.stages.length} {group.stages.length === 1 ? "stage" : "stages"}</span></>;
         const navigation = <div className="workflow-progress__navigation">
-            <div className="workflow-progress__floor-heading">{timelineContainer === undefined ? navigationLabel : <div className="workflow-progress__navigation-label">{navigationLabel}</div>}{timelineContainer !== undefined && groupIndex === 0 ? currentTimer : null}</div>
+            <div className={presentation === "designer" ? "workflow-progress__floor-heading workflow-progress__floor-heading--designer" : "workflow-progress__floor-heading"}>{timelineContainer === undefined ? navigationLabel : <div className="workflow-progress__navigation-label">{navigationLabel}</div>}{timelineContainer !== undefined && groupIndex === 0 ? currentTimer : null}</div>
             {group.stages.length === 0 ? <p className="workflow-progress__empty">No stages configured for this floor.</p> : (
               <ol className="workflow-progress__timeline" aria-label={`${group.name} stages`}>
                 {group.stages.map((stage) => {

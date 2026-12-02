@@ -42,6 +42,7 @@ import { currentProjectWorkflowStage, workflowStageNextStep, workflowStageStatus
 import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQueries";
 import { DesignTeamPicker } from "./DesignTeamPicker";
 import { DesignerEstimateChangeDrawer } from "./DesignerEstimateChangeDrawer";
+import { DesignerAssignmentCountdown } from "./DesignerAssignmentCountdown";
 
 const statusLabels: Record<DesignPlanStatus, string> = {
   pending_assignment: "Awaiting assignment",
@@ -116,6 +117,7 @@ export function DesignerDesignPlanTasksPage() {
   });
   const requestedEstimateId = searchParams.get("estimate");
   const task = tasks.data?.find((item) => item.estimateId === requestedEstimateId);
+  const workspaceKey = task ? `${user?.id}:${reviewSession?.id ?? ""}:${task.projectId}:${task.estimateId}` : undefined;
   // This observer shares the panel's query; its polling updates upload eligibility and next action together.
   const { query: workflow, data: savedWorkflow } = useDesignWorkflowQuery(task?.projectId ?? "");
   const openPlanRequests = useQuery({
@@ -200,10 +202,19 @@ export function DesignerDesignPlanTasksPage() {
         />
       ) : (
         <div className="designer-plan-layout">
+          {savedWorkflow && task.status !== "pending_assignment" ? (
+            <DesignerAssignmentCountdown
+              key={`timing:${workspaceKey}`}
+              timing={savedWorkflow.designerHandoff?.designCountdown}
+              receivedAt={savedWorkflow.receivedAt}
+              signedOff={task.designSignoff?.state === "signed_off"}
+              refresh={workflow.refetch}
+            />
+          ) : null}
           <div className="designer-plan-progress" ref={setTimelineContainer} />
 
           <section
-            key={`${user?.id}:${reviewSession?.id ?? ""}:${task.projectId}:${task.estimateId}`}
+            key={workspaceKey}
             className="designer-plan-workspace"
             id="designer-plan-workspace"
             aria-label="Selected project workspace"

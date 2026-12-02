@@ -62,7 +62,7 @@ export interface DesignerAssignmentInboxItem {
   preferredLanguage: ProjectLanguage | null;
   scopeSummary: { itemCount: number; sectionCount: number; roomCount: number };
   approvedMainLines?: { name: string; roomName?: string | null; quantity: number; unit?: string | null }[];
-  designWorkdays?: { status: "calculated" | "tentative" | "unavailable"; workdays: number | null };
+  designWorkdays?: DesignerAssignmentWorkdays;
   status: DesignerAssignmentRequestStatus;
   version: number;
   createdAt: string;
@@ -93,10 +93,30 @@ export interface DecideDesignerAssignmentRequestInput {
   note?: string;
 }
 
+export interface DesignerAssignmentWorkdays {
+  status: "calculated" | "tentative" | "unavailable";
+  workdays: number | null;
+}
+
+export interface DesignerAssignmentDesignTiming {
+  duration: DesignerAssignmentWorkdays;
+  timezone: string;
+}
+
+export interface DesignerDesignCountdown {
+  workdays: number | null;
+  tentative: boolean;
+  status: "running" | "paused" | "overdue" | "complete" | "unavailable";
+  remainingMs: number;
+  serverNow: string;
+  nextTransitionAt: string | null;
+}
+
 /** Internal source evidence only; never serialize this wholesale to Clients. */
 export interface DesignerAssignmentEvidence {
   pendingRequests: Array<{ id: string; designerId: string; version: number; createdAt: string }>;
   acceptedRequest: { id: string; designerId: string; acceptedAt: string } | null;
+  designTiming?: DesignerAssignmentDesignTiming;
 }
 
 export type KeyCollectionAppointmentMode = "within_48_hours" | "chosen_datetime";
@@ -152,6 +172,7 @@ export interface DesignerHandoffView {
   designer: AssignmentPerson | null;
   assignmentRevision: string | null;
   appointment: KeyCollectionAppointmentView | null;
+  designCountdown?: DesignerDesignCountdown;
   canSchedule: boolean;
   blockers: string[];
 }

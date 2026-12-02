@@ -385,7 +385,8 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const project = state.projects.find(row => row.id === projectId);
       if (lock && project) project.estimationFenceEpoch = (project.estimationFenceEpoch ?? 0) + 1;
       const evidence = state.designerAssignmentEvidence?.find(row => row.projectId === projectId);
-      return clone({ pendingRequests: evidence?.pendingRequests ?? [], acceptedRequest: evidence?.acceptedRequest ?? null });
+      return clone({ pendingRequests: evidence?.pendingRequests ?? [], acceptedRequest: evidence?.acceptedRequest ?? null,
+        ...(evidence?.designTiming ? { designTiming: evidence.designTiming } : {}) });
     },
     async findDesignWorkflowSpacePlanningSource(projectId) {
       const context = await implementation.findDesignWorkflowRoomContext(projectId);

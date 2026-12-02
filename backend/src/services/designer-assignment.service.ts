@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import type {
   AssignmentPagination, CancelDesignerAssignmentRequestInput, CreateDesignerAssignmentRequestInput,
-  DecideDesignerAssignmentRequestInput, DesignerAssignmentEvidence, DesignerAssignmentInboxItem,
+  DecideDesignerAssignmentRequestInput, DesignerAssignmentDesignTiming, DesignerAssignmentEvidence, DesignerAssignmentInboxItem,
   DesignerAssignmentInboxPage, DesignerAssignmentRequestPage, DesignerAssignmentRequestStatus,
   DesignerAssignmentRequestSummary, DesignerSuggestion, DesignerSuggestionsPage
 } from "../contracts/designer-assignment.js";
@@ -10,10 +10,12 @@ import { compareDesignerSuggestions, designerAssignmentRevision, designerLanguag
   designerLocationMatch, normalizeDesignerMatchText } from "../domain/designer-assignment.js";
 import { calculateDesignerCostingDuration } from "../domain/designer-custom-costing-duration.js";
 import { confirmedCity } from "../domain/procurement-city.js";
+import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
 import { ApiError } from "../middleware/errors.js";
 import { DesignerAssignmentRequestModel } from "../models/DesignerAssignmentRequest.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../models/Estimate.js";
+import { ExecutionReportingPolicyModel } from "../models/ExecutionReportingPolicy.js";
 import { LeadModel } from "../models/Lead.js";
 import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
@@ -41,6 +43,12 @@ function page(query: AssignmentPageQuery = {}) { return { limit: Math.max(1, Mat
 function pagination(query: AssignmentPageQuery, total: number): AssignmentPagination { const range = page(query); return { ...range, total, hasMore: range.offset + range.limit < total }; }
 function iso(value: unknown): string { return new Date(value as string | Date).toISOString(); }
 function textOrNull(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
+
+async function designTimezoneAt(projectId: string, at: Date, session?: mongoose.ClientSession): Promise<string> {
+  const policy = await ExecutionReportingPolicyModel.findOne({ projectId, effectiveAt: { $lte: at } })
+    .sort({ version: -1 }).select({ timezone: 1 }).session(session ?? null).lean();
+  return policy?.timezone ?? defaultExecutionPolicy(projectId, at).timezone;
+}
 
 async function requireRole(actor: PublicUser, role: "super_admin" | "designer", session?: mongoose.ClientSession) {
   if (actor.role !== role || !await UserModel.exists({ _id: actor.id, role, active: true, deletedAt: null }).session(session ?? null))
@@ -74,10 +82,11 @@ function summary(request: Row): DesignerAssignmentRequestSummary {
 }
 
 function inboxItem(request: Row, preview = request.safePreview): DesignerAssignmentInboxItem {
+  const workdays = request.acceptedDesignTiming?.duration ?? preview.designWorkdays;
   return { id: String(request._id), projectId: String(request.projectId), projectName: preview.projectName,
     projectLocation: preview.projectLocation ?? null, preferredLanguage: designerLanguage(preview.preferredLanguage),
     ...(preview.approvedMainLines ? { approvedMainLines: preview.approvedMainLines } : {}),
-    ...(preview.designWorkdays ? { designWorkdays: preview.designWorkdays } : {}),
+    ...(workdays ? { designWorkdays: workdays } : {}),
     scopeSummary: { itemCount: preview.scopeSummary.itemCount, sectionCount: preview.scopeSummary.sectionCount,
       roomCount: preview.scopeSummary.roomCount }, status: request.status, version: request.version,
     createdAt: iso(request.createdAt), decidedAt: request.decidedAt ? iso(request.decidedAt) : null,
@@ -182,7 +191,8 @@ async function recoverApprovedPreview(request: Row, loadConfiguration: () => Ret
   return { ...request.safePreview,
     projectLocation: textOrNull(request.safePreview.projectLocation) ?? textOrNull(round.estimateSnapshot.location) ??
       await recoverConfirmedCity(source, session),
-    ...await approvedPreviewDetails(round.estimateSnapshot, loadConfiguration, request.safePreview.designWorkdays) };
+    ...await approvedPreviewDetails(round.estimateSnapshot, loadConfiguration,
+      request.acceptedDesignTiming?.duration ?? request.safePreview.designWorkdays) };
 }
 
 export function createDesignerAssignmentService(input: { audit: AuditService; now?: () => Date }): DesignerAssignmentService {
@@ -339,6 +349,7 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
           throw conflict("This request is no longer available because the project has been assigned. Refresh your requests.");
         if (request.status !== "pending" || request.version !== command.expectedVersion) throw conflict();
         const at = now();
+        let acceptedDesignTiming: DesignerAssignmentDesignTiming | undefined;
         if (command.decision === "accept") {
           await ProjectModel.updateOne({ _id: request.projectId }, { $inc: { estimationFenceEpoch: 1 } }, { session, timestamps: false });
           if (!await UserModel.exists({ _id: request.proposedById, role: "super_admin", active: true, deletedAt: null }).session(session))
@@ -346,11 +357,14 @@ export function createDesignerAssignmentService(input: { audit: AuditService; no
           const source = await readDesignerAssignmentSource(String(request.projectId), session);
           assertSource(source, String(request.sourceRevision));
           if (String(source.estimate?._id) !== request.estimateId) throw conflict();
+          const duration = request.safePreview.designWorkdays ?? (await safePreview(source, session, loadConfiguration)).designWorkdays;
+          acceptedDesignTiming = { duration, timezone: await designTimezoneAt(request.projectId, at, session) };
           await applyAcceptedDesignerAssignment({ actor, proposerId: String(request.proposedById), designerId: actor.id,
             source, assignedAt: at, audit: input.audit }, session);
         }
         const next = await DesignerAssignmentRequestModel.findOneAndUpdate({ _id: requestId, designerId: actor.id, status: "pending", version: command.expectedVersion },
-          { $set: { status, decidedAt: at, decidedById: actor.id, decisionIdempotencyKey: command.idempotencyKey, decisionPayloadDigest: digest, decisionNote: note }, $inc: { version: 1 } },
+          { $set: { status, decidedAt: at, decidedById: actor.id, decisionIdempotencyKey: command.idempotencyKey, decisionPayloadDigest: digest, decisionNote: note,
+            ...(acceptedDesignTiming ? { acceptedDesignTiming } : {}) }, $inc: { version: 1 } },
           { returnDocument: "after", session, runValidators: true }).lean();
         if (!next) throw conflict();
         if (command.decision === "accept") {
@@ -387,6 +401,18 @@ export async function readDesignerAssignmentEvidence(projectId: string, session?
   const accepted = designerId ? await DesignerAssignmentRequestModel.findOne({ projectId, designerId, status: "accepted" }).sort({ decidedAt: -1, _id: 1 }).session(session ?? null).lean() : null;
   const assignment = accepted ? await EstimateModel.exists({ _id: accepted.estimateId, projectId, designPlanDesignerId: designerId,
     designPlanAssignedAt: accepted.decidedAt }).session(session ?? null) : null;
+  let designTiming: DesignerAssignmentDesignTiming | undefined;
+  if (accepted && assignment) {
+    designTiming = accepted.acceptedDesignTiming;
+    if (!designTiming) {
+      const duration = accepted.safePreview.designWorkdays ?? (await recoverApprovedPreview(accepted,
+        () => readWorkflowTimelineConfiguration(createMongoRepository(session)), session)).designWorkdays;
+      if (duration) designTiming = {
+        duration, timezone: await designTimezoneAt(projectId, new Date(accepted.decidedAt), session)
+      };
+    }
+  }
   return { pendingRequests: pending.map(request => ({ id: String(request._id), designerId: String(request.designerId), version: request.version, createdAt: iso(request.createdAt) })),
-    acceptedRequest: accepted && assignment ? { id: String(accepted._id), designerId: String(accepted.designerId), acceptedAt: iso(accepted.decidedAt) } : null };
+    acceptedRequest: accepted && assignment ? { id: String(accepted._id), designerId: String(accepted.designerId), acceptedAt: iso(accepted.decidedAt) } : null,
+    ...(designTiming ? { designTiming } : {}) };
 }

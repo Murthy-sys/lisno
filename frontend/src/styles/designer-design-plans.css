@@ -501,6 +501,36 @@
 .designer-plan-project__facts > div:nth-child(2) svg { inset-inline-start: .75rem; }
 .designer-plan-project__facts .designer-plan-project__change-request { grid-column: 1 / -1; padding-inline-start: 0; }
 
+.designer-plan-workday-timing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: color-mix(in srgb, #25482f 8%, var(--color-surface));
+}
+
+.designer-plan-workday-timing dt {
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.designer-plan-workday-timing dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.designer-plan-workday-timing__detail {
+  font-weight: 400;
+}
+
+.designer-plan-workday-timing dd[data-overdue] {
+  color: var(--color-danger);
+}
+
 .designer-plan-project > .designer-plan-workspace__notice--approved {
   display: flex;
   align-items: center;

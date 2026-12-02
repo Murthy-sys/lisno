@@ -15,6 +15,7 @@ import type { TaskStatus, TaskRisk } from "../contracts/domain.js";
 
 import { normalizeEmail } from "../domain/email.js";
 import { confirmedCity } from "../domain/procurement-city.js";
+import { projectDesignWorkdayCountdown } from "../domain/designer-workday-countdown.js";
 import { AuthorizationConfigurationError } from "../domain/authorization.js";
 import { currentHumanOperation } from "../domain/operation-context.js";
 import { ApiError } from "../middleware/errors.js";
@@ -281,6 +282,12 @@ export function createProjectService(
       }
       const designerHandoffSource = await readDesignerHandoffSource(repository, project, false, initialApproval);
       const designerHandoff = projectDesignerHandoff(designerHandoffSource, project, operationalState ?? emptyDesignWorkflowState(projectId), actor, now);
+      const acceptedAssignment = designerHandoffSource.evidence.acceptedRequest;
+      if (actor.role === "designer" && project.primaryDesignerId === actor.id && project.assignedDesignerIds.includes(actor.id) && acceptedAssignment?.designerId === actor.id) {
+        const designComplete = (await repository.findProjectDesignSignoff(projectId)).state === "signed_off";
+        designerHandoff.designCountdown = projectDesignWorkdayCountdown(
+          acceptedAssignment.acceptedAt, designerHandoffSource.evidence.designTiming, now, designComplete);
+      }
       let estimateApprovalStatus: DesignWorkflowDto["estimateApprovalStatus"];
       try {
         estimateApprovalStatus = await repository.findDesignWorkflowRoomContext(projectId) ? "approved" : "awaiting_approval";
