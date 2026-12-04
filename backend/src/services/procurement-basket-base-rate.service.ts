@@ -45,6 +45,11 @@ export function createProcurementBasketBaseRateService(input: { audit: AuditServ
           const estimateSource = { estimateId: source.estimateId, estimateVersion: source.estimateVersion,
             estimateReviewRoundId: source.estimateReviewRoundId };
           if (JSON.stringify(estimateSource) !== JSON.stringify(fields.expectedEstimateSource)) sourceConflict();
+          const approvedLine = source.allLineItems.find(row => row.key === fields.sourceLineItemKey);
+          if (approvedLine?.mainBasketId === basketId && approvedLine.customizationType === "custom") {
+            throw new ApiError(409, "PROCUREMENT_BASKET_CUSTOM_BASE_RATE_READ_ONLY",
+              "The Designer-approved base cost is read-only in Procurement for this Custom item.");
+          }
           // Share the project write fence with BOQ dispatch and work-order issue.
           const project = await ProjectModel.findOneAndUpdate({ _id: projectId, ...procurementPreparationProjectFilter() },
             { $inc: { purchaseOrderApprovalEpoch: 1 } },
@@ -52,7 +57,6 @@ export function createProcurementBasketBaseRateService(input: { audit: AuditServ
           if (!project) throw new ApiError(409, "PROCUREMENT_BASKET_PROJECT_INACTIVE", "This project is not active.");
           const basket = await currentBasket(projectId, basketId, session, fields.expectedPreparationDigest);
           const line = basket.lines.find(row => row.sourceLineItemKey === fields.sourceLineItemKey);
-          const approvedLine = source.allLineItems.find(row => row.key === fields.sourceLineItemKey);
           if (!approvedLine || !approvedLine.mainBasketId || approvedLine.mainBasketId !== basketId ||
             !line || !procurementBasketLineStandardCostCalculable(basket, line)) {
             throw new ApiError(409, "PROCUREMENT_BASKET_BASE_RATE_LINE_UNAVAILABLE",

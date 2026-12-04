@@ -26,6 +26,31 @@ function componentSchemas(): Record<string, OpenApiObject> {
 }
 
 describe("OpenAPI and Swagger UI", () => {
+  it("documents the Procurement dashboard and inspection schedule", () => {
+    const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;
+    const schemas = componentSchemas();
+    expect(paths["/procurement/dashboard"]!.get!)
+      .toHaveProperty("responses.2XX.content.application/json.schema.properties.data.$ref", "#/components/schemas/ProcurementProjectsDashboard");
+    expect(paths["/procurement/projects/{projectId}/lifecycle/inspection-schedule"]!.post!.requestBody)
+      .toHaveProperty("content.application/json.schema.$ref", "#/components/schemas/ProcurementInspectionScheduleCommand");
+    expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.weeks.minItems", 4);
+    expect(schemas.ProcurementInspectionScheduleCommand).toHaveProperty("properties.intervalDays.enum", [2, 3]);
+  });
+  it("documents scoped Client signoff evidence uploads and downloads", () => {
+    const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;
+    const agreement = paths["/projects/{projectId}/signoff-agreement"]!;
+    const payments = paths["/projects/{projectId}/signoff-payments"]!;
+    expect(agreement.put).toMatchObject({ "x-lisno-permission": "projects.signoff_agreement.manage",
+      requestBody: { content: { "multipart/form-data": { schema: { required: ["file"] } } } } });
+    expect(payments.post).toMatchObject({ "x-lisno-permission": "projects.signoff_payments.submit",
+      requestBody: { content: { "multipart/form-data": { schema: { required: expect.arrayContaining(["receipt", "amountPaise", "reference"]) } } } } });
+    expect(paths["/projects/{projectId}/signoff-payments/{receiptId}/decision"]!.post)
+      .toMatchObject({ "x-lisno-permission": "projects.signoff_payments.review" });
+    expect(paths["/projects/{projectId}/signoff-agreement/{documentId}/pdf"]!.get)
+      .toMatchObject({ "x-lisno-permission": "projects.signoff_agreement.read",
+        responses: { "200": { content: { "application/pdf": { schema: { format: "binary" } } } } } });
+  });
+
   it("documents strict versioned timeline configuration without writable derived values", () => {
     const schemas = componentSchemas();
     expect(schemas.UpdateWorkflowTimelines).toMatchObject({ additionalProperties: false,
@@ -1500,7 +1525,7 @@ describe("OpenAPI and Swagger UI", () => {
       expect.arrayContaining(["awaiting_client_signoff", "awaiting_designer_signoff"]));
   });
 
-  it("contains all 637 routes without versioning paths twice", () => {
+  it("contains all 645 routes without versioning paths twice", () => {
     const methods = new Set(["get", "post", "put", "patch", "delete"]);
     const operationCount = Object.values(openApiDocument.paths).reduce(
       (total, pathItem) =>
@@ -1509,7 +1534,7 @@ describe("OpenAPI and Swagger UI", () => {
     );
 
     expect(operationCount).toBe(HUMAN_JWT_OPERATION_LIST.length + 21);
-    expect(operationCount).toBe(637);
+    expect(operationCount).toBe(645);
     expect(Object.keys(openApiDocument.paths).some((path) =>
       path.startsWith("/api/v1")
     )).toBe(false);

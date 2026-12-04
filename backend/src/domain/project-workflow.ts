@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { createHash } from "node:crypto";
 
 import { isWorkerRole, type Role, type WorkerRole } from "./roles.js";
@@ -355,7 +356,7 @@ export function projectWorkflowBlueprints(input: {
 }): WorkflowTaskBlueprint[] {
   const included = input.lineItems
     .map((line, index) => ({ line, index }))
-    .filter(({ line }) => line.included);
+    .filter(({ line }) => line.included && !isFurnitureVisitFeeLine(line));
   const sectionLabels = new Map(included.map(({ line }) => line.source === "configuration"
     ? [line.mainBasketId ?? "", line.mainBasketName ?? ""] as const
     : [line.catalogueId.trim().toUpperCase().slice(0, 2), projectWorkflowSectionLabel(line.catalogueId.trim().toUpperCase().slice(0, 2))] as const

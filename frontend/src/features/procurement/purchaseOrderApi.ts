@@ -1,7 +1,9 @@
+import type { VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import type { EstimationPreparationSource, WorkOrderIssueReadiness } from "../../api/types";
 import { apiClient } from "../../api/client";
+import type { WorkOrderVendorInductionState } from "./workOrderVendorInductionApi";
 
 export type PurchaseOrderStatus = "draft" | "pending_approval" | "changes_requested" | "rejected" | "ready_to_issue" | "approved" | "cancelled";
 export type PurchaseOrderScope = "supply" | "execution" | "supply_and_execution";
@@ -48,6 +50,7 @@ export interface PurchaseOrderRevision {
 export interface PurchaseOrder {
   designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
+  vendorInduction?: WorkOrderVendorInductionState[];
   scopeReviewRequired?: boolean;
   id: string;
   orderNumber: string;
@@ -81,7 +84,7 @@ export interface VendorPurchaseOrder {
   revision: number;
   approvedAt: string;
   terms: string | null;
-  lines: PurchaseOrderLine[];
+  lines: Array<PurchaseOrderLine & { materialRequirements?: readonly VendorMaterialRequirement[] }>;
   totals: PurchaseOrderTotals;
 }
 
@@ -235,6 +238,7 @@ export interface PurchaseOrderPreparationEstimateLine {
   included: boolean;
   source: "configuration" | "legacy";
   itemType?: "main_line" | "temporary";
+  customizationType?: "custom";
   mainBasketClassification?: "standard" | "special";
   mainBasketClassificationExplicit?: boolean;
   roomId: string | null;
@@ -353,6 +357,7 @@ export interface PurchaseOrderRequestModeSnapshot {
 export interface ProjectPurchaseOrderRequest extends PurchaseOrderCommitments {
   designSignoff?: DesignSignoffView;
   issueReadiness?: WorkOrderIssueReadiness;
+  vendorInduction?: WorkOrderVendorInductionState[];
   id: string;
   projectId: string;
   projectName: string;

@@ -53,12 +53,14 @@ describe("ProjectExecutionChoice", () => {
     );
   });
 
-  it.each(EXECUTION_CHOICE_OPTIONS)("renders the saved Designer sequence for $label in order", option => {
+  it.each(EXECUTION_CHOICE_OPTIONS)("omits Production from the saved Designer sequence for $label", option => {
     access.role = "designer";
     renderWithQuery(<ProjectExecutionChoice workflow={locked(option.id)} designerPresentation onRefresh={vi.fn()} />);
     expect(screen.getByRole("status")).toHaveTextContent("Saved permanently");
     const phases = within(screen.getByRole("list", { name: "Planned sequence" })).getAllByRole("listitem");
-    expect(phases.map(phase => phase.querySelector(".designer-workflow-card__phase")?.textContent)).toEqual(option.phases.map(phase => phase.label));
+    expect(phases.map(phase => phase.querySelector(".designer-workflow-card__phase")?.textContent)).toEqual(
+      option.phases.filter(phase => phase.id !== "production").map(phase => phase.label)
+    );
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 

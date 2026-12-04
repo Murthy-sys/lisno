@@ -44,6 +44,7 @@ import { ensurePendingProjectFinanceBucket } from "../src/services/project-finan
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { initializeIssuedExecution } from "../src/services/vendor-execution.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
 
 // Vendor induction is an established prerequisite, independent of estimate approval.
 vi.mock("../src/services/vendor-readiness.service.js", () => ({
@@ -155,6 +156,8 @@ describe("collaborative estimation service journey", () => {
 
     await AiEstimatorKnowledgeUomModel.create({ _id: "journey-uom", code: "SFT", name: "Square foot", decimalScale: 0, displayOrder: 1, status: "active", version: 1, createdById: admin.id, updatedById: admin.id });
     await AiEstimatorKnowledgeVendorModel.create({ _id: "journey-vendor", code: "JV-1", name: "Synthetic Vendor", displayOrder: 1, status: "active", version: 1, createdById: admin.id, updatedById: admin.id });
+    await AiEstimatorKnowledgeVendorModel.collection.updateOne({ _id: "journey-vendor" }, { $set: { "procurementProfile.vendorType": "execution" } });
+    await seedApprovedWorkOrderInduction("journey-vendor", "execution", buyer.id, at);
     const procurement = createProjectProcurementService({ audit, now: () => at });
     const item = await procurement.create(buyer, project.id, { estimateId, estimateVersion: final.clientReview.estimateVersion, sourceLineItemKey: "journey-line", itemName: "Wardrobe installation", brand: "Synthetic", uomId: "journey-uom", vendorId: "journey-vendor", pricePaise: 5000, allocatedWorkPaise: 20000, plannedOrderQuantityMilliUnits: 1000 });
     const orders = createProjectPurchaseOrderService({ audit, onApproved: async (approval, session) => { await onPurchaseOrderApproved(approval, session); await initializeIssuedExecution(approval, session); }, now: () => at });

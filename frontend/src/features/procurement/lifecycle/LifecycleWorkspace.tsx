@@ -1,17 +1,48 @@
 import { DesignSignoffNotice, designSignoffAllowed } from "../../workflow/DesignSignoffSection";
-import { useEffect, useRef, type ReactNode, type KeyboardEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { lifecycleApi, type LifecycleTab } from "./lifecycleApi";
 import { lifecycleDenied, lifecycleTabLabels, ReadState, useLifecycleQuery, type LifecyclePanelProps } from "./LifecycleShared";
 import { PaymentsPanel } from "./PaymentsPanel";
 import { ProgressPanel } from "./ProgressPanel";
+import { InspectionsPanel } from "./InspectionsPanel";
 import { HandoverPanel } from "./HandoverPanel";
 import { SignoffPanel } from "./SignoffPanel";
 import "./lifecycle.css";
 
-const tabs: LifecycleTab[] = ["vendors", "payments", "progress", "handover", "signoff"];
-export function LifecycleWorkspace({ children, ...props }: LifecyclePanelProps & { children?: ReactNode }) {
-  const [params, setParams] = useSearchParams(); const requested = params.get("tab"); const active = tabs.includes(requested as LifecycleTab) ? requested as LifecycleTab : "vendors";
+const adminTabs: LifecycleTab[] = ["vendors", "payments", "progress", "handover", "signoff"];
+const procurementTabs: LifecycleTab[] = ["vendors", "payments", "handover"];
+
+function LifecycleDisclosure({ title, initialOpen = false, revealKey, defer = false, children }: {
+  title: string; initialOpen?: boolean; revealKey?: string; defer?: boolean; children: ReactNode;
+}) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const [opened, setOpened] = useState(initialOpen || Boolean(revealKey));
+  useEffect(() => {
+    if (revealKey && disclosure.current) {
+      disclosure.current.open = true;
+      setOpened(true);
+    }
+  }, [revealKey]);
+  return <details ref={disclosure} className="ui-expansion-panel lc-stage-disclosure" open={initialOpen}
+    onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary className="ui-expansion-trigger">{title}</summary>
+    {!defer || opened ? <div className="lc-disclosure__content">{children}</div> : null}
+  </details>;
+}
+
+export function LifecycleWorkspace({ children, induction, scheduleDisabled, ...props }: LifecyclePanelProps & {
+  children?: ReactNode; induction?: ReactNode; scheduleDisabled?: boolean;
+}) {
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const admin = props.audience === "admin";
+  const tabs = admin ? adminTabs : procurementTabs;
+  const requested = params.get("tab");
+  const progressLink = !admin && requested === "progress";
+  const signoffLink = !admin && requested === "signoff";
+  const active = progressLink ? "vendors" : signoffLink ? "handover" :
+    tabs.find(tab => tab === requested) ?? "vendors";
   const visited = useRef(new Set<LifecycleTab>(["vendors"])); visited.current.add(active);
   const query = useLifecycleQuery(props, "summary", () => lifecycleApi(props.projectId, props.audience).summary());
   const visibleSummary = lifecycleDenied(query.error) ? undefined : query.data;
@@ -34,7 +65,7 @@ export function LifecycleWorkspace({ children, ...props }: LifecyclePanelProps &
     observer.observe(viewport);
     if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, tabs]);
   function choose(tab: LifecycleTab) { setParams(current => { const next = new URLSearchParams(current); next.set("tab", tab); next.delete("entity"); return next; }, { state: { preserveFocus: true } }); }
   function keydown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
@@ -42,17 +73,40 @@ export function LifecycleWorkspace({ children, ...props }: LifecyclePanelProps &
   }
   return <div className="lc-workspace"><nav ref={strip} className="lc-tab-scroll" aria-label="Project procurement stages"><div className="lc-tabs" role="tablist" aria-label="Project procurement lifecycle">{tabs.map((tab, index) => {
     const attention = visibleSummary?.attention;
-    const count = tab === "payments" ? attention?.overduePayments : tab === "progress" ? attention?.progressActions : tab === "handover" ? attention?.handoverActions : tab === "signoff" ? attention?.signoffBlockers : visibleSummary?.blockers.filter(blocker => blocker.tab === tab).length;
-    return <button key={tab} ref={element => { buttons.current[index] = element; }} id={`lc-tab-${tab}`} role="tab" type="button" aria-selected={active === tab} aria-controls={`lc-panel-${tab}`} tabIndex={active === tab ? 0 : -1} onClick={() => choose(tab)} onKeyDown={event => keydown(event, index)}><span className="lc-tab-step" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>{lifecycleTabLabels[tab]}{count != null && count > 0 ? <span className="lc-tab-count" aria-label={tab === "payments" ? `${count} overdue payment${count === 1 ? "" : "s"}` : `${count} action${count === 1 ? "" : "s"} needed`}>{count}</span> : null}</button>;
+    const vendorBlockers = visibleSummary?.blockers.filter(blocker => blocker.tab === "vendors").length ?? 0;
+    const count = tab === "payments" ? attention?.overduePayments : tab === "progress" ? attention?.progressActions : tab === "handover" ? (attention?.handoverActions ?? 0) + (admin ? 0 : attention?.signoffBlockers ?? 0) : tab === "signoff" ? attention?.signoffBlockers : vendorBlockers + (admin ? 0 : attention?.progressActions ?? 0);
+    const label = !admin && tab === "handover" ? "Quality, Delivery, Handover & Project Sign-off" :
+      !admin && tab === "vendors" ? "Bids & Vendor Appointments" : lifecycleTabLabels[tab];
+    return <button key={tab} ref={element => { buttons.current[index] = element; }} id={`lc-tab-${tab}`} role="tab" type="button" aria-selected={active === tab} aria-controls={`lc-panel-${tab}`} tabIndex={active === tab ? 0 : -1} onClick={() => choose(tab)} onKeyDown={event => keydown(event, index)}>{label}{count != null && count > 0 ? <span className="lc-tab-count" aria-label={tab === "payments" ? `${count} overdue payment${count === 1 ? "" : "s"}` : `${count} action${count === 1 ? "" : "s"} needed`}>{count}</span> : null}</button>;
   })}</div></nav>
     {visibleSummary ? <DesignSignoffNotice projectId={props.projectId} view={visibleSummary.designSignoff} /> : null}
     {visibleSummary?.availability === "legacy_completed" ? <p className="lc-message">This project was completed before lifecycle tracking. Its original closeout is retained; earlier inspections and payments have not been invented.</p> : null}
     {tabs.map(tab => <section key={tab} id={`lc-panel-${tab}`} role="tabpanel" aria-labelledby={`lc-tab-${tab}`} hidden={active !== tab} tabIndex={0}>
-      {tab === "vendors" ? children ?? <div className="lc-panel"><h2>Bids & vendor appointment</h2><p>Vendor appointment and issued work orders remain in the existing Procurement workspace.</p></div> : visited.current.has(tab) ? <ReadState query={query}>{(summary, stale) => {
+      {tab === "vendors" ? admin ? children : <LifecycleDisclosure title="Bidding & awards" initialOpen revealKey={progressLink ? location.key : undefined}>
+        {children}
+        <LifecycleDisclosure title="Vendor induction">{induction ?? <p>Vendor induction is checked before work-order release.</p>}</LifecycleDisclosure>
+        <ReadState query={query}>{(summary, stale) => {
+          const panelProps = { ...props, disabled: props.disabled || stale || !designSignoffAllowed(summary.designSignoff, props.projectId) };
+          return <>
+            <LifecycleDisclosure title="Inspection schedule and visits" defer revealKey={progressLink && active === tab ? location.key : undefined}>
+              <InspectionsPanel {...panelProps} summary={summary} scheduleDisabled={scheduleDisabled || stale} />
+            </LifecycleDisclosure>
+            <LifecycleDisclosure title="Work updates" defer revealKey={progressLink && active === tab ? location.key : undefined}>
+              <ProgressPanel {...panelProps} summary={summary} workOnly />
+            </LifecycleDisclosure>
+          </>;
+        }}</ReadState>
+      </LifecycleDisclosure> : visited.current.has(tab) ? <ReadState query={query}>{(summary, stale) => {
         const panelProps = { ...props, disabled: props.disabled || stale || !designSignoffAllowed(summary.designSignoff, props.projectId) };
-        if (tab === "payments") return <PaymentsPanel projectId={props.projectId} actorId={props.actorId} audience={props.audience ?? "procurement"} disabled={panelProps.disabled} />;
+        if (tab === "payments") {
+          const payments = <PaymentsPanel projectId={props.projectId} actorId={props.actorId} audience={props.audience ?? "procurement"} disabled={panelProps.disabled} />;
+          return admin ? payments : <LifecycleDisclosure title="Vendor payment records" initialOpen>{payments}</LifecycleDisclosure>;
+        }
         if (tab === "progress") return <ProgressPanel {...panelProps} summary={summary} />;
-        if (tab === "handover") return <HandoverPanel {...panelProps} summary={summary} />;
+        if (tab === "handover") return admin ? <HandoverPanel {...panelProps} summary={summary} /> : <div className="lc-disclosures">
+          <LifecycleDisclosure title="Quality, delivery & handover" initialOpen={!signoffLink}><HandoverPanel {...panelProps} summary={summary} /></LifecycleDisclosure>
+          <LifecycleDisclosure title="Project sign-off" revealKey={signoffLink && active === tab ? location.key : undefined}><SignoffPanel {...panelProps} /></LifecycleDisclosure>
+        </div>;
         return <SignoffPanel {...panelProps} />;
       }}</ReadState> : null}
     </section>)}

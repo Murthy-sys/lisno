@@ -1,0 +1,59 @@
+.material-workbook {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.material-workbook summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.material-workbook__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+}
+
+.material-workbook__upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.material-workbook__instructions-button {
+  font-size: 1.125rem;
+}
+
+.material-workbook__guide {
+  border: 1px solid var(--color-border);
+  padding: 0.8rem 1rem;
+}
+
+.material-workbook__guide ul {
+  padding-inline-start: 1.25rem;
+}
+
+.material-workbook__guide code {
+  overflow-wrap: anywhere;
+}
+
+.material-workbook__table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.material-workbook__table table {
+  width: 100%;
+}
+
+.material-workbook__table caption {
+  text-align: start;
+  font-weight: 600;
+}
+
+.material-workbook__table dd {
+  margin-inline-start: 0;
+  overflow-wrap: anywhere;
+}

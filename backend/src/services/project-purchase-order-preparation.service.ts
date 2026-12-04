@@ -95,7 +95,7 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
   const projectRates = new Map<string, ProcurementBasketProjectRate>();
   for (const row of projectRateRows) {
     const sourceLine = sourceLines.get(String(row.sourceLineItemKey));
-    if (!sourceLine || sourceLine.mainBasketId !== row.mainBasketId ||
+    if (!sourceLine || sourceLine.customizationType === "custom" || sourceLine.mainBasketId !== row.mainBasketId ||
       (sourceLine.approvedPricingMode !== "sub_vendor" && sourceLine.approvedPricingMode !== "in_house")) continue;
     projectRates.set(String(row.sourceLineItemKey), { version: Number(row.version),
       overridePaise: row.overridePaise == null ? null : Number(row.overridePaise) });
@@ -276,7 +276,8 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
           currentLabels.mainLineName !== (line.mainLineName ?? line.specification));
         // Preserve the pre-display source shape and key order for pending request digests.
         const { approvedClassification: _classification, approvedPricingMode: _pricingMode,
-          approvedModeIssues: _displayIssues, ...commercialLine } = line;
+          approvedModeIssues: _displayIssues, customizationType: _customizationType,
+          customCostApproval: _customCostApproval, ...commercialLine } = line;
         return { line: commercialLine, ...(labelsChanged ? { currentLabels } : {}),
           mode: eligibleIds.length ? digestMode(modeResolutions.get(line.key) ?? null, new Set(eligibleIds)) : null,
           itemIds: [...itemIds].sort() };
@@ -311,6 +312,7 @@ function preparationEstimateLine(line: ApprovedProcurementSourceLine, itemIds: s
     estimateMode: resolveProcurementEstimateMode(line, line.source === "configuration" &&
       mainBasketClassificationExplicit && mainBasketClassification === "standard"),
     ...(line.itemType ? { itemType: line.itemType } : {}),
+    ...(line.customizationType ? { customizationType: line.customizationType } : {}),
     mainBasketClassification, mainBasketClassificationExplicit,
     roomId: line.roomId ?? null, roomName: line.roomName,
     mainBasketId: line.mainBasketId ?? line.sectionId,

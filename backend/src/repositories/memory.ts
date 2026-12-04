@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_PAISE, isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { availableSuperAdminSeat, requireRemainingSuperAdmin, SUPER_ADMIN_SEATS } from "../domain/super-admin-seats.js";
 import { materialSelectionSaveIsValid } from "../domain/material-selections.js";
 import { userAuthorizationVersion } from "../domain/user-authorization-version.js";
@@ -133,6 +134,7 @@ const mutationMethods = new Set<keyof AppRepository>([
   "saveDesignRequirementsState",
   "saveMaterialSelection",
   "saveDesignWorkflowState",
+  "acceptFurnitureVisitFee",
   "saveSalesDesignHandoff",
   "createWorkflowUom",
   "referenceWorkflowUoms",
@@ -394,7 +396,21 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const sources = (state.designPlanReviewSources ?? []).filter(row => context ? row.estimateId === context.estimateId : row.projectId === projectId);
       if (sources.length > 1 || sources.some(row => row.projectId !== projectId || row.estimateId !== context?.estimateId)) throw new RepositoryConflictError("The Design plan source is ambiguous or unavailable.");
       const estimate = state.estimateSummaries?.find(row => row.id === context?.estimateId);
-      if (sources[0]) return workflowSpacePlanningSource({ ...clone(sources[0]), commercialApprovedAt: estimate?.clientDecisionAt ?? null });
+      if (sources[0]) {
+        const source = clone(sources[0]);
+        const currentRound = source.rounds.find(round => round.designPlanVersion === source.designPlanVersion);
+        if (currentRound?.originalRenderPdf) currentRound.reviewContent = "renders";
+        const project = state.projects.find(row => row.id === projectId);
+        const workflow = state.designWorkflowStates?.find(row => row.projectId === projectId);
+        const signoff = state.projectDesignSignoffs?.find(row => row.projectId === projectId);
+        if (currentRound && currentRound.reviewContent !== "renders" && ["ready_for_client", "approved"].includes(source.designPlanStatus ?? "") &&
+          (currentRound.reviewContent === "layouts" || source.renderPreparationLayoutVersion || project?.designWorkflowStages?.length || workflow?.executionChoice)) {
+          const signed = signoff?.source?.reviewRoundId === currentRound.id &&
+            signoff.source.designPlanVersion === currentRound.designPlanVersion && (signoff.procurementAllowed || signoff.clientSignoff);
+          currentRound.reviewContent = signed ? undefined : "layouts";
+        }
+        return workflowSpacePlanningSource({ ...source, designPlanDesignerId: estimate?.designPlanDesignerId ?? null, commercialApprovedAt: estimate?.clientDecisionAt ?? null });
+      }
       if (!context && state.estimateSummaries?.some(row => row.projectId === projectId && (row.designPlanStatus || row.designPlanVersion))) throw new RepositoryConflictError("The Design plan approved estimate is unavailable.");
       return estimate ? workflowSpacePlanningSource({ estimateId: estimate.id, projectId, designPlanStatus: estimate.designPlanStatus ?? null, designPlanVersion: estimate.designPlanVersion ?? 0, commercialApprovedAt: estimate.clientDecisionAt ?? null, approvedAt: null, approvedById: null, approvalSource: null, frozenAt: null, rounds: [], drawings: [], openFeedback: 0 }) : null;
     },
@@ -421,6 +437,16 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         row.dependencyEpoch += 1;
         return [furnitureUomOption(row)];
       });
+    },
+    async acceptFurnitureVisitFee(projectId, estimateId, actorId, eventId, at) {
+      const estimate = state.estimateSummaries?.find(row => row.id === estimateId && row.projectId === projectId && row.status === "client_approved");
+      const context = await implementation.findProjectEstimationContext(projectId);
+      const lifecycle = estimate?.estimation;
+      const reference = lifecycle?.workflowVersion === 3 ? lifecycle.finalApproval ?? lifecycle.preApproval : null;
+      if (!estimate || !reference || !context || context.quotationApprovalState === "source_issue")
+        throw new RepositoryConflictError("The approved project estimate is unavailable.");
+      if (estimate.clientFurnitureVisitFee) return;
+      estimate.clientFurnitureVisitFee = { feePaise: FURNITURE_VISIT_FEE_PAISE, actorId, eventId, acceptedAt: at, sourceReviewRoundId: reference.reviewRoundId };
     },
     async findDesignWorkflowRoomContext(projectId, includeEstimateItems = false, includeZeroValueItems = false) {
       const estimates = (state.estimateSummaries ?? []).filter((row) => row.projectId === projectId && row.status === "client_approved");
@@ -500,6 +526,11 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
           ...round, _id: round.id
         })), { clientId: project.clientId, primaryDesignerId: project.primaryDesignerId, assignedEstimatorId: project.assignedEstimatorId }) : null;
       const memoryAssignedAt = (estimate as unknown as Record<string, unknown>).designPlanAssignedAt;
+      const reference = lifecycle.workflowVersion === 3 ? lifecycle.finalApproval ?? lifecycle.preApproval : null;
+      const historicalFeeRound = !estimate.clientFurnitureVisitFee && estimate.furnitureVisitFeePricedRevision != null && reference && quotationApproval?.quotationApprovalState !== "source_issue"
+        ? (state.estimateReviewRounds ?? []).find(round => round.id === reference.reviewRoundId && round.estimateId === estimate.id)
+        : null;
+      const furnitureVisitFeeAccepted = Boolean(estimate.clientFurnitureVisitFee || historicalFeeRound?.estimateSnapshot?.lineItems?.some(isFurnitureVisitFeeLine));
       const derivedDesignStartedAt = lifecycle.workflowVersion === 3 && quotationApproval?.currentQuotationApproval && memoryAssignedAt
         ? new Date(Math.max(Date.parse(quotationApproval.currentQuotationApproval.approvedAt), Date.parse(String(memoryAssignedAt)))).toISOString()
         : null;
@@ -508,6 +539,10 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         quotationApprovedAt: lifecycle.workflowVersion === 3 ? quotationApproval?.currentQuotationApproval?.approvedAt ?? null : null,
         designStartedAt: lifecycle.workflowVersion === 3 ? lifecycle.designStartedAt ?? derivedDesignStartedAt : null,
         quotationLocked: lifecycle.workflowVersion === 3 ? quotationApproval?.currentQuotationApproved === true : !!lifecycle.editClosedAt,
+        ...(lifecycle.workflowVersion === 3 && estimate.furnitureVisitFeePricedRevision === lifecycle.pricedRevision &&
+          quotationApproval?.requiresClientReapproval && quotationApproval.quotationApprovalState !== "source_issue"
+          ? { furnitureVisitFeeRevision: true } : {}),
+        ...(furnitureVisitFeeAccepted ? { furnitureVisitFeeAccepted } : {}),
         ...(quotationApproval ?? {}), designApproval: lifecycle.workflowVersion === 3 ? lifecycle.designApproval ?? null : null,
         designScopeRevision: lifecycle.designScopeRevision, approvedDesignScopeRevision: lifecycle.approvedDesignScopeRevision,
         finalApproval: lifecycle.finalApproval });
@@ -518,7 +553,8 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       if (next.projectId !== projectId) throw new RepositoryConflictError("Design workflow project changed.");
       const choiceIssue = executionChoicePreservationIssue(current ?? null, next);
       if (choiceIssue) throw new RepositoryConflictError(choiceIssue);
-      const saved = clone({ ...next, projectId, version: expectedVersion + 1 });
+      const { furnitureVisitFeeRevision: _transientFeeRevision, furnitureVisitFeeAccepted: _transientFeeAcceptance, ...workflow } = next;
+      const saved = clone({ ...workflow, projectId, version: expectedVersion + 1 });
       state.designWorkflowStates ??= [];
       state.designWorkflowStates = state.designWorkflowStates.filter((row) => row.projectId !== projectId);
       state.designWorkflowStates.push(saved);

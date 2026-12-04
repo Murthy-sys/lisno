@@ -37,8 +37,26 @@ function coverageLabel(coverage: DesignLayoutCoverage) {
   return `${label} present; drawing and PDF checks still apply`;
 }
 
+const layoutUploadTypes = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/tiff", "image/heic", "image/heif"];
+const layoutUploadAccept = [...layoutUploadTypes, ".heif"].join(",");
+
+const layoutIcons: Record<string, string> = {
+  layers: "m3 7 9-5 9 5-9 5-9-5zm0 5 9 5 9-5M3 17l9 5 9-5",
+  layout_2d: "M4 4h16v16H4zm0 8h9m0-8v8m0 3v5",
+  layout_3d: "m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm-8 4.5 8 4.5 8-4.5M12 12v9",
+  selections: "M4 4h16v16H4zm4 8 3 3 5-6",
+  renders: "M4 4h16v16H4zm0 12 5-5 5 5 2-2 4 4M15 8h1",
+  upload: "M12 16V5m-4 4 4-4 4 4M5 15v4h14v-4"
+};
+
+function LayoutIcon({ name }: { name: string }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d={layoutIcons[name] ?? layoutIcons.layers} />
+  </svg>;
+}
+
 export function RequiredLayoutUploads({
-  estimateId, requirements, loading, refreshing, failed, readOnly, showUploadControls, onChanged, onRefresh
+  estimateId, requirements, loading, refreshing, failed, readOnly, showUploadControls, onChanged, onRefresh, designerPresentation = false
 }: {
   estimateId: string;
   requirements: DesignLayoutRequirements | null;
@@ -47,49 +65,81 @@ export function RequiredLayoutUploads({
   failed: boolean;
   readOnly: boolean;
   showUploadControls: boolean;
+  designerPresentation?: boolean;
   onChanged: () => Promise<unknown>;
   onRefresh: () => Promise<unknown>;
 }) {
   const titleId = useId();
   const selected = requirements?.status === "selected";
   const blocker = layoutSubmissionBlocker(requirements);
+  const includesRenders = requirements?.allowedTypes.includes("renders");
   const additionalReasons = requirements?.blockingReasons.filter(reason =>
     !requirements.missingTypes.some(type => {
       const normalized = reason.replace(/[.!]$/, "");
       return normalized === `${DESIGN_LAYOUT_LABELS[type]} missing` || normalized === `${DESIGN_LAYOUT_LABELS[type]} is required before Client review`;
     })
   ) ?? [];
-  return <section className="design-layout-requirements" aria-labelledby={titleId}>
+  return <section className={`design-layout-requirements${designerPresentation ? " design-layout-requirements--designer" : ""}`} aria-labelledby={titleId}>
     <header>
-      <h3 id={titleId}>Required layouts</h3>
+      <h3 id={titleId}>{designerPresentation ? <LayoutIcon name="layers" /> : null}{includesRenders ? "Layouts and renders" : "Required layouts"}</h3>
       <Button variant="secondary" size="compact" disabled={loading || refreshing} onClick={() => void onRefresh()}>Refresh layout requirements</Button>
     </header>
     {loading ? <p role="status">Loading layout requirements…</p> : failed ? <p role="alert">Layout requirements could not be refreshed. Refresh before uploading or submitting.</p> : null}
     {!loading && selected ? <>
-      <p>{requirements.choice!.optionLabel}: {requirements.choice!.phases.map(phase => phase.label).join(" → ")}</p>
-      <ul aria-label="Required layout status">
-        {requirements.coverage.map(coverage => <li key={coverage.layoutType}>{coverageLabel(coverage)}</li>)}
-      </ul>
+      {designerPresentation ? <>
+        <div className="design-layout-requirements__sequence">
+          <strong className="design-layout-requirements__option">{requirements.choice!.optionLabel}</strong>
+          <ol aria-label="Execution sequence">
+            {requirements.choice!.phases.filter(phase => phase.id !== "production").map((phase, index) => {
+              const missing = isDesignLayoutType(phase.id) && requirements.missingTypes.includes(phase.id);
+              return <li key={phase.id}>
+                {index > 0 ? <span aria-hidden="true" className="design-layout-requirements__arrow">→</span> : null}
+                <span className={`design-layout-requirements__phase${missing ? " design-layout-requirements__phase--missing" : ""}`}>
+                  <LayoutIcon name={phase.id} />{phase.label}
+                  {missing ? <span aria-label="Missing layout" role="img">!</span> : null}
+                </span>
+              </li>;
+            })}
+          </ol>
+        </div>
+        {requirements.missingTypes.length ? <div className="design-layout-requirements__missing">
+          <strong>{includesRenders ? "Missing files" : "Missing layouts"}</strong>
+          <ul aria-label="Missing layouts">{requirements.missingTypes.map(type =>
+            <li key={type}>{DESIGN_LAYOUT_LABELS[type]} missing</li>
+          )}</ul>
+        </div> : null}
+        {requirements.coverage.some(coverage => coverage.state !== "missing") ? <ul className="design-layout-requirements__status" aria-label="Required layout status">
+          {requirements.coverage.filter(coverage => coverage.state !== "missing").map(coverage =>
+            <li key={coverage.layoutType}>{coverageLabel(coverage)}</li>
+          )}
+        </ul> : null}
+      </> : <>
+        <p>{requirements.choice!.optionLabel}: {requirements.choice!.phases.map(phase => phase.label).join(" → ")}</p>
+        <ul aria-label="Required layout status">
+          {requirements.coverage.map(coverage => <li key={coverage.layoutType}>{coverageLabel(coverage)}</li>)}
+        </ul>
+      </>}
       {requirements.unclassifiedUploadIds.length ? <p>Existing draft files need a layout type. Label each file once in the upload list below.</p> : null}
       {additionalReasons.map(reason => <p key={reason}>{reason}</p>)}
       {refreshing ? <p role="status">Checking the latest layout requirements…</p> : null}
       {!readOnly && showUploadControls ? <div className="design-layout-requirements__uploads">
         {requirements.allowedTypes.map(layoutType => <LayoutFileUpload
           key={layoutType} estimateId={estimateId} layoutType={layoutType}
-          disabled={failed || refreshing} onChanged={onChanged}
+          disabled={failed || refreshing} onChanged={onChanged} designerPresentation={designerPresentation}
         />)}
       </div> : null}
     </> : !loading && blocker ? <p role="status">{blocker}</p> : null}
   </section>;
 }
 
-function LayoutFileUpload({ estimateId, layoutType, disabled, onChanged }: {
-  estimateId: string; layoutType: DesignLayoutType; disabled: boolean; onChanged: () => Promise<unknown>;
+function LayoutFileUpload({ estimateId, layoutType, disabled, onChanged, designerPresentation }: {
+  estimateId: string; layoutType: DesignLayoutType; disabled: boolean; designerPresentation: boolean; onChanged: () => Promise<unknown>;
 }) {
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
   const [file, setFile] = useState<File>();
+  const [selectionError, setSelectionError] = useState<string>();
   const [progress, setProgress] = useState<number>();
   const label = DESIGN_LAYOUT_LABELS[layoutType];
   const upload = useMutation({
@@ -103,6 +153,22 @@ function LayoutFileUpload({ estimateId, layoutType, disabled, onChanged }: {
     onError: async () => { await onChanged(); },
     onSettled: () => { inFlight.current = false; setProgress(undefined); }
   });
+  const selectFiles = (files: FileList | null) => {
+    if (disabled || inFlight.current || upload.isPending) return;
+    upload.reset();
+    const selected = files?.[0];
+    const claimedType = selected?.type.toLowerCase();
+    const unsupported = designerPresentation && claimedType &&
+      !["application/octet-stream", "text/plain", ...layoutUploadTypes].includes(claimedType);
+    const issue = (files?.length ?? 0) > 1 ? "Choose one file per layout." :
+      unsupported ? "Choose a PDF, PNG, JPEG, WebP, TIFF or HEIC/HEIF file." : undefined;
+    if (issue && input.current) input.current.value = "";
+    setFile(issue ? undefined : selected);
+    setSelectionError(issue);
+  };
+  const fileInput = <input ref={input} id={inputId} aria-label={`${label} file`} type="file"
+    accept={layoutUploadAccept} disabled={disabled || upload.isPending}
+    onChange={event => selectFiles(event.target.files)} />;
   return <form className="design-layout-upload" aria-label={`${label} upload`} onSubmit={event => {
     event.preventDefault();
     if (!file || disabled || inFlight.current) return;
@@ -110,11 +176,27 @@ function LayoutFileUpload({ estimateId, layoutType, disabled, onChanged }: {
     setProgress(0);
     upload.mutate(file);
   }}>
-    <label htmlFor={inputId}>{label}</label>
-    <input ref={input} id={inputId} aria-label={`${label} file`} type="file"
-      accept="application/pdf,image/png,image/jpeg,image/webp,image/tiff,image/heic,image/heif,.heif"
-      disabled={disabled || upload.isPending}
-      onChange={event => { setFile(event.target.files?.[0]); upload.reset(); }} />
+    {designerPresentation ? <>
+      <div className="design-layout-upload__heading">
+        <LayoutIcon name={layoutType} />
+        <div><h4>{label}</h4><p>{layoutType === "layout_2d" ? "Upload the 2D floor plan" : layoutType === "layout_3d" ? "Upload the 3D layout" : "Upload the final renders"}</p></div>
+      </div>
+      <label className="design-layout-upload__drop" data-disabled={disabled || upload.isPending}
+        htmlFor={inputId}
+        onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = disabled || upload.isPending ? "none" : "copy"; }}
+        onDrop={event => {
+          event.preventDefault();
+          if (disabled || upload.isPending || inFlight.current) return;
+          if (input.current) input.current.value = "";
+          selectFiles(event.dataTransfer.files);
+        }}>
+        {fileInput}
+        <LayoutIcon name="upload" />
+        <span>Drag and drop a file or <strong>Browse</strong></span>
+        <small>PDF, PNG, JPEG, WebP, TIFF or HEIC/HEIF</small>
+      </label>
+    </> : <><label htmlFor={inputId}>{label}</label>{fileInput}</>}
+    {selectionError ? <p role="alert">{selectionError}</p> : null}
     {file ? <p className="design-layout-upload__file"><span>{file.name}</span><small>{file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(1)} KB`}</small></p> : null}
     <Button type="submit" disabled={disabled || !file} busy={upload.isPending} busyLabel="Uploading…">Upload {label}</Button>
     {progress !== undefined ? <ProgressBar value={progress} label={`Uploading ${label}`} /> : null}

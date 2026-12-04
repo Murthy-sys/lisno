@@ -1,6 +1,7 @@
 /** An immutable designer attestation is separate from the Client's design approval. */
 export type DesignSignoffState =
   | "awaiting_client_approval"
+  | "awaiting_designer_renders"
   | "awaiting_client_signoff"
   | "awaiting_designer_signoff"
   | "signed_off"

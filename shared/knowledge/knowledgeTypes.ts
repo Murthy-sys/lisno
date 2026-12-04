@@ -1,6 +1,7 @@
 import type { KnowledgeModeConfigurationScope, KnowledgeModeTier } from "./knowledgeModeTiers";
 import type { VendorKpiDirectorySummary } from "./vendorKpi";
 import type { VendorActivation } from "./vendorInduction";
+import type { MaterialConsumptionRule, MaterialPackQuantity, MaterialSpecificationValues } from "./materialConfigurationEngine";
 
 export const KNOWLEDGE_SECTION_KEYS = [
   "overview",
@@ -44,6 +45,10 @@ export interface KnowledgeMaterialConfiguration {
   readonly leadTime?: KnowledgeMaterialLeadTime;
   readonly stockCheckRequired?: boolean;
   readonly materialTypeId?: string;
+  readonly specification?: MaterialSpecificationValues;
+  readonly packQuantity?: MaterialPackQuantity;
+  readonly materialGroupId?: string;
+  readonly consumption?: MaterialConsumptionRule;
   /** Price per selected pack, before GST, in integer paise. */
   readonly pricePaise?: number;
 }
@@ -54,7 +59,8 @@ export interface KnowledgeMaterialItem extends KnowledgeMaterialConfiguration {
 }
 
 export type KnowledgeMaterialItemChange =
-  | { readonly operation: "add" | "update"; readonly id: string; readonly value: KnowledgeMaterialConfiguration }
+  | { readonly operation: "add"; readonly id: string; readonly value: KnowledgeMaterialConfiguration; readonly variantOfId?: string }
+  | { readonly operation: "update"; readonly id: string; readonly value: KnowledgeMaterialConfiguration }
   | { readonly operation: "remove"; readonly id: string };
 
 export interface KnowledgeMaterialOption {

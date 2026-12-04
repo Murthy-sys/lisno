@@ -1,3 +1,5 @@
+import { StaffSignoffAgreements } from "../workflow/SignoffAgreementPanel";
+import { DesignerSignoffReceiptStatus } from "../workflow/SignoffPaymentPanel";
 import { SidebarIcon } from "../../components/layout/SidebarIcon";
 import { DesignSignoffSection } from "../workflow/DesignSignoffSection";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
@@ -27,7 +29,9 @@ import { EstimatePlanChangeRequests } from "../leads/EstimatePlanChangeRequests"
 import { currentQuotationIsApproved } from "../estimates/quotationApproval";
 import {
   estimatePlanChangeRequestKeys,
-  getEstimatePlanChangeRequests
+  getEstimatePlanChangeRequests,
+  planDocumentKeys,
+  startDesignRenders
 } from "../leads/estimateDesignApi";
 import {
   getDesignerPlanTasks,
@@ -48,9 +52,9 @@ const statusLabels: Record<DesignPlanStatus, string> = {
   pending_assignment: "Awaiting assignment",
   assigned: "Assigned",
   in_progress: "Extraction in progress",
-  ready_for_client: "Awaiting Client approval",
+  ready_for_client: "Awaiting Client design review",
   changes_requested: "Changes requested",
-  approved: "Approved"
+  approved: "Design review complete"
 };
 
 const statusTones: Record<DesignPlanStatus, StatusTone> = {
@@ -65,8 +69,8 @@ const statusTones: Record<DesignPlanStatus, StatusTone> = {
 function designAction(status: DesignPlanStatus) {
   if (status === "pending_assignment") return "Await Designer assignment";
   if (status === "changes_requested") return "Update and resubmit the design";
-  if (status === "ready_for_client") return "Await Client approval";
-  if (status === "approved") return "View approved design images";
+  if (status === "ready_for_client") return "Awaiting Client design review";
+  if (status === "approved") return "View reviewed design images";
   if (status === "in_progress") return "Review extracted images";
   return "Upload the design plan";
 }
@@ -104,6 +108,7 @@ function stageAction(workflow: DesignWorkflowView, stage: DesignWorkflowStage | 
 
 export function DesignerDesignPlanTasksPage() {
   const { user, reviewSession } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const [timelineContainer, setTimelineContainer] = useState<HTMLDivElement | null>(null);
   const [activeEstimateDrawer, setActiveEstimateDrawer] = useState<string | null>(null);
@@ -124,6 +129,16 @@ export function DesignerDesignPlanTasksPage() {
     queryKey: estimatePlanChangeRequestKeys.queue(task?.estimateId),
     queryFn: () => getEstimatePlanChangeRequests({ estimateId: task!.estimateId, status: "open" }),
     enabled: task?.status === "changes_requested"
+  });
+
+  const renderDraft = useMutation({
+    mutationFn: ({ estimateId, version }: { estimateId: string; version: number }) => startDesignRenders(estimateId, version),
+    onSuccess: async () => {
+      await Promise.all([
+        refreshEstimateCollaboration(queryClient),
+        queryClient.invalidateQueries({ queryKey: planDocumentKeys.all })
+      ]);
+    }
   });
 
   if (tasks.isPending) {
@@ -150,16 +165,29 @@ export function DesignerDesignPlanTasksPage() {
     ["initial_current", "revision_draft", "revision_changes_requested"].includes(quotationApprovalState);
   const currentQuotationApproved = task?.estimationWorkflowVersion !== 3 || currentQuotationIsApproved(task);
   const atUploadStage = Boolean(uploadStage && currentStage?.id === uploadStage.id);
-  const showDesignSection = Boolean(uploadStage && (atUploadStage || workflowStageStatus(uploadStage) === "completed"));
+  const renderStatus = uploadOperational?.spacePlanning?.reviewStatus;
+  const awaitingRenders = task?.designSignoff?.state === "awaiting_designer_renders" || renderStatus === "awaiting_designer_renders";
+  const reviewPending = renderStatus === "awaiting_client_render_approval" ? "Awaiting Client render review" :
+    renderStatus === "awaiting_client_layout_review" ? "Awaiting Client layout review" : "Awaiting Client design review";
+  const showDesignSection = Boolean(awaitingRenders || (uploadStage && (atUploadStage || workflowStageStatus(uploadStage) === "completed")));
   const canWorkOnUploadStage = Boolean(atUploadStage && uploadOperational?.spacePlanning?.estimateId === task?.estimateId &&
     ([2, 3].includes(savedWorkflow?.initialPayment?.workflowVersion ?? 0) ? savedWorkflow?.initialPayment?.designStartedAt : savedWorkflow?.initialPayment?.confirmedAt) &&
     currentQuotationApproved && uploadOperational &&
     ["in_progress", "in_review"].includes(uploadOperational.status) && uploadOperational.blockingReasons.length === 0 &&
     !["waiting", "paused"].includes(uploadOperational.timing.state) &&
     !workflow.isError && !workflow.isFetching && !tasks.isFetching);
+  const canStartRenders = Boolean(awaitingRenders && canWorkOnUploadStage && task?.status === "approved");
   const canEditDesign = Boolean(canWorkOnUploadStage && task && ["assigned", "in_progress", "changes_requested"].includes(task.status));
+  const canWithdrawRenderReview = Boolean(task?.status === "ready_for_client" &&
+    (canWorkOnUploadStage || (uploadOperational?.spacePlanning?.estimateId === task.estimateId &&
+      (renderStatus === "awaiting_client_render_approval" || renderStatus === "awaiting_client_layout_review") &&
+      uploadOperational.blockingReasons.length === 0 && uploadOperational.timing.state !== "paused" &&
+      currentQuotationApproved && !workflow.isError && !workflow.isFetching && !tasks.isFetching)));
   const workflowNextAction = !task ? "" : workflow.isError ? "Refresh the project workflow" : !savedWorkflow ? "Loading project workflow…" :
-    workflow.isFetching || tasks.isFetching ? "Checking the latest project workflow…" : stageAction(savedWorkflow, currentStage, task.status, task.estimateId);
+    workflow.isFetching || tasks.isFetching ? "Checking the latest project workflow…" :
+      task.designSignoff?.state === "awaiting_client_signoff" ? "Awaiting Client signoff" :
+        awaitingRenders || renderStatus === "draft_renders" ? "Create and submit renders" :
+          task.status === "ready_for_client" ? reviewPending : stageAction(savedWorkflow, currentStage, task.status, task.estimateId);
   const commercialNextAction = task?.estimationWorkflowVersion !== 3 || currentQuotationApproved
     ? workflowNextAction
     : quotationApprovalState === "revision_draft"
@@ -170,7 +198,7 @@ export function DesignerDesignPlanTasksPage() {
           ? task.canEditQuotation ? "Revise the quotation and resubmit it" : "Await the primary Designer's quotation revision"
           : "Refresh the quotation approval status";
 
-  const nextAction = task?.status === "approved" && task.designSignoff?.state !== "signed_off"
+  const nextAction = task?.status === "approved" && !awaitingRenders && task.designSignoff?.state !== "signed_off"
     ? task.designSignoff?.canSignOff ? "Complete designer signoff" : task.designSignoff?.blockers[0]?.message ?? (task.designSignoff ? "Await designer signoff" : "Refresh designer signoff status")
     : commercialNextAction;
 
@@ -236,7 +264,7 @@ export function DesignerDesignPlanTasksPage() {
                 <div className="project-status-header-actions designer-plan-project__actions">
                   {task.status === "assigned"
                     ? <span className="ui-status designer-plan-project__assignment">{statusLabels.assigned}</span>
-                    : <StatusBadge tone={statusTones[task.status]} label={statusLabels[task.status]} />}
+                    : <StatusBadge tone={statusTones[task.status]} label={task.designSignoff?.clientSignoff ? "Design approved" : awaitingRenders ? "Renders pending" : task.status === "ready_for_client" ? reviewPending : statusLabels[task.status]} />}
                   {task.projectId ? <><KeyCollectionHeader projectId={task.projectId} projectName={task.projectName} /><ProjectStatusButton projectId={task.projectId} projectName={task.projectName} presentation="chip" showTaskCount /></> : null}
                   {task.estimationWorkflowVersion === 2 && task.leadId ? <Link className="designer-plan-project__estimate ui-button ui-button--secondary" to={`/estimator-sales/leads/${encodeURIComponent(task.leadId)}/estimate`}>Review and edit post-estimate</Link> : null}
                   {task.estimationWorkflowVersion === 3 && task.canEditQuotation && task.leadId && !tasks.isFetching && tasks.isFetchedAfterMount
@@ -268,15 +296,25 @@ export function DesignerDesignPlanTasksPage() {
 
             <ProjectWorkflowPanel showAppointmentTimer={false} key={`workflow-${task.projectId}`} projectId={task.projectId} timelineContainer={timelineContainer} presentation="designer" />
 
-            {task.status === "approved" || task.designSignoff?.signoff ? <DesignSignoffSection actorId={user?.id ?? ""} projectId={task.projectId} view={task.designSignoff} disabled={tasks.isFetching || tasks.isError} onRefresh={() => tasks.refetch({ throwOnError: true })} /> : null}
+            {(task.status === "approved" && !awaitingRenders) || task.designSignoff?.signoff ? <><DesignSignoffSection actorId={user?.id ?? ""} projectId={task.projectId} view={task.designSignoff} disabled={tasks.isFetching || tasks.isError} onRefresh={() => tasks.refetch({ throwOnError: true })} />
+              <StaffSignoffAgreements projectId={task.projectId} />
+              <DesignerSignoffReceiptStatus projectId={task.projectId} />
+            </> : null}
+
+            {awaitingRenders ? <section aria-labelledby="create-renders-title">
+              <h2 id="create-renders-title">Create and submit renders</h2>
+              <Button disabled={!canStartRenders || renderDraft.isPending} onClick={() => renderDraft.mutate({
+                estimateId: task.estimateId, version: task.designPlanVersion
+              })}>{renderDraft.isPending ? "Starting render upload…" : "Start render upload"}</Button>
+              {renderDraft.isError ? <p role="alert">{renderDraft.error instanceof ApiError ? renderDraft.error.message : "The render draft could not be opened. Try again."}</p> : null}
+            </section> : null}
 
             {showDesignSection && task.status === "changes_requested" ? (
               <EstimatePlanChangeRequests key={`requests-${task.estimateId}`} estimateId={task.estimateId} />
             ) : null}
             {showDesignSection && task.status === "ready_for_client" ? (
               <p className="designer-plan-workspace__notice" role="status">
-                Submitted to the Client. Other edits are read-only while approval is pending.
-                You can delete your unapproved uploads to withdraw the review and update the design.
+                Submitted to the Client. Other edits are read-only while review is pending.
               </p>
             ) : null}
             {showDesignSection ? <EstimateDesignUploads
@@ -286,7 +324,7 @@ export function DesignerDesignPlanTasksPage() {
               scopes={scopeOptions(task)}
               items={itemOptions(task)}
               variant="designer"
-              title={canEditDesign ? "Upload design" : task.status === "approved" ? "Approved design" : "Design review"}
+              title={canEditDesign ? (renderStatus === "draft_renders" ? "Upload renders" : "Upload design") : task.status === "approved" ? "Reviewed design" : "Design review"}
               designPlanVersion={task.designPlanVersion}
               planChangeRequestState={task.status !== "changes_requested"
                 ? "none"
@@ -298,7 +336,7 @@ export function DesignerDesignPlanTasksPage() {
                       ? "open"
                       : "none"}
               readOnly={!canEditDesign}
-              allowDeletion={canWorkOnUploadStage && task.status !== "pending_assignment" && task.status !== "approved"}
+              allowDeletion={canWithdrawRenderReview || canEditDesign}
             /> : null}
           </section>
         </div>

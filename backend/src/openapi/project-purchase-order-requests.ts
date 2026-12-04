@@ -155,6 +155,7 @@ export const PROJECT_PURCHASE_ORDER_REQUEST_SCHEMAS = {
     selectedInHouseComponentIds: { type: "array", maxItems: 50, uniqueItems: true, items: id },
     key: id, included: { type: "boolean" }, source: { type: "string", enum: ["configuration", "legacy"] },
     itemType: { type: "string", enum: ["main_line", "temporary"] },
+    customizationType: { type: "string", enum: ["custom"] },
     mainBasketClassification: { type: "string", enum: ["standard", "special"] },
     mainBasketClassificationExplicit: { type: "boolean" },
     roomId: { ...id, nullable: true }, roomName: { type: "string" },

@@ -10,6 +10,7 @@ import type { EstimateDesignUpload, EstimateDesignWorkspace } from "../../api/ty
 import { layoutRequirementsFixture } from "../../test/fixtures/designLayoutRequirements";
 import { renderWithQuery } from "../../test/render";
 import * as api from "./estimateDesignApi";
+import * as renderApi from "./renderPdfApi";
 import { EstimateDesignUploads } from "./EstimateDesignUploads";
 
 const upload: EstimateDesignUpload = {
@@ -42,6 +43,20 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("execution-choice layout uploads", () => {
+  it("opens the original PDF resend flow from a pending legacy review", async () => {
+    vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue({
+      ...workspace(), originalRenderReview: { roundId: "legacy-round", designPlanVersion: 2,
+        filename: "", decisionNote: null, status: "resend_required", canStartRenderRecovery: true }
+    });
+    const start = vi.spyOn(api, "startDesignRenders").mockResolvedValue({ designPlanVersion: 2 });
+    const user = userEvent.setup();
+    renderWithQuery(<EstimateDesignUploads {...props} designPlanVersion={2} readOnly />);
+    const resend = await screen.findByRole("button", { name: "Start render resend" });
+    expect(screen.queryByRole("button", { name: "View render PDF" })).not.toBeInTheDocument();
+    await user.click(resend);
+    expect(start).toHaveBeenCalledWith("estimate-a", 2);
+  });
+
   it("uploads separate 2D and 3D files with explicit multipart types for Option 1", async () => {
     const data = workspace(layoutRequirementsFixture("option_1"));
     vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue(data);
@@ -62,6 +77,69 @@ describe("execution-choice layout uploads", () => {
     expect((send.mock.calls[0]![1] as FormData).get("file")).toBe(two);
     expect((send.mock.calls[1]![1] as FormData).get("file")).toBe(three);
     expect(send.mock.calls.every(call => call[0] === "/estimates/estimate-a/design-uploads")).toBe(true);
+  });
+
+  it("uploads the original render PDF and sends the saved draft without extraction", async () => {
+    const requirements = layoutRequirementsFixture("option_2");
+    requirements.allowedTypes = [...requirements.allowedTypes, "renders"];
+    requirements.requiredTypes = [...requirements.requiredTypes, "renders"];
+    requirements.coverage.push({ layoutType: "renders", uploadIds: [], qualifyingUploadIds: [], state: "missing" });
+    requirements.missingTypes = ["renders"];
+    requirements.coverageComplete = false;
+    const readyDraft = { ...upload, id: "render-a", originalFilename: "render.pdf", layoutType: "renders" as const, originalRenderPdf: true };
+    let draftUploaded = false;
+    vi.spyOn(api, "getEstimateDesignWorkspace").mockImplementation(async () => {
+      const data = workspace(requirements);
+      return draftUploaded ? { ...data, uploads: [...data.uploads, readyDraft], currentRenderDraftUploadId: readyDraft.id } : data;
+    });
+    const uploadRender = vi.spyOn(apiClient, "postMultipartWithProgress").mockImplementation(async () => {
+      draftUploaded = true;
+      requirements.coverage[1] = { layoutType: "renders", uploadIds: ["render-a"], qualifyingUploadIds: ["render-a"], state: "ready" };
+      requirements.missingTypes = [];
+      requirements.coverageComplete = true;
+      return readyDraft as never;
+    });
+    const send = vi.spyOn(renderApi, "sendRenderPdf").mockResolvedValue({ roundId: "round-a", designPlanVersion: 3, deliveryStatus: "disabled" });
+    const submitDrawings = vi.spyOn(api, "submitEstimateDrawings");
+    const user = userEvent.setup();
+    renderWithQuery(<EstimateDesignUploads {...props} designPlanVersion={2} />);
+    const uploadInput = await screen.findByLabelText("Render PDF file");
+    expect(screen.queryByRole("button", { name: "Send render to client" })).not.toBeInTheDocument();
+    const renderFile = new File(["%PDF-render"], "render.pdf", { type: "application/pdf" });
+    await user.upload(uploadInput, renderFile);
+    await user.click(screen.getByRole("button", { name: "Upload render PDF" }));
+    expect((uploadRender.mock.calls[0]![1] as FormData).get("layoutType")).toBe("renders");
+    expect((uploadRender.mock.calls[0]![1] as FormData).get("file")).toBe(renderFile);
+    expect(await screen.findByText("render.pdf")).toBeVisible();
+    const sendButton = screen.getByRole("button", { name: "Send render to client" });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    await user.click(sendButton);
+    expect(send).toHaveBeenCalledWith("estimate-a", "render-a", 2);
+    expect(submitDrawings).not.toHaveBeenCalled();
+    expect(api.getPlanDocuments).not.toHaveBeenCalled();
+  });
+
+  it("shows the Designer sequence without Production and drops one file per layout", async () => {
+    vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue(workspace(layoutRequirementsFixture("option_1")));
+    const send = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue(upload);
+    const user = userEvent.setup();
+    renderWithQuery(<EstimateDesignUploads {...props} />);
+    const sequence = await screen.findByRole("list", { name: "Execution sequence" });
+    expect(sequence).toHaveTextContent("2D layout");
+    expect(sequence).toHaveTextContent("3D layout");
+    expect(sequence).not.toHaveTextContent("Production");
+    const card = screen.getByRole("form", { name: "2D layout upload" });
+    const target = within(card).getByText(/Drag and drop a file/);
+    const plan = new File(["plan"], "my-plan.pdf", { type: "application/pdf" });
+    const button = within(card).getByRole("button", { name: "Upload 2D layout" });
+    fireEvent.drop(target, { dataTransfer: { files: [plan, plan] } });
+    expect(within(card).getByRole("alert")).toHaveTextContent("Choose one file per layout.");
+    expect(button).toBeDisabled();
+    fireEvent.drop(target, { dataTransfer: { files: [plan] } });
+    expect(within(card).getByText("my-plan.pdf")).toBeVisible();
+    await user.click(button);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect((send.mock.calls[0]![1] as FormData).get("file")).toBe(plan);
   });
 
   it("offers only 3D for Option 2 and submits when existing drawing and PDF checks pass", async () => {

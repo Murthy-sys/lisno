@@ -1,3 +1,5 @@
+import { createKnowledgeContentDigest } from "./ai-estimator-knowledge.js";
+import type { KnowledgeMaterialConfiguration } from "./ai-estimator-knowledge-material.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -58,10 +60,17 @@ export function materialSelectionSaveIsValid(current: MaterialSelectionState | n
   });
 }
 
+export function materialSelectionSpecificationFingerprint(material: KnowledgeMaterialConfiguration): string | undefined {
+  return material.specification || material.packQuantity
+    ? createKnowledgeContentDigest({ specification: material.specification, packQuantity: material.packQuantity })
+    : undefined;
+}
+
 export const materialSelectionConfiguredRows = (line: MaterialSelectionSourceLine): MaterialSelectionConfiguredRow[] => line.configuredMaterials ?? line.materials.map(item => ({ ...item, minimumOrderQuantity: null, selectable: true, issues: [] }));
 export function materialSelectionConfiguredSnapshot(row: MaterialSelectionConfiguredRow): MaterialSelectionConfiguredSnapshot {
   if (!row.selectable || !row.description || !row.brandName || !row.materialTypeName) throw new Error("Material is not selectable.");
-  return { id: row.id, description: row.description, brandName: row.brandName, materialTypeName: row.materialTypeName, packSize: row.packSize, minimumOrderQuantity: row.minimumOrderQuantity };
+  return { id: row.id, description: row.description, brandName: row.brandName, materialTypeName: row.materialTypeName, packSize: row.packSize, minimumOrderQuantity: row.minimumOrderQuantity,
+    ...(row.specificationFingerprint ? { specificationFingerprint: row.specificationFingerprint } : {}) };
 }
 export const materialSelectionPreparationToken = (line: MaterialSelectionSourceLine) => materialSelectionDigest(["configured_preparation", line.configuredIdentityToken ?? line.imageSourceToken ?? line.sourceToken,
   [...materialSelectionConfiguredRows(line)].sort((a, b) => a.id.localeCompare(b.id)).map(row => [row, line.configuredReferenceIds?.[row.id] ?? null]), line.configuredIssues ?? []]);

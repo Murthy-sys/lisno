@@ -1,3 +1,4 @@
+import type { VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { ExecutionPriority } from "../domain/execution-priority-targets.js";
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
@@ -54,6 +55,7 @@ export interface ExecutionProjectMetadata {
   completionAuthority: "legacy_staff" | "vendor_client";
 }
 export interface ExecutionWork {
+  materialRequirements?: readonly VendorMaterialRequirement[];
   readonly projectNumber?: string | null;
 
   id: string;

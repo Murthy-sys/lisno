@@ -83,6 +83,28 @@ describe("Submitted quotation price summary", () => {
     expect(within(screen.getByRole("article")).getByText("Rate").nextElementSibling).toHaveTextContent("₹360.00");
   });
 
+  it("shows the confirmed fee and reconciled total in the current approved quote", async () => {
+    const estimate = quotation();
+    const review = estimate.publishedReview!;
+    review.status = "approved";
+    estimate.currentFurnitureVisitQuote = {
+      sourceReviewRoundId: review.id,
+      estimateVersion: review.estimateVersion,
+      snapshot: { ...review.snapshot, lineItems: [
+        { ...review.snapshot.lineItems[0]!, taxInclusiveRatePaise: 42_480, taxInclusiveAmountPaise: 42_480 },
+        { source: "legacy", catalogueId: "lisno-furniture-measurement-visit", roomName: "Services", quantity: 1,
+          specification: "Lisno furniture measurement visit", unit: "visit", included: true, rate: 3_000, amount: 3_000,
+          taxInclusiveRatePaise: 354_000, taxInclusiveAmountPaise: 354_000 }
+      ], subtotal: 3_360, gst: 604.8, total: 3_965, subtotalPaise: 336_000, gstPaise: 60_480, totalPaise: 396_500 }
+    };
+    setup(estimate);
+    expect(screen.getByText("Current total including GST").nextElementSibling).toHaveTextContent("₹3,965.00");
+    expect(screen.getByRole("button", { name: "View original approved quotation" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Approve quotation" })).not.toBeInTheDocument();
+    await userEvent.setup().click(within(screen.getByRole("navigation", { name: "Rooms" })).getByRole("button", { name: /Services/ }));
+    expect(screen.getByRole("article", { name: "Lisno furniture measurement visit in Services" })).toHaveTextContent("₹3,540.00");
+  });
+
   it.each([
     { round: -24, subtotal: 8664, gst: 1560, total: 10200, payable: "₹102.00" },
     { round: undefined, subtotal: 8664, gst: 1560, total: 10224, payable: "₹102.24" },

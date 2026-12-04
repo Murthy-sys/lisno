@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnnotationDocumentV1, EstimateDesignClientWorkspace, EstimatePlanClientWorkspace, EstimatePlanPage } from "../../api/types";
 import { ApiError } from "../../api/client";
+import * as renderApi from "../leads/renderPdfApi";
 import * as designApi from "../leads/estimateDesignApi";
 import { ClientEstimateDesignReview } from "./ClientEstimateDesignReview";
 import type { ClientPlanPageReview } from "./ClientPlanPageReview";
@@ -20,17 +21,18 @@ vi.mock("../leads/estimateDesignApi", async importOriginal => ({
   saveClientPlanDraft: vi.fn(), previewClientPlanTargets: vi.fn(),
   submitClientPlanChangeRequest: vi.fn(), updateClientPlanChangeRequest: vi.fn()
 }));
+vi.mock("../leads/renderPdfApi", async importOriginal => ({
+  ...await importOriginal<typeof import("../leads/renderPdfApi")>(),
+  getClientRenderReview: vi.fn(), decideRenderPdf: vi.fn(), downloadClientRenderPdf: vi.fn()
+}));
 vi.mock("../../components/design/ProtectedImage", () => ({ ProtectedImage: () => <span>Plan preview</span> }));
 vi.mock("./ClientEstimateDrawings", () => ({
   ClientEstimateDrawings: ({ canReview, workspace }: { canReview: boolean; workspace?: EstimateDesignClientWorkspace }) => <>
     {workspace ? <span>Loaded drawing workspace</span> : null}
+    {workspace?.drawings.map(drawing => <p key={drawing.id}>{drawing.displayTitle}</p>)}
     <button disabled={!canReview}>Review a drawing</button>
   </>,
   projectDrawingAnnotationsToPage: () => [], projectDrawingCommentsToPage: () => []
-}));
-vi.mock("../workflow/SpacePlanningCompletion", () => ({
-  EstimateSpacePlanningCompletion: ({ projectId, estimateId }: { projectId: string; estimateId: string }) =>
-    <div role="group" aria-label="Space planning completion">{projectId}:{estimateId}</div>
 }));
 
 const annotations: AnnotationDocumentV1 = { schemaVersion: 1, imageWidth: 1000, imageHeight: 800, elements: [] };
@@ -75,11 +77,142 @@ function renderReview(value: EstimateQueueItem) {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.user = { id: "client-one", role: "client" };
+  vi.mocked(renderApi.getClientRenderReview).mockResolvedValue(null);
   vi.mocked(designApi.getClientEstimateDrawings).mockResolvedValue(drawings);
   vi.mocked(designApi.getClientPlanWorkspace).mockResolvedValue(plans);
 });
 
 describe("Client estimate design review", () => {
+  it("keeps an existing render in a single PDF review and retains the layout sheet review", async () => {
+    const renderPage = { ...page, id: "render-page", uploadId: "old-render", currentRevisionId: "render-revision" };
+    vi.mocked(designApi.getClientPlanWorkspace).mockResolvedValue({
+      ...plans, pages: [page, renderPage], uploads: [
+        ...plans.uploads, { id: renderPage.uploadId, originalFilename: "Original render.pdf", mimeType: "application/pdf", pageCount: 10, pages: [renderPage] }
+      ]
+    });
+    vi.mocked(designApi.getClientEstimateDrawings).mockResolvedValue({
+      ...drawings, drawings: [{ id: "render-drawing", uploadId: renderPage.uploadId, displayTitle: "Extracted render sheet" }] as EstimateDesignClientWorkspace["drawings"]
+    });
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue({
+      roundId: "render-round", designPlanVersion: 2, filename: "Original render.pdf", status: "pending", decisionNote: null,
+      renderUploadIds: [renderPage.uploadId], renderDrawingIds: ["render-drawing"], renderRevisionIds: ["render-revision"], layoutReviewPending: true
+    });
+    renderReview(estimate());
+
+    vi.mocked(renderApi.downloadClientRenderPdf).mockResolvedValue({ blob: new Blob(["%PDF-original"], { type: "application/pdf" }), filename: undefined });
+    const trigger = await screen.findByRole("button", { name: "View render PDF" });
+    expect(screen.getByRole("button", { name: "Review a drawing" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Original render.pdf" });
+    expect(await within(dialog).findByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Request changes" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByText("Extracted render sheet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Original render.pdf/u })).not.toBeInTheDocument();
+  });
+
+  it("shows the resend state without giving the Client a render preview or decision", async () => {
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue({
+      roundId: "render-round", designPlanVersion: 2, filename: "", status: "resend_required", decisionNote: null
+    });
+    renderReview(estimate());
+
+    expect(await screen.findByText(/Designer needs to resend the original render PDF/u)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "View render PDF" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+  });
+
+  it.each(["approve", "request_changes"] as const)("reviews the whole PDF with %s and refreshes its status", async outcome => {
+    const review = { roundId: "render-round", designPlanVersion: 2, filename: "room-renders.pdf", status: "pending" as const, decisionNote: null };
+    const note = "Adjust the lighting.";
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue(review);
+    vi.mocked(renderApi.downloadClientRenderPdf).mockResolvedValue({ blob: new Blob(["%PDF-original"], { type: "application/pdf" }), filename: review.filename });
+    vi.mocked(renderApi.decideRenderPdf).mockImplementationOnce(async () => {
+      vi.mocked(renderApi.getClientRenderReview).mockResolvedValue({ ...review,
+        status: outcome === "approve" ? "approved" : "changes_requested",
+        decisionNote: outcome === "request_changes" ? note : null
+      });
+    });
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:original-render");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderReview(estimate());
+    await user.click(await screen.findByRole("button", { name: "View render PDF" }));
+    expect(await screen.findByTitle(review.filename)).toHaveAttribute("src", "blob:original-render");
+    expect(renderApi.downloadClientRenderPdf).toHaveBeenCalledWith(review.roundId, expect.any(AbortSignal));
+    const dialog = screen.getByRole("dialog", { name: review.filename });
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeEnabled();
+    if (outcome === "request_changes") {
+      await user.click(screen.getByRole("button", { name: "Request changes" }));
+      const send = screen.getByRole("button", { name: "Send changes" });
+      expect(send).toBeDisabled();
+      await user.type(screen.getByRole("textbox", { name: "Requested changes" }), note);
+      await user.click(send);
+      expect(renderApi.decideRenderPdf).toHaveBeenCalledWith(review.roundId, { decision: outcome, note });
+      await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Changes requested"));
+      await user.keyboard("{Escape}");
+      expect(await screen.findByText(note)).toBeVisible();
+    } else {
+      await user.click(screen.getByRole("button", { name: "Approve" }));
+      expect(renderApi.decideRenderPdf).toHaveBeenCalledWith(review.roundId, { decision: outcome });
+      await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Render review complete"));
+      await user.keyboard("{Escape}");
+      expect(await screen.findByText(/Render review complete/)).toBeVisible();
+    }
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    createObjectURL.mockRestore();
+    revokeObjectURL.mockRestore();
+  });
+
+  it("shows no decisions before the PDF loads and offers a retry after a download failure", async () => {
+    const user = userEvent.setup();
+    const review = { roundId: "render-round", designPlanVersion: 2, filename: "render.pdf", status: "pending" as const, decisionNote: null };
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue(review);
+    let rejectDownload!: (error: Error) => void;
+    vi.mocked(renderApi.downloadClientRenderPdf)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDownload = reject; }))
+      .mockResolvedValue({ blob: new Blob(["%PDF-original"], { type: "application/pdf" }), filename: undefined });
+    renderReview(estimate());
+
+    await user.click(await screen.findByRole("button", { name: "View render PDF" }));
+    const dialog = await screen.findByRole("dialog", { name: review.filename });
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Opening Render PDF");
+    expect(within(dialog).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    await act(async () => rejectDownload(new Error("Synthetic PDF failure")));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("could not be opened");
+    expect(within(dialog).queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("opens an approved render PDF in read-only mode", async () => {
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue({
+      roundId: "render-round", designPlanVersion: 2, filename: "approved.pdf", status: "approved", decisionNote: null
+    });
+    vi.mocked(renderApi.downloadClientRenderPdf).mockResolvedValue({ blob: new Blob(["%PDF-original"], { type: "application/pdf" }), filename: undefined });
+    renderReview(estimate({ designPlanStatus: "approved" }));
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "View render PDF" }));
+    const dialog = await screen.findByRole("dialog", { name: "approved.pdf" });
+    expect(await within(dialog).findByTitle("approved.pdf")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Request changes" })).not.toBeInTheDocument();
+  });
+
+  it("withholds render actions when its version differs from the current design", async () => {
+    vi.mocked(renderApi.getClientRenderReview).mockResolvedValue({
+      roundId: "stale-round", designPlanVersion: 1, filename: "stale.pdf", status: "pending", decisionNote: null
+    });
+    renderReview(estimate());
+    await waitFor(() => expect(renderApi.getClientRenderReview).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "View render PDF" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
   it.each(["approval_unverified", "revision_pending", "design_not_submitted", "source_conflict", "not_client"])("does not request or render design tools for %s", async state => {
     const value = estimate();
     if (state === "approval_unverified") {
@@ -146,7 +279,7 @@ describe("Client estimate design review", () => {
     renderReview(value);
     expect(await screen.findByRole("button", { name: "Open uploaded plan synthetic-plan.pdf" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Review a drawing" })).toBeEnabled();
-    expect(screen.getByRole("group", { name: "Space planning completion" })).toHaveTextContent("project-one:estimate-one");
+    expect(screen.queryByRole("group", { name: "Space planning completion" })).not.toBeInTheDocument();
   });
 
   it("retains approved post-design drawing, full-plan and project completion tools", async () => {
@@ -154,7 +287,7 @@ describe("Client estimate design review", () => {
     expect(await screen.findByRole("button", { name: "Open uploaded plan synthetic-plan.pdf" })).toBeEnabled();
     expect(screen.getByRole("heading", { name: "Drawings and plans", level: 3 })).toBeVisible();
     expect(screen.getByRole("button", { name: "Review a drawing" })).toBeEnabled();
-    expect(screen.getByRole("group", { name: "Space planning completion" })).toHaveTextContent("project-one:estimate-one");
+    expect(screen.queryByRole("group", { name: "Space planning completion" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Submitted estimate" })).not.toBeInTheDocument();
     expect(screen.queryByText("Review section-wise estimate")).not.toBeInTheDocument();
   });
@@ -248,9 +381,8 @@ describe("Client estimate design review", () => {
     value.publishedReview!.workflowVersion = undefined;
     const { rerenderEstimate } = renderReview(value);
     await userEvent.click(await screen.findByRole("button", { name: "Open uploaded plan synthetic-plan.pdf" }));
-    const drawingButton = screen.getByRole("button", { name: "Review a drawing" });
     rerenderEstimate({ ...value, status: "client_approved", projectId: "project-one" });
-    expect(screen.getByRole("button", { name: "Review a drawing" })).toBe(drawingButton);
-    expect(screen.getByRole("dialog", { name: "Review plan" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Review a drawing" })).toBeEnabled();
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
   });
 });

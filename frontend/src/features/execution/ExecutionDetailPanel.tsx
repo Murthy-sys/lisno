@@ -1,3 +1,4 @@
+import { MaterialRequirements } from "../procurement/MaterialRequirements";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ManagerWorkMonitor } from "../site-manager/ManagerWorkMonitor";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -154,6 +155,7 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
       </> : (
       <dl className="execution__facts"><div><dt>Issued order</dt><dd>{work.orderNumber} · Revision {work.orderRevision}</dd></div><div><dt>Issued quantity</dt><dd>{work.quantityMilliUnits !== null && work.uomCode ? `${work.quantityMilliUnits / 1000} ${work.uomCode}` : "Unavailable"}</dd></div><div><dt>Original issued target</dt><dd>{work.originalTargetDate ? executionDate(work.originalTargetDate) : "No issued target"}</dd></div><div><dt>Confirmed schedule</dt><dd>{work.schedule ? `${executionDate(work.schedule.startDate)} to ${executionDate(work.schedule.finishDate)} (revision ${work.schedule.revision})` : "Not confirmed"}</dd></div><div><dt>{vendor ? "Last work update" : "Vendor reported"}</dt><dd>{!vendor ? `${work.progress}% · ` : ""}{vendor && !reportAt ? "No report this round" : executionTime(reportAt,timezone)}</dd></div><div><dt>Site verification</dt><dd>{verification ? executionTime(verification.verifiedAt,timezone) : "Not verified"}</dd></div><div><dt>Daily reporting ({timezone})</dt><dd>{executionLabel(work.daily.state)}{work.daily.dueAt ? ` · Due ${executionTime(work.daily.dueAt,timezone)}` : ""}</dd></div><div><dt>Reporting starts</dt><dd>{work.reportingStartsOn ? executionDate(work.reportingStartsOn) : "Awaiting eligibility"}</dd></div><div><dt>{vendor ? "Workflow owner" : "Next action owner"}</dt><dd>{executionLabel(work.nextOwner)}</dd></div><div><dt>Execution round</dt><dd>{work.executionRound}</dd></div></dl>
       )}
+      <MaterialRequirements items={work.materialRequirements} />
       {work.proposedSchedule ? <InlineMessage tone="info">Proposed schedule: {executionDate(work.proposedSchedule.startDate)} to {executionDate(work.proposedSchedule.finishDate)}.{work.proposedSchedule.reason ? ` Reason: ${work.proposedSchedule.reason}` : ""}</InlineMessage> : null}
       {!vendor && work.schedule && !work.proposedSchedule ? <p className="execution__muted">Schedule confirmed. Any date change must first be proposed by the vendor.</p> : null}
       {work.hold ? <InlineMessage tone="warning">On hold: {work.hold.reason}. Review {executionDate(work.hold.reviewDate)}.</InlineMessage> : null}

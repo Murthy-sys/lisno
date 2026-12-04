@@ -110,3 +110,12 @@
   .lc-priority-content { padding-inline: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .lc-workspace *, .lc-workspace *::before, .lc-workspace *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+.lc-disclosures { display: grid; gap: var(--space-3); min-width: 0; }
+.lc-stage-disclosure { min-width: 0; }
+.lc-stage-disclosure > summary { padding: var(--space-3) var(--space-4); }
+.lc-disclosure__content { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); }
+.lc-disclosure__content > .lc-inspections { margin-block-start: 0; padding-block-start: 0; border-block-start: 0; }
+.lc-inspection-schedule dl { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
+.lc-inspection-schedule dd { margin-inline-start: 0; }
+.lc-inspection-schedule__form .ui-field__label { display: flex; align-items: baseline; gap: .25rem; }

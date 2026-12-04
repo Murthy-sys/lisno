@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 
+import { CLIENT_KICKOFF_SECTIONS, CLIENT_KICKOFF_STATEMENTS } from "../../../../shared/projects/clientKickoffFields";
 import { apiClient } from "../../api/client";
 import { WorkflowStageActions } from "./WorkflowStageActions";
 import { openFurnitureItem } from "./furnitureDisclosureTestUtils";
@@ -35,6 +36,102 @@ function setup(action?: DesignWorkflowAction, expandKickoff = false) {
 }
 
 describe("WorkflowStageActions", () => {
+  const kickoffHeader = { projectId: "project-a", clientName: "Client A", designer: "Designer A",
+    handoffSignedAt: "2026-09-11T08:00:00.000Z", kickoffAt: null };
+
+  it("renders all Designer checklist sections and saves a draft with multiselect, upload and remarks fields", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
+    const user = userEvent.setup();
+    const { stage, workflow } = fixture({ id: "client_kickoff_checklist_save", label: "Save checklist", actor: "designer", requiresProof: false });
+    stage.type = "client_kickoff";
+    stage.operational!.clientKickoffChecklist = { version: 0, header: kickoffHeader, answers: {}, canEdit: true,
+      designerSignedAt: null, clientAcknowledgedAt: null };
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><WorkflowStageActions stage={stage} workflow={workflow} presentation="designer" /></QueryClientProvider>);
+    await user.click(screen.getByText("Client Kick off checklist"));
+    for (const section of CLIENT_KICKOFF_SECTIONS) expect(screen.getByRole("region", { name: section.title })).toBeVisible();
+    await user.click(screen.getAllByText("Select attendees", { selector: "span" })[0]!.closest("summary")!);
+    await user.click(screen.getByRole("checkbox", { name: "Decision-maker" }));
+    await user.click(screen.getByRole("checkbox", { name: "Spouse" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Site photos or video" }), "Pending");
+    await user.type(screen.getByRole("textbox", { name: "Call details remarks (optional)" }), "Client wants to review lighting");
+    await user.click(screen.getByRole("button", { name: "Save checklist draft" }));
+    expect(await screen.findByText("Checklist draft saved.")).toBeVisible();
+    expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({
+      action: "client_kickoff_checklist_save", expectedVersion: 4, data: {
+        acknowledge: false, answers: { client_attendees: ["Decision-maker", "Spouse"], up_site_photos: "Pending", call_remarks: "Client wants to review lighting" }
+      }
+    }), { showGlobalLoader: false });
+  });
+
+  it("blocks signing until a pending upload has a due date and signs the validated checklist", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
+    const user = userEvent.setup();
+    const { stage, workflow } = fixture({ id: "client_kickoff_checklist_save", label: "Save checklist", actor: "designer", requiresProof: false });
+    stage.type = "client_kickoff";
+    const answers = Object.fromEntries(CLIENT_KICKOFF_SECTIONS.flatMap(section => section.fields.filter(field => !field.requiredWhenPending)
+      .map(field => [field.key, field.kind === "boolean" ? true : field.kind === "date" ? "2026-09-15" : field.kind === "multi" ? [field.options![0]] : field.options![0]])));
+    stage.operational!.clientKickoffChecklist = { version: 2, header: kickoffHeader, answers: { ...answers, up_site_photos: "Pending" }, canEdit: true,
+      designerSignedAt: null, clientAcknowledgedAt: null };
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><WorkflowStageActions stage={stage} workflow={workflow} presentation="designer" /></QueryClientProvider>);
+    await user.click(screen.getByText("Client Kick off checklist"));
+    const signCheckbox = screen.getByRole("checkbox", { name: CLIENT_KICKOFF_STATEMENTS.designer });
+    await user.click(signCheckbox);
+    await user.click(screen.getByRole("button", { name: "Sign checklist" }));
+    expect(screen.getByText("Enter a due date for pending uploads.")).toBeVisible();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Pending uploads due by/), { target: { value: "2026-09-13" } });
+    await user.click(signCheckbox);
+    await user.click(screen.getByRole("button", { name: "Sign checklist" }));
+    expect(await screen.findByText("Checklist signed. Awaiting Client acknowledgement.")).toBeVisible();
+    expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({
+      action: "client_kickoff_checklist_save", expectedVersion: 4, data: {
+        acknowledge: true, answers: { ...answers, up_site_photos: "Pending", uploads_due_date: "2026-09-13" }
+      }
+    }), { showGlobalLoader: false });
+  });
+
+  it("shows canonical signed answers when a draft becomes read-only during editing", async () => {
+    const user = userEvent.setup();
+    const { stage, workflow } = fixture({ id: "client_kickoff_checklist_save", label: "Save checklist", actor: "designer", requiresProof: false });
+    stage.type = "client_kickoff";
+    const checklist = { version: 2, header: kickoffHeader, answers: { call_remarks: "Saved remarks" }, canEdit: true,
+      designerSignedAt: null, clientAcknowledgedAt: null };
+    stage.operational!.clientKickoffChecklist = checklist;
+    const client = new QueryClient();
+    const view = render(<QueryClientProvider client={client}><WorkflowStageActions stage={stage} workflow={workflow} presentation="designer" /></QueryClientProvider>);
+    await user.click(screen.getByText("Client Kick off checklist"));
+    await user.type(screen.getByRole("textbox", { name: "Call details remarks (optional)" }), " changed locally");
+    const signed = { ...stage, operational: { ...stage.operational!, availableActions: [], clientKickoffChecklist: {
+      ...checklist, version: 3, canEdit: false, designerSignedAt: "2026-09-11T09:00:00.000Z"
+    } } };
+    view.rerender(<QueryClientProvider client={client}><WorkflowStageActions stage={signed} workflow={workflow} presentation="designer" /></QueryClientProvider>);
+    expect(screen.getByText("Saved remarks")).toBeVisible();
+    expect(screen.queryByText(/changed locally/)).not.toBeInTheDocument();
+    expect(screen.queryByText("The checklist changed. Load the latest version to continue.")).not.toBeInTheDocument();
+  });
+
+  it("requires the Client to acknowledge the signed checklist version without showing Designer answers", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 5 });
+    const user = userEvent.setup();
+    const { stage, workflow } = fixture({ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false });
+    stage.type = "client_kickoff";
+    stage.operational!.digitalHandoff = { eventId: "kickoff-event" };
+    stage.operational!.clientKickoffChecklist = { version: 3,
+      designerSignedAt: "2026-09-11T09:00:00.000Z", clientAcknowledgedAt: null };
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><WorkflowStageActions stage={stage} workflow={workflow} presentation="client" /></QueryClientProvider>);
+    expect(screen.queryByRole("region", { name: "Call details" })).not.toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "Complete Client Kick off" });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: CLIENT_KICKOFF_STATEMENTS.client }));
+    await user.click(submit);
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({
+      action: "client_kickoff_complete", expectedVersion: 4, data: { confirmedHandoffEventId: "kickoff-event", checklistVersion: 3 }
+    }), { showGlobalLoader: false }));
+  });
+
   it("guards contextual action drafts while preserving the version and note", async () => {
     const user = userEvent.setup();
     setup({ id: "keys_received", label: "Mark keys received", actor: "designer", requiresProof: false });
@@ -189,15 +286,15 @@ describe("WorkflowStageActions", () => {
     await openFurnitureItem(user, "Bedroom", "Wardrobe");
     await user.type(screen.getByRole("spinbutton", { name: "Length" }), "2100");
     await user.type(screen.getByRole("spinbutton", { name: "Width" }), "900");
-    expect(screen.queryByRole("spinbutton", { name: "Height" })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "UOM" }), "uom-mm");
+    expect(screen.getByRole("spinbutton", { name: "Height" })).not.toBeRequired();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Dimension unit" }), "mm");
     const proof = new File(["dimensions"], "furniture.pdf", { type: "application/pdf" });
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({
       rooms: [{ id: "room-bedroom", required: true }, { id: "room-living", required: false }], notApplicable: false,
-      dimensions: [{ roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 2100, width: 900, uomId: "uom-mm" }] }]
+      dimensions: [{ roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 2100, width: 900, measurementType: "dimensions", dimensionUnit: "mm" }] }]
     });
   });
 

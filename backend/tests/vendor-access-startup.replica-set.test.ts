@@ -1,4 +1,5 @@
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
 import type { Server } from "node:http";
 import jwt from "jsonwebtoken";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -111,7 +112,8 @@ async function seed() {
   ].map(user => ({ ...user, active: true, accountKind: "standard", passwordHash: "fixture-only", version: 1, sessionVersion: 1 })));
   await AiEstimatorKnowledgeVendorModel.collection.insertOne({ _id: vendorId, code: "STARTUP-V", name: "Fixture Trade Vendor", displayOrder: 1,
     status: "active", version: 1, createdById: buyerId, updatedById: buyerId,
-    procurementProfile: { nameOfRepresentative: "Vendor Contact", email: "startup-vendor@example.test", phoneNumber: "+919000000000" } });
+    procurementProfile: { vendorType: "execution", nameOfRepresentative: "Vendor Contact", email: "startup-vendor@example.test", phoneNumber: "+919000000000" } });
+  await seedApprovedWorkOrderInduction(vendorId, "execution", buyerId, at);
   await ProjectModel.create({ _id: projectId, name: "Startup Fixture", clientId: "startup-client", clientName: "Client",
     clientEmail: "startup-client@example.test", clientEmailNormalized: "startup-client@example.test", clientMobile: "9000000000",
     clientAddress: "Site", status: "active", location: "Bengaluru", plannedStartAt: at, plannedEndAt: new Date("2099-12-01") });

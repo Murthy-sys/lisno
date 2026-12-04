@@ -1,3 +1,4 @@
+import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
@@ -39,6 +40,12 @@ import { createProjectPurchaseOrderBasketMonitorService } from "../src/services/
 import { createProjectPurchaseOrderService } from "../src/services/project-purchase-order.service.js";
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
+import { VendorInductionReviewModel, VendorInductionSubmissionModel } from "../src/models/VendorInduction.js";
+import { createVendorInductionService } from "../src/services/vendor-induction.service.js";
+import { vendorActivation } from "../src/services/vendor-readiness.service.js";
+import { ProcurementInspectionScheduleModel } from "../src/models/ProcurementInspectionSchedule.js";
+import { configureInspectionSchedule } from "../src/services/procurement-inspection-schedule.service.js";
 
 const at = new Date("2026-10-05T00:00:00.000Z");
 const digest = "a".repeat(64);
@@ -148,10 +155,11 @@ vi.mock("../src/services/procurement-vendor-allocation.service.js", async import
 const audit = { appendInMongoTransaction: vi.fn(async () => ({})) } as unknown as AuditService;
 let rawToken = "";
 const rawTokens = new Map<string, string>();
-const enquiries = createProcurementBasketEnquiryService({ audit, now: () => at,
+const testEnquiries = (materialEngineEnabled = false) => createProcurementBasketEnquiryService({ materialEngineEnabled, audit, now: () => at,
   mailer: { deliveryKind: "local_test", sendRequest: async message => {
     rawToken = message.rawToken; rawTokens.set(message.recipient.email, message.rawToken);
   } } });
+const enquiries = testEnquiries();
 const awards = createProcurementBasketAwardService({ audit, now: () => at });
 const committedReads: unknown[] = [];
 const committed = vi.fn(async () => {
@@ -226,22 +234,24 @@ beforeEach(async () => {
   await AiEstimatorKnowledgeVendorModel.collection.insertOne({ _id: "vendor-a", name: "Vendor A", code: "VENDOR-A",
     status: "active", nameNormalized: "vendor a", codeNormalized: "vendor-a", kpiRubricGeneration: 0,
     procurementProfile: { vendorType: "execution", email: "vendor-a@example.test" } });
+  await seedApprovedWorkOrderInduction("vendor-a", "execution", buyer.id, at);
   await VendorKpiAssessmentModel.create({ _id: "assessment-vendor-a", vendorId: "vendor-a", source: "procurement",
     vendorType: "execution", rubricVersion: 1, rubricGeneration: 0, scores: [], averageScoreBps: 8_000,
     revision: 1, submittedAt: at, actorId: "buyer", idempotencyKey: "kpi-vendor-a", payloadHash: digest });
 });
 afterAll(async () => { await replica?.stop(); });
 
-async function approvedAward(options: { unitPricePaise?: number; withChips?: boolean;
+async function approvedAward(options: { unitPricePaise?: number; withChips?: boolean; materialEngineEnabled?: boolean;
   legacyStored?: boolean; noLineTerms?: boolean; noTerms?: boolean } = {}) {
-  const enquiry = await enquiries.create(buyer, "project-a", "basket-a", {
+  const scopedEnquiries = options.materialEngineEnabled ? testEnquiries(true) : enquiries;
+  const enquiry = await scopedEnquiries.create(buyer, "project-a", "basket-a", {
     expectedPreparationDigest: digest, idempotencyKey: "create-enquiry-key",
     lines: [{ sourceLineItemKey: "line-a" }] });
-  const sent = await enquiries.dispatch(buyer, "project-a", "basket-a", enquiry.id, {
+  const sent = await scopedEnquiries.dispatch(buyer, "project-a", "basket-a", enquiry.id, {
     expectedVersion: enquiry.version, expectedPreparationDigest: digest,
     idempotencyKey: "send-enquiry-key", vendorIds: ["vendor-a"] });
-  const publicBoq = await enquiries.inspectVendorBoq(rawToken);
-  const bid = await enquiries.submitVendorBid({ token: rawToken, idempotencyKey: "submit-bid-key",
+  const publicBoq = await scopedEnquiries.inspectVendorBoq(rawToken);
+  const bid = await scopedEnquiries.submitVendorBid({ token: rawToken, idempotencyKey: "submit-bid-key",
     lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise: options.unitPricePaise ?? 100_000, gstBasisPoints: 0 }] });
   const award = await awards.create(buyer, "project-a", "basket-a", sent.id, {
     expectedVersion: sent.version, idempotencyKey: "create-award-key", bidId: bid.bidId,
@@ -358,6 +368,30 @@ async function largeReviewers(): Promise<Array<{ id: "advance" | "mobilisation" 
 }
 
 describe("approved basket award issuance", () => {
+  it("copies the dispatched material requirements into issued scope without changing approved commitments", async () => {
+    const variant = { id: "primer-material", description: "Approved primer", minimumOrderQuantity: 2,
+      packSize: "1.25 kg pack", packQuantity: { quantity: "1.25", unit: "kg" },
+      consumption: { workUomId: "uom-a", materialUnit: "kg", unitsPerWorkUnit: "0.125" }, verificationAfterDelivery: true };
+    await AiEstimatorKnowledgeRevisionModel.create({
+      _id: "revision-a", mainLineId: "main-a", revisionNumber: 1, status: "active", contentDigest: digest,
+      activatedAt: at, activatedById: buyer.id, createdById: buyer.id, updatedById: buyer.id,
+      completeness: { percentage: 100 }, materialItems: [variant]
+    });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { activeRevisionId: "revision-a" } });
+    const ready = await approvedAward({ materialEngineEnabled: true, unitPricePaise: 100_000 });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { activeRevisionId: null } });
+    const issued = await issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
+      { expectedVersion: ready.awardVersion, idempotencyKey: "issue-frozen-material" });
+    const revision = await ProjectPurchaseOrderRevisionModel.findOne({ orderId: issued.purchaseOrderId }).lean();
+    expect(revision?.lines[0]?.materialRequirements).toMatchObject([{
+      revisionId: "revision-a", materialItemId: variant.id, requiredQuantity: "1.25", orderPacks: "2"
+    }]);
+    expect(revision?.netPaise).toBe(1_000_000);
+    const visible = await monitor.get(buyer, "project-a", "basket-a", ready.awardId);
+    expect(visible.order.lines[0]?.materialRequirements).toEqual(ready.publicBoq.lines[0]?.materialRequirements);
+    expect(visible.order.totals.netPaise).toBe(1_000_000);
+  });
+
   it("blocks new basket issue without signoff and preserves an issued replay and monitor history", async () => {
     const ready = await approvedAward();
     const command = { expectedVersion: ready.awardVersion, idempotencyKey: "issue-design-signoff" };
@@ -480,6 +514,7 @@ describe("approved basket award issuance", () => {
     await AiEstimatorKnowledgeVendorModel.collection.insertOne({ _id: "vendor-b", name: "Vendor B", code: "VENDOR-B",
       status: "active", nameNormalized: "vendor b", codeNormalized: "vendor-b", kpiRubricGeneration: 0,
       procurementProfile: { vendorType: "execution", email: "vendor-b@example.test" } });
+    await seedApprovedWorkOrderInduction("vendor-b", "execution", buyer.id, at);
     await VendorKpiAssessmentModel.create({ _id: "assessment-vendor-b", vendorId: "vendor-b", source: "procurement",
       vendorType: "execution", rubricVersion: 1, rubricGeneration: 0, scores: [], averageScoreBps: 8_000,
       revision: 1, submittedAt: at, actorId: buyer.id, idempotencyKey: "kpi-vendor-b", payloadHash: digest });
@@ -715,6 +750,77 @@ describe("approved basket award issuance", () => {
     expect(retried.status).toBe("issued");
     expect((await service.get(buyer, "project-a", "basket-a", enquiryId, awardId)).issueBlocker).toBeNull();
     expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
+  });
+
+  it("keeps the automatic award approved while it awaits induction, then releases with the matching proof", async () => {
+    const { submitted, awardId, enquiryId } = await autoAward();
+    await ProjectWorkflowTaskModel.create({ _id: "procurement-task-a", dedupeKey: "estimate-a:procurement",
+      projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1, kind: "procurement",
+      title: "Project procurement", assigneeRole: "procurement", assigneeUserId: buyer.id, openedAt: at });
+    await mongoose.connection.transaction(session => configureInspectionSchedule("project-a",
+      { expectedVersion: 0, intervalDays: 2, ownerId: buyer.id, reason: "Schedule site visits" }, buyer.id, at, "Asia/Kolkata", session));
+    const approval = await VendorInductionReviewModel.findOneAndDelete({ vendorId: "vendor-a" }).lean();
+    const decided = await autoAwards.decide(buyer, awardId, { expectedVersion: submitted.version,
+      proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "auto-induction-gate",
+      slot: "procurement", decision: "approve", reason: null });
+    expect(decided).toMatchObject({ status: "ready_to_issue", issueBlocker: { code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" },
+      vendorInduction: [{ vendorId: "vendor-a", status: "submitted" }] });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId })).toBe(1);
+    expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
+    expect(await ProcurementInspectionScheduleModel.findById("project-a").lean()).toMatchObject({ startedAt: null, nextTask: null });
+    expect(committed).not.toHaveBeenCalled();
+
+    await VendorInductionReviewModel.collection.insertOne(approval!);
+    const ready = await autoAwards.get(buyer, "project-a", "basket-a", enquiryId, awardId);
+    expect(ready).toMatchObject({ status: "ready_to_issue", issueBlocker: null, vendorInduction: [{ status: "approved" }] });
+    const release = { expectedVersion: ready.version, idempotencyKey: "issue-after-induction" };
+    const issued = await issue.issue(buyer, "project-a", "basket-a", enquiryId, awardId, release);
+    const schedule = await ProcurementInspectionScheduleModel.findById("project-a").lean();
+    expect(schedule).toMatchObject({ startedAt: at, nextTask: { dueDate: "2026-10-07", originalDueDate: "2026-10-07" } });
+    expect(await ProjectPurchaseOrderModel.findById(issued.purchaseOrderId).lean()).toMatchObject({
+      releaseInductionProofs: [{ vendorId: "vendor-a", reviewId: "induction-review-vendor-a", submissionId: "induction-submission-vendor-a" }]
+    });
+    await VendorInductionReviewModel.collection.updateOne({ _id: approval!._id }, { $set: { decision: "reopened" } });
+    await expect(issue.issue(buyer, "project-a", "basket-a", enquiryId, awardId, release)).resolves.toEqual(issued);
+    expect(await ProcurementInspectionScheduleModel.findById("project-a").lean()).toEqual(schedule);
+    expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
+  });
+
+  it.each([
+    { name: "cross-vendor response", update: { vendorId: "vendor-other" }, status: "unavailable" },
+    { name: "stale questionnaire", update: { questionnaireVersion: 2 }, status: "unavailable" }
+  ])("blocks manual release with a $name", async ({ update, status }) => {
+    const ready = await approvedAward();
+    await VendorInductionSubmissionModel.collection.updateOne({ _id: "induction-submission-vendor-a" }, { $set: update });
+    expect(await autoAwards.get(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId)).toMatchObject({
+      status: "ready_to_issue", vendorInduction: [{ status }], issueBlocker: { code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" }
+    });
+    await expect(issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
+      { expectedVersion: ready.awardVersion, idempotencyKey: "bad-induction-proof" })).rejects.toMatchObject({ code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" });
+    expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
+    expect(committed).not.toHaveBeenCalled();
+  });
+
+  it("serializes a competing induction reopening and work-order release", async () => {
+    const ready = await approvedAward();
+    const induction = createVendorInductionService({ audit, now: () => at,
+      mailer: { deliveryKind: "disabled" }, activationForVendor: vendorActivation });
+    const [reopened, release] = await Promise.allSettled([
+      induction.reopen(buyer, "vendor-a", { expectedReviewVersion: 1, reason: "Recheck site safety details", idempotencyKey: "reopen-induction-during-issue" }),
+      issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
+        { expectedVersion: ready.awardVersion, idempotencyKey: "issue-during-induction-reopen" })
+    ]);
+    expect(reopened).toMatchObject({ status: "fulfilled", value: { review: { decision: "reopened" } } });
+    if (release.status === "fulfilled") {
+      expect(await ProjectPurchaseOrderModel.findById(release.value.purchaseOrderId).lean()).toMatchObject({
+        releaseInductionProofs: [{ reviewId: "induction-review-vendor-a" }]
+      });
+      expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
+    } else {
+      expect(release.reason).toMatchObject({ code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" });
+      expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
+      expect(committed).not.toHaveBeenCalled();
+    }
   });
   it("retains frozen work-order terms from a historical BOQ when its proposal predates line terms", () => {
     const historicalLine = { id: "legacy-boq-line", scopeType: "supply" as const,

@@ -1,6 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose";
 import type { ClientDesignSignoffCommand, ClientDesignSignoffSummary, ClientDesignSignoffView, DesignSignoffCommand, DesignSignoffSummary, DesignSignoffView } from "../contracts/design-signoff.js";
-import { requiredDesignLayoutTypes } from "../contracts/design-layout-requirements.js";
+import { hasSubmittedFinalRenders, submittedRenderScope, requiredDesignLayoutTypes } from "../contracts/design-layout-requirements.js";
 import { clientDesignSignoffSchema, DESIGN_SIGNOFF_DECLARATION_VERSION, designSignoffDigest, designSignoffSchema } from "../domain/design-signoff.js";
 import { ApiError } from "../middleware/errors.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
@@ -41,6 +41,8 @@ export async function readDesignSignoff(projectId: string, session?: ClientSessi
   const designer = estimate.designPlanDesignerId ? await UserModel.findOne({ _id: estimate.designPlanDesignerId, role: "designer", active: true, deletedAt: null })
     .select({ _id: 1, name: 1 }).session(session ?? null).lean() : null;
   if (designer) view.responsibleDesigner = { id: String(designer._id), name: String(designer.name) };
+  if (estimate.status === "client_approved" && estimate.designPlanStatus === "in_progress" && estimate.renderPreparationLayoutVersion === estimate.designPlanVersion)
+    return block("awaiting_designer_renders", "DESIGN_FINAL_RENDERS_REQUIRED", "Create and submit final renders for Client review.");
   if (estimate.status !== "client_approved" || estimate.designPlanStatus !== "approved") return block(latest ? "stale" : "awaiting_client_approval",
     "DESIGN_CLIENT_APPROVAL_REQUIRED", "Client approval of the current required designs is required before designer signoff.");
   const round = await DesignPlanReviewRoundModel.findOne({ estimateId: estimate._id, projectId,
@@ -49,7 +51,6 @@ export async function readDesignSignoff(projectId: string, session?: ClientSessi
     !Array.isArray(round.submittedRevisionIds) || !round.submittedRevisionIds.length || !Array.isArray(round.attachments) || !round.attachments.length ||
     round.attachments.some((a: Row) => typeof a.uploadId !== "string" || !a.uploadId || typeof a.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(a.sha256)))
     return block("source_issue", "DESIGN_SIGNOFF_SOURCE_ISSUE", "The Client-approved design evidence needs reconciliation.");
-  view.clientApproval = { at: new Date(round.decidedAt).toISOString(), actorId: String(round.decidedById), actorName: round.decidedByName ?? null, source: round.decisionSource ?? null };
   const lifecycle = estimate.estimation;
   if ([2, 3].includes(project.estimationWorkflowVersion) && (lifecycle?.workflowVersion !== project.estimationWorkflowVersion ||
     lifecycle.approvedDesignScopeRevision !== lifecycle.designScopeRevision || round.designScopeRevision !== lifecycle.designScopeRevision ||
@@ -71,13 +72,15 @@ export async function readDesignSignoff(projectId: string, session?: ClientSessi
   }
   if (!layout && workflow?.executionChoice && requiredDesignLayoutTypes(workflow.executionChoice.optionId)
     .some(type => !round.attachments.some((attachment: Row) => attachment.layoutType === type))) {
-    return block("source_issue", "DESIGN_SIGNOFF_SOURCE_ISSUE", "The approved evidence does not establish every required layout for this project.");
+    return block("source_issue", "DESIGN_SIGNOFF_SOURCE_ISSUE", "The historical review does not identify every required layout. Reconcile the layout evidence before preparing final renders or recording signoff.");
   }
   const sourceDigest = designSignoffDigest({ projectId, estimateId: String(estimate._id), reviewRoundId: String(round._id),
     designPlanVersion: round.designPlanVersion, designScopeRevision: round.designScopeRevision ?? null,
+    ...(round.originalRenderPdfUploadId ? { originalRenderPdfUploadId: round.originalRenderPdfUploadId } : {}),
     requirementsVersion: project.estimateRequirementsVersion ?? null, designLayoutSnapshot: layout ?? null,
     currentLayoutChoice: workflow?.executionChoice ?? null, designRequirementsReadiness: round.designRequirementsReadiness ?? null,
     planManifestHash: round.planManifestHash ?? null, planDocuments: round.planDocuments ?? [],
+    ...(round.legacyRenderDecisionSha256 ? { legacyRenderDecisionSha256: round.legacyRenderDecisionSha256 } : {}),
     submittedRevisionIds: round.submittedRevisionIds, attachments: round.attachments.map((a: Row) => ({ uploadId: a.uploadId, sha256: a.sha256, layoutType: a.layoutType ?? null })) });
   const assignmentDigest = designSignoffDigest({ designerId: estimate.designPlanDesignerId ?? null, assignedAt: estimate.designPlanAssignedAt ?? null,
     primaryDesignerId: project.primaryDesignerId ?? null, designTeamVersion: project.designTeamVersion ?? 0 });
@@ -90,11 +93,20 @@ export async function readDesignSignoff(projectId: string, session?: ClientSessi
   const clientSignoff = await ClientDesignSignoffModel.findOne({ projectId, estimateId: estimate._id,
     sourceDigest, signerId: project.clientId }).session(session ?? null).lean();
   view.clientSignoff = clientSignoff ? summarizeClientSignoff(clientSignoff) : null;
+  if (view.clientSignoff) {
+    const client = await UserModel.findById(view.clientSignoff.signerId).select("name").session(session ?? null).lean();
+    view.clientApproval = { at: view.clientSignoff.signedAt, actorId: view.clientSignoff.signerId, actorName: client?.name ?? null, source: "client_portal" };
+  }
   if (current?.clientSignoffId && current.clientSignoffId === view.clientSignoff?.id) {
     view.signoff = summary(current); view.state = "signed_off"; view.procurementAllowed = true; return view;
   }
   if (current) return block("source_issue", "DESIGN_SIGNOFF_CLIENT_CHANGED", "The Client changed. Reconcile the approved design scope before new Designer signoff.");
-  if (!clientSignoff) return block("awaiting_client_signoff", "CLIENT_DESIGN_SIGNOFF_REQUIRED", "Awaiting Client signoff on the approved design.");
+  if (!clientSignoff && (layout || workflow?.executionChoice || project.designWorkflowStages?.length || estimate.renderPreparationLayoutVersion) && (!hasSubmittedFinalRenders(round as Parameters<typeof hasSubmittedFinalRenders>[0]) ||
+    !round.originalRenderPdfUploadId && submittedRenderScope(round).uploadIds.length > 0 && !round.legacyRenderDecisionSha256)) {
+    view.source = null;
+    return block("awaiting_designer_renders", "DESIGN_FINAL_RENDERS_REQUIRED", "Create and submit final renders for Client review.");
+  }
+  if (!clientSignoff) return block("awaiting_client_signoff", "CLIENT_DESIGN_SIGNOFF_REQUIRED", "Awaiting Client signoff after render review.");
   if (!designer || project.estimationWorkflowVersion === 3 && project.primaryDesignerId !== estimate.designPlanDesignerId)
     return block("source_issue", "DESIGN_SIGNOFF_ASSIGNMENT_REQUIRED", "Reconcile the responsible Designer assignment before signoff.");
   if (project.status === "completed") return block(latest ? "stale" : "awaiting_designer_signoff",

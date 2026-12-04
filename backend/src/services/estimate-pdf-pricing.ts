@@ -1,3 +1,4 @@
+import { allocateFurnitureVisitQuotePayables } from "../domain/furniture-visit-fee.js";
 import { allocateEstimatePayables } from "../domain/estimate-gst-presentation.js";
 import type { EstimatePdfInput, EstimatePdfLine } from "./estimate-pdf.service.js";
 
@@ -25,7 +26,7 @@ export function recordedEstimateGrossRate(ratePaise: number, tax: ReturnType<typ
 /** A projected rendition carries only visible shares from the original snapshot allocation. */
 export function pdfPayableAmounts(input: EstimatePdfInput, included: EstimatePdfLine[]) {
   const amounts = included.map(line => recordedPaise(line.amountPaise, line.amount));
-  const allocated = input.includedPayablesPaise ?? allocateEstimatePayables(amounts, estimatePdfTax(input));
+  const allocated = input.includedPayablesPaise ?? allocateFurnitureVisitQuotePayables(included, amounts, estimatePdfTax(input));
   if (allocated.length !== amounts.length || allocated.some((gross, index) => !Number.isSafeInteger(gross) || gross < amounts[index]!)) {
     throw new TypeError("The estimate has invalid tax-inclusive line amounts.");
   }

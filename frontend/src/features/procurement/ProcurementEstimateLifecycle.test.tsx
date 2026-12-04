@@ -26,7 +26,7 @@ describe("Procurement estimate lifecycle", () => {
   });
   it("allows preparation while explaining backend final and payment blockers", () => {
     renderWithQuery(<><ProcurementEstimateSource source={{ ...target, kind: "released_post" }} readiness={source.issueReadiness} /><PreparedOrderActions source={source} kind="order" canManage /></>);
-    expect(screen.getByText("Procurement preparation is open")).toBeVisible();
+    expect(screen.getByText("Released post-estimate · Version 12")).toBeVisible();
     expect(screen.getByText(/Vendor work has not been released/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Issue approved work orders" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reconcile estimate source" })).toBeEnabled();

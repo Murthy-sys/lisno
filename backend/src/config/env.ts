@@ -65,6 +65,7 @@ const environmentSchema = z.object({
     .string()
     .default("mongodb://127.0.0.1:27017/lisno?replicaSet=rs0"),
   JWT_SECRET: z.string().min(32),
+  MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED: z.enum(["true", "false"]).optional(),
   JWT_EXPIRES_IN_SECONDS: z.coerce
     .number()
     .int()
@@ -108,6 +109,9 @@ const environmentSchema = z.object({
   OCR_WORKER_TOKEN: z.string().min(32),
   API_DOCS_ENABLED: z.enum(["true", "false"]).optional(),
   PUBLIC_FRONTEND_URL: z.string().optional(),
+  SIGNOFF_AGREEMENT_TEMPLATE_PATH: z.string().trim().min(1).optional(),
+  CLIENT_SIGNOFF_ONLINE_PAYMENT_URL: z.string().url().refine(value => value.startsWith("https://"), "Use an HTTPS payment URL.").optional(),
+  CLIENT_SIGNOFF_UPI_INSTRUCTIONS: z.string().trim().min(1).max(500).optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.string().optional(),
   SMTP_TLS_MODE: z.string().optional(),

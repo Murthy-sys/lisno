@@ -1,8 +1,9 @@
 import { model, models, Schema } from "./mongoose.js";
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true }, projectId: { type: String, required: true, immutable: true },
-  planId: { type: String, required: true, immutable: true }, planVersion: { type: Number, required: true, immutable: true },
+  planId: { type: String, default: null, immutable: true }, planVersion: { type: Number, default: null, immutable: true },
   rootVisitId: { type: String, required: true, immutable: true }, slotId: { type: String, default: null, immutable: true },
+  inspectionTask: { type: new Schema({ id: { type: String, required: true }, ownerId: { type: String, required: true }, timezone: { type: String, required: true }, dueDate: { type: String, required: true }, originalDueDate: { type: String, required: true } }, { _id: false, strict: "throw" }), default: null, immutable: true },
   revision: { type: Number, required: true, min: 1, immutable: true }, correctionOf: { type: String, default: null, immutable: true },
   correctionReason: { type: String, default: null, immutable: true }, isOriginal: { type: Boolean, required: true, immutable: true },
   sourceDigest: { type: String, required: true, immutable: true }, inspectedAt: { type: Date, required: true, immutable: true },

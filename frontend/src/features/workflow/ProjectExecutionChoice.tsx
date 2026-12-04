@@ -25,7 +25,7 @@ interface Props {
   workflow: DesignWorkflowView;
   designerPresentation?: boolean;
   refreshing?: boolean;
-  refreshError?: boolean;
+  refreshError?: boolean;AA
   onRefresh: () => Promise<DesignWorkflowView | null>;
 }
 
@@ -64,7 +64,8 @@ export function ProjectExecutionChoice(props: Props) {
 }
 
 function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = false, refreshError = false, onRefresh, permitted, clientView, onAccessDenied }: Props & { permitted: boolean; clientView: boolean; onAccessDenied: () => Promise<void> }) {
-  const displayPhases = (phases: readonly ExecutionChoicePhase[]) => clientView ? phases.filter(phase => phase.id !== "production") : phases;
+  const displayPhases = (phases: readonly ExecutionChoicePhase[], savedDesignerView = false) =>
+    clientView || savedDesignerView ? phases.filter(phase => phase.id !== "production") : phases;
   const id = useId();
   const refresh = useRefreshDesignWorkflow();
   const [accessUnverified, setAccessUnverified] = useState(false);
@@ -176,7 +177,7 @@ function ExecutionChoiceContent({ workflow, designerPresentation, refreshing = f
     </header> : <h3 id={`${id}-title`}>Execution choice</h3>}
     {selection ? <div className="execution-choice__saved">
       {designerPresentation ? null : <p role="status"><strong>{selection.optionLabel}</strong> · Saved permanently</p>}
-      <Sequence phases={displayPhases(selection.phases)} label="Planned sequence" tiles={designerPresentation} />
+      <Sequence phases={displayPhases(selection.phases, designerPresentation)} label="Planned sequence" tiles={designerPresentation} />
       <p className="execution-choice__note">Saved <time dateTime={selection.selectedAt}>{savedDate.format(Date.parse(selection.selectedAt))}</time> (Asia/Kolkata). This choice cannot be changed or revoked.</p>
     </div> : acknowledged ? <p role="status">Your execution choice is saved permanently. Loading the saved details.</p>
       : !source ? <p role="status">{unavailable}</p>

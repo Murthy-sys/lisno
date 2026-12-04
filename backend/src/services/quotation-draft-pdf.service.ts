@@ -1,3 +1,5 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
+import { projectFurnitureVisitFee } from "../domain/furniture-visit-fee.js";
 import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
 import { effectiveCommercialStatus, estimateWorkingCopyEditable } from "../domain/estimation-lifecycle.js";
 import { createEstimateProposal } from "../domain/estimate-proposal.js";
@@ -47,11 +49,12 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
   const hasPmc = estimate.lineItems.some(line => line.included && line.pricingMode === "pmc");
   if (hasPmc) await assertCurrentConfiguredPublication({ ...estimate, lineItems: estimate.lineItems.filter(line => line.included && line.pricingMode === "pmc") });
   const proposal = createEstimateProposal({ issuedAt: new Date(), projectNumber: lead.projectNumber, estimateId });
-  const source = toEstimateSnapshot(estimate, lead, proposal);
+  const savedSnapshot = toEstimateSnapshot(estimate, lead, proposal);
+  const source = estimate.clientFurnitureVisitFee ? projectFurnitureVisitFee(savedSnapshot) : savedSnapshot;
   // The version-3 working editor exposes only configured rows from currently selected baskets.
   const isWorkingQuotation = estimate.estimation?.workflowVersion === 3;
   if (isWorkingQuotation) source.lineItems = source.lineItems.map(line =>
-    line.source === "configuration" ? line : { ...line, clientVisible: false });
+    line.source === "configuration" || isFurnitureVisitFeeLine(line) ? line : { ...line, clientVisible: false });
   const projection = createClientQuotationProjectionService(isWorkingQuotation ? {
     resolve: (ids, session) => visibleQuotationSources(estimate, session, false, ids)
   } : {});
@@ -69,7 +72,8 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
     assertPublishableConfiguredLines(latest);
     await assertCurrentConfiguredPublication({ ...latest, lineItems: latest.lineItems.filter(line => line.included && line.pricingMode === "pmc") });
   }
-  if (effectiveCommercialStatus(latest) !== effectiveCommercialStatus(estimate)) {
+  if (effectiveCommercialStatus(latest) !== effectiveCommercialStatus(estimate) ||
+      latest.clientFurnitureVisitFee?.eventId !== estimate.clientFurnitureVisitFee?.eventId) {
     throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "The quotation review stage changed. Refresh before viewing its PDF.");
   }
   if ((await projection.project(source)).visibilityDigest !== visible.visibilityDigest) {

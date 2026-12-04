@@ -131,6 +131,14 @@ const estimateSchema = new Schema({
   subtotalPaise: { type: Number }, gstPaise: { type: Number }, totalPaise: { type: Number },
   roundOffPaise: { type: Number, default: undefined, cast: false, min: -50, max: 49,
     validate: (value: unknown) => value === undefined || Number.isSafeInteger(value) },
+  clientFurnitureVisitFee: { type: new Schema({
+    feePaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    actorId: { type: String, required: true },
+    eventId: { type: String, required: true },
+    acceptedAt: { type: String, required: true },
+    sourceReviewRoundId: { type: String, required: true }
+  }, { _id: false, strict: "throw" }), default: undefined },
+  furnitureVisitFeePricedRevision: { type: Number, min: 1, validate: Number.isSafeInteger },
   pmcPaymentSummary: { type: Schema.Types.Mixed, default: undefined, validate: (value: unknown) => value === undefined || readEstimatePmcPaymentSummary(value) !== null },
   isIncomplete: { type: Boolean, default: false },
   approvalRequired: { type: Boolean, required: true, default: false },
@@ -141,6 +149,7 @@ const estimateSchema = new Schema({
     enum: [...DESIGN_PLAN_STATUSES, null],
     default: null
   },
+  renderPreparationLayoutVersion: { type: Number, default: null, min: 1 },
   designPlanVersion: { type: Number, required: true, default: 0, min: 0 },
   designPlanDesignerId: { type: String, ref: "User", default: null },
   designPlanAssignedById: { type: String, ref: "User", default: null },

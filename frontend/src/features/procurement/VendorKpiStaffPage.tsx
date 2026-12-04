@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
@@ -69,7 +69,14 @@ export function VendorKpiStaffPage() {
   const canReadDirectory = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_directory.read");
   const canCorrectArchived = auth.user?.role === "super_admin" && hasFrontendPermission(auth.authorization, "ai_estimator_knowledge.configuration.lifecycle");
   const [editOpen, setEditOpen] = useState(false);
-  const [section, setSection] = useState<"overview" | "induction">("overview");
+  const [sectionParams, setSectionParams] = useSearchParams();
+  const section = sectionParams.get("section") === "induction" ? "induction" : "overview";
+  const setSection = (next: "overview" | "induction") => setSectionParams(current => {
+    const updated = new URLSearchParams(current);
+    if (next === "induction") updated.set("section", next);
+    else updated.delete("section");
+    return updated;
+  }, { replace: true, state: location.state });
   const [notice, setNotice] = useState("");
   const saveInput = useRef<VendorKpiSaveInput | null>(null);
   const requestInput = useRef<VendorKpiRequestInput | null>(null);

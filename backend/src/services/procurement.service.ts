@@ -1,3 +1,6 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
+import type { CustomCostApprovalReference } from "../contracts/estimate-custom-costing.js";
+import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { effectiveFinanceBaselineExpression, financeRoundOffMatchesExpression, financeTotalsReconcileExpression } from "../domain/project-finance-rounding-expression.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { estimateDimensionSnapshotFields, estimateDimensionSnapshotValid, type EstimateDimensionMetadata } from "../domain/estimate-dimension-snapshot.js";
@@ -746,6 +749,9 @@ export interface ApprovedProcurementSnapshot {
 export interface ApprovedProcurementSourceLine extends ApprovedEstimateSelection, EstimateDimensionMetadata {
   modeTier?: KnowledgeModeTier;
   selectedInHouseComponentIds?: string[];
+  customizationType?: "custom";
+  /** Immutable estimate approval evidence used only by the Procurement calculation. */
+  customCostApproval?: CustomCostApprovalReference;
   key: string;
   sectionId: string;
   sectionLabel: string;
@@ -1641,7 +1647,8 @@ function approvedSnapshotLines(
   estimateVersion: number
 ): ApprovedProcurementSourceLine[] {
   if (!Array.isArray(value)) procurementLineageConflict();
-  const lines = value.map((line: Row, index: number) => {
+  const lines = value.flatMap((line: Row, index: number) => {
+    if (isFurnitureVisitFeeLine(line)) return [];
     const configured = line.source === "configuration";
     const catalogueId = configured ? requiredStoredText(line.catalogueId) : requiredStoredText(line.catalogueId).toUpperCase();
     const roomName = requiredStoredText(line.roomName);
@@ -1688,11 +1695,20 @@ function approvedSnapshotLines(
       line.selectedInHouseComponentIds.length > 50 || line.selectedInHouseComponentIds.some((id) => typeof id !== "string" || !id || id.length > 128) ||
       new Set(line.selectedInHouseComponentIds).size !== line.selectedInHouseComponentIds.length ||
       line.selectedInHouseComponentIds.length > 0 && line.pricingMode !== "in_house")) procurementLineageConflict();
-    return {
+    const customReference = isCustomCostLine(line) && line.rateSource === "designer_approved" ? line.customCostApproval : undefined;
+    const customCostApproval: CustomCostApprovalReference | undefined =
+      typeof customReference?.decisionId === "string" && customReference.decisionId.trim() === customReference.decisionId &&
+      customReference.decisionId.length > 0 && customReference.decisionId.length <= 500 &&
+      typeof customReference.sourceFingerprint === "string" && /^[a-f0-9]{64}$/u.test(customReference.sourceFingerprint)
+        ? { decisionId: customReference.decisionId, sourceFingerprint: customReference.sourceFingerprint }
+        : undefined;
+    return [{
       key,
       sectionId,
       sectionLabel,
       ...readApprovedEstimateSelection(line.classification, line.pricingMode),
+      ...(line.customizationType === "custom" ? { customizationType: "custom" as const } : {}),
+      ...(customCostApproval ? { customCostApproval } : {}),
       ...(configured ? {
         source: "configuration" as const,
         ...(line.modeTier === undefined ? {} : { modeTier: line.modeTier as KnowledgeModeTier }),
@@ -1727,7 +1743,7 @@ function approvedSnapshotLines(
       quantity,
       included,
       amountPaise
-    };
+    }];
   });
   if (firstDuplicate(lines.map((line) => line.key))) {
     procurementLineageConflict();

@@ -1,9 +1,11 @@
-/** Safe source for the separate Client acknowledgement; it never finalizes Design approval. */
+/** Safe source for the separate workflow completion; it never finalizes Design approval. */
 export interface WorkflowDesignPlanData {
   estimateId: string;
   projectId: string;
   designPlanStatus: string | null;
+  designPlanDesignerId?: string | null;
   designPlanVersion: number;
+  renderPreparationLayoutVersion?: number | null;
   commercialApprovedAt?: string | null;
   approvedAt: string | null;
   approvedById: string | null;
@@ -16,6 +18,10 @@ export interface WorkflowDesignPlanData {
     status: string; decision: string | null; decisionSource: string | null;
     decidedById: string | null; decidedByRole: string | null; decidedAt: string | null;
     submittedRevisionIds: string[];
+    submittedById?: string | null;
+    submittedAt?: string | null;
+    reviewContent?: "layouts" | "renders";
+    originalRenderPdf?: boolean;
     proof?: { estimateId: string; reviewRoundId: string; uploadedById: string; valid: boolean };
   }>;
   drawings: Array<{ id: string; revisions: Array<{ id: string; revisionNumber: number; reviewStatus: string; reviewerId: string | null; reviewedAt: string | null }> }>;
@@ -23,6 +29,8 @@ export interface WorkflowDesignPlanData {
 }
 
 export interface WorkflowSpacePlanningSource {
+  designPlanDesignerId?: string | null;
+  portalApproverId?: string | null;
   sourceIssue?: "source_conflict";
   estimateId: string;
   designPlanVersion: number;
@@ -30,11 +38,14 @@ export interface WorkflowSpacePlanningSource {
   totalImages: number;
   approvedImages: number;
   readyForCompletion: boolean;
+  submittedAt?: string;
+  layoutSubmittedAt?: string;
+  reviewStatus?: "draft" | "draft_renders" | "awaiting_designer_renders" | "awaiting_client_layout_review" | "awaiting_client_render_approval" | "changes_requested" | "approved";
   entryBlockingReasons: string[];
   blockingReasons: string[];
 }
 
-const validDate = (value: string | null): value is string => Boolean(value && Number.isFinite(Date.parse(value)));
+const validDate = (value?: string | null): value is string => Boolean(value && Number.isFinite(Date.parse(value)));
 const sourceConflict = "The current Design review source is unavailable or inconsistent. Reconcile the approved Design plan before continuing.";
 const reviewRequired = "Submit the current Design plan for Client review before completing this stage.";
 export function workflowSpacePlanningSource(data: WorkflowDesignPlanData): WorkflowSpacePlanningSource | null {
@@ -59,7 +70,7 @@ export function workflowSpacePlanningSource(data: WorkflowDesignPlanData): Workf
       !data.frozenAt && !data.approvedAt && !data.approvedById && !data.approvalSource && validFeedback && validDrawings;
     const entryBlockingReasons = preReview ? [] : assignmentPending ? ["Assign a Designer to the Design plan before uploading."] : [sourceConflict];
     return { ...(entryBlockingReasons.includes(sourceConflict) ? { sourceIssue: "source_conflict" as const } : {}), estimateId: data.estimateId, designPlanVersion: 0, reviewRoundId: null, totalImages: data.drawings.length, approvedImages: 0,
-      readyForCompletion: false, entryBlockingReasons, blockingReasons: preReview || assignmentPending ? [reviewRequired, ...(data.openFeedback ? ["Resolve the open plan feedback before completing this stage."] : [])] : [sourceConflict] };
+      readyForCompletion: false, ...(preReview ? { reviewStatus: "draft" as const } : {}), entryBlockingReasons, blockingReasons: preReview || assignmentPending ? [reviewRequired, ...(data.openFeedback ? ["Resolve the open plan feedback before completing this stage."] : [])] : [sourceConflict] };
   }
   const reasons: string[] = [];
   const entryBlockingReasons: string[] = [];
@@ -67,14 +78,16 @@ export function workflowSpacePlanningSource(data: WorkflowDesignPlanData): Workf
   const round = rounds.length === 1 ? rounds[0] : undefined;
   if (!Number.isSafeInteger(data.designPlanVersion) || data.designPlanVersion < 1 || !round || round.estimateId !== data.estimateId || round.projectId !== data.projectId || data.rounds.some(item => item.designPlanVersion > data.designPlanVersion) || !["in_progress", "changes_requested", "ready_for_client", "approved"].includes(data.designPlanStatus ?? "")) entryBlockingReasons.push(sourceConflict);
   if (entryBlockingReasons.length) reasons.push(sourceConflict);
-  const revisions = data.drawings.map(drawing => {
+  const currentRevisions = data.drawings.map(drawing => {
     const sorted = [...drawing.revisions].sort((a, b) => b.revisionNumber - a.revisionNumber);
     const latest = sorted[0];
     return latest && Number.isSafeInteger(latest.revisionNumber) && latest.revisionNumber > 0 && sorted.filter(row => row.revisionNumber === latest.revisionNumber).length === 1 ? latest : undefined;
   });
+  const revisions = round?.originalRenderPdf ? currentRevisions.filter(revision => revision && round.submittedRevisionIds.includes(revision.id)) : currentRevisions;
+  const total = round?.originalRenderPdf ? 1 : data.drawings.length;
   const approved = revisions.filter(revision => revision?.reviewStatus === "approved" && revision.reviewerId && validDate(revision.reviewedAt)).length;
-  const invalidDrawings = !data.drawings.length || new Set(data.drawings.map(row => row.id)).size !== data.drawings.length || revisions.some(row => !row);
-  if (invalidDrawings || approved !== data.drawings.length) reasons.push("Review and approve every current plan image before completing this stage.");
+  const invalidDrawings = !revisions.length || new Set(data.drawings.map(row => row.id)).size !== data.drawings.length || revisions.some(row => !row);
+  if (invalidDrawings || approved !== revisions.length) reasons.push("Review and approve every current plan image before completing this stage.");
   if (invalidDrawings) entryBlockingReasons.push(sourceConflict);
   const ids = revisions.flatMap(revision => revision ? [revision.id] : []);
   const invalidRevisionSet = Boolean(round && (!round.submittedRevisionIds.length || new Set(ids).size !== ids.length || new Set(round.submittedRevisionIds).size !== round.submittedRevisionIds.length));
@@ -88,5 +101,38 @@ export function workflowSpacePlanningSource(data: WorkflowDesignPlanData): Workf
   if (data.designPlanStatus !== "approved" || !evidenceValid || !validDate(data.approvedAt) || !validDate(data.frozenAt) || data.approvedAt !== data.frozenAt || data.approvedAt !== round?.decidedAt || data.approvedById !== round?.decidedById || data.approvalSource !== round?.decisionSource) reasons.push("The current Design plan needs its recorded approval before this stage can be completed.");
   if (data.designPlanStatus === "approved" && (!evidenceValid || !validDate(data.approvedAt) || !validDate(data.frozenAt) || data.approvedAt !== data.frozenAt || data.approvedAt !== round?.decidedAt || data.approvedById !== round?.decidedById || data.approvalSource !== round?.decisionSource)) entryBlockingReasons.push(sourceConflict);
   if (!Number.isSafeInteger(data.openFeedback) || data.openFeedback !== 0) reasons.push("Resolve the open plan feedback before completing this stage.");
-  return { ...(entryBlockingReasons.includes(sourceConflict) ? { sourceIssue: "source_conflict" as const } : {}), estimateId: data.estimateId, designPlanVersion: data.designPlanVersion, reviewRoundId: round?.id ?? null, totalImages: data.drawings.length, approvedImages: approved, readyForCompletion: reasons.length === 0 && entryBlockingReasons.length === 0, entryBlockingReasons: [...new Set(entryBlockingReasons)], blockingReasons: [...new Set(reasons)] };
+  const readyForCompletion = reasons.length === 0 && entryBlockingReasons.length === 0;
+  // A submitted round and its audit are committed together by prepareDesignReview.
+  // Check the exact revision set again before projecting the milestone as complete.
+  const pending = data.designPlanStatus === "ready_for_client" && round?.status === "pending" &&
+    !round.decision && !round.decisionSource && !round.decidedById && !round.decidedAt &&
+    !data.approvedAt && !data.approvedById && !data.approvalSource && !data.frozenAt &&
+    revisions.every(row => row?.reviewStatus === "submitted" && !row.reviewerId && !row.reviewedAt ||
+      row?.reviewStatus === "approved" && row.reviewerId && validDate(row.reviewedAt));
+  const submittedAt = entryBlockingReasons.length === 0 && !revisionSetChanged && round?.submittedById &&
+    (readyForCompletion || pending) && validDate(round.submittedAt) ? round.submittedAt : undefined;
+  const isLayoutRound = round?.reviewContent === "layouts";
+  const renderDraft = data.designPlanStatus === "in_progress" && (data.renderPreparationLayoutVersion === data.designPlanVersion || round?.originalRenderPdf);
+  const reviewStatus = entryBlockingReasons.length ? undefined :
+    renderDraft ? "draft_renders" :
+      readyForCompletion ? isLayoutRound ? "awaiting_designer_renders" : "approved" :
+        submittedAt && pending ? isLayoutRound ? "awaiting_client_layout_review" : "awaiting_client_render_approval" :
+          data.designPlanStatus === "changes_requested" ? "changes_requested" :
+            data.designPlanStatus === "in_progress" ? "draft" : undefined;
+  return { ...(entryBlockingReasons.includes(sourceConflict) ? { sourceIssue: "source_conflict" as const } : {}), estimateId: data.estimateId, designPlanDesignerId: data.designPlanDesignerId, portalApproverId: data.approvalSource === "client_portal" ? data.approvedById : undefined, designPlanVersion: data.designPlanVersion, reviewRoundId: round?.id ?? null, totalImages: total, approvedImages: round?.originalRenderPdf ? Number(readyForCompletion) : approved, readyForCompletion, ...(isLayoutRound ? { layoutSubmittedAt: submittedAt } : { submittedAt }), reviewStatus, entryBlockingReasons: [...new Set(entryBlockingReasons)], blockingReasons: [...new Set(reasons)] };
+}
+
+export function matchesSpacePlanningCompletion(
+  event: { actorId: string; actorRole: string; onBehalfOfClient?: boolean; data?: Record<string, unknown> },
+  approval: { estimateId: string; designPlanVersion: number; reviewRoundId: string },
+  completedAt: string,
+  clientId?: string,
+): boolean {
+  if (!event.actorId || event.onBehalfOfClient) return false;
+  const data = event.data;
+  const validActor = event.actorRole === "client" && event.actorId === clientId ||
+    event.actorRole === "designer" && event.actorId === data?.assignedDesignerId;
+  return validActor && data?.estimateId === approval.estimateId &&
+    data.designPlanVersion === approval.designPlanVersion &&
+    data.reviewRoundId === approval.reviewRoundId && data.completedAt === completedAt;
 }

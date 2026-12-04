@@ -6,16 +6,22 @@ import { hasFrontendPermission } from "../../auth/authorization";
 import { Button } from "../../components/ui/Button";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { DesignReviewCard } from "../admin/DesignPlanResponseInboxPage";
-import { getDesignPlanReviewTasks, projectWorkflowKeys } from "./projectWorkflowApi";
+import { getDesignPlanReviewTasks, projectWorkflowKeys, type DesignStageOperational } from "./projectWorkflowApi";
 import "./projectClientActions.css";
 
-export function ProjectClientActions({ projectId, hideWhenEmpty = false }: { projectId: string; hideWhenEmpty?: boolean }) {
+type PendingRender = Pick<NonNullable<DesignStageOperational["spacePlanning"]>, "estimateId" | "designPlanVersion" | "reviewRoundId">;
+
+export function ProjectClientActions({ projectId, hideWhenEmpty = false, pendingRender }: {
+  projectId: string;
+  hideWhenEmpty?: boolean;
+  pendingRender?: PendingRender;
+}) {
   const { authorization } = useAuth();
   if (!projectId || !hasFrontendPermission(authorization, "design.plan_response_tasks.read")) return null;
-  return <ProjectClientActionsContent key={projectId} projectId={projectId} hideWhenEmpty={hideWhenEmpty} />;
+  return <ProjectClientActionsContent key={projectId} projectId={projectId} hideWhenEmpty={hideWhenEmpty} pendingRender={pendingRender} />;
 }
 
-function ProjectClientActionsContent({ projectId, hideWhenEmpty }: { projectId: string; hideWhenEmpty: boolean }) {
+function ProjectClientActionsContent({ projectId, hideWhenEmpty, pendingRender }: { projectId: string; hideWhenEmpty: boolean; pendingRender?: PendingRender }) {
   const { user } = useAuth();
   const reviews = useQuery({
     queryKey: projectWorkflowKeys.projectReviews(projectId),
@@ -39,15 +45,20 @@ function ProjectClientActionsContent({ projectId, hideWhenEmpty }: { projectId: 
       </div>
       : <>
         {!pending.length ? !hideWhenEmpty ? <p className="project-client-actions__empty">No design reviews are awaiting a response.</p> : null : <ul className="project-client-actions__list">
-          {pending.map((task) => <li key={task.id}>
-            <details className="ui-expansion-panel project-client-actions__task">
-              <summary className="ui-expansion-trigger"><span><strong>Design plan v{task.designPlanVersion}</strong><span>{task.attachmentNames.length} plan attachment{task.attachmentNames.length === 1 ? "" : "s"} · Awaiting Client response</span></span><span className="project-client-actions__open">Open Client Task</span></summary>
-              <div className="project-client-actions__detail">
-                {user?.role === "client" ? <Link className="ui-button ui-button--primary" to={`/client/projects/${encodeURIComponent(projectId)}#design-review`}>Review design in Client portal</Link> : null}
-                <DesignReviewCard task={task} />
-              </div>
-            </details>
-          </li>)}
+          {pending.map((task) => {
+            const isRenderReview = pendingRender?.reviewRoundId === task.id && pendingRender.estimateId === task.estimateId &&
+              pendingRender.designPlanVersion === task.designPlanVersion;
+            return <li key={task.id}>
+              <details className="ui-expansion-panel project-client-actions__task">
+                <summary className="ui-expansion-trigger"><span><strong>Design plan v{task.designPlanVersion}</strong><span>{task.attachmentNames.length} plan attachment{task.attachmentNames.length === 1 ? "" : "s"} · Awaiting Client response</span></span><span className="project-client-actions__open">Open Client Task</span></summary>
+                <div className="project-client-actions__detail">
+                  {user?.role === "client" ? <Link className="ui-button ui-button--primary" to={`/client/projects/${encodeURIComponent(projectId)}#${isRenderReview ? "render-review" : "design-review"}`}>
+                    {isRenderReview ? "Review render PDF" : "Review design in Client portal"}</Link> : null}
+                  <DesignReviewCard task={task} />
+                </div>
+              </details>
+            </li>;
+          })}
         </ul>}
         {!hideWhenEmpty || history.length > 0 ? <details className="ui-expansion-panel project-client-actions__history">
           <summary className="ui-expansion-trigger">History <span>{history.length}</span></summary>

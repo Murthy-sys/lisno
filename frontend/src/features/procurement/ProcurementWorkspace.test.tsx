@@ -11,6 +11,7 @@ import type {
   ProcurementProject,
   Project
 } from "../../api/types";
+import type { ProcurementNotificationPage } from "../notifications/procurementNotificationApi";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 import { qaEmptyModeGroups } from "../../test/fixtures/enterpriseProcurementData";
@@ -160,7 +161,7 @@ const assignedProject: Project = {
   createdAt: "2026-10-13T00:00:00Z", updatedAt: "2026-10-13T00:00:00Z"
 };
 
-function installProcurementSession(projects: ProcurementProject[] = [procurementProject], assigned?: Project[]) {
+function installProcurementSession(projects: ProcurementProject[] = [procurementProject], assigned?: Project[], canReadAlerts = false) {
   tokenStorage.set("procurement-token");
   server.use(
     http.get("/api/v1/auth/me", () => HttpResponse.json({
@@ -177,6 +178,7 @@ function installProcurementSession(projects: ProcurementProject[] = [procurement
         policyVersion: AUTHORIZATION_POLICY_VERSION,
         permissions: [
           ...(assigned ? ["projects.list", "projects.read", "projects.design_workflow.read"] : []),
+          ...(canReadAlerts ? ["procurement.lifecycle.notifications.read"] : []),
           "identity.self.read",
           "identity.authorization.read",
           "workflow.tasks.read",
@@ -244,10 +246,34 @@ async function expectNoAxeViolations() {
 }
 
 describe("ProcurementWorkspace", () => {
+  it("shows unread procurement alerts in the inbox instead of on Projects", async () => {
+    installProcurementSession([procurementProject], undefined, true);
+    const amount = { dueDate: "2026-11-26", remainingPaise: 125_000, daysOverdue: 1, blockers: [] };
+    const page: ProcurementNotificationPage = {
+      items: [{
+        id: "unread-payment", projectId: "project-one", projectName: "Aurora Villa",
+        kind: "payment_overdue", entityId: "order-one", tab: "payments", title: "Vendor final payment",
+        message: "Payment overdue", createdAt: "2026-11-27T04:00:00Z", readAt: null, localDate: "2026-11-27",
+        status: "active", deepLink: "/procurement/projects/project-one?tab=payments&entityId=order-one",
+        responsibleName: null, snapshot: amount, current: amount
+      }],
+      total: 1, unreadCount: 1, limit: 20, offset: 0, serverNow: "2026-11-27T04:00:00Z",
+      health: { status: "healthy", channel: "internal_feed", cadenceSeconds: 60, targetDelaySeconds: 900, lastAttemptAt: null, lastSuccessAt: null, lastSweepAt: null, backlog: 0, failureCode: null }
+    };
+    server.use(http.get("/api/v1/procurement-lifecycle/notifications", () => HttpResponse.json({ data: page })));
+    renderApp(["/procurement"]);
+
+    expect(await screen.findByRole("article", { name: "Aurora Villa" })).toBeVisible();
+    const notifications = await screen.findByRole("button", { name: "Notifications, 1 unread" });
+    expect(screen.queryByRole("region", { name: "Procurement attention" })).not.toBeInTheDocument();
+    await userEvent.click(notifications);
+    expect(await screen.findByRole("button", { name: "Vendor final payment, unread. Open project" })).toBeVisible();
+  });
+
   it("lists mixed assigned and prepared projects with truthful financial scope and keyboard navigation", async () => {
     installProcurementSession([procurementProject], [assignedProject, { ...assignedProject, id: "project-one", name: "Aurora Villa" }]);
     const user = userEvent.setup();
-    renderApp(["/home"]);
+    renderApp(["/procurement"]);
     const assigned = await screen.findByRole("article", { name: "Cedar planning" });
     expect(within(assigned).getByText("Awaiting procurement preparation")).toBeVisible();
     expect(within(assigned).getByText("Project ID: Lisno000027")).toBeVisible();
@@ -268,7 +294,7 @@ describe("ProcurementWorkspace", () => {
   it("shows assigned project links if the optional preparation list fails without displaying portfolio amounts", async () => {
     installProcurementSession([], [assignedProject]);
     server.use(http.get("/api/v1/procurement/projects", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Preparation unavailable." } }, { status: 503 })));
-    renderApp(["/home"]);
+    renderApp(["/procurement"]);
     const row = await screen.findByRole("article", { name: "Cedar planning" });
     expect(within(row).getByText("Preparation status unavailable")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Procurement portfolio summary" })).not.toBeInTheDocument();
@@ -279,9 +305,9 @@ describe("ProcurementWorkspace", () => {
     installProcurementSession();
     const user = userEvent.setup();
 
-    const { router } = renderApp(["/home"]);
+    const { router } = renderApp(["/procurement"]);
 
-    const workspace = await screen.findByRole("region", { name: "Procurement" });
+    const workspace = await screen.findByRole("region", { name: "Projects" });
     const list = await within(workspace).findByRole("list", { name: "Projects with procurement preparation" });
     const row = within(list).getByRole("article", { name: "Aurora Villa" });
     expect(within(row).getByRole("heading", { name: "Aurora Villa" })).toBeVisible();
@@ -299,7 +325,7 @@ describe("ProcurementWorkspace", () => {
 
     expect(router.state.location.pathname).toBe("/procurement/projects/project-one");
     expect(await screen.findByRole("heading", { level: 1, name: "Aurora Villa" })).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Procurement" }))
+    expect(screen.queryByRole("region", { name: "Projects" }))
       .not.toBeInTheDocument();
   });
 
@@ -317,7 +343,7 @@ describe("ProcurementWorkspace", () => {
     };
     installProcurementSession([mismatched]);
 
-    renderApp(["/home"]);
+    renderApp(["/procurement"]);
 
     expect(await screen.findByText(/does not match this project, section, or Estimate item/i)).toBeVisible();
     expect(screen.queryByRole("link", { name: /View procurement items for/ })).not.toBeInTheDocument();
@@ -325,7 +351,7 @@ describe("ProcurementWorkspace", () => {
 
   it("renders empty and retryable error states without exposing stale projects", async () => {
     installProcurementSession([]);
-    const { unmount } = renderApp(["/home"]);
+    const { unmount } = renderApp(["/procurement"]);
     expect(await screen.findByText(/Projects appear when you are assigned/i)).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Procurement items" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add item" })).not.toBeInTheDocument();
@@ -335,7 +361,7 @@ describe("ProcurementWorkspace", () => {
     server.use(http.get("/api/v1/procurement/projects", () => HttpResponse.json({
       error: { code: "PROCUREMENT_UNAVAILABLE", message: "Procurement is temporarily unavailable." }
     }, { status: 503 })));
-    renderApp(["/home"]);
+    renderApp(["/procurement"]);
     expect(await screen.findByText("Procurement is temporarily unavailable.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     expect(screen.queryByRole("heading", { name: "Aurora Villa" })).not.toBeInTheDocument();
@@ -409,7 +435,6 @@ describe("ProcurementProjectPage", () => {
     const user = userEvent.setup();
     renderApp(["/procurement/projects/project-one"]);
 
-    await user.click(await screen.findByRole("button", { name: "By execution mode" }));
     expect(await screen.findByRole("heading", { name: "Main baskets" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Project baskets" })).toBeVisible();
     expect(screen.queryByText("History and open purchase requests")).not.toBeInTheDocument();
@@ -420,7 +445,6 @@ describe("ProcurementProjectPage", () => {
 
     await user.click(screen.getByRole("link", { name: "Back to projects" }));
     await user.click(await screen.findByRole("link", { name: "View procurement items for Aurora Villa" }));
-    await user.click(await screen.findByRole("button", { name: "By execution mode" }));
     expect(await screen.findByRole("heading", { name: "Main baskets" })).toBeVisible();
     expect(screen.queryByText("History and open purchase requests")).not.toBeInTheDocument();
     expect(screen.queryByText("Existing vendor work progress")).not.toBeInTheDocument();

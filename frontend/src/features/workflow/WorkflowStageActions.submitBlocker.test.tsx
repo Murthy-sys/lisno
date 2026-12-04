@@ -44,11 +44,11 @@ async function open(user: ReturnType<typeof userEvent.setup>, action = scopeActi
 }
 const footer = () => within(document.querySelector<HTMLElement>(".workflow-stage-actions__submit-footer")!);
 async function fill(user: ReturnType<typeof userEvent.setup>) {
-  await screen.findAllByRole("option", { name: /Points/ });
   await openFurnitureItem(user, "Living room", "Switch points");
+  await screen.findAllByRole("option", { name: /Points/ });
   const dimensions = within(screen.getByRole("group", { name: "Wardrobe measurements" }));
   for (const [name, value] of [["Length", "1800"], ["Width", "600"]]) await user.type(dimensions.getByRole("spinbutton", { name }), value!);
-  await user.selectOptions(dimensions.getByRole("combobox", { name: "UOM" }), "uom-mm");
+  await user.selectOptions(dimensions.getByRole("combobox", { name: "Dimension unit" }), "mm");
   const points = within(screen.getByRole("group", { name: "Switch points measurements" }));
   await user.type(points.getByRole("spinbutton", { name: "Number of points" }), "9");
   await user.selectOptions(points.getByRole("combobox", { name: "UOM" }), "uom-pts");
@@ -58,9 +58,9 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
 function expectDraft(fileInput: HTMLElement) {
   expect(screen.getByRole("spinbutton", { name: "Length" })).toHaveValue(1800);
   expect(screen.getByRole("spinbutton", { name: "Width" })).toHaveValue(600);
-  expect(screen.queryByRole("spinbutton", { name: "Height" })).not.toBeInTheDocument();
+  expect(screen.getByRole("spinbutton", { name: "Height" })).not.toBeRequired();
   expect(screen.getByRole("spinbutton", { name: "Number of points" })).toHaveValue(9);
-  expect(screen.getAllByRole("combobox", { name: "UOM" }).map((item) => (item as HTMLSelectElement).value)).toEqual(["uom-mm", "uom-pts"]);
+  expect(screen.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-pts");
   expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("Measured at site.");
   expect(screen.getByLabelText(/Furniture dimensions document/)).toBe(fileInput);
   expect((fileInput as HTMLInputElement).files?.[0]).toBe(proof);
@@ -157,7 +157,8 @@ describe("Furniture submission blocker guidance", () => {
     setup(fixture(scopeAction, [])); const user = userEvent.setup(); await open(user);
     const submit = footer().getByRole("button", { name: scopeAction.label });
     await waitFor(() => expect(submit).toBeEnabled());
-    await user.click(screen.getAllByRole("button", { name: "Add UOM" })[0]!);
+    await openFurnitureItem(user, "Living room", "Switch points");
+    await user.click(screen.getByRole("button", { name: "Add UOM" }));
     expect(submit).toBeDisabled();
     expect(submit).toHaveAccessibleDescription("Finish adding the UOM or close the Add UOM panel before submitting.");
     await user.click(within(screen.getByRole("dialog", { name: "Add UOM" })).getByRole("button", { name: "Cancel" }));

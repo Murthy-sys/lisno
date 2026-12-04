@@ -79,6 +79,7 @@ export interface EstimatePublicationService {
 }
 
 export interface PublicationEstimate {
+  clientFurnitureVisitFee?: import("../contracts/furniture-visit-fee.js").ClientFurnitureVisitFee;
   estimation?: EstimationLifecycle;
   _id: string;
   leadId: string;

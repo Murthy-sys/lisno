@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { CustomCostInputs } from "../src/contracts/estimate-custom-costing.js";
 import { createKnowledgeRevisionDigest } from "../src/domain/ai-estimator-knowledge-completeness.js";
 import { AI_ESTIMATOR_KNOWLEDGE_SECTION_KEYS } from "../src/domain/ai-estimator-knowledge.js";
 import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnowledgeMainLine.js";
@@ -10,6 +11,7 @@ import { AiEstimatorKnowledgeTaxVersionModel } from "../src/models/AiEstimatorKn
 import { AiEstimatorKnowledgeUomModel } from "../src/models/AiEstimatorKnowledgeUom.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
+import { EstimateCustomCostDecisionModel } from "../src/models/EstimateCustomCostDecision.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { ProjectPurchaseOrderModeDecisionModel, ProjectPurchaseOrderModeDecisionReceiptModel } from "../src/models/ProjectPurchaseOrderModeDecision.js";
@@ -274,6 +276,122 @@ function projectRateInput(basket: Awaited<ReturnType<ReturnType<typeof createPro
     expectedEstimateSource: basket.estimateSource,
     expectedPreparationDigest: basket.preparationDigest, idempotencyKey };
 }
+
+async function seedDesignerCost(costs: CustomCostInputs, approvedFields: Record<string, unknown> = {}) {
+  const decisionId = "designer-approved-cost";
+  const sourceFingerprint = "f".repeat(64);
+  await EstimateCustomCostDecisionModel.create({ _id: decisionId, estimateId: expectedEstimateSource.estimateId,
+    lineId: "approved-line", roomId: "room-a", mainLineId: "line-a", assignmentVersion: 1, lineVersion: 1,
+    designerId: other.id, designerName: other.name, action: "approved", sourceFingerprint, costs,
+    selling: { amountPaise: 100_000, ratePaise: 50_000 }, occurredAt: at,
+    idempotencyKey: "designer-fixture-key", payloadDigest: "a".repeat(64) });
+  await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+    { $set: Object.fromEntries(Object.entries({ ...approvedFields, customizationType: "custom",
+      rateSource: "designer_approved", customCostApproval: { decisionId, sourceFingerprint }
+    }).map(([key, value]) => [`estimateSnapshot.lineItems.0.${key}`, value])) });
+}
+
+describe("Designer-approved Custom bidding bases", () => {
+  it("prices a fractional Custom quantity at the frozen Designer rate in a mixed basket and blocks manual replacement", async () => {
+    await configureProjectRateFixture();
+    const baskets = createProcurementBasketService();
+    const original = await baskets.get(buyer, "mode-project", "basket-a");
+    await projectRates.save(buyer, "mode-project", "basket-a", projectRateInput(original, 8_000, 0, "before-custom-rate"));
+    const first = (await EstimateClientReviewRoundModel.findById("mode-round").lean())!.estimateSnapshot.lineItems[0]!;
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" }, { $push: {
+      "estimateSnapshot.lineItems": { ...first, id: "standard-line", customizationType: "standard",
+        amount: 400, amountPaise: 40_000 }
+    }, $set: { "estimateSnapshot.subtotal": 1_400, "estimateSnapshot.subtotalPaise": 140_000,
+      "estimateSnapshot.gst": 252, "estimateSnapshot.gstPaise": 25_200,
+      "estimateSnapshot.total": 1_652, "estimateSnapshot.totalPaise": 165_200 } });
+    await seedDesignerCost({ kind: "unit", baseCostPaise: 31_000 }, { quantity: 0.5 });
+    const approved = await EstimateClientReviewRoundModel.findById("mode-round").lean();
+    const basket = await baskets.get(buyer, "mode-project", "basket-a");
+    const line = basket.lines.find(row => row.sourceLineItemKey === "approved-line")!;
+    const quantity = "0.5";
+    const mode = "sub_vendor";
+    const preview = await service.preview(buyer, "mode-project", { estimateSource: expectedEstimateSource,
+      sourceLineItemKey: line.sourceLineItemKey, expectedVersion: 1, mode, quantity, discountBps: 0, markupBasis: "starting" });
+    expect(preview.preview).toMatchObject({ quantity, baseCostPaise: 15_500, adjustedCostPaise: 17_050,
+      settings: { scopes: [{ baseRatePaise: 31_000 }] } });
+    for (const [key, version, lineQuantity] of [[line.sourceLineItemKey, 1, quantity], ["standard-line", 0, "1"]] as const) {
+      await service.save(buyer, "mode-project", { sourceLineItemKey: key, expectedVersion: version,
+        expectedEstimateSource, expectedRevisionDigest: line.mode!.revision!.contentDigest,
+        idempotencyKey: `mixed-designer-bid-${key}`, mode, quantity: lineQuantity,
+        discountBps: 0, markupBasis: "starting", exceptionReason: null });
+    }
+    const saved = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(saved).toMatchObject({ approvedEstimatePaise: 140_000, boqReady: true,
+      standardCost: { complete: true, totalPaise: 25_300 } });
+    expect(saved.lines).toMatchObject([
+      { sourceLineItemKey: "approved-line", baseUnitRatePaise: 31_000, projectRate: { version: 0, overridePaise: null },
+        standardCost: { adjustedCostPaise: 17_050 } },
+      { sourceLineItemKey: "standard-line", baseUnitRatePaise: 7_500, standardCost: { adjustedCostPaise: 8_250 } }
+    ]);
+    await expect(projectRates.save(buyer, "mode-project", "basket-a",
+      projectRateInput(saved, 9_000, 1, "blocked-custom-rate")))
+      .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_CUSTOM_BASE_RATE_READ_ONLY" });
+    expect(await ProcurementBasketBaseRateModel.findOne({ sourceLineItemKey: "approved-line" }).lean())
+      .toMatchObject({ overridePaise: 8_000, version: 1 });
+    const vendorLines = buildBasketBoqLines(saved, saved.lines.map(row => ({ sourceLineItemKey: row.sourceLineItemKey,
+      scopeType: "execution", targetDate: "2026-12-01", deliveryLocation: "Site" })));
+    expect(vendorLines).toMatchObject([{ approvedQuoteAmountPaise: 100_000, quantityMilliUnits: 500 },
+      { approvedQuoteAmountPaise: 40_000, quantityMilliUnits: 1_000 }]);
+    expect(JSON.stringify(vendorLines)).not.toMatch(/designer-approved-cost|31000|baseRate|sourceFingerprint/u);
+    expect(await EstimateClientReviewRoundModel.findById("mode-round").lean()).toEqual(approved);
+  });
+
+  it("does not substitute Configuration for missing or mismatched Custom approval evidence", async () => {
+    await enableSavedSubVendorScope();
+    await useExecutionSource();
+    await seedDesignerCost({ kind: "unit", baseCostPaise: 31_000 });
+    const previewInput = { estimateSource: expectedEstimateSource, sourceLineItemKey: "approved-line",
+      expectedVersion: 0, mode: "sub_vendor" as const, quantity: "2", discountBps: 0, markupBasis: "starting" as const };
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+      { $set: { "estimateSnapshot.lineItems.0.customCostApproval.sourceFingerprint": "b".repeat(64) } });
+    expect(await service.preview(buyer, "mode-project", previewInput))
+      .toMatchObject({ preview: null, issues: [{ code: "CUSTOM_PROCUREMENT_COST_UNAVAILABLE" }] });
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+      { $unset: { "estimateSnapshot.lineItems.0.customCostApproval": "" } });
+    const basket = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    expect(basket).toMatchObject({ boqReady: false, lines: [{ baseUnitRatePaise: null, mode: { state: "unavailable" } }] });
+    await expect(service.save(buyer, "mode-project", { expectedEstimateSource, sourceLineItemKey: "approved-line",
+      expectedVersion: 0, mode: null, quantity: null, idempotencyKey: "custom-evidence-exception",
+      exceptionReason: "Reason must not bypass a missing Designer approval." }))
+      .rejects.toMatchObject({ code: "PURCHASE_ORDER_MODE_EXCEPTION_NOT_ALLOWED" });
+  });
+
+  it("prices the exact approved In-house components even when Configuration lacks the underlying shared cost", async () => {
+    const { AiEstimatorKnowledgeBasketModel } = await import("../src/models/AiEstimatorKnowledgeBasket.js");
+    const { AiEstimatorKnowledgeSubBasketModel } = await import("../src/models/AiEstimatorKnowledgeSubBasket.js");
+    await AiEstimatorKnowledgeBasketModel.collection.insertOne(
+      { _id: "custom-component-basket", name: "Component basket", status: "active", version: 1 } as never);
+    await AiEstimatorKnowledgeSubBasketModel.collection.insertMany(["custom-a", "custom-b"].map(id => ({
+      _id: id, basketId: "custom-component-basket", name: id, status: "active"
+    })) as never[]);
+    const { baseRatePaise: _sharedRate, ...policy } = settings;
+    const component = (id: string) => ({ id, basketId: "custom-component-basket", subBasketId: id,
+      inclusions: [], exclusions: [], labor: policy, material: policy });
+    await saveCurrentDraft({ ...advanced, inHouseComponents: [component("custom-a"), component("custom-b")],
+      inHouseUsage: "execution", inHousePresetComponentIds: ["custom-a", "custom-b"] });
+    await seedDesignerCost({ kind: "components", components: [
+      { componentId: "custom-b", laborCostPaise: 3_000, materialCostPaise: 4_000 },
+      { componentId: "custom-a", laborCostPaise: 1_000, materialCostPaise: 2_000 }
+    ] }, { pricingMode: "in_house", selectedInHouseComponentIds: ["custom-a", "custom-b"] });
+    const request = { estimateSource: expectedEstimateSource, sourceLineItemKey: "approved-line", expectedVersion: 0,
+      mode: "in_house" as const, quantity: "2", discountBps: 0, markupBasis: "starting" as const };
+    const preview = await service.preview(buyer, "mode-project", request);
+    expect(preview).toMatchObject({ issues: [], preview: { baseCostPaise: 20_000, adjustedCostPaise: 22_000,
+      settings: { scopes: [{ componentId: "custom-a", baseRatePaise: 1_000 }, { componentId: "custom-a", baseRatePaise: 2_000 },
+        { componentId: "custom-b", baseRatePaise: 3_000 }, { componentId: "custom-b", baseRatePaise: 4_000 }] } } });
+    expect(await service.preview(buyer, "mode-project", { ...request, mode: "sub_vendor" }))
+      .toMatchObject({ preview: null, issues: [{ code: "CUSTOM_PROCUREMENT_COST_MODE_UNAVAILABLE" }] });
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+      { $set: { "estimateSnapshot.lineItems.0.selectedInHouseComponentIds": ["custom-a"] } });
+    expect(await service.preview(buyer, "mode-project", request))
+      .toMatchObject({ preview: null, issues: [{ code: "CUSTOM_PROCUREMENT_COST_MODE_UNAVAILABLE" }] });
+  });
+});
 
 describe("project-only Standard Main Basket Base amount", () => {
   it("saves, isolates, clears and recalculates a POP rate from pinned low-quantity settings", async () => {
@@ -630,20 +748,73 @@ describe("pinned mode resolution and price references", () => {
       preview: { adjustedCostPaise: 22_000 } });
   });
 
-  it.each(["active", "draft"])("blocks Work pricing for a Material %s revision and preserves the approved source", async (status) => {
-    const beforeSource = structuredClone(source);
-    const proposals = new Map([["approved-line", { mode: "pmc" as const, quantity: "2", discountBps: 0,
-      markupBasis: "starting" as const, exceptionReason: null }]]);
-    let revisionId = "revision-a";
-    if (status === "draft") { await saveCurrentDraft(advanced); revisionId = "revision-b"; }
-    const before = await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", source, session, { at, proposals }));
-    expect(before.get("approved-line")).toMatchObject({ state: "ready", preview: { adjustedCostPaise: 22_000 } });
-    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId }, { $set: { category: "material" } });
-    const after = await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", source, session, { at, proposals }));
-    expect(after.get("approved-line")).toMatchObject({ state: "unavailable", options: [], preview: null,
-      revision: { id: revisionId }, issues: [{ code: "CONFIGURATION_MATERIAL_NOT_SUPPORTED" }] });
-    expect(source).toEqual(beforeSource);
-    expect(await AiEstimatorKnowledgeSectionModel.countDocuments({ revisionId, sectionKey: "advanced" })).toBe(1);
+  it.each([
+    { status: "active", revisionId: "revision-a", baseRatePaise: 10_000, adjustedCostPaise: 22_000 },
+    { status: "draft", revisionId: "revision-b", baseRatePaise: 12_500, adjustedCostPaise: 27_500 }
+  ] as const)("uses the current Material $status revision's Work pricing and preserves dispatch rules", async ({
+    status, revisionId, baseRatePaise, adjustedCostPaise
+  }) => {
+    await enableSavedSubVendorScope();
+    await useExecutionSource();
+    const materialItems = [{ id: "material-a", pricePaise: 98_765, packSize: "Box of 12" }];
+    if (status === "draft") {
+      await saveCurrentDraft({ ...advanced, subVendorMarginBps: 3_000,
+        modeCalculations: { ...advanced.modeCalculations, sub_vendor: { ...settings, baseRatePaise } } });
+    }
+    const sections = await AiEstimatorKnowledgeSectionModel.find({ revisionId }).lean();
+    const contentDigest = createKnowledgeRevisionDigest({ mainLineId: "line-a", revisionNumber: status === "active" ? 1 : 2,
+      category: "material", materialItems,
+      sections: sections.map(row => ({ sectionKey: row.sectionKey, applicability: row.applicability, payload: row.payload })) });
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: revisionId },
+      { $set: { category: "material", materialItems, ...(status === "active" ? { contentDigest } : {}) } });
+    const approvedRound = await EstimateClientReviewRoundModel.findById("mode-round").lean();
+    const estimate = await EstimateModel.findById("mode-estimate").select("lineItems subtotal gst total").lean();
+    const choice = { sourceLineItemKey: "approved-line", expectedVersion: 0, mode: "sub_vendor" as const,
+      quantity: "2", discountBps: 0, markupBasis: "starting" as const };
+    const preview = await service.preview(buyer, "mode-project", { ...choice, estimateSource: expectedEstimateSource });
+    expect(preview).toMatchObject({ revision: { id: revisionId, status, contentDigest }, issues: [],
+      preview: { mode: "sub_vendor", baseCostPaise: baseRatePaise * 2, adjustedCostPaise } });
+    expect(preview.integrity).toBeUndefined();
+    const decision = await service.save(buyer, "mode-project", { ...choice,
+      expectedEstimateSource, expectedRevisionDigest: contentDigest, idempotencyKey: `material-work-${status}`, exceptionReason: null });
+    expect(decision).toMatchObject({ mode: "sub_vendor", revisionId, revisionDigest: contentDigest });
+    const basket = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    expect(basket).toMatchObject({ boqReady: status === "active", approvedEstimatePaise: 100_000,
+      lines: [{ mode: { state: "ready", issues: [], revision: { id: revisionId, status },
+        preview: { mode: "sub_vendor", adjustedCostPaise } } }] });
+    if (status === "draft") {
+      expect(() => buildBasketBoqLines(basket, [{ sourceLineItemKey: "approved-line",
+        description: "POP", quantityMilliUnits: 2_000, scopeType: "execution",
+        targetDate: "2026-12-01", deliveryLocation: "Site" }]))
+        .toThrowError(expect.objectContaining({ code: "PROCUREMENT_BASKET_MODE_REQUIRED" }));
+    }
+    expect(await EstimateClientReviewRoundModel.findById("mode-round").lean()).toEqual(approvedRound);
+    expect(await EstimateModel.findById("mode-estimate").select("lineItems subtotal gst total").lean()).toEqual(estimate);
+  });
+
+  it("keeps a Material draft without Work pricing blocked despite a valid active Work rate", async () => {
+    await enableSavedSubVendorScope();
+    await useExecutionSource();
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" }, { $set: {
+      "estimateSnapshot.selectedMainBasketIds": ["basket-a"],
+      "estimateSnapshot.selectedMainBasketClassifications": [{ mainBasketId: "basket-a", classification: "standard" }]
+    } });
+    await saveSubVendorDecision();
+    const baskets = createProcurementBasketService();
+    const active = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(active.lines[0]).toMatchObject({ baseUnitRatePaise: 10_000,
+      mode: { revision: { id: "revision-a", status: "active" } } });
+    await saveCurrentDraft(advanced);
+    await AiEstimatorKnowledgeRevisionModel.collection.updateOne({ _id: "revision-b" }, { $set: {
+      category: "material", materialItems: [{ id: "material-a", pricePaise: 98_765, packSize: "Box of 12" }]
+    } });
+    const draft = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(draft).toMatchObject({ boqReady: false, lines: [{ baseUnitRatePaise: null,
+      standardCost: { issues: [{ code: "MODE_NOT_CONFIGURED" }] },
+      mode: { state: "unavailable", options: [], preview: null, revision: { id: "revision-b", status: "draft" } } }] });
+    const preview = await service.preview(buyer, "mode-project", { sourceLineItemKey: "approved-line", expectedVersion: 1,
+      estimateSource: expectedEstimateSource, mode: "sub_vendor", quantity: "2", discountBps: 0, markupBasis: "starting" });
+    expect(preview).toMatchObject({ revision: { id: "revision-b" }, preview: null, issues: [{ code: "MODE_NOT_CONFIGURED" }] });
   });
 
   it.each(["pmc", "sub_vendor"] as const)("matches the activated digest for Mongoose-minimized empty sections in %s and detects later content changes", async mode => {
@@ -718,10 +889,10 @@ describe("pinned mode resolution and price references", () => {
       lines: [{ mode: { executionPolicy: { intent: "pmc", allowedModes: ["pmc"] } } }] });
     await service.save(buyer, "mode-project", { sourceLineItemKey: "approved-line", expectedVersion: 0,
       expectedEstimateSource, expectedRevisionDigest: revisionDigest, idempotencyKey: "saved-pmc-choice-001",
-      mode: "pmc", quantity: "3", discountBps: 0, markupBasis: "starting", exceptionReason: null });
+      mode: "pmc", quantity: "2", discountBps: 0, markupBasis: "starting", exceptionReason: null });
     const saved = await baskets.get(buyer, "mode-project", "basket-a");
-    expect(saved).toMatchObject({ boqReady: true, standardCost: { totalPaise: 30000, provisional: false },
-      lines: [{ standardCost: { state: "saved", mode: "pmc", calculationQuantity: "3" } }] });
+    expect(saved).toMatchObject({ boqReady: true, standardCost: { totalPaise: 22000, provisional: false },
+      lines: [{ standardCost: { state: "saved", mode: "pmc", calculationQuantity: "2" } }] });
     expect(saved.preparationDigest).not.toBe(before.preparationDigest);
     await changeSavedPmcRateWithoutTimestamp(12500);
     const stale = await baskets.get(buyer, "mode-project", "basket-a");
@@ -974,10 +1145,9 @@ describe("read-only procurement mode preview", () => {
     expect(await AuditEventModel.countDocuments()).toBe(0);
   });
 
-  it("returns line issues without a provisional amount and rejects stale source or decision versions", async () => {
-    const invalid = await service.preview(buyer, "mode-project", { ...previewInput, quantity: "2.001" });
-    expect(invalid).toMatchObject({ preview: null, scopes: [],
-      issues: [{ code: "INVALID_QUANTITY_PRECISION" }] });
+  it("rejects quantities outside approved precision and rejects stale source or decision versions", async () => {
+    await expect(service.preview(buyer, "mode-project", { ...previewInput, quantity: "2.001" }))
+      .rejects.toMatchObject({ status: 422, code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH" });
     await expect(service.preview(buyer, "mode-project", { ...previewInput,
       estimateSource: { ...previewInput.estimateSource, estimateReviewRoundId: "old-round" } }))
       .rejects.toMatchObject({ status: 409, code: "PURCHASE_ORDER_MODE_SOURCE_CONFLICT" });
@@ -987,6 +1157,13 @@ describe("read-only procurement mode preview", () => {
     await expect(service.preview(client, "mode-project", previewInput)).rejects.toMatchObject({ status: 403 });
     expect(await ProjectPurchaseOrderModeDecisionModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
+  });
+
+  it("blocks calculations when the approved quantity exceeds its saved unit precision", async () => {
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+      { $set: { "estimateSnapshot.lineItems.0.quantity": 2.001 } });
+    const preview = await service.preview(buyer, "mode-project", previewInput);
+    expect(preview).toMatchObject({ preview: null, scopes: [], issues: [{ code: "APPROVED_QUANTITY_UNAVAILABLE" }] });
   });
 });
 
@@ -1160,8 +1337,8 @@ describe("transactional procurement mode decisions", () => {
       .rejects.toMatchObject({ status: 409, code: "PURCHASE_ORDER_MODE_VERSION_CONFLICT" });
     expect(await AuditEventModel.countDocuments({ action: "project_purchase_order_mode_decision_saved" })).toBe(1);
     const second = await service.save(buyer, "mode-project", { ...save, expectedVersion: 1,
-      idempotencyKey: "mode-decision-0003", quantity: "2.25" });
-    expect(second).toMatchObject({ version: 2, quantity: "2.25" });
+      idempotencyKey: "mode-decision-0003", quantity: "2.00", discountBps: 250 });
+    expect(second).toMatchObject({ version: 2, quantity: "2", discountBps: 250 });
     expect(await ProjectPurchaseOrderModeDecisionModel.countDocuments({ projectId: "mode-project" })).toBe(1);
     expect(await ProjectPurchaseOrderModeDecisionReceiptModel.countDocuments({ projectId: "mode-project" })).toBe(2);
     const configurationAfter = await Promise.all([
@@ -1175,6 +1352,65 @@ describe("transactional procurement mode decisions", () => {
       status: "pending_approval" });
     await expect(service.save(buyer, "mode-project", { ...save, expectedVersion: 2,
       idempotencyKey: "mode-decision-0004" })).rejects.toMatchObject({ status: 409, code: "PURCHASE_ORDER_MODE_REQUEST_PENDING" });
+  });
+
+  it("uses the approved fractional quantity and rejects a changed quantity at either service entry point", async () => {
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" },
+      { $set: { "estimateSnapshot.lineItems.0.quantity": 2.5 } });
+    const approved = await EstimateClientReviewRoundModel.findById("mode-round").lean();
+    const previewInput = { estimateSource: expectedEstimateSource, sourceLineItemKey: save.sourceLineItemKey,
+      expectedVersion: 0, mode: save.mode, quantity: "2.50", discountBps: 0, markupBasis: save.markupBasis };
+    const preview = await service.preview(buyer, "mode-project", previewInput);
+    expect(preview.preview).toMatchObject({ quantity: "2.5", baseCostPaise: 25_000 });
+    for (const quantity of ["2", "2.51"]) {
+      await expect(service.preview(buyer, "mode-project", { ...previewInput, quantity }))
+        .rejects.toMatchObject({ status: 422, code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH" });
+      await expect(service.save(buyer, "mode-project", { ...save, quantity }))
+        .rejects.toMatchObject({ status: 422, code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH" });
+    }
+    expect(await ProjectPurchaseOrderModeDecisionModel.countDocuments()).toBe(0);
+    expect(await ProjectPurchaseOrderModeDecisionReceiptModel.countDocuments()).toBe(0);
+    const saved = await service.save(buyer, "mode-project", { ...save, quantity: "2.50" });
+    expect(saved).toMatchObject({ version: 1, quantity: "2.5" });
+    expect(await EstimateClientReviewRoundModel.findById("mode-round").lean()).toEqual(approved);
+  });
+
+  it("requires reconfirming an older decision at the approved quantity before new BOQ dispatch", async () => {
+    const first = await service.save(buyer, "mode-project", save);
+    await ProjectPurchaseOrderModeDecisionModel.collection.updateOne({ _id: first.id }, { $set: { quantity: "1" } });
+    const baskets = createProcurementBasketService();
+    const stale = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(stale).toMatchObject({ boqReady: false, workingTotalComplete: false, adjustedCostPaise: 0, lines: [{
+      approvedQuantity: "2", baseUnitRatePaise: null, mode: {
+        state: "unavailable", issues: [{ code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH" }], preview: null,
+        decision: { id: first.id, version: first.version, quantity: "1" },
+        options: [{ key: "pmc" }], availability: expect.arrayContaining([{ key: "pmc", label: "PMC", available: true, issues: [] }])
+      }
+    }] });
+    expect(() => buildBasketBoqLines(stale, [{ sourceLineItemKey: save.sourceLineItemKey,
+      description: "POP", quantityMilliUnits: 2000, scopeType: "execution", targetDate: "2026-12-01", deliveryLocation: "Site" }]))
+      .toThrowError(expect.objectContaining({ code: "PROCUREMENT_BASKET_MODE_REQUIRED" }));
+    expect((await ProjectPurchaseOrderModeDecisionModel.findById(first.id).lean())?.quantity).toBe("1");
+
+    const preview = await service.preview(buyer, "mode-project", {
+      estimateSource: expectedEstimateSource, sourceLineItemKey: save.sourceLineItemKey,
+      expectedVersion: first.version, mode: save.mode, quantity: "2", discountBps: 0, markupBasis: save.markupBasis
+    });
+    expect(preview.preview).toMatchObject({ quantity: "2", adjustedCostPaise: 22_000 });
+    await service.save(buyer, "mode-project", { ...save, expectedVersion: first.version, idempotencyKey: "reconfirm-qty-001" });
+    expect(await baskets.get(buyer, "mode-project", "basket-a")).toMatchObject({ boqReady: true, adjustedCostPaise: 22_000,
+      lines: [{ mode: { decision: { id: first.id, version: 2, quantity: "2" } } }] });
+  });
+
+  it("keeps a frozen issued BOQ and older decision intact while rejecting a new confirmation", async () => {
+    const first = await service.save(buyer, "mode-project", save);
+    await ProjectPurchaseOrderModeDecisionModel.collection.updateOne({ _id: first.id }, { $set: { quantity: "1" } });
+    await createFrozenModeEnquiry("quantity-history", "issued");
+    const history = await ProcurementBasketBoqRevisionModel.findById("quantity-history-boq").lean();
+    await expect(service.save(buyer, "mode-project", { ...save, expectedVersion: first.version, idempotencyKey: "issued-qty-001" }))
+      .rejects.toMatchObject({ status: 409, code: "PROCUREMENT_EXECUTION_MODE_LOCKED" });
+    expect(await ProcurementBasketBoqRevisionModel.findById("quantity-history-boq").lean()).toEqual(history);
+    expect((await ProjectPurchaseOrderModeDecisionModel.findById(first.id).lean())?.quantity).toBe("1");
   });
 
   it("permits a reasoned historical exception when the pinned revision is missing, then a versioned clear", async () => {

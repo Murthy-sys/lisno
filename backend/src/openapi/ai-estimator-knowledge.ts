@@ -45,6 +45,12 @@ const admin = "/admin/ai-estimator-knowledge";
 const masterFamilies = ["uoms", "vendors", "taxes", "priorities", "surfaces", "modes"] as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, OpenApiObject>> = {
+  [`PATCH ${procurementMaterial}/material-types/:materialTypeId`]: jsonRequest("MaterialTypeLabelUpdate"),
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/material-items/:itemId/vendor-prices`]: jsonRequest("MaterialVendorPriceUpsert"),
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-items/:itemId/consumption`]: jsonRequest("MaterialConsumptionUpdate"),
+  [`POST ${procurementMaterial}/material-types/:materialTypeId/specifications`]: jsonRequest("MaterialSpecificationCommand"),
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/preview`]: jsonRequest("MaterialWorkbookCommand"),
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/apply`]: jsonRequest("MaterialWorkbookApply"),
   [`POST ${procurementMaterial}/material-options`]: jsonRequest("KnowledgeMaterialOptionCreateRequest"),
   [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: jsonRequest("ProcurementMaterialUpdateRequest"),
   [`POST ${admin}/material-options`]: jsonRequest("KnowledgeMaterialOptionCreateRequest"),
@@ -96,12 +102,22 @@ export const AI_ESTIMATOR_KNOWLEDGE_REQUEST_BODIES: Readonly<Record<string, Open
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, string>> = {
+  [`PATCH ${procurementMaterial}/material-types/:materialTypeId`]: "KnowledgeMaterialOption",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/material-items/:itemId/vendor-prices`]: "MaterialVendorPriceList",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/material-items/:itemId/vendor-prices`]: "MaterialVendorPriceList",
   [`GET ${procurementMaterial}/baskets`]: "KnowledgeBasketPage",
   [`GET ${procurementMaterial}/baskets/:basketId/sub-baskets`]: "KnowledgeSubBasketPage",
   [`GET ${procurementMaterial}/baskets/:basketId/main-lines`]: "KnowledgeMainLinePage",
   [`GET ${procurementMaterial}/main-lines/:mainLineId`]: "ProcurementMaterialDetail",
   [`GET ${procurementMaterial}/material-options`]: "KnowledgeMaterialOptionList",
   [`POST ${procurementMaterial}/material-options`]: "KnowledgeMaterialOption",
+  [`GET ${procurementMaterial}/material-types/:materialTypeId/specifications`]: "MaterialSpecificationList",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-items/:itemId/consumption`]: "ProcurementMaterialDetail",
+  [`POST ${procurementMaterial}/material-types/:materialTypeId/specifications`]: "MaterialSpecificationList",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/workbook`]: "MaterialWorkbookExport",
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/preview`]: "MaterialWorkbookPreview",
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/apply`]: "MaterialWorkbookApplyResult",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/workbook/history`]: "MaterialWorkbookHistory",
   [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`]: "ProcurementMaterialDetail",
   [`GET ${admin}/material-options`]: "KnowledgeMaterialOptionList",
   [`POST ${admin}/material-options`]: "KnowledgeMaterialOption",
@@ -164,6 +180,16 @@ export const AI_ESTIMATOR_KNOWLEDGE_RESPONSE_SCHEMAS: Readonly<Record<string, st
 };
 
 export const AI_ESTIMATOR_KNOWLEDGE_OPERATION_SUMMARIES: Readonly<Record<string, string>> = {
+  [`PATCH ${procurementMaterial}/material-types/:materialTypeId`]: "Update a Material Type label",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/material-items/:itemId/vendor-prices`]: "List material vendor prices",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/material-items/:itemId/vendor-prices`]: "Save a material vendor price",
+  [`GET ${procurementMaterial}/material-types/:materialTypeId/specifications`]: "List material specification revisions",
+  [`PUT ${procurementMaterial}/main-lines/:mainLineId/revisions/:revisionId/material-items/:itemId/consumption`]: "Save the Work consumption rule for a material variant",
+  [`POST ${procurementMaterial}/material-types/:materialTypeId/specifications`]: "Save or change a material specification revision",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/workbook`]: "Export a Main Line material workbook",
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/preview`]: "Validate material workbook rows",
+  [`POST ${procurementMaterial}/main-lines/:mainLineId/workbook/apply`]: "Apply material workbook rows",
+  [`GET ${procurementMaterial}/main-lines/:mainLineId/workbook/history`]: "List material workbook imports",
   [`GET ${procurementMaterial}/baskets`]: "List material catalogue Main Baskets",
   [`GET ${procurementMaterial}/baskets/:basketId/sub-baskets`]: "List material catalogue Sub Baskets",
   [`GET ${procurementMaterial}/baskets/:basketId/main-lines`]: "List material catalogue Main Lines",
@@ -438,16 +464,102 @@ const materialConfigurationProperties = {
     verificationBeforeDelivery: { type: "boolean" }, verificationAfterDelivery: { type: "boolean" },
     leadTime: { type: "string", enum: ["under_1_day", "under_3_days", "under_7_days", "15_days"] },
     stockCheckRequired: { type: "boolean" }, materialTypeId: { type: "string", minLength: 1, maxLength: 160 },
+    specification: ref("MaterialSpecificationValues"),
+    packQuantity: ref("MaterialPackQuantity"),
+    materialGroupId: { type: "string" },
+    consumption: ref("MaterialConsumptionRule"),
     pricePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
   } as const;
 
+const materialDecimal = { type: "string", pattern: "^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$" } as const;
+const materialFields = { type: "array", items: ref("MaterialSpecificationField") } as const;
+const materialExpectedVersion = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
 const { pricePaise: _materialPrice, ...procurementMaterialFields } = materialConfigurationProperties;
-const { brandId: _brand, materialTypeId: _type, ...procurementBrandDetails } = procurementMaterialFields;
+const { consumption: _consumeWrite, materialGroupId: _groupWrite, ...materialWriteFields } = materialConfigurationProperties;
+const { pricePaise: _procurementPriceWrite, ...procurementWriteFields } = materialWriteFields;
+const { brandId: _brand, materialTypeId: _type, ...procurementBrandDetails } = procurementWriteFields;
+
+const { materialGroupId: _workbookGroup, consumption: _workbookConsumption, ...workbookFields } = procurementMaterialFields;
+const workbookRows = { type: "array", minItems: 1, maxItems: 100, items: ref("MaterialWorkbookRow") } as const;
 
 export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, OpenApiObject>> = {
+  MaterialTypeLabelUpdate: strictObject(["expectedName", "newName"], {
+    expectedName: { type: "string", minLength: 1, maxLength: 200 }, newName: { type: "string", minLength: 1, maxLength: 200 }
+  }),
+  MaterialVendorPriceUpsert: strictObject(["expectedVersion", "vendorId", "pricePaise", "basis", "effectiveFrom", "effectiveTo"], {
+    id, expectedVersion: { type: "integer", minimum: 0 }, vendorId: id, pricePaise: { type: "integer", minimum: 0 },
+    basis: { type: "string", enum: ["per_pack", "per_unit"] },
+    effectiveFrom: { type: "string", format: "date" }, effectiveTo: { type: "string", nullable: true, format: "date" }
+  }),
+  MaterialVendorPrice: strictObject(["id", "mainLineId", "itemId", "vendorId", "vendorName", "version", "pricePaise", "basis",
+      "priceUnit", "packQuantity", "effectiveFrom", "effectiveTo", "updatedAt"], {
+      id, mainLineId: id, itemId: id, vendorId: id, vendorName: { type: "string" }, version: materialExpectedVersion,
+      pricePaise: { type: "integer", minimum: 0 }, basis: { type: "string", enum: ["per_pack", "per_unit"] },
+      priceUnit: { type: "string" }, packQuantity: { anyOf: [ref("MaterialPackQuantity"), { type: "null" }] },
+      effectiveFrom: { type: "string", format: "date" }, effectiveTo: { type: "string", nullable: true, format: "date" }, updatedAt: dateTime
+    }),
+  MaterialVendorPriceList: strictObject(["items"], { items: { type: "array", items: ref("MaterialVendorPrice") } }),
+  MaterialSpecificationField: strictObject(["id", "label", "kind", "required"], {
+    id, label: { type: "string" }, kind: { type: "string", enum: ["text", "decimal", "choice", "boolean"] },
+    required: { type: "boolean" }, unit: { type: "string" }, minimum: materialDecimal, maximum: materialDecimal,
+    choices: { type: "array", items: strictObject(["id", "label"], { id, label: { type: "string" } }) }
+  }),
+  MaterialSpecificationCommand: { oneOf: [
+    strictObject(["action", "expectedVersion", "fields"], {
+      action: { type: "string", const: "save_draft" }, expectedVersion: { type: "integer", minimum: 0 }, fields: materialFields
+    }),
+    strictObject(["action", "expectedVersion", "definitionId"], {
+      action: { type: "string", enum: ["activate", "retire"] }, expectedVersion: materialExpectedVersion, definitionId: id
+    })
+  ] },
+  MaterialSpecificationList: strictObject(["items"], {
+    items: { type: "array", items: strictObject(["id", "materialTypeId", "version", "revisionNumber", "status", "fields", "updatedAt"], {
+      id, materialTypeId: id, version: materialExpectedVersion, revisionNumber: materialExpectedVersion,
+      status: { type: "string", enum: ["draft", "active", "retired"] }, fields: materialFields, updatedAt: dateTime
+    }) }
+  }),
+  MaterialSpecificationValues: strictObject(["definitionId", "values"], {
+    definitionId: id, values: { type: "object", additionalProperties: { oneOf: [{ type: "string" }, { type: "boolean" }] } }
+  }),
+  MaterialConsumptionRule: strictObject(["workUomId", "unitsPerWorkUnit", "materialUnit"], {
+    workUomId: id, unitsPerWorkUnit: materialDecimal, materialUnit: { type: "string" }
+  }),
+  MaterialConsumptionUpdate: strictObject(["expectedVersion", "consumption"], {
+    expectedVersion: materialExpectedVersion, consumption: { anyOf: [ref("MaterialConsumptionRule"), { type: "null" }] }
+  }),
+  MaterialPackQuantity: strictObject(["quantity", "unit"], { quantity: materialDecimal, unit: { type: "string" } }),
+  MaterialWorkbookRow: strictObject(["row", "operation", "values"], {
+    row: { type: "integer", minimum: 6, maximum: 105 }, operation: { type: "string", enum: ["add", "update"] }, id,
+    values: strictObject([], Object.fromEntries(
+      Object.entries(workbookFields).map(([field, property]) => [field, { anyOf: [property, { type: "null" }] }])
+    ))
+  }),
+  MaterialWorkbookCommand: strictObject(["revisionId", "expectedVersion", "rows"], {
+    revisionId: id, expectedVersion: materialExpectedVersion, rows: workbookRows
+  }),
+  MaterialWorkbookApply: strictObject(["revisionId", "expectedVersion", "rows", "previewToken", "idempotencyKey"], {
+    revisionId: id, expectedVersion: materialExpectedVersion, rows: workbookRows, previewToken: { type: "string" }, idempotencyKey: id
+  }),
+  MaterialWorkbookExport: strictObject(["revisionId", "expectedVersion", "items"], {
+    revisionId: id, expectedVersion: materialExpectedVersion,
+    items: { type: "array", items: strictObject(["id"], { id, ...workbookFields }) }
+  }),
+  MaterialWorkbookPreview: strictObject(["issues", "previewToken"], {
+    issues: { type: "array", items: strictObject(["row", "message"], {
+      row: { type: "integer", nullable: true }, message: { type: "string" }, column: { type: "string" }
+    }) },
+    rows: { type: "array", items: strictObject(["row", "operation"], {
+      row: { type: "integer" }, operation: { type: "string", enum: ["add", "update", "ignore"] }, id, description: { type: "string" }
+    }) }, previewToken: { type: "string", nullable: true }
+  }),
+  MaterialWorkbookApplyResult: strictObject(["appliedCount"], { appliedCount: { type: "integer", minimum: 1 } }),
+  MaterialWorkbookHistory: strictObject(["items"], { items: { type: "array", items:
+    strictObject(["batchId", "appliedCount", "appliedAt"], { batchId: id, appliedCount: { type: "integer" }, appliedAt: dateTime })
+  } }),
   ProcurementMaterialFields: strictObject([], procurementMaterialFields),
   ProcurementMaterialItem: strictObject(["id"], { id, ...procurementMaterialFields }),
   ProcurementMaterialRevision: strictObject(["id", "revisionNumber", "status", "category", "material", "materialItems"], {
+    workUomId: { anyOf: [id, { type: "null" }] }, workUomLabel: { type: "string", nullable: true },
     id, revisionNumber: { type: "integer" }, status: { type: "string", enum: ["draft", "active"] },
     category: { type: "string", enum: ["work", "material"] },
     material: { anyOf: [ref("ProcurementMaterialFields"), { type: "null" }] },
@@ -455,6 +567,7 @@ export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, O
   }),
   ProcurementMaterialDetail: strictObject(["mainLineId", "name", "basketId", "subBasketId", "version", "activeRevision", "draftRevision"], {
     mainLineId: id, name: { type: "string" }, basketId: id, subBasketId: { anyOf: [id, { type: "null" }] },
+    materialEngineEnabled: { type: "boolean" },
     version: { type: "integer" }, activeRevision: { anyOf: [ref("ProcurementMaterialRevision"), { type: "null" }] },
     draftRevision: { anyOf: [ref("ProcurementMaterialRevision"), { type: "null" }] }
   }),
@@ -462,33 +575,40 @@ export const AI_ESTIMATOR_KNOWLEDGE_COMPONENT_SCHEMAS: Readonly<Record<string, O
     expectedVersion: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     category: { type: "string", const: "material", description: "Editor marker. The stored configuration category is preserved." },
     itemChange: { oneOf: [
-      strictObject(["operation", "id", "value"], { operation: { type: "string", enum: ["add", "update"] }, id,
-        value: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], procurementMaterialFields) }),
+      strictObject(["operation", "id", "value"], { operation: { type: "string", const: "add" }, id, variantOfId: id,
+        value: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], procurementWriteFields) }),
+      strictObject(["operation", "id", "value"], { operation: { type: "string", const: "update" }, id,
+        value: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], procurementWriteFields) }),
       strictObject(["operation", "id"], { operation: { type: "string", const: "remove" }, id })
     ] },
     brandSelection: strictObject(["materialTypeId", "brandIds"], {
       editedItemId: id, materialTypeId: id, brandIds: { type: "array", items: id, uniqueItems: true, maxItems: 100 },
-      newItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"], procurementBrandDetails)
+      newItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"], procurementBrandDetails),
+      editedItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"], procurementBrandDetails)
     })
   }), oneOf: [{ required: ["itemChange"] }, { required: ["brandSelection"] }] },
   KnowledgeMaterialConfiguration: strictObject([], materialConfigurationProperties),
   KnowledgeMaterialItem: strictObject(["id"], { id, ...materialConfigurationProperties }),
-  KnowledgeMaterialItemValue: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], materialConfigurationProperties),
+  KnowledgeMaterialWriteFields: strictObject([], materialWriteFields),
+  KnowledgeMaterialItemValue: strictObject(["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId"], materialWriteFields),
   KnowledgeMaterialItemChange: { oneOf: [
-    strictObject(["operation", "id", "value"], { operation: { type: "string", enum: ["add", "update"] }, id, value: ref("KnowledgeMaterialItemValue") }),
+    strictObject(["operation", "id", "value"], { operation: { type: "string", const: "add" }, id, variantOfId: id, value: ref("KnowledgeMaterialItemValue") }),
+    strictObject(["operation", "id", "value"], { operation: { type: "string", const: "update" }, id, value: ref("KnowledgeMaterialItemValue") }),
     strictObject(["operation", "id"], { operation: { type: "string", enum: ["remove"] }, id })
   ] },
   KnowledgeMaterialBrandSelection: strictObject(["materialTypeId", "brandIds"], {
     editedItemId: id, materialTypeId: id, brandIds: { type: "array", items: id, uniqueItems: true, maxItems: 100 },
     newItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"],
-      Object.fromEntries(Object.entries(materialConfigurationProperties).filter(([key]) => key !== "brandId" && key !== "materialTypeId")))
+      Object.fromEntries(Object.entries(materialWriteFields).filter(([key]) => key !== "brandId" && key !== "materialTypeId"))),
+    editedItemDetails: strictObject(["description", "packSize", "minimumOrderQuantity"],
+      Object.fromEntries(Object.entries(materialWriteFields).filter(([key]) => key !== "brandId" && key !== "materialTypeId")))
   }),
   KnowledgeMaterialUpdateRequest: { ...strictObject(["expectedVersion", "category"], {
     expectedVersion: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-    category: { type: "string", enum: ["work", "material"] }, material: ref("KnowledgeMaterialConfiguration"),
+    category: { type: "string", enum: ["work", "material"] }, material: ref("KnowledgeMaterialWriteFields"),
     itemChange: ref("KnowledgeMaterialItemChange"), brandSelection: ref("KnowledgeMaterialBrandSelection")
   }), allOf: [["material", "itemChange"], ["material", "brandSelection"], ["itemChange", "brandSelection"]].map(required => ({ not: { required } })),
-    description: "Use brandSelection only when category is material. New brands and retained edited items require newItemDetails." },
+    description: "Use brandSelection only when category is material. New brands require newItemDetails. Retained edited items can use editedItemDetails." },
   KnowledgeMaterialOptionCreateRequest: strictObject(["kind", "name"], {
     kind: { type: "string", enum: ["brand", "material_type", "pack_size"] }, name: { type: "string", minLength: 1, maxLength: 200 }
   }),

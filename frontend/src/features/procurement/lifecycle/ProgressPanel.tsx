@@ -117,10 +117,10 @@ type WorkContinuation = {
   itemId: string; kind: "setup" | "open"; sourceDigest: string; stage: "selected" | "working" | "ready";
   roundId?: string; opensAt?: string;
 };
-export function ProgressPanel(props: LifecyclePanelProps & { summary: LifecycleSummary }) {
+export function ProgressPanel(props: LifecyclePanelProps & { summary: LifecycleSummary; workOnly?: boolean }) {
   return <ProgressPanelContent key={`${props.projectId}:${props.actorId}:${props.audience ?? "procurement"}`} {...props} />;
 }
-function ProgressPanelContent({ summary, ...props }: LifecyclePanelProps & { summary: LifecycleSummary }) {
+function ProgressPanelContent({ summary, workOnly = false, ...props }: LifecyclePanelProps & { summary: LifecycleSummary; workOnly?: boolean }) {
   const api = lifecycleApi(props.projectId, props.audience); const query = useLifecycleQuery(props, "reviews", () => api.reviews()); const [urgent, setUrgent] = useState(false);
   const [continuation, setContinuation] = useState<WorkContinuation | null>(null); const [policyRequest, setPolicyRequest] = useState(0);
   const [notice, setNotice] = useState(""); const panelRef = useRef<HTMLDivElement>(null); const noticeRef = useRef<HTMLParagraphElement>(null); const location = useLocation();
@@ -165,7 +165,7 @@ function ProgressPanelContent({ summary, ...props }: LifecyclePanelProps & { sum
   useEffect(() => { if (notice && noticeRef.current && !noticeRef.current.closest("[hidden]")) noticeRef.current.focus(); }, [notice]);
   if (lifecycleDenied(query.error)) return <ReadState query={query}>{() => null}</ReadState>;
   const startReviewAction: StartReviewAction = { allowed: openAllowed, disabled: Boolean(stale || sourceUnavailable || working), pending: open.isPending, onStart: startReview };
-  return <div className="lc-panel" ref={panelRef}><header className="lc-section-head"><div><h2>Progress & inspections</h2><p>Review P1 first, then P2 and P3. Record work updates and project visits with dated evidence and follow-up.</p></div></header>
+  return <div className="lc-panel" ref={panelRef}><header className="lc-section-head"><div><h2>{workOnly ? "Priority work reviews" : "Progress & inspections"}</h2><p>{workOnly ? "Review P1 first, then P2 and P3. Record work updates and follow-up." : "Review P1 first, then P2 and P3. Record work updates and project visits with dated evidence and follow-up."}</p></div></header>
     {!summary.state ? <p className="lc-setup-notice">Project checks need setup before work updates can be recorded.</p> : <p className="lc-muted">Review every {summary.state.policy.reviewIntervalDays} day(s) · {summary.state.policy.inspectionCount} project inspections · {summary.state.policy.timezone}</p>}
     {summary.allowedActions.some(action => action === "setup" || action === "policy") ? <PolicyDisclosure key={summary.state ? "policy" : "setup"} {...props} disabled={Boolean(stale || sourceUnavailable || !active)} summary={summary} revealRequest={summary.state ? 0 : policyRequest} {...setupCallbacks} /> : null}
     {notice ? <p ref={noticeRef} role="status" tabIndex={-1}>{notice}</p> : null}
@@ -174,6 +174,6 @@ function ProgressPanelContent({ summary, ...props }: LifecyclePanelProps & { sum
     </>}</ReadState>
     {!query.data ? <ProgressPriorityPanels items={[]} loading={!query.isError} unavailable={query.isError ? "Review unavailable" : "Loading review"} renderItem={() => null} /> : null}
     {props.audience !== "admin" && summary.projectStatus === "active" && summary.source.available ? <><Button variant="secondary" onClick={() => setUrgent(!urgent)}>{urgent ? "Close urgent finding" : "Report urgent delay or defect"}</Button>{urgent ? <FindingForm {...props} summary={summary} onSaved={() => setUrgent(false)} /> : null}</> : null}
-    <ReviewHistory {...props} /><InspectionsPanel {...props} summary={summary} />
+    <ReviewHistory {...props} />{workOnly ? null : <InspectionsPanel {...props} summary={summary} />}
   </div>;
 }

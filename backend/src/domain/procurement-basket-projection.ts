@@ -1,3 +1,5 @@
+import type { MaterialVendorPrice } from "../services/material-vendor-pricing.service.js";
+import type { MaterialDemandProjection } from "./material-demand.js";
 import { createHash } from "node:crypto";
 import { procurementModeMatchesPolicy } from "./procurement-execution-policy.js";
 import type { ProjectPurchaseOrderPreparationDto, PurchaseOrderPreparationEstimateLine } from "./project-purchase-order-preparation.js";
@@ -8,6 +10,9 @@ import { projectInHouseComponentBreakdown, type ProcurementInHouseComponentBreak
 import { projectProcurementModeResolution } from "./procurement-in-house-visibility.js";
 
 export interface ProcurementBasketLineDto {
+  materialDemand?: MaterialDemandProjection;
+  materialVendorPrices?: readonly MaterialVendorPrice[];
+  materialVendorPriceIssue?: string;
   estimateMode?: ProcurementEstimateMode;
   sourceLineItemKey: string;
   roomId: string | null;
@@ -22,6 +27,7 @@ export interface ProcurementBasketLineDto {
   approvedAmountPaise: number | null;
   included: boolean;
   source: PurchaseOrderPreparationEstimateLine["source"];
+  customizationType?: "custom";
   mode: PurchaseOrderPreparationEstimateLine["mode"];
   baseUnitRatePaise: number | null;
   projectRate: ProcurementBasketProjectRate;
@@ -132,6 +138,7 @@ export function projectProcurementBaskets(preparation: ProjectPurchaseOrderPrepa
         approvedQuantity: line.quantity, approvedUnit: line.unit,
         ...(line.specification === undefined ? {} : { specification: line.specification }),
         approvedAmountPaise: line.amountPaise, included: line.included, source: line.source, mode: line.mode,
+        ...(line.customizationType ? { customizationType: line.customizationType } : {}),
         baseUnitRatePaise: projectBaseUnitRate(line, standardCost), standardCost,
         projectRate: line.projectRate ?? DEFAULT_PROCUREMENT_BASKET_PROJECT_RATE
       };

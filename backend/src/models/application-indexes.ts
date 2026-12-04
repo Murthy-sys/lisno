@@ -1,3 +1,4 @@
+import { MaterialVendorPriceModel } from "./MaterialVendorPrice.js";
 import { ProjectClientInvitationModel, ProjectInitiationReceiptModel } from "./ProjectClientInvitation.js";
 import { EstimateRequirementModel } from "./EstimateRequirement.js";
 import { EstimatePreparationSnapshotModel } from "./EstimatePreparationSnapshot.js";
@@ -52,6 +53,8 @@ import { AiEstimatorKnowledgeModeModel } from "./AiEstimatorKnowledgeMode.js";
 import { AiEstimatorKnowledgePriceVersionModel } from "./AiEstimatorKnowledgePriceVersion.js";
 import { AiEstimatorKnowledgePriorityModel } from "./AiEstimatorKnowledgePriority.js";
 import { AiEstimatorKnowledgeQualityControlOptionModel } from "./AiEstimatorKnowledgeQualityControlOption.js";
+import { MaterialWorkbookImportModel } from "./MaterialWorkbookImport.js";
+import { AiEstimatorKnowledgeMaterialSpecificationModel } from "./AiEstimatorKnowledgeMaterialSpecification.js";
 import { AiEstimatorKnowledgeRevisionModel } from "./AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "./AiEstimatorKnowledgeSection.js";
 import { AiEstimatorKnowledgeSurfaceModel } from "./AiEstimatorKnowledgeSurface.js";
@@ -106,6 +109,9 @@ export async function initializeApplicationIndexes(): Promise<void> {
   await AiEstimatorKnowledgeMarginOperationModel.init();
   await AiEstimatorKnowledgeMainLineModel.init();
   await AiEstimatorKnowledgeRevisionModel.init();
+  await AiEstimatorKnowledgeMaterialSpecificationModel.init();
+  await MaterialWorkbookImportModel.init();
+  await MaterialVendorPriceModel.init();
   await AiEstimatorKnowledgeSectionModel.init();
   await AiEstimatorKnowledgePriceVersionModel.init();
   await AiEstimatorKnowledgeUomModel.init();

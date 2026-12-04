@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_LABEL, isFurnitureVisitFeeLine } from "../../contracts/furniture-visit-fee.js";
 import { allocateEstimatePayables } from "../../domain/estimate-gst-presentation.js";
 import { recordedPaise, formatPdfPaise, pmcFeeDetails, estimatePdfTax, pdfPayableAmounts, recordedEstimateGrossRate } from "../estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid } from "../../domain/estimate-aggregate-pricing.js";
@@ -31,7 +32,8 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
   const component = line.pricingBasis !== undefined;
   if (component && !aggregate && !estimateComponentLineAmountIsValid(line)) throw new TypeError("The proposal has invalid saved component amounts.");
   if (line.source === "configuration" && (!Number.isSafeInteger(line.amountPaise) || !component && !Number.isSafeInteger(line.ratePaise))) throw new TypeError("The proposal needs complete saved configured prices.");
-  const title = line.source === "configuration" ? line.mainLineName || line.mainLineId || line.catalogueId : estimatePdfCatalogue.get(line.catalogueId)?.description || line.catalogueId;
+  const furnitureVisitFee = isFurnitureVisitFeeLine(line);
+  const title = furnitureVisitFee ? FURNITURE_VISIT_FEE_LABEL : line.source === "configuration" ? line.mainLineName || line.mainLineId || line.catalogueId : estimatePdfCatalogue.get(line.catalogueId)?.description || line.catalogueId;
   const details: string[] = [];
   if (ungrouped && line.roomName) details.push(`Room: ${line.roomName}`);
   if (line.source === "configuration") {
@@ -39,7 +41,7 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
     if (line.mainBasketName || line.subBasketName) details.push([line.mainBasketName, line.subBasketName].filter(Boolean).join(" · "));
     if (line.modeTier) details.push(`Tier: ${line.modeTier[0].toUpperCase()}${line.modeTier.slice(1)}`);
   }
-  if (line.specification) details.push(line.specification);
+  if (line.specification && !furnitureVisitFee) details.push(line.specification);
   if (line.dimensions) details.push(`L ${line.dimensions.length} × W ${line.dimensions.width} × H ${line.dimensions.height}${line.dimensionRule ? ` ${line.dimensionRule.inputUnit}` : ""}`);
   details.push(...line.estimateNotes ?? []);
   if (component && !aggregate) {
@@ -59,7 +61,7 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
     `Payable to vendor · remaining ${(10000 - split.marginBps) / 100}%: ${money(split.vendorPayablePaise)}`,
     "Percentage applied before tax; amounts include all taxes."
   ] : undefined;
-  const rate = aggregate ? "Included" : component ? "Components" : money(recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax), false);
+  const rate = aggregate ? "Included" : component ? "Components" : money(furnitureVisitFee ? grossAmount : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax), false);
   return { title, description: details.join(" · "), ...(paymentBreakdown ? { paymentBreakdown } : {}), unit: line.uomCode || line.unit,
     quantity: new Intl.NumberFormat("en-IN", { maximumFractionDigits: line.source === "configuration" ? 6 : 2 }).format(line.quantity),
     rate: split?.version === 1 ? `Vendor\n${rate}` : rate, amountPaise: split?.version === 1 ? split.totalPayablePaise : grossAmount };
@@ -74,10 +76,11 @@ export function proposalGroups(input: EstimatePdfInput): ProposalGroup[] {
   const payables = pdfPayableAmounts(input, included), tax = estimatePdfTax(input);
   for (const [index, line] of included.entries()) {
     if (Array.from(line.roomName).length > 200) throw new TypeError("A proposal room name is too long to lay out safely (maximum 200 characters).");
-    const roomId = line.roomId || "__unassigned__";
+    const furnitureVisitFee = isFurnitureVisitFeeLine(line);
+    const roomId = line.roomId || (furnitureVisitFee ? "__services__" : "__unassigned__");
     const id = line.roomId ? `room:${roomId}` : roomId;
-    const group = groups.get(id) ?? { id, title: line.roomId ? line.roomName : "Additional items", lines: [], amountPaise: 0 };
-    const item = row(line, !line.roomId, payables[index]!, tax);
+    const group = groups.get(id) ?? { id, title: line.roomId ? line.roomName : furnitureVisitFee ? "Services" : "Additional items", lines: [], amountPaise: 0 };
+    const item = row(line, !line.roomId && !furnitureVisitFee, payables[index]!, tax);
     const next = BigInt(group.amountPaise) + BigInt(item.amountPaise);
     if (next > BigInt(Number.MAX_SAFE_INTEGER)) throw new TypeError("The proposal section amount exceeds the supported range.");
     group.amountPaise = Number(next);

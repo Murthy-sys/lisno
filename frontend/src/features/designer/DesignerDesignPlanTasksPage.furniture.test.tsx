@@ -125,7 +125,7 @@ describe("Designer furniture requirements progress", () => {
         const group = within(screen.getByRole("group", { name: `${room} dimensions` }));
         await user.type(group.getByRole("spinbutton", { name: "Length" }), "2100");
         await user.type(group.getByRole("spinbutton", { name: "Width" }), "900");
-        await user.selectOptions(group.getByRole("combobox", { name: "UOM" }), "uom-mm");
+        await user.selectOptions(group.getByRole("combobox", { name: "Dimension unit" }), "mm");
       }
       await user.upload(screen.getByLabelText(/Furniture dimensions document/), new File(["dimensions"], "furniture.pdf", { type: "application/pdf" }));
     }
@@ -139,7 +139,7 @@ describe("Designer furniture requirements progress", () => {
     expect(submissions).toHaveLength(1);
     expect(submissions[0]).toMatchObject({ action: "furniture_scope", stageId: "project-1:furniture", expectedVersion: 6, data: noFurniture ? { rooms: [], notApplicable: true } : {
       notApplicable: false, rooms: [{ id: "room-living", required: true }, { id: "room-study", required: true }, { id: "room-bedroom", required: false }],
-      dimensions: ["room-living", "room-study"].map((roomId) => ({ roomId, items: [{ estimateItemId: `item-${roomId}`, length: 2100, width: 900, uomId: "uom-mm" }] }))
+      dimensions: ["room-living", "room-study"].map((roomId) => ({ roomId, items: [{ estimateItemId: `item-${roomId}`, length: 2100, width: 900, measurementType: "dimensions", dimensionUnit: "mm" }] }))
     } });
 
     await user.click(screen.getByRole("button", { name: editLabel }));

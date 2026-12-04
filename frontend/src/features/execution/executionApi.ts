@@ -1,3 +1,4 @@
+import type { VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import { apiClient } from "../../api/client";
 
 /** Execution status is separate from the existing immutable Client review lifecycle. */
@@ -73,6 +74,7 @@ export interface UnissuedPriorityDeadline {
 }
 
 export interface ExecutionWork {
+  materialRequirements?: readonly VendorMaterialRequirement[];
   priorityDeadline?: ExecutionPriorityDeadline | null;
   readonly projectNumber?: string | null;
 

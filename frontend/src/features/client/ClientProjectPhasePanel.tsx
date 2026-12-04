@@ -19,17 +19,19 @@ const phases = {
 } as const;
 
 /** Keep the children mounted when collapsed so in-progress reviews retain their inputs. */
-export function ClientProjectPhasePanel({ title, enabled, initiallyOpen = false, revealKey, children }: {
+export function ClientProjectPhasePanel({ title, enabled, initiallyOpen = false, revealKey, closeKey, children }: {
   title: keyof typeof phases;
   enabled: boolean;
   initiallyOpen?: boolean;
   revealKey?: string;
+  closeKey?: string;
   children: ReactNode;
 }) {
   const id = useId();
   const phase = phases[title];
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   useEffect(() => { if (revealKey) setChosenOpen(true); }, [revealKey]);
+  useEffect(() => { if (closeKey) setChosenOpen(false); }, [closeKey]);
   const open = chosenOpen ?? initiallyOpen;
 
   return (

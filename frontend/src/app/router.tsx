@@ -67,6 +67,7 @@ import { FinanceProjectPage } from "../features/finance/FinanceProjectPage";
 import { ProcurementProjectPage } from "../features/procurement/ProcurementProjectPage";
 import { ProcurementMaterialConfigurationPage } from "../features/procurement/ProcurementMaterialConfigurationPage";
 import { ProcurementWorkspace } from "../features/procurement/ProcurementWorkspace";
+import { ProcurementProjectsDashboard } from "../features/procurement/ProcurementProjectsDashboard";
 import { ProcurementManagementPage } from "../features/procurement/ProcurementManagementPage";
 import { ProcurementDashboardPage } from "../features/procurement/ProcurementDashboardPage";
 import { ProcurementRequestsPage } from "../features/procurement/ProcurementRequestsPage";
@@ -129,8 +130,8 @@ const roleHomeContent: Record<Role, RoleHomeContent> = {
   },
   estimator_sales: { heading: "Sales workspace", eyebrow: "Lead operations", description: "Your leads and estimates will live here.", status: "Ready for lead work" },
   procurement: {
-    heading: "Procurement workspace",
-    eyebrow: "Project procurement",
+    heading: "Procurement dashboard",
+    eyebrow: "Procurement",
     description: "Your authorized procurement work will appear here.",
     status: "Ready for staged access"
   },
@@ -225,8 +226,8 @@ function RoleLanding({ role }: { role: Role }) {
         the queue below, which carries its own empty state. The old card sat
         above real tasks announcing that work "will appear here".
       */}
+      {role === "procurement" ? <ProcurementProjectsDashboard /> : null}
       {auth.user ? <KpiPanel userId={auth.user.id} /> : null}
-      {role === "procurement" ? <ProcurementWorkspace /> : null}
       {[
         "finance_head",
         "site_manager",
@@ -431,6 +432,7 @@ export function AppRoutes() {
           element={registeredElement("/home", <CurrentRoleLanding />)}
         />
         <Route path="/admin/procurement" element={registeredElement("/admin/procurement", <AdminProcurementLanding />)} />
+        <Route path="/admin/procurement/material-configuration" element={registeredElement("/admin/procurement/material-configuration", <ProcurementMaterialConfigurationPage />)} />
         <Route path="/admin/procurement/vendors" element={registeredElement("/admin/procurement/vendors", <VendorDirectoryRoute />)} />
         <Route path="/admin/procurement/vendors/:vendorId" element={registeredElement("/admin/procurement/vendors/:vendorId", <VendorKpiStaffPage />)} />
         <Route path="/admin/purchase-orders" element={registeredElement("/admin/purchase-orders", <SuperAdminPurchaseOrdersPage />)} />

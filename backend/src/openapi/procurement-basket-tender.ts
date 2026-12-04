@@ -64,7 +64,7 @@ const basketSummary = { id, name: { type: "string" }, classification,
   approvedEstimatePaise: paise, baseCostPaise: paise, adjustedCostPaise: paise,
   workingTotalPaise: paise, workingTotalComplete: { type: "boolean" },
   committedNetPaise: paise, state: { type: "string", enum: ["ready", "partial", "unavailable"] } };
-const basketLine = object({ sourceLineItemKey: id, roomId: { ...id, nullable: true }, roomName: { type: "string" },
+const basketLineFields = { sourceLineItemKey: id, roomId: { ...id, nullable: true }, roomName: { type: "string" },
   estimateMode: ref("ProcurementEstimateMode"),
   subBasketId: { ...id, nullable: true }, subBasketName: { type: "string", nullable: true },
   mainLineId: { ...id, nullable: true }, mainLineName: { type: "string", nullable: true },
@@ -74,9 +74,32 @@ const basketLine = object({ sourceLineItemKey: id, roomId: { ...id, nullable: tr
   baseUnitRatePaise: { ...paise, nullable: true },
   projectRate: object({ version: { type: "integer", minimum: 0 }, overridePaise: { ...paise, nullable: true } }),
   mode: { ...ref("ProjectPurchaseOrderModeResolution"), nullable: true },
-  standardCost: { ...standardLineCost, nullable: true } });
+  standardCost: { ...standardLineCost, nullable: true } };
+const basketLine = object({ ...basketLineFields, customizationType: { type: "string", enum: ["custom"] },
+  materialDemand: ref("MaterialDemandProjection"),
+  materialVendorPrices: { type: "array", items: ref("MaterialVendorPrice") },
+  materialVendorPriceIssue: { type: "string" } },
+  Object.keys(basketLineFields));
+
+const materialRequirementFields = {
+  description: { type: "string" }, requiredQuantity: { type: "string" }, materialUnit: { type: "string" },
+  packSize: { type: "string", nullable: true }, orderPacks: { type: "string", nullable: true },
+  verificationBeforeDelivery: { type: "boolean" }, verificationAfterDelivery: { type: "boolean" }
+};
+const materialRequirementDetails = {
+  brandName: { type: "string" }, materialTypeName: { type: "string" },
+  specification: { type: "array", items: object({ label: { type: "string" }, value: { type: "string" }, unit: { type: "string" } }, ["label", "value"]) }
+};
+const requiredMaterialFields = Object.keys(materialRequirementFields);
+const materialSnapshotList = { type: "array", items: ref("MaterialDemandSnapshot") };
 
 export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
+  VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails }, requiredMaterialFields),
+  MaterialDemandSnapshot: object({ ...materialRequirementFields, ...materialRequirementDetails, materialItemId: id, revisionId: id,
+    specificationDefinitionId: { ...id, nullable: true }, approvedWorkQuantity: { type: "string" },
+    workUomId: id, unitsPerWorkUnit: { type: "string" }, packQuantity: { type: "string", nullable: true } },
+    [...requiredMaterialFields, "materialItemId", "revisionId", "specificationDefinitionId", "approvedWorkQuantity", "workUomId", "unitsPerWorkUnit", "packQuantity"]),
+  MaterialDemandProjection: object({ snapshots: materialSnapshotList, issues: { type: "array", items: { type: "string" } } }),
   ProcurementInHouseComponentBreakdown: object({ complete: { type: "boolean" },
     visibleComponentsOnly: { type: "boolean" },
     unavailableSourceLineItemKeys: { type: "array", items: id }, adjustedCostPaise: { ...paise, nullable: true }, sellingPaise: { ...paise, nullable: true },
@@ -91,7 +114,8 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
     reason: { type: "string", minLength: 3, maxLength: 2000 }, idempotencyKey: key }),
   ProcurementEstimateMode: estimateMode,
   ProcurementBasketModeSubset: object({ id, name: { type: "string" },
-    sourceLineItemKeys: { type: "array", items: id }, ...modeMetrics }),
+    sourceLineItemKeys: { type: "array", items: id }, customItemCount: { type: "integer", minimum: 1 }, ...modeMetrics },
+    ["id", "name", "sourceLineItemKeys", ...Object.keys(modeMetrics)]),
   ProcurementBasketModeGroup: object({ mode: { type: "string", enum: ["in_house", "sub_vendor", "pmc", "execution_pending", "unrecorded"] },
     inHouseComponentBreakdown: ref("ProcurementInHouseComponentBreakdown"),
     basketCount: { type: "integer", minimum: 0 }, baskets: { type: "array", items: ref("ProcurementBasketModeSubset") }, ...modeMetrics },
@@ -168,7 +192,9 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       sourceReconciliation: object({ id, preparationSource, preparationDigest: digest, unchangedLineKeys: { type: "array", items: id } }),
       preparationDigest: digest, vendorScopeCurrent: { type: "boolean", nullable: true },
       boqRevisionId: { ...id, nullable: true }, boqDigest: { ...digest, nullable: true },
-      lines: { type: "array", items: { type: "object", additionalProperties: true } },
+      lines: { type: "array", items: { type: "object", additionalProperties: true, properties: {
+        materialRequirements: materialSnapshotList
+      } } },
       invitations: { type: "array", items: { type: "object", additionalProperties: true } },
       bidCount: { type: "integer", minimum: 0 }, awardId: { ...id, nullable: true } } },
   ProcurementBasketEnquiryList: { type: "array", items: ref("ProcurementBasketEnquiry") },
@@ -194,7 +220,7 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       approvedUnit: { type: "string", nullable: true },
       approvedQuoteAmountPaise: { ...paise, nullable: true },
       scopeType: { type: "string" }, targetDate: date,
-      deliveryLocation: { type: "string" } }, ["id", "description", "quantityMilliUnits", "uomCode",
+      deliveryLocation: { type: "string" }, materialRequirements: { type: "array", items: ref("VendorMaterialRequirement") } }, ["id", "description", "quantityMilliUnits", "uomCode",
       "approvedQuantity", "approvedUnit", "approvedQuoteAmountPaise"]) } }),
   ProcurementBasketPublicSubmitInput: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
     idempotencyKey: key, lines: { type: "array", minItems: 1, maxItems: 100,

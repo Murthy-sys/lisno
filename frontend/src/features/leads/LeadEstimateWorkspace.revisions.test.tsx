@@ -3,7 +3,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { apiClient } from "../../api/client";
 import { renderWithQuery } from "../../test/render";
+import { SalesQuotationPdfAction } from "./SalesQuotationPdfAction";
 import { LeadEstimateWorkspace } from "./LeadEstimateWorkspace";
 import { estimateRevisionKeys, type EstimateRevisionDetail } from "./estimateRevisionsApi";
 import { leadKeys, type ConfiguredEstimateLine, type EstimateDraft, type EstimateDraftInput } from "./leadsApi";
@@ -99,6 +101,29 @@ async function selectRevision(user: ReturnType<typeof userEvent.setup>, name: Re
 }
 
 describe("Estimate workspace revisions", () => {
+  it("uses the current adjusted PDF for Sales and keeps the historical route for a selected revision", async () => {
+    const snapshot = { clientName: "Synthetic client", projectName: "Cedar residence", location: "Pune", propertyType: "2BHK",
+      lineItems: [], subtotal: 100, gst: 18, total: 118 };
+    const estimate: EstimateDraft = { id: "estimate", version: 4, propertyType: "2BHK", status: "client_approved",
+      rooms: [], scopes: [], lineItems: [], approvalRequired: false, subtotal: 3_100, gst: 558, total: 3_658,
+      currentFurnitureVisitQuote: { sourceReviewRoundId: "approved-round", estimateVersion: 3,
+        snapshot: { ...snapshot, subtotal: 3_100, gst: 558, total: 3_658 } } };
+    const approved: EstimateRevisionDetail = { id: "approved-round", estimateId: estimate.id, estimateVersion: 3,
+      workflowVersion: 3, phase: "pre", sendGeneration: 1, status: "approved", deliveryStatus: "sent",
+      submittedAt: "2026-12-03T00:00:00.000Z", subtotalPaise: 10_000, snapshot };
+    const pdf = vi.spyOn(apiClient, "getBlob").mockRejectedValue(new Error("Test PDF"));
+    try {
+      const view = renderWithQuery(<SalesQuotationPdfAction estimate={estimate} draftEditable={false} unsaved={false} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "View quotation PDF" }));
+      await waitFor(() => expect(pdf).toHaveBeenCalledWith("/estimates/estimate/pdf", expect.anything()));
+      await user.keyboard("{Escape}");
+      view.rerender(<SalesQuotationPdfAction estimate={estimate} draftEditable={false} unsaved={false} selectedRevision={approved} />);
+      await user.click(screen.getByRole("button", { name: "View quotation PDF" }));
+      await waitFor(() => expect(pdf).toHaveBeenCalledWith("/estimates/estimate/revisions/approved-round/pdf?audience=client", expect.anything()));
+    } finally { pdf.mockRestore(); }
+  });
+
   it("opens the version submitted for internal review before a client round exists", async () => {
     const fixture = setup(false, "pending_manager_assignment");
     const user = userEvent.setup();

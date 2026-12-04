@@ -1,3 +1,9 @@
+import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
+import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
+import { ProjectMaterialSelectionModel } from "../src/models/ProjectMaterialSelection.js";
+import { materialSelectionDigest, materialSelectionSpecificationFingerprint } from "../src/domain/material-selections.js";
+import { readProjectMaterialDemand } from "../src/services/project-material-demand.service.js";
+import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
 import { ProjectPurchaseOrderModeDecisionModel } from "../src/models/ProjectPurchaseOrderModeDecision.js";
 import { ProcurementBasketBaseRateModel } from "../src/models/ProcurementBasketBaseRate.js";
@@ -119,7 +125,7 @@ let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 beforeAll(async () => {
   replica = await startMongoReplicaSet("procurement-basket-tender-tests");
   await Promise.all([ProjectModel, UserModel, AiEstimatorKnowledgeBasketModel, AiEstimatorKnowledgeSubBasketModel,
-    AiEstimatorKnowledgeUomModel, AiEstimatorKnowledgeMainLineModel, AiEstimatorKnowledgeVendorModel, VendorKpiAssessmentModel,
+    AiEstimatorKnowledgeUomModel, AiEstimatorKnowledgeMainLineModel, AiEstimatorKnowledgeRevisionModel, AiEstimatorKnowledgeVendorModel, VendorKpiAssessmentModel,
     ProjectWorkflowTaskModel, ProjectPurchaseOrderModeDecisionModel, ProcurementBasketBaseRateModel,
     ProcurementBasketEnquiryModel, ProcurementBasketBoqRevisionModel, ProcurementBasketInvitationModel,
     ProcurementBasketWhatsAppAccessModel, ProcurementBasketSourceReconciliationModel,
@@ -231,6 +237,99 @@ async function assignedAwardDraft() {
 }
 
 describe("procurement basket tender transaction flow", () => {
+  it("uses each project's current approved variant and rejects outdated specification evidence", async () => {
+    await AiEstimatorKnowledgeMaterialOptionModel.create([
+      { _id: "paint-type", kind: "material_type", name: "Primer" },
+      { _id: "brand-a", kind: "brand", name: "Brand A" },
+      { _id: "brand-b", kind: "brand", name: "Brand B" }
+    ].map(option => ({ ...option, createdById: "super-admin", normalizedName: option.name.toLowerCase() })));
+    await AiEstimatorKnowledgeMaterialSpecificationModel.create({
+      _id: "paint-sp", materialTypeId: "paint-type", revisionNumber: 1, status: "active", version: 1,
+      fields: [{ id: "finish", label: "Finish", kind: "text", required: true }],
+      createdById: "super-admin", updatedById: "super-admin"
+    });
+    const material = (id: string, brandId: string, finish: string) => ({
+      id, description: "Wall coat", materialTypeId: "paint-type", brandId, materialGroupId: "paint-variants",
+      packSize: "1.25 kg pack", minimumOrderQuantity: 2,
+      packQuantity: { quantity: "1.25", unit: "kg" },
+      consumption: { unitsPerWorkUnit: "0.125", materialUnit: "kg", workUomId: "uom-a" },
+      specification: { definitionId: "paint-sp", values: { finish } }
+    });
+    const first = material("paint-a", "brand-a", "Matte");
+    const second = material("paint-b", "brand-b", "Gloss");
+    await AiEstimatorKnowledgeRevisionModel.create({
+      _id: "revision-a", mainLineId: "main-a", revisionNumber: 1, status: "active", contentDigest: digest,
+      activatedAt: at, activatedById: "super-admin", createdById: "super-admin", updatedById: "super-admin",
+      completeness: { percentage: 100 }, materialItems: [first, second]
+    });
+    const choice = (item: typeof first, brandName: string, generation: number) => {
+      const snapshot = { id: item.id, description: item.description, brandName, materialTypeName: "Primer",
+        packSize: item.packSize, minimumOrderQuantity: item.minimumOrderQuantity,
+        specificationFingerprint: materialSelectionSpecificationFingerprint(item) };
+      return { materialItemId: item.id, generation, brandChoice: { typeId: item.materialTypeId, brandId: item.brandId, version: generation },
+        rounds: [{ status: "approved", selectedOptionId: "option-1", options: [{ id: "option-1", materialItemId: item.id, configuredMaterial: snapshot,
+          configuredBindingToken: materialSelectionDigest([snapshot, { brandId: item.brandId, materialTypeId: item.materialTypeId }]) }] }] };
+    };
+    for (const projectId of ["project-a", "project-b"]) {
+      await ProjectMaterialSelectionModel.create({ _id: `design-${projectId}`, projectId, version: 2, state: {
+        estimateId: "estimate-a", lineItemId: "line-a", mainLineId: "main-a", materialRowsGeneration: 2, rounds: [],
+        materialRows: projectId === "project-a" ? [choice(second, "Brand B", 1), choice(first, "Brand A", 2)] : [choice(second, "Brand B", 2)]
+      } });
+    }
+    const demand = async (projectId: string, quantity: string) =>
+      (await readProjectMaterialDemand(projectId, "estimate-a", [{ quantity, sourceLineItemKey: "line-a", mainLineId: "main-a", workUomId: "uom-a" }])).get("line-a");
+    expect(await demand("project-a", "10")).toMatchObject({ issues: [], snapshots: [{ brandName: "Brand A",
+      requiredQuantity: "1.25", specification: [{ label: "Finish", value: "Matte" }] }] });
+    expect(await demand("project-b", "14")).toMatchObject({ issues: [], snapshots: [{ brandName: "Brand B", requiredQuantity: "1.75" }] });
+    await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: "revision-a" }, {
+      $set: { materialItems: [material("paint-a", "brand-a", "Satin"), second] }
+    });
+    expect(await demand("project-a", "10")).toMatchObject({ snapshots: [], issues: [expect.stringContaining("approved brand variant")] });
+    expect(await demand("project-b", "14")).toMatchObject({ issues: [], snapshots: [{ brandName: "Brand B" }] });
+  });
+
+  it("requires reviewed active material scope and freezes the requirements shared with the invited vendor", async () => {
+    const scopedEnquiries = createProcurementBasketEnquiryService({ audit, mailer, now: () => at, materialEngineEnabled: true });
+    const material = { id: "paint-material", description: "Primer", packSize: "1.25 kg pack", minimumOrderQuantity: 2,
+      packQuantity: { quantity: "1.25", unit: "kg" }, pricePaise: 89215,
+      consumption: { unitsPerWorkUnit: "0.125", materialUnit: "kg", workUomId: "uom-a" },
+      verificationBeforeDelivery: true };
+    const revision = { mainLineId: "main-a", category: "work", version: 1,
+      completeness: { percentage: 100, sections: [], blockers: [], warnings: [] },
+      createdById: "super-admin", updatedById: "super-admin" };
+    await AiEstimatorKnowledgeRevisionModel.create({
+      ...revision, _id: "revision-a", revisionNumber: 1, status: "active", contentDigest: digest,
+      activatedAt: at, activatedById: "super-admin", materialItems: [material]
+    });
+    const created = await scopedEnquiries.create(buyer, "project-a", "basket-a", boqInput);
+    expect(created.lines[0]?.materialRequirements).toMatchObject([{ requiredQuantity: "1.25", orderPacks: "2" }]);
+    await AiEstimatorKnowledgeRevisionModel.create({ ...revision, _id: "revision-b", revisionNumber: 2, status: "draft",
+      materialItems: [{ ...material, description: "Revised primer" }] });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { draftRevisionId: "revision-b" } });
+    const send = (expectedVersion: number) => scopedEnquiries.dispatch(buyer, "project-a", "basket-a", created.id, {
+      expectedVersion, expectedPreparationDigest: digest, idempotencyKey: "scope-review-dispatch", vendorIds: ["vendor-a"]
+    });
+    await expect(send(created.version)).rejects.toMatchObject({ code: "PROCUREMENT_BASKET_MATERIAL_SCOPE_UNREADY" });
+    expect(await ProcurementBasketBoqRevisionModel.countDocuments()).toBe(0);
+    await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: "revision-b" }, {
+      $set: { status: "active", contentDigest: digest, activatedAt: at, activatedById: "super-admin" }
+    });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { draftRevisionId: null, activeRevisionId: "revision-b" } });
+    await expect(send(created.version)).rejects.toMatchObject({ code: "PROCUREMENT_BASKET_MATERIAL_SCOPE_CHANGED" });
+    const reviewed = await scopedEnquiries.update(buyer, "project-a", "basket-a", created.id, {
+      ...boqInput, idempotencyKey: "scope-reviewed", expectedVersion: created.version
+    });
+    const dispatched = await send(reviewed.version);
+    expect(dispatched.lines[0]?.materialRequirements).toMatchObject([{ revisionId: "revision-b", requiredQuantity: "1.25" }]);
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { activeRevisionId: "revision-a" } });
+    const publicBoq = await scopedEnquiries.inspectVendorBoq(sent[0]!.rawToken);
+    expect(publicBoq.lines[0]?.materialRequirements).toEqual([{
+      description: "Revised primer", requiredQuantity: "1.25", materialUnit: "kg",
+      packSize: "1.25 kg pack", orderPacks: "2", verificationBeforeDelivery: true, verificationAfterDelivery: false
+    }]);
+    expect(publicBoq.lines[0]?.approvedQuoteAmountPaise).toBe(basket.approvedEstimatePaise);
+  });
+
   it("preserves vendor bid history and exact retries while unsigned projects reject new tender work", async () => {
     const enquiry = await sentEnquiry();
     const firstToken = sent[0]!.rawToken;

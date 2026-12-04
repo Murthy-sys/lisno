@@ -61,11 +61,13 @@
 .procurement-basket .procurement-basket__scope-table .procurement-basket__scope-source-row td { text-align: right; }
 .procurement-basket .procurement-basket__scope-source-row th { min-width: 0; font-weight: 400; }
 .procurement-basket__scope-source-row th strong { display: block; font-size: 12px; font-weight: 700; line-height: 1.35; }
+.procurement-basket__scope-item-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .procurement-basket .procurement-basket__scope-source-row th small { display: block; margin-top: 3px; color: var(--basket-muted); font-size: 10px; font-weight: 400; line-height: 1.35; }
 .procurement-basket__scope-source-row td { font-variant-numeric: tabular-nums; }
 .procurement-basket__scope-source-row { border-bottom: 1px solid var(--basket-border); }
 .procurement-basket__scope-uom { color: var(--basket-muted); }
 .procurement-basket__scope-line-amount { font-weight: 700; }
+.procurement-basket__scope-price-source { display: block; margin-top: 4px; color: var(--basket-muted); font-size: 11px; font-weight: 400; }
 .procurement-basket__base-rate { display: grid; justify-items: end; gap: 4px; min-width: 0; }
 .procurement-basket .procurement-basket__base-rate-link { padding: 0; border: 0; background: none; color: var(--basket-forest); font: inherit; font-size: 10px; font-weight: 700; text-align: right; text-decoration: underline; text-underline-offset: 2px; }
 .procurement-basket .procurement-basket__base-rate-link:disabled { opacity: .6; cursor: default; }

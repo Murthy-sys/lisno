@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
 import { z } from "zod";
 import type { DesignWorkflowHistoryEvent, DesignWorkflowState, WorkflowRoom } from "./design-workflow-state.js";
 
@@ -16,7 +17,7 @@ export const furnitureReviewSchema = z.object({ submissions: z.array(z.object({ 
 export function validClientFurnitureChoice(state: DesignWorkflowState, stageId: string): boolean {
   const stage = state.stages.existing_furniture_dimensions;
   const request = stage?.clientFurnitureRequest;
-  if (!stage || !request || !Array.isArray(request.roomIds) || request.assistanceFeePaise !== null) return false;
+  if (!stage || !request || !Array.isArray(request.roomIds) || (request.assistanceFeePaise !== null && (request.assistanceFeePaise !== FURNITURE_VISIT_FEE_PAISE || request.hasFurniture !== true || request.needsAssistance !== true))) return false;
   let originalRooms: unknown;
   if (request.requestEventId !== undefined) {
     const events = state.history.filter(event => event.id === request.requestEventId && event.action === "furniture_request" &&
@@ -33,9 +34,16 @@ export function validClientFurnitureChoice(state: DesignWorkflowState, stageId: 
   if (decisions.length !== 1 || !request.respondedAt || !stage.rooms || stage.acceptedAt !== request.respondedAt ||
       stage.noExistingFurniture !== !request.hasFurniture) return false;
   const data = decisions[0]!.data;
+  const separateFeeEvent = request.assistanceFeeEventId && state.history.find(event =>
+    event.id === request.assistanceFeeEventId && event.action === "furniture_fee_confirm" &&
+    event.stageId === stageId && event.actorRole === "client" && event.actorId === request.respondedById &&
+    !event.onBehalfOfClient && event.data?.responseEventId === request.responseEventId &&
+    event.data?.assistanceFeePaise === FURNITURE_VISIT_FEE_PAISE);
+  if (request.assistanceFeeEventId && !separateFeeEvent) return false;
   const roomIds = request.roomIds;
   const requiredIds = new Set(roomIds);
   return Boolean(data && data.requestEventId === request.requestEventId && data.hasFurniture === request.hasFurniture &&
+    (separateFeeEvent ? FURNITURE_VISIT_FEE_PAISE : data.assistanceFeePaise ?? null) === request.assistanceFeePaise &&
     (!request.hasFurniture || data.needsAssistance === request.needsAssistance) &&
     JSON.stringify(data.roomIds ?? originalRooms) === JSON.stringify(roomIds) &&
     requiredIds.size === roomIds.length && (!request.hasFurniture || roomIds.length > 0) &&

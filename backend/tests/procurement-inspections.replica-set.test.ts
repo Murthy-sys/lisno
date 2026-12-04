@@ -6,10 +6,15 @@ import { createAuditService } from "../src/services/audit.service.js";
 import { createProcurementLifecycleService } from "../src/services/procurement-lifecycle.service.js";
 import { createProcurementProgressService } from "../src/services/procurement-progress.service.js";
 import { createProcurementInspectionsService, readInspectionReadiness } from "../src/services/procurement-inspections.service.js";
+import { startProcurementInspectionSchedule } from "../src/services/procurement-inspection-schedule.service.js";
 import { createLifecycleFindingBridge } from "../src/services/procurement-lifecycle/findings-bridge.js";
 import { lcTransaction } from "../src/services/procurement-lifecycle/transaction.js";
 import { ProcurementInspectionPlanModel } from "../src/models/ProcurementInspectionPlan.js";
+import { ProcurementInspectionScheduleModel } from "../src/models/ProcurementInspectionSchedule.js";
 import { ProcurementInspectionVisitModel } from "../src/models/ProcurementInspectionVisit.js";
+import { ProjectModel } from "../src/models/Project.js";
+import { ProjectPurchaseOrderModel } from "../src/models/ProjectPurchaseOrder.js";
+import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
 import { ProcurementLifecycleStateModel } from "../src/models/ProcurementLifecycleState.js";
 import { ProcurementLifecycleCommandModel } from "../src/models/ProcurementLifecycleCommand.js";
 import { ProcurementReviewRoundModel } from "../src/models/ProcurementReviewRound.js";
@@ -44,7 +49,7 @@ async function setup(count: 2 | 3 = 2) {
 const visitInput = (page: ProcurementInspectionPage, slotId: string | null, itemIds: string[], extra: Record<string, unknown> = {}) => ({ expectedVersion: page.plan!.version, sourceDigest: page.sourceDigest, idempotencyKey: key(), visitId: `visit-${serial}`, slotId, inspectedAt: at.toISOString(), itemIds, notes: `Physical visit ${serial}: inspected fitting and clearances`, ...extra });
 beforeAll(async () => {
   replica = await startMongoReplicaSet("procurement-inspection-regression");
-  for (const model of [ProcurementInspectionPlanModel, ProcurementInspectionVisitModel, ProcurementLifecycleStateModel, ProcurementLifecycleCommandModel, ProcurementReviewRoundModel, ProcurementFindingModel, ProjectSnagModel, ProjectManagerEventModel, AuditEventModel, ProcurementLifecycleEvidenceModel]) await model.syncIndexes();
+  for (const model of [ProcurementInspectionPlanModel, ProcurementInspectionScheduleModel, ProcurementInspectionVisitModel, ProcurementLifecycleStateModel, ProcurementLifecycleCommandModel, ProcurementReviewRoundModel, ProcurementFindingModel, ProjectSnagModel, ProjectManagerEventModel, AuditEventModel, ProcurementLifecycleEvidenceModel]) await model.syncIndexes();
 }, 120000);
 beforeEach(async () => { await replica.clear(); at = new Date(lifecycleAt); serial = 0; random.mockClear(); });
 afterAll(async () => { await replica?.stop(); });
@@ -137,5 +142,109 @@ describe("project-wide physical inspections", () => {
     expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect(outcomes.filter(result => result.status === "rejected")).toHaveLength(1);
     expect(await ProcurementInspectionVisitModel.countDocuments()).toBe(1);
+  });
+});
+
+describe("recurring inspection schedules", () => {
+  function scheduleInput(page: ProcurementInspectionPage, ownerId: string, intervalDays: 2 | 3) {
+    return { expectedVersion: page.schedule?.version ?? 0, sourceDigest: page.sourceDigest, idempotencyKey: key(),
+      ownerId, intervalDays, reason: "Schedule regular physical inspections" };
+  }
+
+  it("allows assigned Procurement to configure a schedule before Design signoff and release", async () => {
+    const fixture = await seedLifecycleFixture("unsigned", { unsigned: true });
+    await ProjectPurchaseOrderModel.deleteOne({ _id: fixture.orderId });
+    const page = await service.list(fixture.buyer, fixture.projectId);
+    expect(page.allowedActions).toContain("configure_schedule");
+    const saved = await service.configureSchedule(fixture.buyer, fixture.projectId, scheduleInput(page, fixture.buyer.id, 2));
+    expect(saved.schedule).toMatchObject({ state: "pending_issue", nextTask: null });
+    expect(saved.allowedActions).not.toContain("record_scheduled");
+  });
+
+  it("starts once on first issue after setup and calculates the first date in the project timezone", async () => {
+    const f = await seedLifecycleFixture();
+    const order = await ProjectPurchaseOrderModel.collection.findOneAndDelete({ _id: f.orderId });
+    const page = await service.list(f.buyer, f.projectId);
+    expect(page.allowedActions).toContain("configure_schedule");
+    expect(page.ownerChoices).toEqual([{ id: f.buyer.id, name: f.buyer.name }]);
+    const input = scheduleInput(page, f.buyer.id, 2);
+    await expect(service.configureSchedule(f.buyer, f.projectId, { ...input, ownerId: f.manager.id })).rejects.toMatchObject({ status: 409 });
+    const pending = await service.configureSchedule(f.buyer, f.projectId, input);
+    expect(pending.schedule).toMatchObject({ state: "pending_issue", version: 1, nextTask: null });
+    expect(await service.configureSchedule(f.buyer, f.projectId, input)).toEqual(pending);
+    at = new Date("2026-11-27T19:00:00Z");
+    await lcTransaction(async session => {
+      await ProjectPurchaseOrderModel.collection.insertOne({ ...order!, approvedAt: at }, { session });
+      await startProcurementInspectionSchedule(f.projectId, at, session);
+    });
+    const started = (await service.list(f.buyer, f.projectId)).schedule;
+    expect(started).toMatchObject({ state: "scheduled", version: 2, nextTask: { dueDate: "2026-11-30", originalDueDate: "2026-11-30" } });
+    await lcTransaction(session => startProcurementInspectionSchedule(f.projectId, new Date("2026-12-01T19:00:00Z"), session));
+    expect((await service.list(f.buyer, f.projectId)).schedule).toEqual(started);
+  });
+
+  it("keeps the original deadline when rescheduling and rolls one late visit into one successor", async () => {
+    const f = await setup();
+    const first = await service.configureSchedule(f.buyer, f.projectId, scheduleInput(f.page, f.buyer.id, 2));
+    expect(first.schedule).toMatchObject({ nextTask: { dueDate: "2026-11-29", originalDueDate: "2026-11-29" } });
+    const reschedule = scheduleInput(first, f.buyer.id, 3);
+    const updated = await service.configureSchedule(f.buyer, f.projectId, reschedule);
+    expect(updated.schedule).toMatchObject({ nextTask: { id: first.schedule!.nextTask!.id, dueDate: "2026-11-30", originalDueDate: "2026-11-29" } });
+    expect(updated.schedule?.changes).toMatchObject([
+      { version: 2, ownerId: f.buyer.id, ownerName: f.buyer.name, dueDate: "2026-11-30", originalDueDate: "2026-11-29" },
+      { version: 1, ownerId: f.buyer.id, ownerName: f.buyer.name, dueDate: "2026-11-29", originalDueDate: "2026-11-29" }
+    ]);
+    await expect(service.configureSchedule(f.buyer, f.projectId, { ...reschedule, idempotencyKey: key() })).rejects.toMatchObject({ status: 409 });
+
+    at = new Date("2026-12-01T19:00:00Z");
+    const overdue = await service.list(f.buyer, f.projectId);
+    expect(overdue.schedule?.state).toBe("overdue");
+    const taskId = updated.schedule!.nextTask!.id;
+    const input = visitInput(updated, "morning", f.itemIds, { taskId, scheduleVersion: updated.schedule!.version });
+    const failed = { ...input, findings: [{ id: "foreign-finding", itemId: "foreign-item", title: "Foreign item",
+      note: "The selected item is outside this inspection", ownerId: f.buyer.id, dueAt: "2026-12-03T06:00:00Z", evidenceIds: [] }] };
+    await expect(service.record(f.buyer, f.projectId, failed)).rejects.toMatchObject({ status: 409 });
+    expect((await service.list(f.buyer, f.projectId)).schedule).toEqual(overdue.schedule);
+    const competing = visitInput(updated, null, f.itemIds, { taskId, scheduleVersion: updated.schedule!.version, inspectedAt: "2026-12-01T18:59:00Z" });
+    const results = await Promise.allSettled([service.record(f.buyer, f.projectId, input), service.record(f.buyer, f.projectId, competing)]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    const winner = results[0]!.status === "fulfilled" ? input : competing;
+    const visit = await service.record(f.buyer, f.projectId, winner);
+    expect(visit).toMatchObject({ taskId, late: true });
+    const next = await service.list(f.buyer, f.projectId);
+    expect(next.completedCount).toBe(winner.slotId ? 1 : 0);
+    expect(next.schedule).toMatchObject({ latestVisitId: visit.id, nextTask: { dueDate: "2026-12-05", originalDueDate: "2026-12-05" } });
+    expect(next.schedule!.nextTask!.id).not.toBe(taskId);
+    expect(await ProcurementInspectionVisitModel.countDocuments()).toBe(1);
+    await service.correct(f.buyer, f.projectId, visit.id, { expectedVersion: 1, sourceDigest: next.sourceDigest, idempotencyKey: key(), correctionId: "scheduled-correction", reason: "Clarify inspection details", inspectedAt: visit.inspectedAt, itemIds: f.itemIds, notes: "Clarify inspection details" });
+    expect((await service.list(f.buyer, f.projectId)).schedule).toEqual(next.schedule);
+  });
+
+  it("records a standalone scheduled visit and requires reassignment after the project owner changes", async () => {
+    const f = await seedLifecycleFixture();
+    const replacement = await seedLifecycleFixture("replacement");
+    const summary = await lifecycle.get(f.buyer, f.projectId);
+    await lifecycle.setup(f.buyer, f.projectId, { expectedVersion: 0, sourceDigest: summary.sourceDigest, idempotencyKey: key(), policy: { timezone: "Asia/Kolkata", reviewIntervalDays: 7, inspectionCount: 2 }, reason: "Start project inspections" });
+    const empty = await service.list(f.buyer, f.projectId);
+    const page = await service.configureSchedule(f.buyer, f.projectId, scheduleInput(empty, f.buyer.id, 2));
+    at = new Date("2026-11-27T08:00:00Z");
+    await ProjectWorkflowTaskModel.collection.updateOne({ _id: `${f.projectId}-procurement` }, { $set: { assigneeUserId: replacement.buyer.id } });
+    const withoutOwner = await service.list(replacement.buyer, f.projectId);
+    expect(withoutOwner.schedule?.state).toBe("reassignment_required");
+    expect(withoutOwner.allowedActions).not.toContain("record_scheduled");
+    await expect(service.list(f.buyer, f.projectId)).rejects.toMatchObject({ status: 404 });
+    const reassigned = await service.configureSchedule(replacement.buyer, f.projectId, scheduleInput(withoutOwner, replacement.buyer.id, 2));
+    expect(reassigned.schedule?.nextTask).toEqual(page.schedule?.nextTask);
+    const visit = await service.record(replacement.buyer, f.projectId, {
+      expectedVersion: 0, sourceDigest: reassigned.sourceDigest, idempotencyKey: key(), visitId: "standalone-visit", slotId: null,
+      taskId: reassigned.schedule!.nextTask!.id, scheduleVersion: reassigned.schedule!.version, inspectedAt: at.toISOString(),
+      itemIds: summary.source.items.map(item => item.id), notes: "Reviewed installation work"
+    });
+    expect(visit).toMatchObject({ planId: null, planVersion: null, inspectorId: replacement.buyer.id });
+    const beforeClose = await service.list(replacement.buyer, f.projectId);
+    expect(beforeClose).toMatchObject({ completedCount: 0, requiredCount: 2 });
+    await ProjectModel.collection.updateOne({ _id: f.projectId }, { $set: { status: "completed" } });
+    expect(await service.list(replacement.buyer, f.projectId)).toMatchObject({ allowedActions: [], schedule: { state: "completed" } });
+    await expect(service.configureSchedule(replacement.buyer, f.projectId, scheduleInput(beforeClose, replacement.buyer.id, 3))).rejects.toMatchObject({ status: 409 });
   });
 });

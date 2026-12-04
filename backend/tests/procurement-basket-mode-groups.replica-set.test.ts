@@ -8,6 +8,7 @@ import { ProjectPurchaseOrderModel } from "../src/models/ProjectPurchaseOrder.js
 import { ProjectPurchaseOrderRevisionModel } from "../src/models/ProjectPurchaseOrderRevision.js";
 import { ProjectPurchaseOrderModeDecisionModel } from "../src/models/ProjectPurchaseOrderModeDecision.js";
 import { createProcurementBasketService } from "../src/services/procurement-basket.service.js";
+import { createProjectPurchaseOrderPreparationService } from "../src/services/project-purchase-order-preparation.service.js";
 import type { PublicUser } from "../src/services/auth.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
@@ -83,6 +84,41 @@ describe("real approved source to procurement mode group transaction", () => {
       .toMatchObject({ mode: null, provenance: "unrecorded", approvedClassification: null });
     expect((await service.list(buyer, "project-b")).modeGroups[2]?.approvedEstimatePaise).toBe(12_124);
     expect(await databaseState()).toEqual(before);
+  });
+  it("projects only approved Custom metadata into the corresponding basket subset without changing digests", async () => {
+    const preparation = createProjectPurchaseOrderPreparationService();
+    const before = await preparation.get(buyer, "project-a");
+    const beforeBasket = await service.get(buyer, "project-a", "basket-a");
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "project-a-round" }, { $set: {
+      "estimateSnapshot.lineItems.0.customizationType": "custom",
+      "estimateSnapshot.lineItems.1.customizationType": "custom",
+      "estimateSnapshot.lineItems.2.customizationType": "standard",
+      "estimateSnapshot.lineItems.3.customizationType": "unknown",
+      "estimateSnapshot.lineItems.6.customizationType": "custom",
+      "estimateSnapshot.lineItems.7.customizationType": "custom"
+    } });
+    await EstimateModel.collection.updateOne({ _id: "project-a-estimate" }, { $set: {
+      "lineItems.0.customizationType": "standard", "lineItems.2.customizationType": "custom"
+    } });
+    const databaseBeforeRead = await databaseState();
+
+    const after = await preparation.get(buyer, "project-a");
+    const basket = await service.get(buyer, "project-a", "basket-a");
+    const overview = await service.list(buyer, "project-a");
+
+    expect(after.digest).toBe(before.digest);
+    expect(after.approvedEstimatePaise).toBe(before.approvedEstimatePaise);
+    expect(basket.preparationDigest).toBe(beforeBasket.preparationDigest);
+    expect(basket.lines.map(line => [line.sourceLineItemKey, line.customizationType])).toEqual([
+      ["standard", "custom"], ["special-sub", "custom"], ["in-house", undefined],
+      ["pmc", undefined], ["zero", "custom"], ["excluded", "custom"]
+    ]);
+    const basketCounts = overview.modeGroups.flatMap(group => group.baskets
+      .filter(entry => entry.id === basket.id).map(entry => [group.mode, entry.customItemCount]));
+    expect(basketCounts).toEqual([
+      ["in_house", undefined], ["sub_vendor", 1], ["pmc", undefined], ["execution_pending", 1]
+    ]);
+    expect(await databaseState()).toEqual(databaseBeforeRead);
   });
   it("groups a changed saved execution choice while preserving the approved source and amounts", async () => {
     const before = await service.list(buyer, "project-a");

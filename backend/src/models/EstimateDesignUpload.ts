@@ -51,7 +51,9 @@ const estimateDesignUploadSchema = new Schema({
   uploadedAt: { type: Date, required: true, immutable: true },
   extractionStatus: { type: String, required: true, enum: estimateDesignExtractionStatuses },
   purpose: { type: String, enum: estimateDesignUploadPurposes, default: null, immutable: true },
-  layoutType: { type: String, enum: ["layout_2d", "layout_3d"], default: undefined },
+  renderPdfSha256: { type: String, match: /^[a-f0-9]{64}$/, immutable: true },
+  renderDraftVersion: { type: Number, min: 0, immutable: true },
+  layoutType: { type: String, enum: ["layout_2d", "layout_3d", "renders"], default: undefined },
   layoutClassification: { type: new Schema({
     classifiedAt: { type: String, required: true }, classifiedById: { type: String, required: true },
     choiceHistoryEventId: { type: String, required: true }, choiceDefinitionVersion: { type: Number, enum: [1], required: true }

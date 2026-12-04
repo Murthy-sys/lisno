@@ -311,8 +311,10 @@ function installAuthorizationSession(
     if (path.startsWith("/api/v1/execution/projects")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
     if (path.startsWith("/api/v1/projects/project-one/execution")) return Response.json({ data: { project: { id: "project-one", name: "Oak residence", status: "active", completionAuthority: "vendor_client" }, projectCounts: { total: 0, open: 0, reported: 0, verified: 0, clientAccepted: 0, missing: 0, blocked: 0, overdue: 0, awaitingVerification: 0, setupRequired: 0 }, items: [], total: 0, limit: 25, offset: 0, counts: { total: 0, open: 0, reported: 0, verified: 0, clientAccepted: 0, missing: 0, blocked: 0, overdue: 0, awaitingVerification: 0, setupRequired: 0 }, policy: null, canManagePolicy: false } });
     if (path.startsWith("/api/v1/procurement/suggestion-projects?")) return Response.json({ data: { items: [], total: 0, limit: 20, offset: 0 } });
+    if (/^\/api\/v1\/(admin\/ai-estimator-knowledge|procurement\/material-configuration)\/baskets(?:\?|$)/.test(path)) return Response.json({ data: { items: [], pagination: { total: 0, limit: 30, offset: 0, hasMore: false } } });
     if (path.startsWith("/api/v1/admin/ai-estimator-knowledge/vendors?")) return Response.json({ data: { items: [], pagination: { total: 0, limit: 20, offset: 0, hasMore: false } } });
     if (path.startsWith("/api/v1/procurement/vendor-basket-requests/mine?")) return Response.json({ data: { items: [], pagination: { total: 0, limit: 10, offset: 0, hasMore: false } } });
+    if (path === "/api/v1/procurement/dashboard") return Response.json({ data: { serverNow: "2026-12-04T06:00:00Z", timezone: "Asia/Kolkata", projects: [], weeks: [], pipeline: [], needsReviewProjectIds: [] } });
     if (path === "/api/v1/procurement/projects") return Response.json({ data: [] });
     if (path === "/api/v1/admin/dashboard/overview?periodDays=30") {
       return Response.json({ data: superAdminDashboardOverviewFixture });
@@ -574,6 +576,7 @@ describe("role landing staging contract", () => {
       if (path === "/api/v1/auth/authorization") {
         return Response.json({ data: authorizationFor("procurement") });
       }
+      if (path === "/api/v1/procurement/dashboard") return Response.json({ data: { serverNow: "2026-12-04T06:00:00Z", timezone: "Asia/Kolkata", projects: [], weeks: [], pipeline: [], needsReviewProjectIds: [] } });
       if (path === "/api/v1/procurement/projects") return Response.json({ data: [] });
       if (path.startsWith("/api/v1/kpis/users/user-procurement")) {
         return Response.json({
@@ -622,7 +625,7 @@ describe("role landing staging contract", () => {
 
 describe("public invitation route", () => {
   it("mounts directly while staying outside the protected registry", async () => {
-    expect(ROUTE_REGISTRY).toHaveLength(55);
+    expect(ROUTE_REGISTRY).toHaveLength(57);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).not.toContain(
       "/accept-invitation"
     );
@@ -784,7 +787,10 @@ describe("registered permission routes", () => {
     ["admin", "/admin/procurement", "Project vendor suggestions"],
     ["super_admin", "/admin/procurement", "Procurement dashboard"],
     ["super_admin", "/admin/procurement/vendors", "Vendor directory"],
-    ["procurement", "/procurement", "Procurement"],
+    ["super_admin", "/admin/procurement/material-configuration", "Material Configuration"],
+    ["procurement", "/procurement/material-configuration", "Material Configuration"],
+    ["procurement", "/home", "Procurement dashboard"],
+    ["procurement", "/procurement", "Projects"],
     ["procurement", "/procurement/vendors", "Vendor directory"],
     ["procurement", "/procurement/requests", "All my requests"]
   ] as const)("renders %s procurement independently of the chat layout", async (role, path, title) => {
@@ -794,6 +800,13 @@ describe("registered permission routes", () => {
     expect(document.querySelector(".project-chat-layout")).not.toBeInTheDocument();
     expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/v1/project-messages"))).toBe(false);
   });
+  it.each(["admin", "procurement", "designer"] as const)("denies the Super Admin Material Configuration route to %s", async role => {
+    installAuthorizationSession(role, ["ai_estimator_knowledge.configuration.read", "procurement.material_configuration.read"]);
+    renderApp(["/admin/procurement/material-configuration?mainLineId=line-one"]);
+    expect(await screen.findByRole("heading", { name: /access denied/i })).toBeVisible();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).includes("material-configuration/"))).toBe(false);
+  });
+
   it("opens the registered Cost approval history page for a permitted Designer", async () => {
     installAuthorizationSession("designer", ["design.custom_costing.read"]);
     renderApp(["/designer/cost-approval-history"]);
@@ -819,7 +832,7 @@ describe("registered permission routes", () => {
       (path) => !(historicalProtectedPaths as readonly string[]).includes(path)
     );
 
-    expect(paths).toHaveLength(historicalProtectedPaths.length + 34);
+    expect(paths).toHaveLength(historicalProtectedPaths.length + 36);
     expect(additions).toEqual([
       "/execution", "/projects/:projectId/estimations", "/projects/:projectId/execution",
       "/project-messages", "/project-manager/leaderboard", "/project-manager/bonus", "/projects/:projectId/messages",
@@ -829,7 +842,7 @@ describe("registered permission routes", () => {
       "/projects/:projectId/quotation",
       "/vendor",
       knowledgeConfigurationPaths[0],
-      "/admin/procurement", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
+      "/admin/procurement", "/admin/procurement/material-configuration", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/material-configuration", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
       ...knowledgeConfigurationPaths.slice(1),
       ...clientResponsePaths,
       "/admin/design-approvals",
@@ -847,7 +860,7 @@ describe("registered permission routes", () => {
         "/projects/:projectId/quotation",
         "/vendor",
         ...knowledgeConfigurationPaths,
-        "/admin/procurement", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
+        "/admin/procurement", "/admin/procurement/material-configuration", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/material-configuration", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
         ...clientResponsePaths,
         "/admin/design-approvals",
         ...procurementPaths,

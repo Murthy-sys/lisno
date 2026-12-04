@@ -101,6 +101,8 @@
 
 .estimate-design-uploads--designer .estimate-design-uploads__header {
   align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   padding-block-end: var(--space-4);
   border-block-end: 1px solid var(--color-border);
 }
@@ -109,8 +111,49 @@
   font: var(--type-section-title);
 }
 
-.estimate-design-uploads--designer .estimate-design-uploads__header > div {
-  max-inline-size: 36rem;
+.estimate-design-uploads__identity {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  max-inline-size: 40rem;
+}
+
+.estimate-design-uploads__identity-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.75rem;
+  block-size: 2.75rem;
+  border-radius: var(--radius-control);
+  color: var(--color-success);
+  background: color-mix(in srgb, currentColor 12%, var(--color-surface));
+}
+
+.estimate-design-uploads__identity-icon svg {
+  inline-size: 1.65rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.estimate-design-uploads__identity-copy {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+}
+
+.estimate-design-uploads__identity-copy :is(h2, p) {
+  margin: 0;
+}
+
+.estimate-design-uploads__version {
+  justify-self: start;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--color-success) 12%, var(--color-surface));
+  font-size: var(--text-sm);
 }
 
 .estimate-design-uploads__results {

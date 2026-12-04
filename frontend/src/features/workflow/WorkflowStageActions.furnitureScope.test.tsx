@@ -68,8 +68,8 @@ async function fillItem(user: ReturnType<typeof userEvent.setup>, roomName: stri
   const item = await openFurnitureItem(user, roomName, name);
   await user.type(item.getByRole("spinbutton", { name: "Length" }), "2100.125");
   await user.type(item.getByRole("spinbutton", { name: "Width" }), "900");
-  expect(item.queryByRole("spinbutton", { name: "Height" })).not.toBeInTheDocument();
-  await user.selectOptions(item.getByRole("combobox", { name: "UOM" }), "uom-mm");
+  expect(item.getByRole("spinbutton", { name: "Height" })).not.toBeRequired();
+  await user.selectOptions(item.getByRole("combobox", { name: "Dimension unit" }), "mm");
 }
 
 describe("Furniture dimensions at requirements entry", () => {
@@ -145,8 +145,8 @@ describe("Furniture dimensions at requirements entry", () => {
     expect(body.get("file")).toBe(proof);
     expect(submitted.rooms).toEqual([{ id: "bedroom", required: true }, { id: "living", required: true }, { id: "kitchen", required: false }]);
     expect(submitted.dimensions).toEqual([
-      { roomId: "bedroom", items: ["wardrobe", "bedside"].map((estimateItemId) => ({ estimateItemId, length: 2100.125, width: 900, uomId: "uom-mm" })) },
-      { roomId: "living", items: [{ estimateItemId: "sofa", length: 2100.125, width: 900, uomId: "uom-mm" }] }
+      { roomId: "bedroom", items: ["wardrobe", "bedside"].map((estimateItemId) => ({ estimateItemId, length: 2100.125, width: 900, measurementType: "dimensions", dimensionUnit: "mm" })) },
+      { roomId: "living", items: [{ estimateItemId: "sofa", length: 2100.125, width: 900, measurementType: "dimensions", dimensionUnit: "mm" }] }
     ]);
   });
 
@@ -170,7 +170,7 @@ describe("Furniture dimensions at requirements entry", () => {
     setup(data); const user = userEvent.setup(); await open(user);
     const wardrobe = within(screen.getByRole("group", { name: "Wardrobe measurements" }));
     expect(wardrobe.getByRole("spinbutton", { name: "Width" })).toHaveValue(900);
-    await waitFor(() => expect(wardrobe.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-mm"));
+    await waitFor(() => expect(wardrobe.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("mm"));
     const dresserToggle = within(screen.getByRole("group", { name: "Dresser measurements" })).getByRole("button", { name: /Dresser/ });
     expect(dresserToggle).toHaveAttribute("aria-expanded", "false");
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
@@ -181,13 +181,13 @@ describe("Furniture dimensions at requirements entry", () => {
     expect(dresserToggle).toHaveAttribute("aria-expanded", "true");
     expect(dresser.getByRole("spinbutton", { name: "Length" })).toHaveFocus();
     expect(dresser.getByRole("spinbutton", { name: "Length" })).toHaveValue(null);
-    expect(dresser.getByRole("combobox", { name: "UOM" })).toHaveValue("");
+    expect(dresser.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("");
     await fillItem(user, "Master Bedroom", "Dresser");
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     const submitted = JSON.parse(post.mock.calls[0]![1].get("data") as string);
     expect(submitted.dimensions[0].items.map((item: { estimateItemId: string }) => item.estimateItemId)).toEqual(["wardrobe", "bedside", "dresser-zero"]);
-    expect(submitted.dimensions[0].items[0]).toEqual({ estimateItemId: "wardrobe", length: 2100, width: 900, uomId: "uom-mm" });
+    expect(submitted.dimensions[0].items[0]).toEqual({ estimateItemId: "wardrobe", length: 2100, width: 900, height: 850, measurementType: "dimensions", dimensionUnit: "mm" });
   });
 
   it("shows selected estimate items before any scope acceptance and submits measurements, room scope and proof together", async () => {
@@ -200,14 +200,14 @@ describe("Furniture dimensions at requirements entry", () => {
     expect(screen.getByRole("group", { name: "Bedside table measurements" })).toBeVisible();
     await fillItem(user, "Bedroom", "Wardrobe"); await fillItem(user, "Bedroom", "Bedside table");
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
-    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.get).not.toHaveBeenCalled();
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     const body = post.mock.calls[0]![1];
     expect(body.get("action")).toBe("furniture_scope"); expect(body.get("file")).toBe(proof);
     expect(JSON.parse(body.get("data") as string)).toEqual({
       rooms: [{ id: "bedroom", required: true }, { id: "living", required: false }], notApplicable: false,
-      dimensions: [{ roomId: "bedroom", items: ["wardrobe", "bedside"].map((estimateItemId) => ({ estimateItemId, length: 2100.125, width: 900, uomId: "uom-mm" })) }]
+      dimensions: [{ roomId: "bedroom", items: ["wardrobe", "bedside"].map((estimateItemId) => ({ estimateItemId, length: 2100.125, width: 900, measurementType: "dimensions", dimensionUnit: "mm" })) }]
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Awaiting Client approval");
   });
@@ -219,7 +219,7 @@ describe("Furniture dimensions at requirements entry", () => {
     await openFurnitureItem(user, "Bedroom", "Bedside table");
     expect(room.getAllByRole("spinbutton", { name: "Width" })).toHaveLength(2);
     expect(room.getAllByRole("spinbutton", { name: "Width" })[0]).toHaveValue(900);
-    await waitFor(() => expect(room.getAllByRole("combobox", { name: "UOM" })[0]).toHaveValue("uom-mm"));
+    await waitFor(() => expect(room.getAllByRole("combobox", { name: "Dimension unit" })[0]).toHaveValue("mm"));
     if (status === "changes_requested") expect(room.getByText("Check the wardrobe width.")).toBeVisible();
     expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -267,22 +267,22 @@ describe("Furniture dimensions at requirements entry", () => {
     expect(multipart.mock.calls[0]![1].get("file")).toBe(proof);
   });
 
-  it("requires positive dimensions, an active UOM and a fresh document on a returned submission", async () => {
+  it("requires positive dimensions, a linear unit and a fresh document on a returned submission", async () => {
     const post = vi.spyOn(apiClient, "postMultipartWithProgress"); setup(savedFixture("changes_requested"));
     const user = userEvent.setup(); await open(user);
-    await waitFor(() => expect(screen.getAllByRole("combobox", { name: "UOM" })[0]).toBeEnabled());
+    await waitFor(() => expect(screen.getAllByRole("combobox", { name: "Dimension unit" })[0]).toBeEnabled());
     fireEvent.submit(screen.getByRole("form")); expect(screen.getByRole("alert")).toHaveTextContent("Choose the required evidence file");
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     const width = within(screen.getByRole("group", { name: "Wardrobe measurements" })).getByRole("spinbutton", { name: "Width" });
     fireEvent.change(width, { target: { value: "0" } }); fireEvent.submit(screen.getByRole("form"));
     expect(screen.getByRole("alert")).toHaveTextContent("positive length and width");
     fireEvent.change(width, { target: { value: "900" } });
-    fireEvent.change(screen.getAllByRole("combobox", { name: "UOM" })[0]!, { target: { value: "" } });
-    fireEvent.submit(screen.getByRole("form")); expect(screen.getByRole("alert")).toHaveTextContent("active configured UOM");
-    const invalidUom = screen.getAllByRole("combobox", { name: "UOM" })[0]!;
+    fireEvent.change(screen.getAllByRole("combobox", { name: "Dimension unit" })[0]!, { target: { value: "" } });
+    fireEvent.submit(screen.getByRole("form")); expect(screen.getByRole("alert")).toHaveTextContent("mm, cm or ft");
+    const invalidUom = screen.getAllByRole("combobox", { name: "Dimension unit" })[0]!;
     expect(invalidUom).toHaveFocus();
     expect(invalidUom).toHaveAttribute("aria-invalid", "true");
-    expect(invalidUom).toHaveAccessibleDescription(/Select an active configured UOM/);
+    expect(invalidUom).toHaveAccessibleDescription(/Select mm, cm or ft/);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -296,12 +296,12 @@ describe("Furniture dimensions at requirements entry", () => {
     fireEvent.submit(screen.getByRole("form")); expect(post).not.toHaveBeenCalled();
   });
 
-  it("blocks dimensions on a UOM lookup failure but permits an explicit no-furniture declaration", async () => {
+  it("leaves dimensions available without a UOM lookup and permits an explicit no-furniture declaration", async () => {
     vi.mocked(apiClient.get).mockRejectedValue(new Error("Options unavailable"));
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 8 });
     setup(savedFixture()); const user = userEvent.setup(); await open(user);
-    expect((await screen.findAllByText("UOMs could not be loaded. Try again."))[0]).toBeVisible();
-    expect(screen.getByRole("button", { name: scopeAction.label })).toBeDisabled();
+    expect(apiClient.get).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: scopeAction.label })).toBeEnabled();
     await user.click(screen.getByRole("checkbox", { name: "No existing furniture dimensions are needed" }));
     expect(screen.getByRole("button", { name: scopeAction.label })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: scopeAction.label }));

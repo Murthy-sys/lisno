@@ -1,5 +1,5 @@
 import { downloadQuotationDraftPdf, QuotationPdfAction } from "../estimates/QuotationPdfViewer";
-import { downloadCustomerRevisionPdf, downloadSavedSalesQuotationPdf, type EstimateRevisionDetail } from "./estimateRevisionsApi";
+import { downloadCurrentSalesQuotationPdf, downloadCustomerRevisionPdf, downloadSavedSalesQuotationPdf, type EstimateRevisionDetail } from "./estimateRevisionsApi";
 import type { EstimateDraft } from "./leadsApi";
 
 export function SalesQuotationPdfAction({ estimate, selectedRevision, draftEditable, unsaved }: {
@@ -22,6 +22,13 @@ export function SalesQuotationPdfAction({ estimate, selectedRevision, draftEdita
       getFile={signal => lifecycle?.workflowVersion === 3 && projectId
         ? downloadQuotationDraftPdf(projectId, id, version, signal)
         : downloadSavedSalesQuotationPdf(id, version, signal, internalReview ? "internal-review" : undefined)} />;
+  }
+
+  const currentFeeQuote = selectedRevision ? undefined : estimate.currentFurnitureVisitQuote;
+  if (currentFeeQuote) {
+    return <QuotationPdfAction documentKey={JSON.stringify(["furniture-adjusted", estimate.id, currentFeeQuote.sourceReviewRoundId,
+        currentFeeQuote.estimateVersion])} title="Current quotation"
+      getFile={signal => downloadCurrentSalesQuotationPdf(estimate.id, signal)} />;
   }
 
   const approvedRound = lifecycle?.workflowVersion === 3 && !draftEditable

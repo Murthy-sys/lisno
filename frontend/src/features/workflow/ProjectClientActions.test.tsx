@@ -42,9 +42,9 @@ function list(tasks: DesignPlanReviewTask[]) {
     return HttpResponse.json({ data: tasks });
   }));
 }
-function setup(projectId = "project-aurora", hideWhenEmpty = false) {
+function setup(projectId = "project-aurora", hideWhenEmpty = false, pendingRender?: Parameters<typeof ProjectClientActions>[0]["pendingRender"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return { client, ...render(<ProjectClientActions projectId={projectId} hideWhenEmpty={hideWhenEmpty} />, {
+  return { client, ...render(<ProjectClientActions projectId={projectId} hideWhenEmpty={hideWhenEmpty} pendingRender={pendingRender} />, {
     wrapper: ({ children }) => <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>
   }) };
 }
@@ -55,6 +55,14 @@ async function openPending(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => auth("admin"));
 
 describe("ProjectClientActions", () => {
+  it("links the current pending render card to document review", async () => {
+    auth("client");
+    list([pending]);
+    setup(pending.projectId, true, { estimateId: pending.estimateId, designPlanVersion: pending.designPlanVersion, reviewRoundId: pending.id });
+    await openPending(userEvent.setup());
+    expect(screen.getByRole("link", { name: "Review render PDF" })).toHaveAttribute("href", "/client/projects/project-aurora#render-review");
+  });
+
   it("omits empty design reviews from the compact Client project after a successful response", async () => {
     auth("client"); list([]);
     const { client } = setup("project-aurora", true);

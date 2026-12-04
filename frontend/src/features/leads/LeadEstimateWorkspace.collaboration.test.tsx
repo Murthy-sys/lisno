@@ -488,6 +488,33 @@ describe("Designer estimate change drawer workspace", () => {
     expect((saves[0] as EstimateDraftInput).lineItems).toHaveLength(3);
   });
 
+  it.each(["added", "removed"] as const)("resumes the saved revision when the server-owned furniture fee was %s", async (change) => {
+    const { draft, catalogue } = configuredFixture();
+    const feeId = "lisno-furniture-measurement-visit";
+    draft.furnitureVisitFeeChange = change;
+    if (change === "added") draft.lineItems.push({ id: feeId, source: "legacy", catalogueId: feeId, roomName: "Services",
+      specification: "Lisno furniture measurement visit", unit: "visit", rate: 3_000, quantity: 1,
+      included: true, amount: 3_000, amountPaise: 300_000 });
+    const { saves, submits, getClient } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    expect(screen.getByRole("textbox", { name: "Reason for the change" })).toHaveValue("");
+    await user.click(await screen.findByRole("button", { name: "Resume draft" }));
+    await screen.findByRole("combobox", { name: "Existing item" });
+    if (change === "added") {
+      const services = screen.getByRole("region", { name: "Services" });
+      expect(within(services).getByText("Lisno furniture measurement visit")).toBeVisible();
+    } else {
+      expect(screen.queryByRole("region", { name: "Services" })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("option", { name: /furniture measurement visit/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(getClient().isFetching()).toBe(0));
+    await user.click(screen.getByRole("button", { name: "Send to Client" }));
+    await waitFor(() => expect(submits).toEqual([{ expectedVersion: 8, revisionReason: change === "added"
+      ? "Client requested Lisno furniture measurement assistance." : "Client withdrew Lisno furniture measurement assistance." }]));
+    expect((saves[0] as EstimateDraftInput).lineItems).toHaveLength(3);
+  });
+
   it("opens a saved draft from the chooser without entering a change reason", async () => {
     const { draft, catalogue } = configuredFixture();
     const { saves, submits } = setup(draft, structuredClone(requirements), catalogue, undefined, true);

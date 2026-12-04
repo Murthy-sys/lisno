@@ -26,6 +26,8 @@ import { VENDOR_KPI_RUBRIC_VERSION } from "../domain/vendor-kpi.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { assertBasketVendorEligible } from "./procurement-basket-vendor-eligibility.service.js";
+import { readWorkOrderVendorInduction, WORK_ORDER_VENDOR_INDUCTION_REQUIRED, workOrderVendorInductionBlocker,
+  type WorkOrderVendorInduction } from "./vendor-induction-read.js";
 import { assertBasketActionReady, assertBasketSourceUnreserved, basketReconciliationForRevision, currentBasketForVendorScope, currentBasket, getBasketEnquiry, getCurrentBoq,
   requireBasketBuyer, tenderConflict, tenderId, tenderIso, tenderTransaction, type TenderRow }
   from "./procurement-basket-tender-support.service.js";
@@ -61,6 +63,7 @@ export interface ProcurementBasketAwardDto {
   requiresRevision: boolean;
   autoIssueOnApproval: boolean;
   issueBlocker: { code: string; message: string } | null;
+  vendorInduction?: WorkOrderVendorInduction[];
   vendorId: string; bidId: string; proposalRevisionId: string; issuedPurchaseOrderId: string | null;
   withdrawal: { priorProposalRevisionId: string; reason: string; withdrawnAt: string; withdrawnById: string } | null;
   proposal: {
@@ -492,16 +495,18 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           await onReadyToIssue({ awardId, proposalRevisionId: scope.proposalRevisionId,
             expectedVersion: scope.expectedVersion, triggeringApprovalId: scope.triggeringApprovalId,
             triggeringApprovalActorId: actor.id });
-        } catch {
+        } catch (error) {
           // The approval transaction is complete. Keep it intact for an authorized Procurement retry.
-          try {
-            await ProcurementBasketAwardModel.updateOne({ _id: awardId, status: "ready_to_issue",
-              version: scope.expectedVersion, currentProposalRevisionId: scope.proposalRevisionId },
-            { $set: { issueBlocker: { code: "PROCUREMENT_BASKET_ISSUE_BLOCKED",
-              message: "Approved, but work order issuance could not complete. Procurement can retry after resolving the issue." } } },
-            { timestamps: false });
-          } catch {
-            // A ready award without a stored blocker is still recoverable through the issue route.
+          if (!(error instanceof ApiError && error.code === WORK_ORDER_VENDOR_INDUCTION_REQUIRED)) {
+            try {
+              await ProcurementBasketAwardModel.updateOne({ _id: awardId, status: "ready_to_issue",
+                version: scope.expectedVersion, currentProposalRevisionId: scope.proposalRevisionId },
+              { $set: { issueBlocker: { code: "PROCUREMENT_BASKET_ISSUE_BLOCKED",
+                message: "Approved, but work order issuance could not complete. Procurement can retry after resolving the issue." } } },
+              { timestamps: false });
+            } catch {
+              // A ready award without a stored blocker is still recoverable through the issue route.
+            }
           }
         }
       }
@@ -796,12 +801,17 @@ async function awardDto(award: TenderRow, session: ClientSession): Promise<Procu
       unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints),
       netPaise: Number(line.netPaise), gstPaise: Number(line.gstPaise), totalPaise: Number(line.totalPaise) };
   });
+  const vendorInduction = award.status !== "issued" ? await readWorkOrderVendorInduction(String(award.vendorId), String(proposal.vendorName), session) : null;
+  const inductionBlocker = award.status === "ready_to_issue" && vendorInduction && vendorInduction.status !== "approved" ? {
+    code: WORK_ORDER_VENDOR_INDUCTION_REQUIRED, message: workOrderVendorInductionBlocker(vendorInduction)
+  } : null;
   return { designSignoff: await readDesignSignoff(String(award.projectId), session), id: String(award._id), enquiryId: String(award.enquiryId), projectId: String(award.projectId),
     mainBasketId: String(award.mainBasketId), version: Number(award.version), status: award.status,
     requiresRevision: Boolean(award.requiresRevision),
     autoIssueOnApproval: await automaticIssueEnabled(award, proposal, session),
-    issueBlocker: award.issueBlocker ? { code: String(award.issueBlocker.code),
-      message: String(award.issueBlocker.message) } : null,
+    ...(vendorInduction ? { vendorInduction: [vendorInduction] } : {}),
+    issueBlocker: inductionBlocker ?? (award.issueBlocker ? { code: String(award.issueBlocker.code),
+      message: String(award.issueBlocker.message) } : null),
     vendorId: String(award.vendorId), bidId: String(award.bidId), proposalRevisionId: String(proposal._id),
     issuedPurchaseOrderId: award.issuedPurchaseOrderId ? String(award.issuedPurchaseOrderId) : null,
     withdrawal: proposal.withdrawnFromProposalRevisionId ? {

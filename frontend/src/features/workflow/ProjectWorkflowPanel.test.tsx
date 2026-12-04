@@ -201,7 +201,9 @@ describe("ProjectWorkflowPanel", () => {
     expect(screen.queryByRole("region", { name: "Client Kick off available actions" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save execution choice" }));
     await user.click(screen.getByRole("button", { name: "Save permanently" }));
-    expect(await screen.findByRole("list", { name: "Planned sequence" })).toHaveTextContent("3D layoutRendersSelectionsProduction");
+    const sequence = await screen.findByRole("list", { name: "Planned sequence" });
+    expect(sequence).toHaveTextContent("3D layoutRendersSelections");
+    expect(sequence).not.toHaveTextContent("Production");
     expect(await screen.findByRole("region", { name: "Client Kick off available actions" })).toBeVisible();
     expect(save).toHaveBeenCalledOnce();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();

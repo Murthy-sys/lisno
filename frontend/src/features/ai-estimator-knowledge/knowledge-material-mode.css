@@ -19,10 +19,20 @@
 .knowledge-material-row-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; }
 .knowledge-material-row-details dt { font-weight: 600; }
 .knowledge-material-row-details dd { margin: 4px 0 0; }
+.knowledge-material-row-settings { margin-block-start: 16px; padding-block-start: 14px; border-block-start: 1px solid var(--color-border); }
+.knowledge-material-row-settings h4, .knowledge-material-row-settings p { margin: 0 0 8px; }
+.knowledge-material-row-settings ul { margin: 0 0 12px; padding-inline-start: 18px; }
 .knowledge-material-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .knowledge-material-grid--price { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .knowledge-material-choice { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
 .knowledge-material-choice legend { margin-block-end: 10px; font-weight: 650; }
+.knowledge-material-specifications { display: grid; gap: 14px; min-inline-size: 0; }
+fieldset.knowledge-material-specifications { margin: 0; padding: 14px; border: 1px solid var(--color-border); }
+.knowledge-material-specifications legend { padding-inline: 4px; font-weight: 650; }
+.knowledge-material-specifications summary { cursor: pointer; }
+.knowledge-material-specification-summary { display: grid; gap: 8px; min-inline-size: 0; padding: 12px; border: 1px solid var(--color-border); overflow-wrap: anywhere; }
+.knowledge-material-specification-summary > :is(h3, h4, p), .knowledge-material-specification-fields { margin: 0; }
+.knowledge-material-specification-fields { padding-inline-start: 20px; list-style: disc; }
 .knowledge-material-choice > div { display: flex; gap: 18px; flex-wrap: wrap; }
 .knowledge-material-choice label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; }
 .knowledge-material-option, .knowledge-material-add { display: grid; gap: 10px; min-inline-size: 0; }

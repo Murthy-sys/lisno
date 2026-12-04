@@ -197,6 +197,11 @@ export async function startServer(
       vendorPortalUrl,
       storage,
       maxUploadBytes: Math.floor(env.MAX_UPLOAD_MB * 1024 * 1024),
+      signoffAgreementTemplatePath: env.SIGNOFF_AGREEMENT_TEMPLATE_PATH,
+      signoffPaymentMethods: {
+        ...(env.CLIENT_SIGNOFF_ONLINE_PAYMENT_URL ? { online: { url: env.CLIENT_SIGNOFF_ONLINE_PAYMENT_URL } } : {}),
+        ...(env.CLIENT_SIGNOFF_UPI_INSTRUCTIONS ? { upi: { instructions: env.CLIENT_SIGNOFF_UPI_INSTRUCTIONS } } : {})
+      },
       chatAttachmentPolicy: createProjectChatAttachmentPolicy({
         enabled: env.CHAT_ATTACHMENTS_ENABLED === "true",
         maxFileBytes: env.CHAT_ATTACHMENT_MAX_FILE_MB * 1024 * 1024,
@@ -224,6 +229,9 @@ export async function startServer(
       designPlanMailer,
       clientPortalUrl,
       developmentDemoAuthorization: dependencies.developmentDemoAuthorization,
+      materialEngineEnabled: env.MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED === undefined
+        ? env.NODE_ENV === "development" && /^mongodb:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u.test(env.MONGODB_URI)
+        : env.MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED === "true",
       apiDocsEnabled: env.apiDocsEnabled
     });
     server = await listen(app, env.PORT, dependencies.bindHost);

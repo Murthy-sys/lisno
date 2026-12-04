@@ -52,6 +52,9 @@ export const downloadSavedSalesQuotationPdf = (estimateId: string, expectedVersi
   return apiClient.getBlob(`/estimates/${encodeURIComponent(estimateId)}/pdf?${query}`, { signal, showGlobalLoader: false });
 };
 
+export const downloadCurrentSalesQuotationPdf = (estimateId: string, signal: AbortSignal) =>
+  apiClient.getBlob(`/estimates/${encodeURIComponent(estimateId)}/pdf`, { signal, showGlobalLoader: false });
+
 export const downloadCustomerRevisionPdf = (estimateId: string, revisionId: string, signal: AbortSignal) =>
   apiClient.getBlob(`${revisionPath(estimateId)}/${encodeURIComponent(revisionId)}/pdf?audience=client`, { signal, showGlobalLoader: false });
 

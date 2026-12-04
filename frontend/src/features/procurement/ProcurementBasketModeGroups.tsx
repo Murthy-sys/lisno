@@ -55,13 +55,18 @@ function Cost({ metrics }: { metrics: ProcurementModeGroupMetrics }) {
 function BasketCard({ basket, mode, onOpen }: { basket: ProcurementModeBasketSubset; mode: ProcurementEstimateModeGroupKey; onOpen: (id: string) => void }) {
   const photo = resolveMainBasketImage(basket.name);
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  return <button type="button" className="procurement-mode__card" onClick={() => onOpen(basket.id)} aria-label={`Open ${basket.name} in ${procurementEstimateModeLabels[mode]}`}>
+  const customItemLabelId = useId();
+  const hasCustomItems = (basket.customItemCount ?? 0) > 0;
+  return <button type="button" className="procurement-mode__card" onClick={() => onOpen(basket.id)} aria-label={`Open ${basket.name} in ${procurementEstimateModeLabels[mode]}`}
+    aria-describedby={hasCustomItems ? customItemLabelId : undefined}>
     <span className="procurement-mode__thumbnail" aria-hidden="true">
       {photo && photo !== failedPhoto ? <img src={photo} alt="" width="112" height="128" loading="lazy" decoding="async" onError={() => setFailedPhoto(photo)} />
         : <span className="procurement-mode__photo-placeholder"><span /><span /><span /></span>}
     </span>
     <span className="procurement-mode__card-content">
-      <span className="procurement-mode__card-heading"><strong>{basket.name}</strong><small>{basket.includedLineCount} included line{basket.includedLineCount === 1 ? "" : "s"}</small></span>
+      <span className="procurement-mode__card-heading"><strong>{basket.name}</strong><small>{basket.includedLineCount} included line{basket.includedLineCount === 1 ? "" : "s"}</small>
+        {hasCustomItems ? <span id={customItemLabelId} className="ui-status ui-status--info procurement-mode__custom-count">Custom item</span> : null}
+      </span>
       <span className="procurement-mode__card-values"><span><small>Approved estimate</small><strong>{formatPaise(basket.approvedEstimatePaise)}</strong></span><span><small>Current cost</small><Cost metrics={basket} /></span></span>
       <span className="procurement-mode__card-foot">Committed net {formatPaise(basket.committedNetPaise)}
         {basket.modeIssueCount > 0 ? <span>{basket.modeIssueCount} mode issue{basket.modeIssueCount === 1 ? "" : "s"}</span> : null}

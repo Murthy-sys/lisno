@@ -1,8 +1,11 @@
+import type { MaterialVendorPrice } from "../../../../shared/knowledge/materialVendorPricing";
+import type { MaterialDemandProjection, MaterialDemandSnapshot, VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { EstimationPreparationSource } from "../../api/types";
 import { apiClient } from "../../api/client";
 import type { PurchaseOrderComponentIdentity, PurchaseOrderModeResolution } from "./purchaseOrderApi";
 import type { PMVendorSuggestionQuery, ProcurementMainLineSuggestionPage } from "../project-manager/pmEstimateTypes";
+import type { WorkOrderVendorInductionState } from "./workOrderVendorInductionApi";
 
 export interface BasketEstimateSource {
   estimateId: string;
@@ -96,6 +99,7 @@ export interface ProcurementModeBasketSubset extends ProcurementModeGroupMetrics
   id: string;
   name: string;
   sourceLineItemKeys: string[];
+  customItemCount?: number;
 }
 
 export interface ProcurementBasketModeGroup extends ProcurementModeGroupMetrics {
@@ -141,6 +145,9 @@ export interface ProcurementBasketSummary {
 }
 
 export interface ProcurementBasketLine {
+  materialDemand?: MaterialDemandProjection;
+  materialVendorPrices?: readonly MaterialVendorPrice[];
+  materialVendorPriceIssue?: string;
   sourceLineItemKey: string;
   roomId: string | null;
   roomName: string;
@@ -153,6 +160,7 @@ export interface ProcurementBasketLine {
   approvedAmountPaise: number | null;
   included: boolean;
   source: "configuration" | "legacy";
+  customizationType?: "custom";
   mode: PurchaseOrderModeResolution | null;
   baseUnitRatePaise: number | null;
   projectRate: { version: number; overridePaise: number | null };
@@ -281,6 +289,8 @@ export function hasValidProcurementModeGroups(data: ProcurementBasketList): data
         typeof basket.name !== "string" || !basket.name.trim() || !validModeMetrics(basket) ||
         !Array.isArray(basket.sourceLineItemKeys) || basket.sourceLineItemKeys.length === 0 ||
         (basket.includedLineCount as number) > basket.sourceLineItemKeys.length) return false;
+      if (basket.customItemCount !== undefined && (!nonNegativeInteger(basket.customItemCount) ||
+        (basket.customItemCount as number) > (basket.includedLineCount as number))) return false;
       basketIds.add(basket.id);
       return basket.sourceLineItemKeys.every((key: unknown) => {
         if (typeof key !== "string" || !key || sourceKeys.has(key)) return false;
@@ -319,6 +329,7 @@ export interface BasketBoqLineInput {
   sourceLineItemKey: string;
 }
 export interface BasketBoqLine extends BasketBoqLineInput {
+  materialRequirements?: readonly MaterialDemandSnapshot[];
   description: string;
   quantityMilliUnits: number;
   scopeType?: BasketBoqScope;
@@ -542,13 +553,14 @@ export interface BasketAward {
   issuedPurchaseOrderId: string | null;
   autoIssueOnApproval?: boolean;
   issueBlocker?: { code: string; message: string } | null;
+  vendorInduction?: WorkOrderVendorInductionState[];
 }
 
 export interface VendorBoqInspection {
   projectName: string;
   basketName: string;
   expiresAt: string;
-  lines: Array<{ id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string }>;
+  lines: Array<{ id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string; materialRequirements?: readonly VendorMaterialRequirement[] }>;
 }
 export interface VendorBoqReceipt { bidId: string; submittedAt: string; totals: { netPaise: number; gstPaise: number; totalPaise: number } }
 

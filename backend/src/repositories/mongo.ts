@@ -1,3 +1,5 @@
+import { hasSubmittedFinalRenders, originalRenderPdfAttachment, submittedRenderScope } from "../contracts/design-layout-requirements.js";
+import { FURNITURE_VISIT_FEE_LINE_ID, FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
 import { availableSuperAdminSeat, requireRemainingSuperAdmin } from "../domain/super-admin-seats.js";
 import { mongoMaterialSelectionSource, mongoListMaterialSelections, mongoSaveMaterialSelection } from "./material-selections-mongo.js";
 import { readDesignSignoff } from "../services/design-signoff.service.js";
@@ -27,6 +29,7 @@ import { readMongoProjectStatusEstimateEvidence } from "./project-status.js";
 import { DesignPlanReviewRoundModel } from "../models/DesignPlanReviewRound.js";
 import { DesignPlanResponseProofModel } from "../models/DesignPlanResponseProof.js";
 import { EstimateDesignDrawingModel } from "../models/EstimateDesignDrawing.js";
+import { EstimateDesignUploadModel } from "../models/EstimateDesignUpload.js";
 import { EstimateDesignRevisionModel } from "../models/EstimateDesignRevision.js";
 import { EstimatePlanChangeRequestModel } from "../models/EstimatePlanChangeRequest.js";
 import { AiEstimatorKnowledgeUomModel } from "../models/AiEstimatorKnowledgeUom.js";
@@ -590,7 +593,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     async findDesignWorkflowSpacePlanningSource(projectId, lock = false) {
       if (lock && !session) throw new Error("Confirming space planning requires a transaction.");
       const context = await repository.findDesignWorkflowRoomContext(projectId);
-      const roundQuery = DesignPlanReviewRoundModel.find(context ? { estimateId: context.estimateId } : { projectId }).select("estimateId projectId designPlanVersion designScopeRevision estimateReviewRoundId status decision decisionSource decidedById decidedByRole decidedAt submittedRevisionIds");
+      const roundQuery = DesignPlanReviewRoundModel.find(context ? { estimateId: context.estimateId } : { projectId }).select("estimateId projectId designPlanVersion designScopeRevision estimateReviewRoundId status decision decisionSource decidedById decidedByRole decidedAt submittedRevisionIds submittedById submittedAt designLayoutSnapshot attachments originalRenderPdfUploadId legacyRenderDecisionSha256");
       if (session) roundQuery.session(session);
       const rounds = await roundQuery.lean();
       if (rounds.some(round => String(round.projectId) !== projectId || String(round.estimateId) !== context?.estimateId)) throw new RepositoryConflictError("The Design plan source is ambiguous or unavailable.");
@@ -600,7 +603,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         if (await orphanQuery) throw new RepositoryConflictError("The Design plan approved estimate is unavailable.");
         return null;
       }
-      const estimateQuery = EstimateModel.findOne({ _id: context.estimateId, projectId, status: "client_approved" }).select("version designLifecycleVersion designPlanVersion designPlanStatus designPlanApprovedAt designPlanApprovedById designPlanApprovalSource designFrozenAt clientDecisionAt");
+      const estimateQuery = EstimateModel.findOne({ _id: context.estimateId, projectId, status: "client_approved" }).select("version designLifecycleVersion designPlanVersion designPlanStatus renderPreparationLayoutVersion designPlanDesignerId designPlanApprovedAt designPlanApprovedById designPlanApprovalSource designFrozenAt clientDecisionAt");
       if (session) estimateQuery.session(session);
       const estimate = await estimateQuery.lean();
       if (!estimate) throw new RepositoryConflictError("The Design plan estimate is unavailable.");
@@ -612,11 +615,30 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         const result = await EstimateModel.updateOne({ _id: estimate._id, projectId, status: "client_approved", version: estimate.version, designPlanVersion: estimate.designPlanVersion, designPlanStatus: estimate.designPlanStatus, designLifecycleVersion: lifecycleVersion === 0 ? { $in: [0, null] } : lifecycleVersion }, { $inc: { designLifecycleVersion: 1 } }, { session, timestamps: false });
         if (result.matchedCount !== 1) throw new RepositoryConflictError("The Design plan changed before confirmation.");
       }
+      const currentRound = rounds.find(round => round.designPlanVersion === estimate.designPlanVersion);
+      let needsRenderEvidence = false;
+      if (currentRound && !hasSubmittedFinalRenders(currentRound) && ["ready_for_client", "approved"].includes(estimate.designPlanStatus ?? "")) {
+        const typedLayouts = Boolean(currentRound.designLayoutSnapshot || currentRound.attachments?.some((file: { layoutType?: string }) => file.layoutType === "layout_2d" || file.layoutType === "layout_3d"));
+        const configuredWorkflow = typedLayouts || estimate.renderPreparationLayoutVersion || await ProjectModel.exists({
+          _id: projectId, "designWorkflowStages.0": { $exists: true }
+        }).session(session ?? null) || await DesignWorkflowStateModel.exists({ _id: projectId, executionChoice: { $ne: null } }).session(session ?? null);
+        if (configuredWorkflow) {
+          const signoff = estimate.designPlanStatus === "approved" ? await readDesignSignoff(projectId, session) : null;
+          needsRenderEvidence = signoff?.source?.reviewRoundId !== String(currentRound._id) ||
+            signoff.source.designPlanVersion !== currentRound.designPlanVersion || (!signoff.procurementAllowed && !signoff.clientSignoff);
+        }
+      }
       const drawingQuery = EstimateDesignDrawingModel.find({ estimateId: estimate._id, active: true }).select("_id");
       if (session) drawingQuery.session(session);
       const drawings = await drawingQuery.lean();
       const revisionQuery = EstimateDesignRevisionModel.find({ drawingId: { $in: drawings.map(row => row._id) } }).select("drawingId revisionNumber reviewStatus reviewerId reviewedAt");
-      const feedbackQuery = EstimatePlanChangeRequestModel.countDocuments({ estimateId: estimate._id, status: "open" });
+      // Whole-PDF review supersedes older extracted render feedback. Layout
+      // feedback still blocks because the approved layouts are retained.
+      const historicalRenderUploadIds = currentRound && (originalRenderPdfAttachment(currentRound) || submittedRenderScope(currentRound).legacySourceId)
+        ? await EstimateDesignUploadModel.distinct("_id", { estimateId: estimate._id, layoutType: "renders", renderPdfSha256: { $exists: false } }).session(session ?? null)
+        : [];
+      const feedbackQuery = EstimatePlanChangeRequestModel.countDocuments({ estimateId: estimate._id, status: "open",
+        ...(historicalRenderUploadIds.length ? { uploadId: { $nin: historicalRenderUploadIds } } : {}) });
       const proofQuery = DesignPlanResponseProofModel.find({ reviewRoundId: { $in: rounds.map(round => round._id) } }).select("+storageReference");
       if (session) { revisionQuery.session(session); feedbackQuery.session(session); proofQuery.session(session); }
       const revisions = await revisionQuery.lean();
@@ -624,11 +646,18 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const proofs = await proofQuery.lean();
       const iso = (value: unknown): string | null => value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString() : typeof value === "string" ? value : null;
       const data: WorkflowDesignPlanData = {
-        estimateId: String(estimate._id), projectId, designPlanStatus: estimate.designPlanStatus ?? null, designPlanVersion: Number(estimate.designPlanVersion ?? 0), commercialApprovedAt: iso(estimate.clientDecisionAt), approvedAt: iso(estimate.designPlanApprovedAt), approvedById: estimate.designPlanApprovedById ?? null, approvalSource: estimate.designPlanApprovalSource ?? null, frozenAt: iso(estimate.designFrozenAt), openFeedback,
+        estimateId: String(estimate._id), projectId, designPlanDesignerId: estimate.designPlanDesignerId ?? null, designPlanStatus: estimate.designPlanStatus ?? null, designPlanVersion: Number(estimate.designPlanVersion ?? 0), renderPreparationLayoutVersion: estimate.renderPreparationLayoutVersion, commercialApprovedAt: iso(estimate.clientDecisionAt), approvedAt: iso(estimate.designPlanApprovedAt), approvedById: estimate.designPlanApprovedById ?? null, approvalSource: estimate.designPlanApprovalSource ?? null, frozenAt: iso(estimate.designFrozenAt), openFeedback,
         rounds: rounds.map(round => {
+          const renderScope = submittedRenderScope(round);
+          const documentReview = Boolean(originalRenderPdfAttachment(round) || renderScope.legacySourceId);
           const matchingProofs = proofs.filter(proof => String(proof.reviewRoundId) === String(round._id));
           const proof = matchingProofs.length === 1 ? matchingProofs[0] : undefined;
-          return { id: String(round._id), estimateId: String(round.estimateId), projectId: String(round.projectId), designPlanVersion: Number(round.designPlanVersion), designScopeRevision: round.designScopeRevision, estimateReviewRoundId: round.estimateReviewRoundId ?? undefined, status: String(round.status), decision: round.decision ?? null, decisionSource: round.decisionSource ?? null, decidedById: round.decidedById ?? null, decidedByRole: round.decidedByRole ?? null, decidedAt: iso(round.decidedAt), submittedRevisionIds: Array.isArray(round.submittedRevisionIds) ? round.submittedRevisionIds.map(String) : [],
+          return { id: String(round._id), estimateId: String(round.estimateId), projectId: String(round.projectId), designPlanVersion: Number(round.designPlanVersion), designScopeRevision: round.designScopeRevision, estimateReviewRoundId: round.estimateReviewRoundId ?? undefined, status: String(round.status), decision: round.decision ?? null, decisionSource: round.decisionSource ?? null, decidedById: round.decidedById ?? null, decidedByRole: round.decidedByRole ?? null, decidedAt: iso(round.decidedAt), submittedById: round.submittedById ?? null, submittedAt: iso(round.submittedAt),
+            ...(hasSubmittedFinalRenders(round) &&
+              (round.status !== "approved" || !needsRenderEvidence || originalRenderPdfAttachment(round) || round.legacyRenderDecisionSha256) ? { reviewContent: "renders" as const } :
+              round._id === currentRound?._id && needsRenderEvidence ? { reviewContent: "layouts" as const } : {}),
+            ...(documentReview ? { originalRenderPdf: true } : {}),
+            submittedRevisionIds: documentReview ? renderScope.layoutRevisionIds : Array.isArray(round.submittedRevisionIds) ? round.submittedRevisionIds.map(String) : [],
             ...(proof ? { proof: { estimateId: String(proof.estimateId), reviewRoundId: String(proof.reviewRoundId), uploadedById: String(proof.uploadedById), valid: typeof proof.storageReference === "string" && proof.storageReference.length > 0 && typeof proof.originalFilename === "string" && proof.originalFilename.length > 0 && ["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(proof.mimeType) && Number.isSafeInteger(proof.byteSize) && proof.byteSize > 0 && /^[a-f0-9]{64}$/.test(proof.sha256) && Number.isFinite(Date.parse(iso(proof.uploadedAt) ?? "")) } } : {}) };
         }),
         drawings: drawings.map(drawing => ({ id: String(drawing._id), revisions: revisions.filter(revision => String(revision.drawingId) === String(drawing._id)).map(revision => ({ id: String(revision._id), revisionNumber: Number(revision.revisionNumber), reviewStatus: String(revision.reviewStatus), reviewerId: revision.reviewerId ?? null, reviewedAt: iso(revision.reviewedAt) })) }))
@@ -662,6 +691,20 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         if (row) result.push({ id: String(row._id), code: row.code, name: row.name, decimalScale: row.decimalScale });
       }
       return result;
+    },
+    async acceptFurnitureVisitFee(projectId, estimateId, actorId, eventId, at) {
+      if (!session) throw new RepositoryConflictError("Furniture fee acceptance requires a transaction.");
+      const estimate = await EstimateModel.findOne({ _id: estimateId, projectId, status: "client_approved" }).session(session).lean();
+      const lifecycle = estimate?.estimation;
+      const reference = lifecycle?.workflowVersion === 3 ? lifecycle.finalApproval ?? lifecycle.preApproval : null;
+      if (!estimate || !reference || (await resolveCurrentQuotationApproval(estimate, session)).quotationApprovalState === "source_issue")
+        throw new RepositoryConflictError("The approved project estimate is unavailable.");
+      if (estimate.clientFurnitureVisitFee) return;
+      // A fee acceptance is independent of the working quotation/version and does not supersede a pending review.
+      const result = await EstimateModel.updateOne({ _id: estimateId, projectId, version: estimate.version, clientFurnitureVisitFee: null }, {
+        $set: { clientFurnitureVisitFee: { feePaise: FURNITURE_VISIT_FEE_PAISE, actorId, eventId, acceptedAt: at, sourceReviewRoundId: reference.reviewRoundId } }
+      }, { session, runValidators: true });
+      if (result.modifiedCount !== 1) throw new RepositoryConflictError("The project estimate changed. Refresh and try again.");
     },
     async findDesignWorkflowRoomContext(projectId, includeEstimateItems = false, includeZeroValueItems = false) {
       const bucketQuery = ProjectFinanceBucketModel.findOne({ projectId }).select({ estimateId: 1, estimateVersion: 1, estimateReviewRoundId: 1 });
@@ -792,6 +835,15 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         if (result.matchedCount !== 1) throw new RepositoryConflictError("The project estimate lifecycle changed.");
       }
       const quotationApproval = lifecycle.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate, session) : null;
+      const reference = lifecycle.workflowVersion === 3 ? lifecycle.finalApproval ?? lifecycle.preApproval : null;
+      const historicalFeeQuery = !estimate.clientFurnitureVisitFee && estimate.furnitureVisitFeePricedRevision != null && reference && quotationApproval?.quotationApprovalState !== "source_issue"
+        ? EstimateClientReviewRoundModel.exists({ _id: reference.reviewRoundId, estimateId: estimate._id,
+          projectId, status: "approved", "estimateSnapshot.lineItems": { $elemMatch: {
+            id: FURNITURE_VISIT_FEE_LINE_ID, catalogueId: FURNITURE_VISIT_FEE_LINE_ID, included: true, quantity: 1,
+            amount: FURNITURE_VISIT_FEE_PAISE / 100
+          } } }) : null;
+      if (session) historicalFeeQuery?.session(session);
+      const furnitureVisitFeeAccepted = Boolean(estimate.clientFurnitureVisitFee || historicalFeeQuery && await historicalFeeQuery);
       const derivedDesignStartedAt = lifecycle.workflowVersion === 3 && quotationApproval?.currentQuotationApproval && estimate.designPlanAssignedAt
         ? new Date(Math.max(Date.parse(quotationApproval.currentQuotationApproval.approvedAt), new Date(estimate.designPlanAssignedAt).getTime())).toISOString()
         : null;
@@ -800,6 +852,10 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         quotationApprovedAt: lifecycle.workflowVersion === 3 ? quotationApproval?.currentQuotationApproval?.approvedAt ?? null : null,
         designStartedAt: lifecycle.workflowVersion === 3 ? lifecycle.designStartedAt ?? derivedDesignStartedAt : null,
         quotationLocked: lifecycle.workflowVersion === 3 ? quotationApproval?.currentQuotationApproved === true : !!lifecycle.editClosedAt,
+        ...(lifecycle.workflowVersion === 3 && estimate.furnitureVisitFeePricedRevision === lifecycle.pricedRevision &&
+          quotationApproval?.requiresClientReapproval && quotationApproval.quotationApprovalState !== "source_issue"
+          ? { furnitureVisitFeeRevision: true } : {}),
+        ...(furnitureVisitFeeAccepted ? { furnitureVisitFeeAccepted } : {}),
         ...(quotationApproval ?? {}), designApproval: lifecycle.workflowVersion === 3 ? lifecycle.designApproval ?? null : null,
         designScopeRevision: lifecycle.designScopeRevision, approvedDesignScopeRevision: lifecycle.approvedDesignScopeRevision,
         finalApproval: lifecycle.finalApproval };
@@ -817,7 +873,8 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       if ((current?.version ?? 0) !== expectedVersion || state.projectId !== projectId) throw new RepositoryConflictError("Design workflow changed.");
       const choiceIssue = executionChoicePreservationIssue(current, state);
       if (choiceIssue) throw new RepositoryConflictError(choiceIssue);
-      const saved = { ...state, projectId, version: expectedVersion + 1 };
+      const { furnitureVisitFeeRevision: _transientFeeRevision, furnitureVisitFeeAccepted: _transientFeeAcceptance, ...workflow } = state;
+      const saved = { ...workflow, projectId, version: expectedVersion + 1 };
       if (options?.purpose === "execution_choice") {
         if (!session) throw new Error("Saving an execution choice requires a transaction.");
         // A first choice changes required layouts and must serialize with signoff and Procurement writes.

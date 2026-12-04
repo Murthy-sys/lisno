@@ -1,3 +1,4 @@
+import { refreshEstimateCollaboration } from "./estimateCollaborationQueries";
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isDesignLayoutRequirements } from "../../../../shared/projects/designLayoutRequirements";
@@ -18,6 +19,7 @@ import { Input, Select, FileInput, Checkbox } from "../../components/ui/Field";
 import { Dialog } from "../../components/ui/Dialog";
 import { ProgressBar } from "../../components/ui/ProgressBar";
 import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
+import { DesignerRenderPdfUpload } from "./DesignerRenderPdfUpload";
 import { EstimateDrawingRow } from "./EstimateDrawingRow";
 import { PlanDocuments, usePlanDocuments } from "./PlanDocuments";
 import { ClassifyLayoutDialog, designLayoutLabel, layoutSubmissionBlocker, RequiredLayoutUploads } from "./DesignLayoutRequirements";
@@ -183,6 +185,10 @@ function EstimateDesignUploadsForEstimate({
     client.invalidateQueries({ queryKey: ["estimate-plan-change-request"] })
   ]);
   const requirements = isDesignLayoutRequirements(workspace.data?.layoutRequirements) ? workspace.data.layoutRequirements : null;
+  const renderSubmission = requirements?.requiredTypes.includes("renders");
+  const renderPdfDraft = workspace.data?.uploads.find((item) => item.id === workspace.data?.currentRenderDraftUploadId);
+  const renderReview = workspace.data?.originalRenderReview;
+  const showRenderPdfUpload = variant === "designer" && ((!readOnly && renderSubmission) || Boolean(renderPdfDraft || renderReview));
   const layoutRequired = requirements?.status !== "not_applicable" && (variant === "designer" || Boolean(workspace.data?.layoutRequirements));
   const layoutBlocker = layoutRequired ? layoutSubmissionBlocker(requirements) : null;
   const upload = useMutation({
@@ -287,6 +293,7 @@ function EstimateDesignUploadsForEstimate({
         setActionNotice("Drawings submitted.");
       }
       void refreshSubmissionReadiness();
+      if (variant === "designer") void refreshEstimateCollaboration(client, { includeRevision: false });
       onSubmitted?.();
     },
     onError: async (error) => {
@@ -307,7 +314,7 @@ function EstimateDesignUploadsForEstimate({
     item.extractionStatus === "queued" || item.extractionStatus === "processing"
   );
   const planDocuments = usePlanDocuments(estimateId,
-    variant === "designer" && Boolean(workspace.data?.drawings.some((drawing) => drawing.active)),
+    variant === "designer" && !showRenderPdfUpload && Boolean(workspace.data?.drawings.some((drawing) => drawing.active)),
     !readOnly && !extractionPending,
     `${(workspace.data?.revisions ?? []).map((revision) => revision.id).join(":")}:${requirements?.revisionKey ?? ""}`);
   const roomIds = new Set(rooms.map((room) => room.id));
@@ -381,29 +388,40 @@ function EstimateDesignUploadsForEstimate({
     if (!deleteUpload.isPending) setUploadToDelete(undefined);
   };
 
+  if (showRenderPdfUpload) return <DesignerRenderPdfUpload
+    estimateId={estimateId} designPlanVersion={designPlanVersion} draft={renderPdfDraft} review={renderReview} readOnly={readOnly}
+    refreshing={workspace.isFetching} refreshFailed={workspace.isError} onRefresh={() => void refreshSubmissionReadiness()} submissionBlocker={layoutBlocker}
+    onUploaded={onUploaded} onSubmitted={onSubmitted}
+  />;
+
   return (
     <section
       className={`estimate-design-uploads${designerExperience ? " estimate-design-uploads--designer" : ""}`}
       aria-labelledby={titleId}
     >
       <header className="estimate-design-uploads__header">
-        <div>
-          <p className="eyebrow">
-            {designerExperience ? "Assigned design work" : "Plans and drawing review"}
-          </p>
-          <h2 id={titleId}>
-            {title ?? (designerExperience ? "Upload design" : "Upload design plans")}
-          </h2>
-          {designerExperience && designPlanVersion !== undefined ? <p className="estimate-design-uploads__version">Design version <strong>v{designPlanVersion}</strong></p> : null}
-          <p>
-            {readOnly
-              ? "The submitted design and extracted images remain available for review."
-              : hasOpenPlanRequest
-                ? "Use the plan change request above to replace the marked page. Add a new page here only when it is separate from the Client request."
-              : designerExperience
-                ? "Upload a PDF or plan image. Lisno will extract each drawing for your review."
-                : "Extracted drawings remain private until they are submitted to the client."}
-          </p>
+        <div className={designerExperience ? "estimate-design-uploads__identity" : undefined}>
+          {designerExperience ? <span className="estimate-design-uploads__identity-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg>
+          </span> : null}
+          <div className={designerExperience ? "estimate-design-uploads__identity-copy" : undefined}>
+            <p className="eyebrow">
+              {designerExperience ? "Assigned design work" : "Plans and drawing review"}
+            </p>
+            <h2 id={titleId}>
+              {title ?? (designerExperience ? "Upload design" : "Upload design plans")}
+            </h2>
+            {designerExperience && designPlanVersion !== undefined ? <p className="estimate-design-uploads__version">Design version <strong>v{designPlanVersion}</strong></p> : null}
+            <p>
+              {readOnly
+                ? "The submitted design and extracted images remain available for review."
+                : hasOpenPlanRequest
+                  ? "Use the plan change request above to replace the marked page. Add a new page here only when it is separate from the Client request."
+                : designerExperience
+                  ? "Upload a PDF or plan image. Lisno will extract each drawing for your review."
+                  : "Extracted drawings remain private until they are submitted to the client."}
+            </p>
+          </div>
         </div>
         {!readOnly && hasOpenPlanRequest && !newPageUploadOpen ? (
           <div className="estimate-design-uploads__new-page-gate">
@@ -479,7 +497,11 @@ function EstimateDesignUploadsForEstimate({
           </form>
         ) : null}
       </header>
+      {designerExperience && readOnly && allowDeletion ? <p role="status" className="designer-plan-workspace__notice">
+        You can delete your unapproved uploads to withdraw the review and update the design.
+      </p> : null}
       {layoutRequired ? <RequiredLayoutUploads
+        designerPresentation={designerExperience}
         estimateId={estimateId} requirements={requirements} loading={workspace.isPending}
         refreshing={workspace.isFetching} failed={workspace.isError} readOnly={readOnly}
         showUploadControls={!requestStatePending && !requestStateFailed && (!hasOpenPlanRequest || newPageUploadOpen)}
@@ -669,7 +691,7 @@ function EstimateDesignUploadsForEstimate({
                       ? `${unverifiedDrawings.length} drawing${unverifiedDrawings.length === 1 ? "" : "s"} can be submitted now. Verification is optional for this milestone.`
                       : miscDrawings.length
                         ? `${miscDrawings.length} verified Miscellaneous drawing${miscDrawings.length === 1 ? "" : "s"} can be submitted without assignment.`
-                        : "All drawings are verified and assigned."}
+                        : renderSubmission ? "Submitting completes the Designer’s render task and sends the renders for Client review." : designerExperience ? "Send the drawings for Client review." : "All drawings are verified and assigned."}
               </span>
               {!readOnly ? (
                 <button
@@ -679,7 +701,7 @@ function EstimateDesignUploadsForEstimate({
                   aria-describedby={[submitStatusId, returnedDrawingsPending ? readinessDescriptionId : null].filter(Boolean).join(" ")}
                   onClick={() => submit.mutate()}
                 >
-                  {submit.isPending ? "Submitting…" : "Submit drawings to client"}
+                  {submit.isPending ? "Submitting…" : renderSubmission ? "Submit renders for Client review" : "Submit drawings to client"}
                 </button>
               ) : null}
             </footer>

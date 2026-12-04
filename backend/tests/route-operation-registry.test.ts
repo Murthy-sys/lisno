@@ -43,10 +43,20 @@ import { EXPECTED_SUPER_ADMIN_DASHBOARD_OPERATIONS } from "./fixtures/super-admi
 import { EXPECTED_PROJECT_CHAT_OPERATIONS } from "./fixtures/project-chat-route-operations.js";
 import { EXPECTED_PROFILE_PHOTO_OPERATIONS } from "./fixtures/profile-photo-route-operations.js";
 
+const ORIGINAL_RENDER_OPERATIONS = [
+  { key: "POST /estimates/:estimateId/design-renders/send", permission: "estimation.drawing.submit", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /estimate-design-uploads/:uploadId/render-pdf", permission: "estimation.design_upload.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "GET /client/estimates/:estimateId/design-render", permission: "estimation.client_drawings.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "GET /client/design-render-rounds/:roundId/pdf", permission: "estimation.client_drawings.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "POST /client/design-render-rounds/:roundId/decision", permission: "estimation.client_drawing_decision", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+] as const;
+
 const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
+  ...ORIGINAL_RENDER_OPERATIONS,
   ...EXPECTED_CUSTOM_COSTING_OPERATIONS,
   ...EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS,
   { key: "PATCH /estimate-design-uploads/:uploadId/layout-type", permission: "estimation.design_upload.create", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "POST /estimates/:estimateId/design-renders/start", permission: "estimation.design_upload.create", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /admin/workflow-timelines", permission: "workflow_timelines.read", scope: { kind: "non_project", namespace: "organization" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
   { key: "PUT /admin/workflow-timelines", permission: "workflow_timelines.update", scope: { kind: "non_project", namespace: "organization" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
   { key: "GET /estimates/:estimateId/revisions", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
@@ -292,9 +302,9 @@ describe("human JWT operation registry", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => expected.some((row) => row.key === key))).toEqual(expected);
   });
 
-  it("matches all 616 normative operation rows", () => {
+  it("matches all 635 normative operation rows", () => {
     expect(Object.values(HUMAN_JWT_OPERATIONS).sort((a, b) => a.key.localeCompare(b.key))).toEqual([...EXPECTED_ALL_HUMAN_JWT_OPERATIONS].sort((a, b) => a.key.localeCompare(b.key)));
-    expect(Object.keys(HUMAN_JWT_OPERATIONS)).toHaveLength(616);
+    expect(Object.keys(HUMAN_JWT_OPERATIONS)).toHaveLength(635);
   });
 
   it("mounts rows 2 through 23 as exact router groups with one ordered marker pair", () => {
@@ -346,7 +356,7 @@ describe("human JWT operation registry", () => {
     );
     expect(matches).toHaveLength(1);
     expect(matches[0]!.routes.map(({ key }) => key).sort()).toEqual(
-      [...ESTIMATE_DESIGN_EXPECTED_ROUTES, "DELETE /estimate-design-uploads/:uploadId", "PATCH /estimate-design-uploads/:uploadId/layout-type"].sort()
+      [...ESTIMATE_DESIGN_EXPECTED_ROUTES, "DELETE /estimate-design-uploads/:uploadId", "PATCH /estimate-design-uploads/:uploadId/layout-type", "POST /estimates/:estimateId/design-renders/start", ...ORIGINAL_RENDER_OPERATIONS.map(operation => operation.key)].sort()
     );
     for (const route of matches[0]!.routes) {
       expect(route.authenticationIndices, `${route.key} authentication markers`).toHaveLength(1);
@@ -483,7 +493,7 @@ describe("human JWT operation registry", () => {
     }
   });
 
-  it("appends exactly twenty-five project-workflow operations with explicit scope and access metadata", () => {
+  it("registers project-workflow operations with explicit scope and access metadata", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => EXPECTED_PROJECT_WORKFLOW_OPERATIONS.some((row) => row.key === key))).toEqual(EXPECTED_PROJECT_WORKFLOW_OPERATIONS);
     expect(
       HUMAN_JWT_OPERATION_LIST.filter(
@@ -512,12 +522,12 @@ describe("human JWT operation registry", () => {
     }
   });
 
-  it("mounts all twenty-five project-workflow operations across authenticated workflow routers", () => {
+  it("mounts project-workflow operations across authenticated workflow routers", () => {
     const expectedKeys = [...EXPECTED_PROJECT_WORKFLOW_OPERATIONS.map(({ key }) => key), "POST /projects/:projectId/design-plan/reconcile-scope"];
     const matches = mountedHumanRouters().filter((router) =>
       router.routes.some(({ key }) => expectedKeys.includes(key as never))
     );
-    expect(matches).toHaveLength(5);
+    expect(matches).toHaveLength(8);
     expect(matches.flatMap(({ routes }) => routes.map(({ key }) => key)).sort()).toEqual(
       [...expectedKeys].sort()
     );
@@ -546,7 +556,7 @@ describe("human JWT operation registry", () => {
 
   it("appends AI Estimator Knowledge, Vendor KPI and induction operations with one closed namespace", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS.some((row) => row.key === key))).toEqual(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS);
-    expect(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS).toHaveLength(87);
+    expect(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS).toHaveLength(97);
     expect(HUMAN_JWT_OPERATION_LIST.filter(
       ({ availability, key }) => availability === "ai_estimator_knowledge" && !EXPECTED_VENDOR_BASKET_PROPOSAL_OPERATIONS.some(row => row.key === key)
     )).toEqual([...EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS, ...EXPECTED_VENDOR_OPERATIONS]);
@@ -598,7 +608,7 @@ describe("human JWT operation registry", () => {
     }
   });
 
-  it("mounts the exact 616-operation manifest with one ordered marker pair each", () => {
+  it("mounts the exact 635-operation manifest with one ordered marker pair each", () => {
     const expectedKeys = EXPECTED_ALL_HUMAN_JWT_OPERATIONS.map(
       ({ key }) => key
     ).sort();
@@ -608,8 +618,8 @@ describe("human JWT operation registry", () => {
     const mountedOperations = mountedRoutes.map(({ key }) => key);
 
     expect([...mountedOperations].sort()).toEqual(expectedKeys);
-    expect(expectedKeys).toHaveLength(616);
-    expect(new Set(expectedKeys).size).toBe(616);
+    expect(expectedKeys).toHaveLength(635);
+    expect(new Set(expectedKeys).size).toBe(635);
     expect(mountedOperations).toContain(
       "POST /execution/worker-assignments/override"
     );
@@ -656,9 +666,9 @@ describe("human JWT operation registry", () => {
     expect(() => assertTaskSixRouteMounts(routers)).toThrow();
   });
 
-  it("has 616 unique keys and exactly 253 routed permissions", () => {
-    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ key }) => key)).size).toBe(616);
-    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(253);
+  it("has 635 unique keys and exactly 266 routed permissions", () => {
+    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ key }) => key)).size).toBe(635);
+    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(266);
     expect(HUMAN_JWT_OPERATION_LIST.every(({ permission }) =>
       (PERMISSION_CODES as readonly string[]).includes(permission)
     )).toBe(true);

@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import { SalesDesignHandoff } from "../workflow/SalesDesignHandoff";
 import type { EstimateTierComparisonInput } from "../estimates/estimateTierComparisonApi";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -487,13 +488,14 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     : legacyTotals.gst * 100;
   const roundedTotal = calculateEstimateTotal(subtotalPaise, gstPaise);
   const selectedLines = lines.filter((line) => line.included);
+  const furnitureVisitFee = selectedLines.find(isFurnitureVisitFeeLine);
   const selectedConfiguredLines = configuredLines.filter((line) => line.included);
   const drawerLine = selectedConfiguredLines.find(line => drawerLineKey === undefined
     ? Boolean(designerChange?.resumeLineId && line.persistedId === designerChange.resumeLineId)
     : line.key === drawerLineKey);
-  const drawerLegacyLine = selectedLines.find(line => drawerLineKey === undefined
+  const drawerLegacyLine = selectedLines.find(line => !isFurnitureVisitFeeLine(line) && (drawerLineKey === undefined
     ? Boolean(designerChange?.resumeLineId && line.persistedId === designerChange.resumeLineId)
-    : line.id === drawerLineKey);
+    : line.id === drawerLineKey));
   const reviewSavedDraft = Boolean(designerChange?.resume && revisionReadyToPublish && !drawerLine && !drawerLegacyLine);
   const drawerLineIdentity = drawerLine?.persistedId ? { lineId: drawerLine.persistedId }
     : drawerLine ? { roomId: drawerLine.roomId, mainLineId: drawerLine.mainLineId }
@@ -634,7 +636,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const draftInput = (): EstimateDraftSaveInput => ({
     propertyType: effectivePropertyType,
     bedroomCount,
-    rooms, scopes: lines.length ? Array.from(enabledSections) : [],
+    rooms, scopes: lines.some(line => !isFurnitureVisitFeeLine(line)) ? Array.from(enabledSections) : [],
     selectedMainBasketIds: Array.from(selectedMainBasketIds),
     selectedMainBasketClassifications: Array.from(selectedMainBasketIds, (mainBasketId) => ({
       mainBasketId, classification: mainBasketClassifications.get(mainBasketId) ?? "standard"
@@ -644,7 +646,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       ? { designerDraftContext: { mode: designerChange.mode, reason: revisionReason, line: drawerLineIdentity } }
       : {}),
     lineItems: [
-      ...lines.map(({ persistedId, catalogueId, roomName, specification, unit, rate, quantity, included }) => ({ source: "legacy" as const,
+      ...lines.filter(line => !isFurnitureVisitFeeLine(line)).map(({ persistedId, catalogueId, roomName, specification, unit, rate, quantity, included }) => ({ source: "legacy" as const,
         ...(persistedId ? { id: persistedId } : {}), catalogueId, roomName, specification, unit, rate, quantity, included })),
       ...configuredLines.filter((line) => line.included || line.persistedId).map((line) => ({
         source: "configuration" as const,
@@ -1390,7 +1392,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       setBrowsedRecommendationBasketsByRoom(current => Object.fromEntries(
         Object.entries(current).filter(([roomId]) => !removedRoomIds.has(roomId))));
       setConfiguredLines((current) => current.filter((line) => !removedRoomIds.has(line.roomId)));
-      setLines((current) => current.filter((line) => !removedRoomNames.has(line.roomName)));
+      setLines((current) => current.filter((line) => isFurnitureVisitFeeLine(line) || !removedRoomNames.has(line.roomName)));
     }
     setRooms((current) => {
       const remaining = current.filter((room) => !removed.includes(room.typeId));
@@ -1407,7 +1409,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const roomName = rooms.find((room) => room.id === id)?.label;
     setRooms((current) => current.filter((room) => room.id !== id));
     setConfiguredLines((current) => current.filter((line) => line.roomId !== id));
-    if (roomName) setLines((current) => current.filter((line) => line.roomName !== roomName));
+    if (roomName) setLines((current) => current.filter((line) => isFurnitureVisitFeeLine(line) || line.roomName !== roomName));
     if (activeRoomId === id) setActiveRoomId(rooms.find((room) => room.id !== id)?.id ?? "");
   };
   const updateRoom = (id: string, change: Partial<RoomDraft>) => {
@@ -1687,7 +1689,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     recommendationOnlyBasketIds, browsedRecommendationBasketsByRoom[activeRoomId] ?? new Set());
   const roomDisplayTotal = (roomId: string) => {
     const keys = [...selectedConfiguredLines.filter(line => line.roomId === roomId).map(line => line.key),
-      ...selectedLines.filter(line => line.roomName === rooms.find(room => room.id === roomId)?.label).map(line => line.id)];
+      ...selectedLines.filter(line => !isFurnitureVisitFeeLine(line) && line.roomName === rooms.find(room => room.id === roomId)?.label).map(line => line.id)];
     if (keys.some(key => !linePayables.has(key))) return null;
     return keys.reduce((sum, key) => sum + linePayables.get(key)!, 0);
   };
@@ -1703,7 +1705,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const builderSections: BuilderSection[] = estimateBuilderSections
     .filter((section) => enabledSections.has(section.id))
     .map((section) => ({ id: section.id, label: section.label, icon: scopeIcons[section.id] ?? PanelTop }));
-  const builderLines: BuilderLine[] = lines.map((line) => ({
+  const builderLines: BuilderLine[] = lines.filter(line => !isFurnitureVisitFeeLine(line)).map((line) => ({
     id: line.id, catalogueId: line.catalogueId, sectionId: line.sectionId, roomName: line.roomName,
     description: catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? "",
     specification: line.specification, options: line.options, unit: line.unit, rate: line.rate, quantity: line.quantity, included: line.included,
@@ -1711,6 +1713,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     grossRatePaise: line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined
   }));
   const drawerLegacyRow = drawerLegacyLine ? builderLines.find(line => line.id === drawerLegacyLine.id) : undefined;
+  const hasEditableEstimateItems = selectedConfiguredLines.length > 0 || builderLines.some(line => line.included);
   const savedDrawerIds = new Set(saved.data?.lineItems.flatMap(line => line.included && line.id ? [line.id] : []));
   const savedDrawerConfigured = designerChange ? selectedConfiguredLines.filter(line => line.persistedId && savedDrawerIds.has(line.persistedId)) : [];
   const savedDrawerLegacy = designerChange ? builderLines.filter(line => line.included &&
@@ -2069,12 +2072,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
             }} />
         : <p role="status">{catalogue.isError ? "Current Configuration could not be loaded." : "Loading configured items…"}</p> : null}
       {designerChange.mode === "edit" ? <label className="grid max-w-md gap-1">Existing item
-        <Select value={drawerLine?.key ?? drawerLegacyLine?.id ?? ""} disabled={publicationBusy || !includedItemCount} onChange={event => setDrawerLineKey(event.target.value)}>
+        <Select value={drawerLine?.key ?? drawerLegacyLine?.id ?? ""} disabled={publicationBusy || !hasEditableEstimateItems} onChange={event => setDrawerLineKey(event.target.value)}>
           <option value="">Select an existing item</option>
           {selectedConfiguredLines.map(line => <option key={line.key} value={line.key}>{line.mainLineName} · {line.roomName}</option>)}
           {builderLines.filter(line => line.included).map(line => <option key={line.id} value={line.id}>{line.description || line.catalogueId} · {line.roomName}</option>)}
         </Select>
-        {!includedItemCount ? <span>No estimate items are available to edit.</span> : null}
+        {!hasEditableEstimateItems ? <span>No estimate items are available to edit.</span> : null}
       </label> : null}
       {canControlSalesRequest ? <div className="space-y-2">
         {currentSalesRequest ? <>
@@ -2119,6 +2122,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
         disabled={publicationBusy} onClick={() => setDrawerLineKey("")}>Choose another new item</button> : null}
       {publicationBlocked ? currentTools : null}
     </div> : null}
+    {!historical && (designerChange || tab === "builder") && furnitureVisitFee ? <section className="estimate-panel" aria-label="Services">
+      <div className="estimate-summary-row">
+        <span><strong>{furnitureVisitFee.specification}</strong><small>{furnitureVisitFee.quantity} {furnitureVisitFee.unit}</small></span>
+        <strong>{linePayableLabel(furnitureVisitFee.id)}</strong>
+      </div>
+    </section> : null}
     {boundedBuilder ? <EstimateBuilderArea>
       {!catalogue.data ? <p className="estimate-notice" role="status">Current Configuration is unavailable. Saved lines are shown from this estimate's snapshot.</p> : null}
       <ConfiguredEstimateBuilder
@@ -2141,6 +2150,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       selectedMainBasketIds={selectedMainBasketIds}
       mainBasketClassifications={mainBasketClassifications}
       lines={configuredLines}
+      materialDemandByLine={saved.data?.materialDemandByLine}
       onUpdateLine={updateConfiguredLine}
       renderCustomCostingAction={renderCustomCostingAction}
       getTierComparison={getTierComparison}
@@ -2170,7 +2180,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       onSelectRecommendedLine={selectRecommendedLine}
       onRemoveRecommendedLine={removeRecommendedLine}
     /></EstimateBuilderArea> : null}
-    {!designerChange && !historical && tab === "builder" && lines.length ? <div className={!boundedBuilder ? secondaryViewClass : "estimate-workspace__secondary-view estimate-workspace__secondary-view--without-revisions"}>{!boundedBuilder && hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section aria-label="Earlier catalogue items"><h2>Earlier catalogue items</h2><EstimateBuilder
+    {!designerChange && !historical && tab === "builder" && builderLines.length ? <div className={!boundedBuilder ? secondaryViewClass : "estimate-workspace__secondary-view estimate-workspace__secondary-view--without-revisions"}>{!boundedBuilder && hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section aria-label="Earlier catalogue items"><h2>Earlier catalogue items</h2><EstimateBuilder
       rooms={builderRooms}
       activeRoomId={activeRoomId}
       onSelectRoom={setActiveRoomId}
@@ -2182,8 +2192,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       money={money}
       editable={editable && !salesRevision}
     /></section></div> : null}
-    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>Room amounts include GST.</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{lines.filter((line) => line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length} selected items</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {incompleteConfiguredLines.length} selected items.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {invalidSelectedAmountCount} selected items.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
-    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-proposal"><header><p className="eyebrow">Lisno interior proposal</p><h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p><p>Item prices and amounts include 18% GST.</p></header>{rooms.map((room) => <article key={room.id}><h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>{selectedLines.filter((line) => line.roomName === room.label).map((line) => <div key={line.id}><span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span><strong>{linePayableLabel(line.id)}</strong></div>)}{selectedConfiguredLines.filter((line) => line.roomId === room.id).map((line) => <div key={line.key}><span>{line.mainLineName}<small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.itemType === "temporary" ? "Temporary item" : "Main Line"} · {line.quantity} {line.uomName} · {configuredUsesComponentPricing(line) ? "Calculated from components" : parseSellingRate(line.rateInput).kind === "blank" ? "Rate required" : `${proposalRateLabel(line)} per ${line.uomName}`}</small>{line.pricingMode === "pmc" && !legacyPmc ? <PmcProposalAmounts line={line} /> : null}</span><strong>{linePayableLabel(line.key)}</strong></div>)}</article>)}{hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}{invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div><p className="estimate-terms">Valid for 30 days. Rates subject to material market changes. Final scope on site measurement. GST as applicable.</p></section></div> : null}
+    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>Room amounts include GST.</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{lines.filter((line) => !isFurnitureVisitFeeLine(line) && line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length} selected items</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{furnitureVisitFee ? <div className="estimate-summary-row"><strong>{furnitureVisitFee.specification}</strong><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div> : null}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {incompleteConfiguredLines.length} selected items.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {invalidSelectedAmountCount} selected items.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
+    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-proposal"><header><p className="eyebrow">Lisno interior proposal</p><h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p><p>Item prices and amounts include 18% GST.</p></header>{rooms.map((room) => <article key={room.id}><h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>{selectedLines.filter((line) => !isFurnitureVisitFeeLine(line) && line.roomName === room.label).map((line) => <div key={line.id}><span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span><strong>{linePayableLabel(line.id)}</strong></div>)}{selectedConfiguredLines.filter((line) => line.roomId === room.id).map((line) => <div key={line.key}><span>{line.mainLineName}<small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.itemType === "temporary" ? "Temporary item" : "Main Line"} · {line.quantity} {line.uomName} · {configuredUsesComponentPricing(line) ? "Calculated from components" : parseSellingRate(line.rateInput).kind === "blank" ? "Rate required" : `${proposalRateLabel(line)} per ${line.uomName}`}</small>{line.pricingMode === "pmc" && !legacyPmc ? <PmcProposalAmounts line={line} /> : null}</span><strong>{linePayableLabel(line.key)}</strong></div>)}</article>)}{furnitureVisitFee ? <article><h3>Services</h3><div><span>{furnitureVisitFee.specification}<small>{furnitureVisitFee.quantity} {furnitureVisitFee.unit}</small></span><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div></article> : null}{hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}{invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div><p className="estimate-terms">Valid for 30 days. Rates subject to material market changes. Final scope on site measurement. GST as applicable.</p></section></div> : null}
     {historical && tab !== "configure" ? <EstimateBuilderArea className="estimate-workspace__history-area">
       {selectedSnapshot ? <EstimateRevisionView revision={selectedSnapshot} view={tab} activeRoomId={historicalRoomId} onSelectRoom={setHistoricalRoomId} navigation={revisionNavigation} /> : <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<div className="estimate-workspace__history-state">
         {historyDenied ? <div role="alert"><p>This revision is no longer available for your current access.</p><button type="button" className="button button--secondary" disabled={revisions.isFetching || saved.isFetching || lead.isFetching} onClick={() => void retryRevisionHistory()}>Retry revisions</button></div> : historicalDetail.isError || historicalDetail.isSuccess && !selectedSnapshot ? <div role="alert"><p>The selected revision could not be loaded.</p><button type="button" className="button button--secondary" onClick={() => void historicalDetail.refetch()}>Retry revision</button></div> : <p role="status">Loading selected revision…</p>}
@@ -2268,7 +2278,7 @@ export function SavedDraftEstimateSummary({ draft }: { draft: EstimateDraft }) {
           <th scope="col" className="p-2">Amount before GST</th>
         </tr></thead>
         <tbody>{lines.map((line, index) => <tr key={line.id ?? index} className="border-b border-[var(--color-border)]">
-          <th scope="row" className="p-2">{line.source === "configuration" ? line.mainLineName : catalogueRows.find(row => row.id === line.catalogueId)?.description ?? line.catalogueId}</th>
+          <th scope="row" className="p-2">{line.source === "configuration" ? line.mainLineName : isFurnitureVisitFeeLine(line) ? line.specification : catalogueRows.find(row => row.id === line.catalogueId)?.description ?? line.catalogueId}</th>
           <td className="p-2">{line.roomName}</td>
           <td className="p-2">{Number.isFinite(line.quantity) ? `${line.quantity} ${line.source === "configuration" ? line.previousUomName ?? line.uomName : line.unit}` : "Unavailable"}</td>
           <td className="p-2">{storedMoney(line.source === "configuration" ? line.ratePaise : undefined, line.rate)}</td>

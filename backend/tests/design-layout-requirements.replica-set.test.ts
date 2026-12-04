@@ -1,3 +1,4 @@
+import { readDesignSignoff } from "../src/services/design-signoff.service.js";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import mongoose from "mongoose";
@@ -12,6 +13,7 @@ import { EstimateDesignSourcePageModel } from "../src/models/EstimateDesignSourc
 import { EstimateDesignUploadModel } from "../src/models/EstimateDesignUpload.js";
 import { EstimateDesignExtractionJobModel } from "../src/models/EstimateDesignExtractionJob.js";
 import { EstimateDesignPlanDocumentModel } from "../src/models/EstimateDesignPlanDocument.js";
+import { EstimatePlanChangeRequestModel } from "../src/models/EstimatePlanChangeRequest.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { LeadModel } from "../src/models/Lead.js";
 import { ProjectModel } from "../src/models/Project.js";
@@ -159,6 +161,199 @@ describe("layout classification and review transactions", () => {
     expect(JSON.stringify((await DesignPlanReviewRoundModel.findById(result.reviewRoundId).select("+attachments.storageReference").lean())!.attachments)).toBe(snapshot);
     const historical = await documents.listClient({ id: "super", role: "super_admin", name: "Admin", email: "admin@example.test" }, "layout-estimate", String(result.reviewRoundId));
     expect(historical.documents.map(row => row.layoutType)).toEqual(round!.attachments.map((row: any) => row.layoutType));
+  });
+
+  it.each(["option_1", "option_2"] as const)("reviews or resends a historical %s render as one original PDF", async option => {
+    const layoutTypes: DesignLayoutType[] = option === "option_1" ? ["layout_2d", "layout_3d"] : ["layout_3d"];
+    const { service, objects } = await setup(layoutTypes, option);
+    const client = { id: "layout-project-client", role: "client", name: "Client", email: "client@example.test" } as const;
+    await UserModel.collection.insertOne({ _id: client.id, ...client, active: true, deletedAt: null } as never);
+    const approve = { version: 1, decision: "approve" } as const;
+    const preliminary = await service.submitDrawings(designer, "layout-estimate");
+    for (let index = 0; index < layoutTypes.length; index++) await service.decideDrawing(client, `layout-revision-${index}`, approve);
+    expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({ state: "awaiting_designer_renders", clientApproval: null, source: null });
+    const previous = await DesignPlanReviewRoundModel.collection.findOne({ _id: preliminary.reviewRoundId! });
+
+    await service.startRenders(designer, "layout-estimate", preliminary.designPlanVersion!);
+    await expect(service.listEstimator(designer, "layout-estimate")).resolves.toMatchObject({ layoutRequirements: { missingTypes: ["renders"] } });
+    await expect(service.submitDrawings(designer, "layout-estimate")).rejects.toMatchObject({ code: "DESIGN_RENDER_PDF_REQUIRED" });
+    expect(await DesignPlanReviewRoundModel.countDocuments()).toBe(1);
+
+    const { uploads, pages, drawings, revisions } = layoutLineageFixture([...layoutTypes, "renders"]);
+    const original = await PDFDocument.create();
+    original.addPage([100, 80]);
+    original.addPage([160, 90]);
+    const bytes = Buffer.from(await original.save());
+    const source = { ...uploads.at(-1)!, originalFilename: "original-render.pdf", mimeType: "application/pdf", sizeBytes: bytes.length };
+    if (option === "option_1") objects.set(source.storedFileReference, bytes);
+    await EstimateDesignUploadModel.create(source);
+    await EstimateDesignSourcePageModel.create(pages.at(-1)!);
+    await EstimateDesignDrawingModel.create(drawings.at(-1)!);
+    await EstimateDesignRevisionModel.create(revisions.at(-1)!);
+    await EstimateDesignExtractionJobModel.create({ _id: "job-renders", uploadId: uploads.at(-1)!._id, status: "estimator_review", attemptCount: 1, queuedAt: NOW });
+    await expect(service.submitDrawings(designer, "layout-estimate")).rejects.toMatchObject({ code: "DESIGN_RENDER_PDF_REQUIRED" });
+    // Simulate an extracted render round published before original-PDF review.
+    const legacyRoundId = "historical-extracted-render";
+    const uploadId = uploads.at(-1)!._id;
+    const revisionId = revisions.at(-1)!._id;
+    const drawingId = drawings.at(-1)!._id;
+    const legacyRenderAttachment = { uploadId, layoutType: "renders", filename: "legacy-render.pdf", mimeType: "application/pdf",
+      byteSize: 200, sha256: "a".repeat(64), storageReference: "historical-render-object" };
+    await DesignPlanReviewRoundModel.collection.insertOne({
+      ...previous, _id: legacyRoundId, designPlanVersion: 2, status: "pending",
+      decision: null, decisionSource: null, decisionNote: null, decidedById: null, decidedByRole: null, decidedAt: null,
+      attachments: [...previous!.attachments, legacyRenderAttachment],
+      submittedRevisionIds: [...previous!.submittedRevisionIds, revisionId],
+      designLayoutSnapshot: option === "option_1" ? { ...previous!.designLayoutSnapshot, requiredTypes: [...layoutTypes, "renders"],
+        layouts: [...previous!.designLayoutSnapshot.layouts, { layoutType: "renders", sourceUploadId: uploadId, drawingIds: [drawingId],
+          revisionIds: [revisionId], documentId: "historical-render-document", manifestHash: "a".repeat(64) }] } : null
+    } as never);
+    await EstimateDesignRevisionModel.updateOne({ _id: revisionId }, { $set: { reviewStatus: "submitted", submittedAt: NOW } });
+    await EstimateDesignUploadModel.updateOne({ _id: uploadId }, { $set: { extractionStatus: "submitted" } });
+    await EstimateDesignExtractionJobModel.updateOne({ uploadId }, { $set: { status: "submitted" } });
+    await EstimateModel.updateOne({ _id: "layout-estimate" }, { $set: { designPlanStatus: "ready_for_client", designPlanVersion: 2 } });
+    expect(await DesignPlanReviewRoundModel.collection.findOne({ _id: preliminary.reviewRoundId! })).toEqual(previous);
+    expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({ state: "awaiting_client_approval", clientApproval: null, source: null });
+    await expect(service.decideDrawing(client, String(revisionId), approve)).rejects.toMatchObject({ code: "DESIGN_PLAN_NOT_REVIEWABLE" });
+    if (option === "option_1") {
+      await EstimateDesignRevisionModel.updateOne({ _id: "layout-revision-0" }, { $set: { reviewStatus: "submitted", reviewerId: null, reviewedAt: null } });
+      expect(await service.readClientRender(client, "layout-estimate")).toMatchObject({
+        status: "pending", filename: "original-render.pdf", renderRevisionIds: [revisionId], renderDrawingIds: [drawingId],
+        renderUploadIds: [uploadId], layoutReviewPending: true
+      });
+      expect((await service.clientRenderPdf(client, legacyRoundId)).bytes).toEqual(bytes);
+      await expect(service.decideRender(client, legacyRoundId, "approve", "")).rejects.toMatchObject({ code: "DESIGN_PLAN_REVISION_CONFLICT" });
+      await service.decideDrawing(client, "layout-revision-0", approve);
+      expect(await service.readClientRender(client, "layout-estimate")).toMatchObject({ status: "pending", layoutReviewPending: false });
+      await expect(service.decideRender(client, legacyRoundId, "approve", "")).resolves.toMatchObject({ status: "approved" });
+      expect(await EstimateDesignRevisionModel.findById(revisionId).lean()).toMatchObject({ reviewStatus: "submitted" });
+      expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({ state: "awaiting_client_signoff", clientApproval: null, source: { reviewRoundId: legacyRoundId } });
+    } else {
+      expect(await service.readClientRender(client, "layout-estimate")).toMatchObject({
+        status: "resend_required", renderUploadIds: [uploadId], renderRevisionIds: [revisionId], layoutReviewPending: false
+      });
+      await expect(service.decideRender(client, legacyRoundId, "approve", "")).rejects.toMatchObject({ status: 404 });
+      expect(await service.listEstimator(designer, "layout-estimate")).toMatchObject({ originalRenderReview: { canStartRenderRecovery: true } });
+      await service.startRenders(designer, "layout-estimate", 2);
+      const file = { data: bytes, extension: ".pdf", mimeType: "application/pdf", sizeBytes: bytes.length, originalFilename: "replacement.pdf" } as const;
+      const draft = await service.upload(designer, "layout-estimate", file, "renders");
+      const replacement = await service.sendRender(designer, "layout-estimate", draft.id, 2);
+      expect((await service.clientRenderPdf(client, replacement.roundId)).bytes).toEqual(bytes);
+      expect(await DesignPlanReviewRoundModel.findById(legacyRoundId).lean()).toMatchObject({ status: "withdrawn", decision: null });
+    }
+  });
+
+  it("sends original PDF bytes and requires document review before signoff", async () => {
+    const { service, storage } = await setup(["layout_3d"], "option_2");
+    await EstimateModel.updateOne({ _id: "layout-estimate" }, { $set: { version: 1 } });
+    const client = { id: "layout-project-client", role: "client", name: "Client", email: "client@example.test" } as const;
+    await UserModel.collection.insertOne({ _id: client.id, ...client, active: true, deletedAt: null } as never);
+    const preliminary = await service.submitDrawings(designer, "layout-estimate");
+    await service.decideDrawing(client, "layout-revision-0", { version: 1, decision: "approve" });
+    const previous = await DesignPlanReviewRoundModel.collection.findOne({ _id: preliminary.reviewRoundId! });
+    await service.startRenders(designer, "layout-estimate", preliminary.designPlanVersion!);
+
+    const render = await PDFDocument.create();
+    render.setTitle("Original render");
+    render.addPage([180, 200]);
+    const data = Buffer.from(await render.save());
+    const file = { data, extension: ".pdf", mimeType: "application/pdf", sizeBytes: data.length, originalFilename: "render.pdf" } as const;
+    const generated = storage.saveGenerated.mock.calls.length;
+    const discardedDraft = await service.upload(designer, "layout-estimate", { ...file, originalFilename: "discarded.pdf" }, "renders");
+    const draft = await service.upload(designer, "layout-estimate", file, "renders");
+    expect(draft).toMatchObject({ originalRenderPdf: true, extractionStatus: "estimator_review" });
+    expect(await EstimateDesignExtractionJobModel.exists({ uploadId: draft.id })).toBeNull();
+    expect(await service.listEstimator(designer, "layout-estimate")).toMatchObject({ currentRenderDraftUploadId: draft.id });
+    expect(await service.readClientRender(client, "layout-estimate")).toBeNull();
+    expect((await service.designerRenderPdf(designer, draft.id)).bytes).toEqual(data);
+    await expect(service.sendRender(designer, "layout-estimate", discardedDraft.id, 1)).rejects.toMatchObject({ status: 409 });
+    const send = () => service.sendRender(designer, "layout-estimate", draft.id, 1);
+    const [round, replay] = await Promise.all([send(), send()]);
+    expect(round).toMatchObject({ designPlanVersion: 2, deliveryStatus: "disabled" });
+    expect(await createMongoRepository().findDesignWorkflowSpacePlanningSource("layout-project")).toMatchObject({
+      reviewStatus: "awaiting_client_render_approval", reviewRoundId: round.roundId, totalImages: 1, approvedImages: 0,
+    });
+    expect(replay).toEqual(round);
+    expect(storage.saveGenerated.mock.calls.length).toBe(generated);
+    expect(await DesignPlanReviewRoundModel.collection.findOne({ _id: preliminary.reviewRoundId! })).toEqual(previous);
+    expect((await service.clientRenderPdf(client, round.roundId)).bytes).toEqual(data);
+    await expect(service.clientRenderPdf({ ...client, id: "foreign-client" }, round.roundId)).rejects.toMatchObject({ status: 404 });
+    await expect(service.decideRender(client, round.roundId, "request_changes", "Revise the finish.")).resolves.toMatchObject({
+      status: "changes_requested", decisionNote: "Revise the finish."
+    });
+    expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({ state: "awaiting_client_approval" });
+
+    const replacement = await service.upload(designer, "layout-estimate", { ...file, originalFilename: "revised.pdf" }, "renders");
+    const second = await service.sendRender(designer, "layout-estimate", replacement.id, 2);
+    await expect(service.decideRender(client, round.roundId, "approve", "")).rejects.toMatchObject({ status: 409 });
+    const legacyRender = layoutLineageFixture(["layout_3d", "renders"]).uploads.at(-1)!;
+    await EstimateDesignUploadModel.create(legacyRender);
+    await EstimatePlanChangeRequestModel.collection.insertOne({
+      _id: "older-extracted-render-feedback", estimateId: "layout-estimate", uploadId: legacyRender._id, status: "open"
+    } as never);
+    await expect(service.decideRender(client, second.roundId, "approve", "")).resolves.toMatchObject({ status: "approved" });
+    expect(await createMongoRepository().findDesignWorkflowSpacePlanningSource("layout-project")).toMatchObject({
+      reviewStatus: "approved", reviewRoundId: second.roundId, totalImages: 1, approvedImages: 1,
+    });
+    expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({
+      state: "awaiting_client_signoff", clientApproval: null, source: { reviewRoundId: second.roundId }
+    });
+  });
+
+  it("returns published layout and exact item lineage for the owning Client", async () => {
+    const { service } = await setup(["layout_2d", "layout_3d"]);
+    await service.submitDrawings(designer, "layout-estimate");
+    const client = { id: "layout-project-client", role: "client", name: "Client", email: "client@example.test" } as const;
+    const otherClient = { ...client, id: "different-client", email: "other@example.test" };
+    const workspace = await service.listClient(client, "layout-estimate");
+
+    expect(workspace.drawings).toEqual(["layout-upload-0", "layout-upload-1"].map((uploadId, index) =>
+      expect.objectContaining({ uploadId, sourcePageId: `layout-page-${index}`, roomId: "room", scopeSectionId: "FC", catalogueId: "FC.MAIN" })
+    ));
+    const typesByUpload = new Map(workspace.uploads.map(upload => [upload.id, upload.layoutType]));
+    expect(workspace.drawings.map(drawing => typesByUpload.get(String(drawing.uploadId)))).toEqual(["layout_2d", "layout_3d"]);
+    await expect(service.listClient(otherClient, "layout-estimate")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it.each(["return first", "approve first"])("keeps sibling drawing decisions independent when Clients %s", async order => {
+    const { service } = await setup(["layout_2d", "layout_3d", "layout_2d"]);
+    const review = await service.submitDrawings(designer, "layout-estimate");
+    const client = { id: "layout-project-client", role: "client", name: "Client", email: "client@example.test" } as const;
+    const otherClient = { ...client, id: "different-client", email: "other@example.test" };
+    const approve = { version: 1, decision: "approve" } as const;
+    const requestChanges = {
+      version: 1,
+      decision: "request_changes",
+      summary: "Update the cabinet dimensions.",
+      annotations: {
+        schemaVersion: 1,
+        imageWidth: 100,
+        imageHeight: 80,
+        elements: [{ id: "dimension-note", type: "text", x: 0.25, y: 0.5, text: "Check height", color: "#ef4444", strokeWidth: 2 }]
+      }
+    } satisfies Parameters<typeof service.decideDrawing>[2];
+
+    if (order === "approve first") await service.decideDrawing(client, "layout-revision-1", approve);
+    await service.decideDrawing(client, "layout-revision-0", requestChanges);
+    expect(await EstimateModel.findById("layout-estimate").lean()).toMatchObject({ designPlanStatus: "changes_requested" });
+    await expect(service.decideDrawing(otherClient, "layout-revision-2", approve)).rejects.toMatchObject({ status: 404 });
+    await expect(service.saveAnnotationDraft(client, "layout-revision-2", { version: 0, annotations: requestChanges.annotations }))
+      .resolves.toMatchObject({ version: 1 });
+    if (order === "return first") await service.decideDrawing(client, "layout-revision-1", approve);
+
+    expect((await service.listClient(client, "layout-estimate")).readiness).toEqual({
+      ready: false, total: 3, approved: 1, awaitingReview: 1, changesRequested: 1
+    });
+    await EstimateModel.updateOne({ _id: "layout-estimate" }, { $set: { designFrozenAt: NOW } });
+    await expect(service.decideDrawing(client, "layout-revision-2", approve)).rejects.toMatchObject({ code: "DESIGN_PLAN_NOT_REVIEWABLE" });
+    await EstimateModel.updateOne({ _id: "layout-estimate" }, { $set: { designFrozenAt: null } });
+    await service.decideDrawing(client, "layout-revision-2", requestChanges);
+    const workspace = await service.listClient(client, "layout-estimate");
+    expect(workspace.revisions.map(({ id, reviewStatus }) => [id, reviewStatus])).toEqual([
+      ["layout-revision-0", "changes_requested"], ["layout-revision-1", "approved"], ["layout-revision-2", "changes_requested"]
+    ]);
+    expect(workspace.readiness).toMatchObject({ ready: false, approved: 1, changesRequested: 2 });
+    expect(await DesignPlanReviewRoundModel.findById(review.reviewRoundId).lean()).toMatchObject({ status: "changes_requested" });
   });
 
   it("blocks new upload without a valid choice or allowed type and compensates failed persistence", async () => {

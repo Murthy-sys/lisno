@@ -95,7 +95,17 @@ const PROJECT_FINANCE_PERMISSIONS = [
   "finance.entry.create"
 ] as const;
 
+const MATERIAL_ENGINE_ADMIN_PERMISSIONS = [
+  "procurement.material_configuration.specifications.manage",
+  "procurement.material_configuration.consumption.manage",
+  "procurement.material_configuration.vendor_prices.manage",
+  "procurement.material_configuration.workbook.preview",
+  "procurement.material_configuration.workbook.apply",
+  "procurement.material_configuration.workbook.export"
+] as const;
+
 const PROCUREMENT_PERMISSIONS = [
+  "procurement.dashboard.read",
   "procurement.workspace.read",
   "procurement.expense.create",
   "procurement.document.read"
@@ -268,6 +278,7 @@ describe("authorization policy", () => {
           !ESTIMATE_CLIENT_RESPONSE_PERMISSIONS.includes(permission as never) &&
           !PROJECT_WORKFLOW_PERMISSIONS.includes(permission as never) &&
           !PROCUREMENT_PERMISSIONS.includes(permission as never) &&
+          permission !== "procurement.material_configuration.specifications.read" &&
           !PROJECT_FINANCE_PERMISSIONS.includes(permission as never)
       );
       if (role === "admin") {
@@ -558,6 +569,16 @@ describe("authorization policy", () => {
         ),
         role
       ).toEqual(expected);
+    }
+  });
+
+  it("grants the material engine's protected operations only to Super Admin", () => {
+    for (const role of ROLE_CODES) {
+      expect(hasPermission(role, "procurement.material_configuration.specifications.read"), role)
+        .toBe(role === "super_admin" || role === "procurement");
+      for (const permission of MATERIAL_ENGINE_ADMIN_PERMISSIONS) {
+        expect(hasPermission(role, permission), `${role}: ${permission}`).toBe(role === "super_admin");
+      }
     }
   });
 

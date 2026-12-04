@@ -42,6 +42,7 @@ interface ModeDraftOrigin {
   projectId: string;
   estimateSource: ApprovedEstimateSource;
   sourceLineItemKey: string;
+  approvedQuantity: string;
   expectedVersion: number;
   revisionId: string | null;
   revisionDigest: string | null;
@@ -73,7 +74,8 @@ function sameApprovedSource(left: ApprovedEstimateSource, right: ApprovedEstimat
 
 function modeDraftConflict(session: ModeDraftSession, line: PurchaseOrderPreparationEstimateLine | undefined,
   source: ApprovedEstimateSource | undefined): string | null {
-  if (!source || !sameApprovedSource(session.origin.estimateSource, source) || !line) {
+  if (!source || !sameApprovedSource(session.origin.estimateSource, source) || !line ||
+    line.quantity !== session.origin.approvedQuantity) {
     return "The approved estimate changed while this mode was being edited. Discard these changes and review the current line.";
   }
   if ((line.mode?.decision?.version ?? 0) !== session.origin.expectedVersion ||
@@ -97,7 +99,7 @@ function modePreviewInput(session: ModeDraftSession, line: PurchaseOrderPreparat
   const scale = line.mode.uom?.decimalScale;
   if (scale == null || scale < 0) return null;
   const quantityPattern = scale === 0 ? /^\d+$/u : new RegExp(`^\\d+(?:\\.\\d{1,${scale}})?$`, "u");
-  const quantity = draft.quantity.trim();
+  const quantity = line.quantity.trim();
   if (!quantityPattern.test(quantity) || Number(quantity) <= 0) return null;
   const discountBps = parseGstBasisPoints(draft.discountPercent.trim() || "0");
   if (discountBps === null) return null;
@@ -314,6 +316,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
             result.decisionVersion === target.input.expectedVersion &&
             sameApprovedSource(result.estimateSource, target.input.estimateSource) &&
             (result.revision?.contentDigest ?? null) === (activeModeSessions.find(({ key }) => key === target.key)?.session.origin.revisionDigest ?? null) &&
+            (!result.preview || Number(result.preview.quantity) === Number(target.input.quantity)) &&
             (!target.input.expectedObservedDigest || result.integrity?.observedDigest === target.input.expectedObservedDigest);
           setDraftPreviews((current) => ({ ...current, [target.key]: matches
             ? { signature: target.signature, status: "ready", result }
@@ -484,7 +487,12 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
       if (input.expectedEstimateSource) discardModeDraft(modeSessionKey(projectId, input.expectedEstimateSource, input.sourceLineItemKey));
       setQuoted(null);
       setNotice("Mode decision saved. Review the updated calculation before quoting.");
-      await refresh();
+      await Promise.all([
+        refresh(),
+        queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "procurement" &&
+          query.queryKey[2] === projectId && ["baskets", "basket", "basket-enquiries", "basket-enquiry",
+            "basket-comparison", "basket-award", "basket-monitor", "basket-invitation-preview"].includes(String(query.queryKey[1])) })
+      ]);
     },
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409) {
@@ -565,7 +573,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
     const key = modeSessionKey(projectId, source.estimateSource, lineKey);
     const previousDraft = modeSessions[key]?.draft ?? modeDraftFromLine(line);
     const calculationChanged = previousDraft.modeKind !== draft.modeKind ||
-      previousDraft.executionSource !== draft.executionSource || previousDraft.quantity !== draft.quantity ||
+      previousDraft.executionSource !== draft.executionSource || previousDraft.reconfirmQuantity !== draft.reconfirmQuantity ||
       previousDraft.discountPercent !== draft.discountPercent || previousDraft.markupBasis !== draft.markupBasis ||
       previousDraft.recoveryReviewed !== draft.recoveryReviewed;
     setModeSessions((current) => {
@@ -577,6 +585,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
       } else {
         next[key] = { draft, origin: previous?.origin ?? {
           projectId, estimateSource: { ...source.estimateSource }, sourceLineItemKey: lineKey,
+          approvedQuantity: line.quantity,
           expectedVersion: line.mode?.decision?.version ?? 0,
           revisionId: line.mode?.revision?.id ?? null,
           revisionDigest: line.mode?.revision?.contentDigest ?? null,

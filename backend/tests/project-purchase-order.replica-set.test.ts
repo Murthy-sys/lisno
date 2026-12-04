@@ -34,6 +34,8 @@ import { createSiteCompletionService } from "../src/services/site-completion.ser
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
+import { VendorInductionReviewModel } from "../src/models/VendorInduction.js";
 
 vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
 
@@ -82,6 +84,10 @@ beforeEach(async () => {
     { _id: "vendor-other", code: "VP-2", name: "Other Trade Vendor", displayOrder: 2,
       status: "active", version: 1, createdById: buyer.id, updatedById: buyer.id }
   ]);
+  await AiEstimatorKnowledgeVendorModel.collection.updateOne({ _id: "vendor-po" }, { $set: { "procurementProfile.vendorType": "execution" } });
+  await AiEstimatorKnowledgeVendorModel.collection.updateOne({ _id: "vendor-other" }, { $set: { "procurementProfile.vendorType": "supplier" } });
+  await seedApprovedWorkOrderInduction("vendor-po", "execution", buyer.id, now);
+  await seedApprovedWorkOrderInduction("vendor-other", "supplier", buyer.id, now);
   await ProjectProcurementItemModel.create(["project-po-a", "project-po-b"].map(projectId => ({
     _id: `item-${projectId}`, projectId, estimateId: `estimate-${projectId}`, estimateVersion: 1,
     estimateReviewRoundId: `round-${projectId}`, sourceSectionId: "CA", sourceLineItemKey: "line-first",
@@ -686,10 +692,22 @@ describe("collaborative individual purchase-order issuance", () => {
     const finalReady = await service.decide(admin, "project-po-a", draft.id, { expectedVersion: submitted.version, submittedRevisionId: submitted.submittedRevisionId!, decision: "approve", reason: null, budgetOverrideReason: null, idempotencyKey: "approve-final-source" });
     expect(finalReady.status).toBe("ready_to_issue"); expect(callback).not.toHaveBeenCalled();
     const issue = { expectedVersion: finalReady.version, idempotencyKey: "issue-final-source" };
+    const approval = await VendorInductionReviewModel.findOneAndDelete({ vendorId: "vendor-po" }).lean();
+    await expect(service.issue(buyer, "project-po-a", draft.id, issue)).rejects.toMatchObject({ code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" });
+    expect(await service.get(buyer, "project-po-a", draft.id)).toMatchObject({
+      status: "ready_to_issue", issueReadiness: { canIssue: false }, vendorInduction: [{ vendorId: "vendor-po", status: "submitted" }]
+    });
+    expect(callback).not.toHaveBeenCalled();
+    expect(committed).not.toHaveBeenCalled();
+    await VendorInductionReviewModel.collection.insertOne(approval!);
     const results = await Promise.all([service.issue(buyer, "project-po-a", draft.id, issue), service.issue(buyer, "project-po-a", draft.id, issue)]);
     expect(results.every(row => row.status === "approved")).toBe(true); expect(callback).toHaveBeenCalledTimes(1);
     expect(await ProjectModel.findById("project-po-a").lean()).toMatchObject({ status: "active", actualStartAt: now });
     expect(await service.commitments(buyer, "project-po-a")).toMatchObject({ committedPaise: 12_500 });
+    expect(await ProjectPurchaseOrderModel.findById(draft.id).lean()).toMatchObject({
+      releaseInductionProofs: [{ revisionId: submitted.submittedRevisionId, vendorId: "vendor-po",
+        reviewId: "induction-review-vendor-po", submissionId: "induction-submission-vendor-po" }]
+    });
     expect(await service.issue(buyer, "project-po-a", draft.id, issue)).toMatchObject({ approvedRevisionId: submitted.submittedRevisionId });
     expect(callback).toHaveBeenCalledTimes(1);
   });

@@ -13,6 +13,7 @@ import { createVendorInductionWorkbookTools, VENDOR_INDUCTION_WORKBOOK_MAX_BYTES
 import { knowledgeQueryKeys } from "../ai-estimator-knowledge/knowledgeQueryKeys";
 import { procurementError, procurementRequestKey } from "./procurementPresentation";
 import { projectProcurementKeys } from "./projectProcurementApi";
+import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 import { publishVendorInduction, reopenVendorInduction, requestVendorInduction, reviewVendorInduction, saveVendorInductionDraft, vendorInductionKeys } from "./vendorInductionApi";
 import { VendorInductionQuestionEditor } from "./VendorInductionQuestionEditor";
 import { answerTypeLabels, validateVendorInductionQuestions } from "./vendorInductionQuestions";
@@ -90,7 +91,7 @@ export function VendorInductionStaffPanel({ vendorId, detail, refetch }: { vendo
       setLocalError("");
       setNotice(command.kind === "draft" ? "Draft saved." : command.kind === "publish" ? "Questionnaire version published." : command.kind === "request" ? updated.request?.status === "sent" ? "Induction request sent to the vendor profile email." : updated.request?.status === "failed" ? "Email delivery failed. You can retry the induction request." : "Induction request is being processed. Refresh to check delivery." : command.kind === "reopen" ? "Induction reopened." : command.input.decision === "approved" ? "Vendor induction approved." : "Changes requested. Send a new link when ready.");
       if (command.kind === "review" || command.kind === "reopen") setReason("");
-      await refreshAffected();
+      await Promise.all([refreshAffected(), ...(command.kind !== "draft" ? [refreshProcurementLifecycle(client)] : [])]);
     },
     onError: (error, command) => {
       if (conflict(error)) { pendingKeys.current.delete(command.kind); refetch(); }

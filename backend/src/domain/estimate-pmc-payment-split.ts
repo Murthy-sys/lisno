@@ -103,8 +103,8 @@ function checkedTotals(totals: PaymentTotals): void {
 }
 
 /** Current saves supply Lisno fee line amounts and vendor prices in the pricing snapshot. */
-export function buildEstimatePmcPayments<T extends PaymentLine>(lineItems: readonly T[], totals: PaymentTotals) {
-  return buildPayments(lineItems, totals, 2);
+export function buildEstimatePmcPayments<T extends PaymentLine>(lineItems: readonly T[], totals: PaymentTotals, version: 1 | 2 = 2) {
+  return buildPayments(lineItems, totals, version);
 }
 
 function buildPayments<T extends PaymentLine>(lineItems: readonly T[], totals: PaymentTotals, version: 1 | 2): {

@@ -6,6 +6,9 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
 const command = { expectedVersion: { type: "integer", minimum: 0 }, sourceToken: { type: "string", pattern: "^[a-f0-9]{64}$" }, idempotencyKey: { type: "string", minLength: 8, maxLength: 160 } };
 const rowCommand = { ...command, generation: { type: "integer", minimum: 1 } };
 const optionId = { type: "string", enum: ["option-1", "option-2"] };
+function withSpecificationFingerprint(schema: ReturnType<typeof object>) {
+  return { ...schema, properties: { ...schema.properties, specificationFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$" } } };
+}
 export const MATERIAL_SELECTION_SCHEMAS = {
   MaterialSelectionRowCommand: object(rowCommand),
   MaterialSelectionRowPrepare: object({ ...rowCommand, selectBrand: { type: "boolean", enum: [true] }, retainImages: { type: "array", maxItems: 2, items: object({ optionId, imageId: text }) } }, Object.keys(rowCommand)),
@@ -17,12 +20,12 @@ export const MATERIAL_SELECTION_SCHEMAS = {
   MaterialSelectionCandidate: object({ selectionId: text, lineItemId: text, mainLineId: text, lineName: text, roomId: nullableText, roomName: nullableText, sourceToken: text }),
   MaterialSelectionCandidates: object({ projectId: text, canAdd: { type: "boolean" }, issues: { type: "array", items: text }, items: array("MaterialSelectionCandidate") }),
   MaterialSelectionConfigure: object({ ...command, options: { type: "array", minItems: 2, maxItems: 2, items: object({ id: optionId, materialItemId: text, retainImageId: text }, ["id", "materialItemId"]) } }),
-  MaterialSelectionConfiguredRow: object({ id: text, description: nullableText, brandName: nullableText, materialTypeName: nullableText, packSize: nullableText, minimumOrderQuantity: { type: "integer", nullable: true, minimum: 1 }, selectable: { type: "boolean" }, issues: { type: "array", items: text } }),
-  MaterialSelectionConfiguredSnapshot: object({ id: text, description: text, brandName: text, materialTypeName: text, packSize: nullableText, minimumOrderQuantity: { type: "integer", nullable: true, minimum: 1 } }),
+  MaterialSelectionConfiguredRow: withSpecificationFingerprint(object({ id: text, description: nullableText, brandName: nullableText, materialTypeName: nullableText, packSize: nullableText, minimumOrderQuantity: { type: "integer", nullable: true, minimum: 1 }, selectable: { type: "boolean" }, issues: { type: "array", items: text } })),
+  MaterialSelectionConfiguredSnapshot: withSpecificationFingerprint(object({ id: text, description: text, brandName: text, materialTypeName: text, packSize: nullableText, minimumOrderQuantity: { type: "integer", nullable: true, minimum: 1 } })),
   MaterialSelectionDraft: object({ ...command, options: { type: "array", minItems: 2, maxItems: 2, items: object({ id: optionId, materialItemId: nullableText, note: { type: "string", maxLength: 2000 } }) } }),
   MaterialSelectionAction: object({ ...command, action: { type: "string", enum: ["publish", "withdraw", "revise", "approve", "request_changes"] }, optionId, note: { type: "string", maxLength: 2000 } }, [...Object.keys(command), "action"]),
   MaterialSelectionImageUpload: object({ ...command, image: { type: "string", format: "binary", description: "Signature-validated JPEG, PNG or WebP; authenticated project upload." } }),
-  MaterialSelectionMaterial: object({ id: text, description: text, brandName: text, materialTypeName: text, packSize: text }),
+  MaterialSelectionMaterial: withSpecificationFingerprint(object({ id: text, description: text, brandName: text, materialTypeName: text, packSize: text })),
   MaterialSelectionImage: object({ id: text, filename: text, mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] }, byteSize: { type: "integer", minimum: 1 } }),
   MaterialSelectionOption: object({ id: optionId, materialItemId: nullableText, material: { ...ref("MaterialSelectionMaterial"), nullable: true }, configuredMaterial: { ...ref("MaterialSelectionConfiguredSnapshot"), nullable: true }, note: text, image: { ...ref("MaterialSelectionImage"), nullable: true } }, ["id", "materialItemId", "material", "note", "image"]),
   MaterialSelectionRound: object({ optionMode: { type: "string", enum: ["catalogue", "image_only", "configured", "material_pair"] }, id: text, number: { type: "integer", minimum: 1 }, status: { type: "string", enum: ["draft", "published", "changes_requested", "withdrawn", "approved"] }, createdAt: text, submittedAt: nullableText, approvedAt: nullableText, decidedAt: nullableText, selectedOptionId: { ...optionId, nullable: true }, decisionNote: nullableText, options: array("MaterialSelectionOption") }),

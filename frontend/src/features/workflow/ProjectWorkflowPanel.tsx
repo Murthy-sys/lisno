@@ -64,6 +64,9 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
   const kickoffStage = user?.role === "client" || user?.role === "designer"
     ? data?.projectStages?.find(stage => stage.type === "client_kickoff") : undefined;
   const furnitureStage = kickoffStage && data?.projectStages?.find(stage => stage.type === "existing_furniture_dimensions");
+  const spacePlanning = presentation === "client"
+    ? data?.projectStages?.find(stage => stage.type === "space_planning_tentative_look_feel")?.operational?.spacePlanning
+    : undefined;
 
   function renderStageActions(stage: DesignWorkflowStage) {
     if (!data) return null;
@@ -86,8 +89,8 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
       (operational?.furniture?.evidence?.length || operational?.rooms?.some(room => room.dimensions));
     const hasEvidence = (document && !sharedKickoffDocument) || hasFurnitureReview ||
       (presentation !== "client" && operational?.history.some(event => event.proofAvailable || event.mediaFiles?.length));
-    const canReviewDesign = presentation === "client" && Boolean(operational?.spacePlanning?.totalImages);
-    const showOwnContent = hasAction || hasEvidence || canReviewDesign || linkedKeys;
+    const hasSubmittedDesign = presentation === "client" && Boolean(operational?.spacePlanning?.reviewRoundId);
+    const showOwnContent = hasAction || hasEvidence || hasSubmittedDesign || linkedKeys || Boolean(operational?.clientKickoffChecklist);
     if (!showOwnContent && !kickoffFurniture?.operational) return null;
     const title = floor ? `${floor.name} · ${stage.name}` : stage.name;
     return <section key={JSON.stringify([user?.id, projectId, floor?.id, stage.id])} aria-label={title}
@@ -140,7 +143,7 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
       )}
       {showDesignRequirements && canRead && data && !projectReadDenied(workflow.error) ? <ProjectDesignRequirementsPanel key={`requirements-${user?.id}-${projectId}`} projectId={projectId} identity={`${user?.id}:${user?.role}`} /> : null}
       {canRead && data && !projectReadDenied(workflow.error) ? <ProjectMaterialSelectionsPanel projectId={projectId} identity={`${user?.id}:${user?.role}`} presentation={presentation} /> : null}
-      {canRead && data && !projectReadDenied(workflow.error) ? <ProjectClientActions key={`${user?.id}-${projectId}`} projectId={projectId} hideWhenEmpty={presentation !== "full"} /> : null}
+      {canRead && data && !projectReadDenied(workflow.error) ? <ProjectClientActions key={`${user?.id}-${projectId}`} projectId={projectId} hideWhenEmpty={presentation !== "full"} pendingRender={spacePlanning?.reviewStatus === "awaiting_client_render_approval" ? spacePlanning : undefined} /> : null}
     </div>
   );
 }

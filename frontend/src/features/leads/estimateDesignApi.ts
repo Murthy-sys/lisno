@@ -56,6 +56,13 @@ export const getEstimateDesignWorkspace = (estimateId: string) =>
     { showGlobalLoader: false }
   );
 
+export const startDesignRenders = (estimateId: string, expectedDesignPlanVersion: number) =>
+  apiClient.post<{ designPlanVersion: number }>(
+    `/estimates/${encodeURIComponent(estimateId)}/design-renders/start`,
+    { expectedDesignPlanVersion },
+    { showGlobalLoader: false }
+  );
+
 export function uploadEstimateDesign(
   estimateId: string,
   file: File,

@@ -5,7 +5,8 @@ import { createProcurementLifecycleRouter } from "../src/routes/procurement-life
 import { errorHandler } from "../src/middleware/errors.js";
 import { lifecycleActor } from "./fixtures/procurement-lifecycle.js";
 const command = vi.fn(async () => ({ recorded: true }));
-const services = { payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) } } as any;
+const configureSchedule = vi.fn(async () => ({ projectId: "p", schedule: { intervalDays: 2 } }));
+const services = { payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) }, inspections: { configureSchedule } } as any;
 const auth = { authenticate: async (role: any) => lifecycleActor(`actor-${role}`, role) } as any;
 const app = express(); app.use(express.json()); app.use(createProcurementLifecycleRouter(auth, services, 1024)); app.use(errorHandler);
 beforeEach(() => vi.clearAllMocks());
@@ -26,5 +27,14 @@ describe("Procurement lifecycle namespace and action authorization", () => {
   it("does not let Admin submit Procurement readiness through a correction endpoint", async () => {
     const response = await request(app).post("/admin/projects/p/procurement-lifecycle/correction-requests").set("Authorization", "Bearer super_admin").send({ action: "submit" });
     expect(response.status).toBe(400); expect(command).not.toHaveBeenCalled();
+  });
+  it("dispatches the schedule command for Procurement with a private response", async () => {
+    const path = "/procurement/projects/p/lifecycle/inspection-schedule";
+    const input = { intervalDays: 2, ownerId: "actor-procurement" };
+    await request(app).post(path).set("Authorization", "Bearer super_admin").send(input).expect(403);
+    expect(configureSchedule).not.toHaveBeenCalled();
+    await request(app).post(path).set("Authorization", "Bearer procurement").send(input)
+      .expect(200).expect("Cache-Control", "private, no-store");
+    expect(configureSchedule).toHaveBeenCalledWith(expect.objectContaining({ role: "procurement" }), "p", input);
   });
 });

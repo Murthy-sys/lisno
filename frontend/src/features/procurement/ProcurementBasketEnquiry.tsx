@@ -19,9 +19,13 @@ import {
 import { procurementError, procurementRequestKey } from "./procurementPresentation";
 import "./procurementBasketEnquiry.css";
 
-function sameBoqLines(saved: BasketEnquiry, lines: BasketBoqLineInput[]) {
-  return saved.lines.length === lines.length && saved.lines.every((line, index) =>
-    lines[index]?.sourceLineItemKey === line.sourceLineItemKey);
+function sameBoqLines(saved: BasketEnquiry, draft: BasketBoqLineInput[], basket: ProcurementBasketDetail) {
+  const current = new Map(basket.lines.map(line => [line.sourceLineItemKey, line.materialDemand?.snapshots]));
+  const signature = (items: NonNullable<BasketEnquiry["lines"][number]["materialRequirements"]> = []) =>
+    JSON.stringify(items.map(item => Object.entries(item).sort(([left], [right]) => left.localeCompare(right))));
+  return saved.lines.length === draft.length && saved.lines.every((line, index) =>
+    draft[index]?.sourceLineItemKey === line.sourceLineItemKey &&
+    signature(line.materialRequirements) === signature(current.get(line.sourceLineItemKey)));
 }
 
 function BasketBoqEditor({ projectId, basket, enquiry, frozen, reviseSent, preparationDigest,
@@ -72,7 +76,7 @@ function BasketBoqEditor({ projectId, basket, enquiry, frozen, reviseSent, prepa
     if (!lines) return null;
     if (currentEnquiry?.status === "draft" && !currentEnquiry.boqRevisionId &&
       currentEnquiry.preparationDigest === preparationDigest &&
-      sameBoqLines(currentEnquiry, lines) && !currentEnquiry.lines.some((line) => line.scopeType || line.targetDate || line.deliveryLocation)) return currentEnquiry;
+      sameBoqLines(currentEnquiry, lines, basket) && !currentEnquiry.lines.some((line) => line.scopeType || line.targetDate || line.deliveryLocation)) return currentEnquiry;
     return saveBoq(lines);
   }
   function loadCurrentBoq() {
@@ -454,6 +458,7 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
     target?.focus({ preventScroll: true });
   }
   async function refresh() { await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["procurement", "dashboard"] }),
     queryClient.invalidateQueries({ queryKey: procurementBasketKeys.enquiries(projectId, basket.id) }),
     queryClient.invalidateQueries({ queryKey: enquiry ? procurementBasketKeys.comparison(projectId, basket.id, enquiry.id) : procurementBasketKeys.enquiries(projectId, basket.id), refetchType: "none" }),
     queryClient.invalidateQueries({ queryKey: ["procurement", "basket-award", projectId, basket.id] }),

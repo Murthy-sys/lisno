@@ -1,3 +1,4 @@
+import { vendorMaterialRequirements, type VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
@@ -7,6 +8,7 @@ import { ProcurementBasketBaseRateModel } from "../models/ProcurementBasketBaseR
 import { EstimatePreparationSnapshotModel } from "../models/EstimatePreparationSnapshot.js";
 import { approvedEstimateLineItemKey } from "../domain/estimate-line-item.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
+import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { ZodType } from "zod";
@@ -33,6 +35,8 @@ import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { assertProcurementProjectAccess, procurementItemSourceSnapshot, procurementPreparationProjectFilter } from "./procurement.service.js";
 import { vendorActivation } from "./vendor-readiness.service.js";
+import { readWorkOrderVendorInduction, requireFencedWorkOrderVendorInduction, workOrderVendorInductionBlocker,
+  type WorkOrderVendorInduction } from "./vendor-induction-read.js";
 import { assertPurchaseOrderAllocations } from "./procurement-vendor-allocation.service.js";
 import { assertNoIssuedBasketSourceOverlap } from "./project-purchase-order-tender-overlap.js";
 import { assertCompletionReviewAllowsOrderChanges } from "./site-completion-fence.js";
@@ -59,6 +63,7 @@ export interface PurchaseOrderDto {
   status: string;
   scopeReviewRequired?: boolean;
   issueReadiness?: Awaited<ReturnType<typeof projectWorkOrderIssueReadiness>>;
+  vendorInduction?: WorkOrderVendorInduction[];
   version: number;
   revision: number;
   estimateSource: { estimateId: string; estimateVersion: number; estimateReviewRoundId: string | null };
@@ -85,7 +90,7 @@ export interface VendorPurchaseOrderDto {
   revision: number;
   approvedAt: string;
   terms: string | null;
-  lines: ApprovedPurchaseOrderLineDto[];
+  lines: Array<Omit<ApprovedPurchaseOrderLineDto, "materialRequirements"> & { materialRequirements?: readonly VendorMaterialRequirement[] }>;
   totals: { netPaise: number; gstPaise: number; totalPaise: number };
 }
 
@@ -137,11 +142,14 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
     const dto = orderDto(order, await ProjectPurchaseOrderRevisionModel.find({ orderId }).sort({ revision: 1 }).session(session).lean());
     const readiness = await projectWorkOrderIssueReadiness(projectId, session);
     dto.designSignoff = await readDesignSignoff(projectId, session);
-    if (readiness.required) dto.issueReadiness = orderIssueReadiness(order, readiness);
+    if (!["approved", "cancelled"].includes(order.status))
+      dto.vendorInduction = [await readWorkOrderVendorInduction(String(order.vendorId), String(order.vendorName), session)];
+    if (readiness.required) dto.issueReadiness = orderIssueReadiness(order, readiness, dto.vendorInduction);
     return dto;
   }
 
-  async function approveRevision(actor: PublicUser, order: Row, revision: Row, budgetOverrideReason: string | null, session: ClientSession, issue = false) {
+  async function approveRevision(actor: PublicUser, order: Row, revision: Row, budgetOverrideReason: string | null,
+    approvedAt: Date, session: ClientSession, issue = false) {
     const projectId = String(order.projectId);
     const orderId = String(order._id);
     const source = await procurementItemSourceSnapshot(projectId, session, true);
@@ -149,7 +157,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
     if (issue || !collaborative) await assertPreparedOrderIssueEligible(order, session);
     await assertNoProjectRequestOverlap(projectId, revision.lines.map((line: Row) => String(line.procurementItemId)), session);
     assertSource(order, source);
-    await requireActiveVendor(order.vendorId, session);
+    const vendor = await requireActiveVendor(order.vendorId, session);
     assertRevisionSource(revision, source);
     await assertDesignRequirementsPoAllowed(projectId, revision.lines.map((line: Row) => String(line.sourceLineItemKey)), session);
     // Every approval for this project writes the same document before reading
@@ -167,10 +175,12 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
     if (commitments > BigInt(budgetPaise) && !budgetOverrideReason) throw new ApiError(400, "PURCHASE_ORDER_BUDGET_OVERRIDE_REQUIRED", "This approval exceeds the approved estimate. Enter a Super Admin override reason.", { budgetOverrideReason: "Required above the approved estimate." });
     await assertPurchaseOrderAllocations({ projectId, lines: revision.lines as ApprovedPurchaseOrderLine[], excludeOrderIds: [orderId] }, session);
     if (!collaborative || issue) {
-      await activateCollaborativeProjectWorkflow(projectId, actor.id, now(), session);
-      await cutOverProjectAuthority(projectId, actor.id, now(), input.audit, session);
-      await input.onApproved({ actorId: actor.id, approvedRevisionId: String(revision._id), occurredAt: now(), orderId, projectId, vendorId: order.vendorId, revision: revision.revision, lines: revision.lines as ApprovedPurchaseOrderLine[] }, session);
-      return { collaborative, totals: { approvedRevisionId: revision._id, approvedRevision: revision.revision, approvedNetPaise: revision.netPaise, approvedGstPaise: revision.gstPaise, approvedTotalPaise: revision.totalPaise, approvedAt: now() } };
+      const revisionId = String(revision._id);
+      const inductionProof = { ...await requireFencedWorkOrderVendorInduction(vendor, String(order.vendorName), session), revisionId };
+      await activateCollaborativeProjectWorkflow(projectId, actor.id, approvedAt, session);
+      await cutOverProjectAuthority(projectId, actor.id, approvedAt, input.audit, session);
+      await input.onApproved({ actorId: actor.id, approvedRevisionId: revisionId, occurredAt: approvedAt, orderId, projectId, vendorId: order.vendorId, revision: revision.revision, lines: revision.lines as ApprovedPurchaseOrderLine[] }, session);
+      return { collaborative, inductionProof, totals: { approvedRevisionId: revision._id, approvedRevision: revision.revision, approvedNetPaise: revision.netPaise, approvedGstPaise: revision.gstPaise, approvedTotalPaise: revision.totalPaise, approvedAt } };
     }
     return { collaborative, totals: {} };
   }
@@ -325,14 +335,16 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         assertVersion(order, fields.expectedVersion);
         if (!(order.status === "pending_approval" || order.status === "ready_to_issue" && fields.decision !== "approve") || order.submittedRevisionId !== fields.submittedRevisionId) stateConflict();
         const revision = await requireRevision(order, fields.submittedRevisionId, session);
+        const timestamp = now();
         let collaborative = false;
+        let inductionProof: Awaited<ReturnType<typeof approveRevision>>["inductionProof"];
         let approvedTotals: { approvedRevisionId?: string; approvedRevision?: number; approvedNetPaise?: number; approvedGstPaise?: number; approvedTotalPaise?: number; approvedAt?: Date } = {};
         if (fields.decision === "approve") {
-          const approval = await approveRevision(actor, order, revision, fields.budgetOverrideReason, session);
+          const approval = await approveRevision(actor, order, revision, fields.budgetOverrideReason, timestamp, session);
           approvedTotals = approval.totals;
           collaborative = approval.collaborative;
+          inductionProof = approval.inductionProof;
         }
-        const timestamp = now();
         const decisionId = `purchase-order-decision-${randomUUID()}`;
         const status = fields.decision === "approve" ? collaborative ? "ready_to_issue" : "approved" : fields.decision === "request_changes" ? "changes_requested" : "rejected";
         await ProjectPurchaseOrderModel.updateOne({ _id: orderId, projectId, version: fields.expectedVersion, status: order.status, submittedRevisionId: fields.submittedRevisionId }, {
@@ -340,9 +352,11 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
           $inc: { version: 1 },
           $push: { decisions: { id: decisionId, revisionId: revision._id, revision: revision.revision, decision: fields.decision,
             actorId: actor.id, reason: fields.reason, budgetOverrideReason: fields.budgetOverrideReason,
-            decidedAt: timestamp, idempotencyKey: fields.idempotencyKey, requestDigest } }
+            decidedAt: timestamp, idempotencyKey: fields.idempotencyKey, requestDigest },
+            ...(inductionProof ? { releaseInductionProofs: inductionProof } : {}) }
         }, { session, runValidators: true, timestamps: false }).then(assertMatched);
-        await audit(input.audit, actor.id, "project_purchase_order_decided", orderId, timestamp, { projectId, revision: revision.revision, decision: fields.decision, approvedTotalPaise: approvedTotals.approvedTotalPaise ?? null }, session, fields.reason ?? fields.budgetOverrideReason);
+        if (approvedTotals.approvedAt) await startProcurementInspectionSchedule(projectId, approvedTotals.approvedAt, session);
+        await audit(input.audit, actor.id, "project_purchase_order_decided", orderId, timestamp, { projectId, revision: revision.revision, decision: fields.decision, approvedTotalPaise: approvedTotals.approvedTotalPaise ?? null, ...(inductionProof ? { inductionProof } : {}) }, session, fields.reason ?? fields.budgetOverrideReason);
         return detail(projectId, orderId, session);
       });
       if (result.status === "approved") await notifyIssuedWorkCommitted(input.onIssuedCommitted);
@@ -363,13 +377,15 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         const revision = await requireRevision(order, order.submittedRevisionId, session);
         const decision = [...order.decisions].reverse().find((entry: Row) => entry.revisionId === order.submittedRevisionId);
         if (!decision || decision.decision !== "approve") stateConflict();
-        const approval = await approveRevision(actor, order, revision, decision.budgetOverrideReason, session, true);
         const timestamp = now();
+        const approval = await approveRevision(actor, order, revision, decision.budgetOverrideReason, timestamp, session, true);
         await ProjectPurchaseOrderModel.updateOne({ _id: orderId, projectId, version: fields.expectedVersion, status: "ready_to_issue", approvedRevisionId: null }, {
           $set: { status: "approved", ...approval.totals, updatedById: actor.id, updatedAt: timestamp }, $inc: { version: 1 },
-          $push: { receipts: receipt("issue", fields.idempotencyKey, requestDigest, fields.expectedVersion + 1, String(revision._id), timestamp) }
+          $push: { receipts: receipt("issue", fields.idempotencyKey, requestDigest, fields.expectedVersion + 1, String(revision._id), timestamp),
+            releaseInductionProofs: approval.inductionProof }
         }, { session, runValidators: true, timestamps: false }).then(assertMatched);
-        await audit(input.audit, actor.id, "project_purchase_order_issued", orderId, timestamp, { projectId, revisionId: revision._id }, session);
+        await startProcurementInspectionSchedule(projectId, timestamp, session);
+        await audit(input.audit, actor.id, "project_purchase_order_issued", orderId, timestamp, { projectId, revisionId: revision._id, inductionProof: approval.inductionProof }, session);
         return detail(projectId, orderId, session);
       });
       if (result.status === "approved") await notifyIssuedWorkCommitted(input.onIssuedCommitted);
@@ -476,9 +492,11 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         return { id: orderId, orderNumber: String(order.orderNumber), projectId: String(order.projectId),
           vendor: { id: String(order.vendorId), code: String(revision.vendorCode), name: String(revision.vendorName) },
           revision: Number(revision.revision), approvedAt: new Date(order.approvedAt).toISOString(), terms: revision.terms ?? null,
-          lines: (revision.lines as Row[]).map(line => ({ ...line,
-            scopeType: line.scopeType ?? null, targetDate: line.targetDate ?? null,
-            deliveryLocation: line.deliveryLocation ?? null })) as ApprovedPurchaseOrderLineDto[],
+          lines: (revision.lines as ApprovedPurchaseOrderLineDto[]).map(({ materialRequirements: scope, ...line }) => ({
+            ...line, scopeType: line.scopeType ?? null, targetDate: line.targetDate ?? null,
+            deliveryLocation: line.deliveryLocation ?? null,
+            ...(scope?.length ? { materialRequirements: vendorMaterialRequirements(scope) } : {})
+          })),
           totals: { netPaise: Number(revision.netPaise), gstPaise: Number(revision.gstPaise), totalPaise: Number(revision.totalPaise) } };
       }, { readConcern: { level: "snapshot" }, readPreference: "primary" });
     }
@@ -647,8 +665,10 @@ export async function assertPreparedOrderIssueEligible(order: Row, session: Clie
     throw new ApiError(409, "WORK_ORDER_SOURCE_RECONCILIATION_REQUIRED", "Reconcile and approve this order against the final estimate before issuing it.");
 }
 
-export function orderIssueReadiness(order: Row, readiness: Awaited<ReturnType<typeof projectWorkOrderIssueReadiness>>) {
+export function orderIssueReadiness(order: Row, readiness: Awaited<ReturnType<typeof projectWorkOrderIssueReadiness>>,
+  induction: readonly WorkOrderVendorInduction[] = []) {
   const blockers = [...readiness.blockers];
+  for (const vendor of induction) if (vendor.status !== "approved") blockers.push(workOrderVendorInductionBlocker(vendor));
   if (order.status !== "ready_to_issue" && order.status !== "approved") blockers.push("Internal approval of the current purchase-order revision is required.");
   const final = readiness.finalSource;
   if (final && (final.estimateId !== order.estimateId || final.estimateVersion !== order.estimateVersion || final.estimateReviewRoundId !== order.estimateReviewRoundId))

@@ -22,6 +22,16 @@ const totals = object({ netPaise: paise, gstPaise: paise, totalPaise: paise });
 const receiptKey = { type: "string", minLength: 8, maxLength: 128 };
 const json = (name: string) => ({ required: true, content: { "application/json": { schema: ref(name) } } });
 
+const approvedOrderLine = object({ id, ...responseLine, procurementItemVersion: version, estimateId: id, estimateVersion: version,
+  estimateReviewRoundId: { ...id, nullable: true }, sourceSectionId: id, sourceLineItemKey: id,
+  roomName: { type: "string" }, itemName: { type: "string" }, brand: { type: "string" }, uomId: id,
+  uomCode: { type: "string" }, uomName: { type: "string" }, netPaise: paise, gstPaise: paise, totalPaise: paise });
+function orderLineWithMaterial(requirementSchema: string) {
+  return { ...approvedOrderLine, properties: { ...approvedOrderLine.properties,
+    materialRequirements: { type: "array", items: ref(requirementSchema) }
+  } };
+}
+
 export const PROJECT_PURCHASE_ORDER_SCHEMAS = {
   ProjectPurchaseOrderIssueReadiness: object({ required: { type: "boolean" }, canIssue: { type: "boolean" }, blockers: { type: "array", items: { type: "string" } }, finalSource: { ...object({ estimateId: id, estimateVersion: version, estimateReviewRoundId: id }), nullable: true } }),
   ProjectPurchaseOrderReconcile: object({ expectedVersion: version, idempotencyKey: { type: "string", minLength: 8, maxLength: 128 }, reason: { type: "string", minLength: 1, maxLength: 2000 }, acknowledgeScopeChanges: { type: "boolean", default: false } }, ["expectedVersion", "idempotencyKey", "reason"]),
@@ -33,8 +43,8 @@ export const PROJECT_PURCHASE_ORDER_SCHEMAS = {
     decision: { type: "string", enum: ["approve", "request_changes", "reject"] }, reason: { type: "string", nullable: true, maxLength: 2_000 }, budgetOverrideReason: { type: "string", nullable: true, maxLength: 2_000 } }, ["expectedVersion", "submittedRevisionId", "idempotencyKey", "decision"]),
   ProjectPurchaseOrderReasonInput: object({ expectedVersion: version, idempotencyKey: receiptKey, reason: { type: "string", minLength: 1, maxLength: 2_000 } }),
   ProjectPurchaseOrderLine: object({ id, ...responseLine, procurementItemVersion: version, netPaise: paise, gstPaise: paise, totalPaise: paise }),
-  ProjectPurchaseOrderApprovedLine: object({ id, ...responseLine, procurementItemVersion: version, estimateId: id, estimateVersion: version, estimateReviewRoundId: { ...id, nullable: true }, sourceSectionId: id, sourceLineItemKey: id,
-    roomName: { type: "string" }, itemName: { type: "string" }, brand: { type: "string" }, uomId: id, uomCode: { type: "string" }, uomName: { type: "string" }, netPaise: paise, gstPaise: paise, totalPaise: paise }),
+  ProjectPurchaseOrderApprovedLine: orderLineWithMaterial("MaterialDemandSnapshot"),
+  VendorPurchaseOrderLine: orderLineWithMaterial("VendorMaterialRequirement"),
   ProjectPurchaseOrderRevision: object({ id, revision: version, submittedAt: { type: "string", format: "date-time" }, submittedById: id, terms: { type: "string", nullable: true },
     lines: { type: "array", items: ref("ProjectPurchaseOrderApprovedLine") }, totals }),
   ProjectPurchaseOrderDecision: object({ id, revisionId: id, revision: version, decision: { type: "string", enum: ["approve", "request_changes", "reject"] },
@@ -50,7 +60,7 @@ export const PROJECT_PURCHASE_ORDER_SCHEMAS = {
   ProjectPurchaseOrderCommitments: object({ approvedEstimatePaise: { ...paise, description: "Approved included-line procurement budget before GST." }, committedPaise: { ...paise, description: "Approved PO net commitments before GST, distinct from posted ledger spend." }, committedGstPaise: paise, committedTotalPaise: paise, remainingPaise: { type: "integer", description: "Pre-GST budget less pre-GST commitment; may be negative after an audited override." } }),
   VendorPurchaseOrder: object({ id, orderNumber: id, projectId: id, vendor: object({ id, code: id, name: id }), revision: version,
     approvedAt: { type: "string", format: "date-time" }, terms: { type: "string", nullable: true },
-    lines: { type: "array", items: ref("ProjectPurchaseOrderApprovedLine") }, totals })
+    lines: { type: "array", items: ref("VendorPurchaseOrderLine") }, totals })
 };
 
 export const PROJECT_PURCHASE_ORDER_QUERY_PARAMETERS = [

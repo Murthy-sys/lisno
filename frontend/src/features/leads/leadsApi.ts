@@ -1,3 +1,4 @@
+import type { MaterialDemandProjection } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { EstimatePmcPaymentSplit, EstimatePmcPaymentSummary } from "../../../../shared/estimation/estimatePmcPaymentSplit";
 import type { EstimateAggregatePricing } from "../../../../shared/estimation/estimateAggregatePricing";
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
@@ -161,6 +162,9 @@ export interface EstimationLifecycle {
   preparationSnapshotId: string | null;
 }
 export interface EstimateDraft extends Omit<EstimateDraftInput, "lineItems"> {
+  materialDemandByLine?: Readonly<Record<string, MaterialDemandProjection>>;
+  furnitureVisitFeeChange?: "added" | "removed";
+  currentFurnitureVisitQuote?: { sourceReviewRoundId: string; estimateVersion: number; snapshot: EstimateClientReviewSnapshot };
   designerRemovableLineIds?: string[];
   salesRevisionRequest?: { lineId: string; reason: string };
   designerDraftContext?: { mode: "add" | "edit"; reason: string; lineId: string };

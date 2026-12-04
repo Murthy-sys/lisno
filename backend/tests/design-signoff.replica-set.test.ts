@@ -1,3 +1,4 @@
+import { createEstimateDesignService } from "../src/services/estimate-design.service.js";
 import { layoutChoiceFixture } from "./fixtures/design-layout.js";
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
 import mongoose from "mongoose";
@@ -60,7 +61,8 @@ describe("immutable designer signoff and Procurement fence", () => {
       await DesignPlanReviewRoundModel.collection.insertOne({ _id: `round-${projectId}`, projectId, estimateId: `estimate-${projectId}`,
         designPlanVersion: 1, status: "approved", decision: "approve", decidedAt: AT, decidedById: linked.id, decidedByName: "Client",
         decisionSource: "client_portal", submittedRevisionIds: [`revision-${projectId}`], attachments: [{ uploadId: `upload-${projectId}`, sha256: "a".repeat(64) }] });
-      await signClient(clientCommand(await readClientDesignSignoff(linked, projectId)), linked, projectId);
+      const view = await readClientDesignSignoff(linked, projectId);
+      await signClient(clientCommand(view), linked, projectId);
     }
   });
 
@@ -86,6 +88,18 @@ describe("immutable designer signoff and Procurement fence", () => {
     await ProjectModel.updateOne({ _id: "project-a" }, { $inc: { estimateRequirementsVersion: 1 } });
     expect(await readClientDesignSignoff(client, "project-a")).toMatchObject({ state: "awaiting_client_signoff",
       clientSignoff: null, previousClientSignoff: { id: a.clientSignoff!.id } });
+  });
+
+  it("requires confirmation and records signoff without agreement or receipt evidence", async () => {
+    await ClientDesignSignoffModel.deleteMany({ projectId: "project-a" });
+    const request = clientCommand(await readClientDesignSignoff(client, "project-a"));
+    await expect(signClient({ ...request, confirmation: false } as unknown as ClientDesignSignoffCommand))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await signClient(request);
+    const saved = await ClientDesignSignoffModel.findOne({ projectId: "project-a" }).lean();
+    expect(saved).not.toBeNull();
+    expect(saved).not.toHaveProperty("agreementAcceptanceId");
+    expect(saved).not.toHaveProperty("paymentReceiptId");
   });
 
   it("preserves release for an existing Designer signoff without Client signoff evidence", async () => {
@@ -195,6 +209,29 @@ describe("immutable designer signoff and Procurement fence", () => {
     } finally { resume(); await signing; spy.mockRestore(); }
   });
 
+  it("reopens a layout-only review once for the assigned Designer without modifying the approved round", async () => {
+    await ProjectModel.collection.updateOne({ _id: "project-a" }, { $set: { status: "planning", actualStartAt: null, plannedStartAt: AT, plannedEndAt: AT, createdAt: AT, updatedAt: AT } });
+    await ClientDesignSignoffModel.deleteOne({ projectId: "project-a" });
+    await DesignWorkflowStateModel.collection.insertOne({ _id: "project-a", executionChoice: {
+      optionId: "option_2", definitionVersion: 1, historyEventId: "choice-b"
+    } } as never);
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, { $set: {
+      attachments: [{ uploadId: "three-dimensional", sha256: "a".repeat(64), layoutType: "layout_3d" }]
+    } });
+    const before = await DesignPlanReviewRoundModel.collection.findOne({ _id: "round-project-a" });
+    const service = createEstimateDesignService({ audit, maxUploadBytes: 10000, storage: {} as never, now: () => AT });
+    await expect(service.startRenders(other, "estimate-project-a", 1)).rejects.toMatchObject({ code: "ESTIMATE_NOT_FOUND" });
+    await expect(service.startRenders(designer, "estimate-project-a", 2)).rejects.toMatchObject({ status: 409 });
+    const command = () => service.startRenders(designer, "estimate-project-a", 1);
+    await expect(Promise.all([command(), command()])).resolves.toEqual([{ designPlanVersion: 1 }, { designPlanVersion: 1 }]);
+    expect(await AuditEventModel.countDocuments({ action: "design_render_preparation_started" })).toBe(1);
+    expect(await EstimateModel.findById("estimate-project-a").lean()).toMatchObject({
+      designPlanVersion: 1, designPlanStatus: "in_progress", designFrozenAt: null, renderPreparationLayoutVersion: 1
+    });
+    expect(await DesignPlanReviewRoundModel.collection.findOne({ _id: "round-project-a" })).toEqual(before);
+    expect(await readClientDesignSignoff(client, "project-a")).toMatchObject({ state: "awaiting_designer_renders", canClientSignOff: false });
+  });
+
   it("requires approved evidence for both layouts when the project requires 2D and 3D", async () => {
     await DesignWorkflowStateModel.collection.insertOne({ _id: "project-a", executionChoice: {
       optionId: "option_1", definitionVersion: 1, historyEventId: "choice-a", selectedAt: AT.toISOString(),
@@ -207,7 +244,30 @@ describe("immutable designer signoff and Procurement fence", () => {
     await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, { $push: {
       attachments: { uploadId: "three-dimensional", sha256: "b".repeat(64), layoutType: "layout_3d" }
     } });
-    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({ state: "awaiting_client_signoff", canSignOff: false });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({
+      state: "awaiting_designer_renders", source: null, clientApproval: null, canSignOff: false
+    });
+    expect(await readClientDesignSignoff(client, "project-a")).toMatchObject({ canClientSignOff: false });
+    const choice = (await DesignWorkflowStateModel.findById("project-a").lean())!.executionChoice;
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, {
+      $push: { attachments: { uploadId: "final-renders", sha256: "c".repeat(64), layoutType: "renders" } },
+      $set: { designLayoutSnapshot: {
+        version: 1, choice, requiredTypes: ["layout_2d", "layout_3d", "renders"],
+        layouts: ["layout_2d", "layout_3d", "renders"].map((layoutType, index) => ({
+          layoutType, sourceUploadId: ["two-dimensional", "three-dimensional", "final-renders"][index],
+          revisionIds: ["revision-project-a"], drawingIds: ["drawing-a"], documentId: `document-${index}`, manifestHash: "d".repeat(64)
+        }))
+      } }
+    });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({
+      state: "awaiting_designer_renders", clientApproval: null, canSignOff: false
+    });
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-a" }, {
+      $set: { legacyRenderDecisionSha256: "e".repeat(64) }
+    });
+    expect(await readDesignSignoff("project-a", undefined, designer)).toMatchObject({
+      state: "awaiting_client_signoff", clientApproval: null, canSignOff: false
+    });
   });
 
   it("rejects a signoff when a requirements change wins after the approved source was read", async () => {
@@ -271,7 +331,9 @@ describe("immutable designer signoff and Procurement fence", () => {
     await EstimateModel.collection.updateOne({ _id: "estimate-project-b" }, { $set: { estimation: { workflowVersion: 2,
       approvedDesignScopeRevision: 1, designScopeRevision: 1, editClosedAt: AT, finalApproval: { reviewRoundId: "final-approved" } } } });
     await DesignPlanReviewRoundModel.collection.updateOne({ _id: "round-project-b" }, { $set: { designScopeRevision: 1 } });
-    await signClient(clientCommand(await readClientDesignSignoff(otherClient, "project-b"), "client-signoff-command-b2"), otherClient, "project-b");
+    const revisedView = await readClientDesignSignoff(otherClient, "project-b");
+    const revisedCommand = clientCommand(revisedView, "client-signoff-command-b2");
+    await signClient(revisedCommand, otherClient, "project-b");
     await expect(sign(undefined, other, "project-b")).resolves.toMatchObject({ state: "signed_off" });
   });
 
