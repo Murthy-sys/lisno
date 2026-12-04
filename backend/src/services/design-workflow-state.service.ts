@@ -1,6 +1,10 @@
+import { FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
+import { FURNITURE_DIMENSION_UNITS } from "../contracts/furniture-dimension-units.js";
+import { CLIENT_KICKOFF_SIGNOFF_REQUIRED, clientKickoffChecklistInput, validateClientKickoffAnswers } from "../domain/client-kickoff-checklist.js";
+import { handoffDesignerId } from "./sales-design-handoff.service.js";
 import { HANDOFF_REQUIRED, handoffAcknowledged } from "../domain/sales-design-handoff.js";
 import { furnitureMeasurementsSchema, furnitureCountSchema, estimateItemIdSchema, furnitureStoredItemSchema, furnitureStoredSubmissionSchema, personalFurnitureStoredSubmissionSchema, furnitureReviewSchema, validClientFurnitureChoice, currentClientFurnitureSubmission, workflowKickoffFurnitureBlocker } from "../domain/client-kickoff-furniture.js";
-import type { WorkflowSpacePlanningSource } from "../domain/workflow-space-planning.js";
+import { matchesSpacePlanningCompletion, type WorkflowSpacePlanningSource } from "../domain/workflow-space-planning.js";
 import { executionChoiceDataSchema, executionChoiceIntegrityIssue, projectExecutionChoice } from "../domain/project-execution-choice.js";
 import { executionChoiceOption } from "../contracts/project-execution-choice.js";
 import { assertDesignRequirementsSubmissionAllowed } from "./design-requirements.service.js";
@@ -48,6 +52,7 @@ const ACTIONS: Record<Exclude<DesignWorkflowAction, "confirm_initial_payment" | 
   sales_calendar_accept: { type: "internal_kickoff", label: "Accept calendar meeting", actor: "sales" },
   client_kickoff_request: { type: "client_kickoff", label: "Request Client kickoff", actor: "designer" },
   client_kickoff_schedule: { type: "client_kickoff", label: "Choose meeting date", actor: "client" },
+  client_kickoff_checklist_save: { type: "client_kickoff", label: "Save Client Kick off checklist", actor: "designer" },
   client_kickoff_complete: { type: "client_kickoff", label: "Complete Client Kick off", actor: "client" },
   key_collection_schedule: { type: "key_collection", label: "Confirm key collection appointment", actor: "client" },
   keys_handed_over: { type: "key_collection", label: "Confirm keys handed over", actor: "client" },
@@ -58,19 +63,20 @@ const ACTIONS: Record<Exclude<DesignWorkflowAction, "confirm_initial_payment" | 
   measurement_complete: { type: "site_measurement", label: "Complete measurement", actor: "designer" },
   furniture_scope: { type: "existing_furniture_dimensions", label: "Declare existing-furniture requirements", actor: "designer" },
   furniture_request: { type: "existing_furniture_dimensions", label: "Request existing furniture details", actor: "designer" },
+  furniture_fee_confirm: { type: "existing_furniture_dimensions", label: "Acknowledge visit fee", actor: "client" },
   furniture_choice: { type: "existing_furniture_dimensions", label: "Confirm existing furniture", actor: "client" },
   furniture_accept: { type: "existing_furniture_dimensions", label: "Accept furniture requirements", actor: "client" },
   furniture_scope_return: { type: "existing_furniture_dimensions", label: "Send back requirements", actor: "client" },
   furniture_upload: { type: "existing_furniture_dimensions", label: "Submit furniture dimensions", actor: "client", file: true },
   furniture_dimensions_approve: { type: "existing_furniture_dimensions", label: "Approve dimensions", actor: "client" },
   furniture_dimensions_return: { type: "existing_furniture_dimensions", label: "Send back dimensions", actor: "client" },
-  space_planning_complete: { type: "space_planning_tentative_look_feel", label: "Approve and complete stage", actor: "client" },
+  space_planning_complete: { type: "space_planning_tentative_look_feel", label: "Complete space planning", actor: "designer" },
   furniture_proceed: { type: "existing_furniture_dimensions", label: "Confirm selected rooms can proceed", actor: "client" }
 };
 function missing(): never { throw new ApiError(404, "NOT_FOUND", "The requested resource was not found."); }
 function blocked(reasons: string[]): never { throw new ApiError(409, "DESIGN_WORKFLOW_BLOCKED", reasons.join(" ")); }
 export type WorkflowPaymentStatus = "awaiting_estimate_approval" | "awaiting_payment" | "received";
-type WorkflowStageContext = { salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
+type WorkflowStageContext = { clientKickoffDesigner?: { id: string; name: string; clientName: string; handoffSignedAt: string | null }; salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; projectClientId?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
 const PAYMENT_APPROVAL_REQUIRED = "The project needs a confirmed approved estimate before Initial payment received can be recorded.";
 const PAYMENT_SOURCE_ISSUE = "Reconcile the project's approved estimate source before confirming Initial payment received.";
 const KICKOFF_DOCUMENT_UNAVAILABLE = "The submitted Internal Kick off document is unavailable. Contact your Designer to resolve the missing document.";
@@ -84,9 +90,20 @@ function submittedInternalKickoffEvent(state: DesignWorkflowState, projectId?: s
 }
 
 function digitalKickoffEvidence(data: Record<string, unknown> | undefined) {
-  const evidence = data?.salesDesignHandoff as { estimateId?: unknown; version?: unknown } | undefined;
-  return Boolean(evidence && typeof evidence.estimateId === "string" && evidence.estimateId &&
-    typeof evidence.version === "number" && Number.isSafeInteger(evidence.version) && evidence.version > 0);
+  const evidence = data?.salesDesignHandoff as { estimateId?: unknown; version?: unknown; signedAt?: unknown } | undefined;
+  return evidence && typeof evidence.estimateId === "string" && evidence.estimateId &&
+    typeof evidence.version === "number" && Number.isSafeInteger(evidence.version) && evidence.version > 0
+    ? evidence : undefined;
+}
+
+function matchingKickoffChecklist(state: DesignWorkflowState, event: DesignWorkflowHistoryEvent) {
+  const checklist = state.stages.client_kickoff?.clientKickoffChecklist;
+  return checklist?.internalKickoffEventId === event.id ? checklist : undefined;
+}
+
+function kickoffChecklistSigned(state: DesignWorkflowState, event: DesignWorkflowHistoryEvent) {
+  const checklist = matchingKickoffChecklist(state, event);
+  return checklist && checklist.designerSignoff?.version === checklist.version ? checklist : undefined;
 }
 
 function paymentBlockingReason(context?: WorkflowStageContext): string {
@@ -112,6 +129,8 @@ export async function hydrateDesignWorkflowState(repository: AppRepository, proj
   if (project.estimationWorkflowVersion === 3) {
     state.quotationLocked = context?.currentQuotationApproved === true &&
       context.currentQuotationApproval?.designScopeRevision === context.designScopeRevision;
+    state.furnitureVisitFeeRevision = context?.furnitureVisitFeeRevision === true;
+    state.furnitureVisitFeeAccepted = context?.furnitureVisitFeeAccepted === true;
     state.designApprovalLocked = Boolean(state.quotationLocked && context?.designApproval &&
       context.designApproval.designScopeRevision === context.designScopeRevision &&
       context.designApproval.estimateReviewRoundId === context.currentQuotationApproval?.reviewRoundId);
@@ -210,7 +229,14 @@ function kickoffChoiceBlocker(state: DesignWorkflowState, linkedClient: boolean)
 function allowed(state: DesignWorkflowState, action: keyof typeof ACTIONS, at: number, actorId?: string): boolean {
   // Scheduling has its own initial-approval/assignment gate and dedicated Client UI.
   if (action === "key_collection_schedule") return false;
-  if (state.estimationWorkflowVersion === 3 && !state.quotationLocked) return false;
+  if (action === "furniture_fee_confirm") {
+    const request = state.stages.existing_furniture_dimensions?.clientFurnitureRequest;
+    return state.estimationWorkflowVersion === 3 && request?.hasFurniture === true &&
+      request.needsAssistance === true && !state.furnitureVisitFeeAccepted && Boolean(request.responseEventId);
+  }
+  const feeRevisionAllowsKickoff = state.furnitureVisitFeeRevision &&
+    (action.startsWith("furniture_") || action.startsWith("client_kickoff_"));
+  if (state.estimationWorkflowVersion === 3 && !state.quotationLocked && !feeRevisionAllowsKickoff) return false;
   if (!workflowDesignStartAt(state)) return false;
   if (state.estimationWorkflowVersion === 3 && action.startsWith("furniture_")) {
     if (state.designApprovalLocked) return false;
@@ -240,6 +266,7 @@ function allowed(state: DesignWorkflowState, action: keyof typeof ACTIONS, at: n
     case "sales_calendar_accept": return !internal.calendarAcceptedAt;
     case "client_kickoff_request": return !workflowClientKickoffCompleted(state) && !kickoff.requestedAt;
     case "client_kickoff_schedule": return Boolean(kickoff.requestedAt && !workflowClientKickoffCompleted(state));
+    case "client_kickoff_checklist_save": return !workflowClientKickoffCompleted(state);
     case "client_kickoff_complete": return !workflowClientKickoffCompleted(state);
     case "keys_handed_over": return !keys.handedOverAt;
     case "keys_received": return !keys.receivedAt;
@@ -252,7 +279,7 @@ function allowed(state: DesignWorkflowState, action: keyof typeof ACTIONS, at: n
     case "furniture_upload": return Boolean(furniture.acceptedAt) && !furniture.completedAt && Boolean(furniture.rooms?.some((room) => room.required && (!room.dimensions || room.dimensions.status === "changes_requested")));
     case "furniture_dimensions_approve":
     case "furniture_dimensions_return": return Boolean(furniture.acceptedAt) && !furniture.completedAt && Boolean(furniture.rooms?.some((room) => room.dimensions?.status === "pending"));
-    case "space_planning_complete": return !state.stages.space_planning_tentative_look_feel?.completedAt && !paused && workflowSubmissionBlockers(state).length === 0;
+    case "space_planning_complete": return false;
     case "furniture_proceed": return false;
   }
 }
@@ -266,7 +293,7 @@ function workflowActionActor(state: DesignWorkflowState, action: keyof typeof AC
   if (state.estimationWorkflowVersion === 3 && action.startsWith("furniture_")) {
     if (action === "furniture_request") return null;
     if (capabilities.representative) return null;
-    if (action === "furniture_choice" || action === "furniture_dimensions_approve") return "client";
+    if (action === "furniture_choice" || action === "furniture_fee_confirm" || action === "furniture_dimensions_approve") return "client";
     if (action === "furniture_upload") return state.stages.existing_furniture_dimensions?.clientFurnitureRequest?.needsAssistance ? "designer" : "client";
     if (action === "furniture_dimensions_return") return capabilities.primaryDesigner ? "designer" : "client";
     return null;
@@ -279,8 +306,9 @@ function workflowActionNeedsProof(state: DesignWorkflowState, action: keyof type
   return Boolean(ACTIONS[action].file || actionActor === "client" && capabilities.representative);
 }
 export function workflowAvailableActions(state: DesignWorkflowState, type: DesignStageType, capabilities: WorkflowCapabilities, at: number, actorId?: string, context?: WorkflowStageContext): WorkflowAvailableAction[] {
-  if (type === "client_kickoff" && kickoffChoiceBlocker(state, capabilities.client && !capabilities.representative)) return [];
+  const choiceBlocked = type === "client_kickoff" && kickoffChoiceBlocker(state, capabilities.client && !capabilities.representative);
   return Object.entries(ACTIONS).flatMap(([id, definition]) => {
+    if (choiceBlocked && id !== "client_kickoff_checklist_save") return [];
     const actionActor = workflowActionActor(state, id as keyof typeof ACTIONS, capabilities);
     if (definition.type !== type || !actionActor || !capabilities[actionActor]) return [];
     if ((id === "keys_handed_over" || id === "keys_received") && context?.designerHandoffSource?.evidence.acceptedRequest) {
@@ -292,7 +320,6 @@ export function workflowAvailableActions(state: DesignWorkflowState, type: Desig
       !state.stages.existing_furniture_dimensions?.rooms?.some(room => room.dimensions?.provenance === "client_self" && room.dimensions.status === "approved")) return [];
     if (state.estimationWorkflowVersion === 3 && id === "furniture_dimensions_return" && actionActor === "client" &&
       !state.stages.existing_furniture_dimensions?.rooms?.some(room => room.dimensions?.provenance === "designer_assisted" && room.dimensions.status === "pending")) return [];
-    if (id === "space_planning_complete" && (capabilities.representative || !context?.spacePlanning?.readyForCompletion || context.spacePlanningIssue)) return [];
     let disabledReason: string | undefined;
     if (id === "internal_kickoff_complete") {
       if (state.stages.internal_kickoff?.completedAt) return [];
@@ -300,8 +327,17 @@ export function workflowAvailableActions(state: DesignWorkflowState, type: Desig
       else if (!workflowDesignStartAt(state)) disabledReason = state.estimationWorkflowVersion === 2 ? "Awaiting Client pre-estimate approval before design starts." : paymentBlockingReason(context);
       else if (context?.salesDesignHandoffRequired) disabledReason = HANDOFF_REQUIRED;
     } else if (!allowed(state, id as keyof typeof ACTIONS, at, actorId)) return [];
-    if (id === "client_kickoff_complete") disabledReason = context?.kickoffFurnitureSourceIssue ?? workflowKickoffFurnitureBlocker(state, context?.furnitureStageId) ?? undefined;
-    if (id === "client_kickoff_complete" && !disabledReason && !submittedInternalKickoffEvent(state, context?.projectId, context?.internalKickoffStageId)) disabledReason = KICKOFF_DOCUMENT_UNAVAILABLE;
+    if (id === "client_kickoff_checklist_save" || id === "client_kickoff_complete") {
+      const submitted = submittedInternalKickoffEvent(state, context?.projectId, context?.internalKickoffStageId);
+      if (id === "client_kickoff_checklist_save") {
+        if (!actorId || actorId !== context?.clientKickoffDesigner?.id || !submitted || submitted.proof || kickoffChecklistSigned(state, submitted)) return [];
+      } else {
+        if (submitted && !submitted.proof && capabilities.representative) return [];
+        disabledReason = submitted && !submitted.proof && !kickoffChecklistSigned(state, submitted) ? CLIENT_KICKOFF_SIGNOFF_REQUIRED
+          : context?.kickoffFurnitureSourceIssue ?? workflowKickoffFurnitureBlocker(state, context?.furnitureStageId) ?? undefined;
+        if (!disabledReason && !submitted) disabledReason = KICKOFF_DOCUMENT_UNAVAILABLE;
+      }
+    }
     const label = id === "furniture_scope" && state.stages.existing_furniture_dimensions?.rooms ? "Edit furniture requirements" : id === "furniture_upload" && state.stages.existing_furniture_dimensions?.rooms?.some((room) => room.dimensions?.status === "changes_requested") ? "Resubmit returned dimensions" : definition.label;
     return [{ id: id as keyof typeof ACTIONS, label, actor: actionActor, requiresProof: workflowActionNeedsProof(state, id as keyof typeof ACTIONS, actionActor, capabilities), ...(disabledReason ? { disabledReason } : {}) }];
   });
@@ -315,12 +351,22 @@ function dateField(data: Record<string, unknown>, key: string, at: number, futur
 function checkData(data: Record<string, unknown>, fields: string[]) {
   if (Object.keys(data).some((key) => !fields.includes(key))) throw new ApiError(400, "INVALID_WORKFLOW_ACTION", "This action contains unsupported fields.");
 }
-const furnitureInputIdentity = { estimateItemId: estimateItemIdSchema, uomId: z.string().trim().min(1).max(128) };
-const furnitureInputItemSchema = z.union([furnitureMeasurementsSchema.extend(furnitureInputIdentity).strict(), furnitureCountSchema.extend(furnitureInputIdentity).strict()]);
+const configuredFurnitureUom = { uomId: z.string().trim().min(1).max(128) };
+const linearFurnitureUnit = { dimensionUnit: z.enum(FURNITURE_DIMENSION_UNITS) };
+const furnitureInputIdentity = { estimateItemId: estimateItemIdSchema };
+const furnitureInputItemSchema = z.union([
+  furnitureMeasurementsSchema.extend({ ...furnitureInputIdentity, ...linearFurnitureUnit }).strict(),
+  furnitureMeasurementsSchema.extend({ ...furnitureInputIdentity, ...configuredFurnitureUom }).strict(),
+  furnitureCountSchema.extend({ ...furnitureInputIdentity, ...configuredFurnitureUom }).strict()
+]);
 const furnitureUploadSchema = z.object({ rooms: z.array(z.object({ roomId: z.string().min(1), items: z.array(furnitureInputItemSchema).min(1) }).strict()).min(1).max(100) }).strict();
 const furnitureReturnedZeroValueResolutionSchema = z.object({ resolveReturnedZeroValueRoomIds: z.array(z.string().min(1)).min(1).max(100) }).strict();
-const personalFurnitureIdentity = { id: z.string().trim().min(1).max(128), name: z.string().trim().min(1).max(240), uomId: z.string().trim().min(1).max(128) };
-const personalFurnitureItemSchema = z.union([furnitureMeasurementsSchema.extend(personalFurnitureIdentity).strict(), furnitureCountSchema.extend(personalFurnitureIdentity).strict()]);
+const personalFurnitureIdentity = { id: z.string().trim().min(1).max(128), name: z.string().trim().min(1).max(240) };
+const personalFurnitureItemSchema = z.union([
+  furnitureMeasurementsSchema.extend({ ...personalFurnitureIdentity, ...linearFurnitureUnit }).strict(),
+  furnitureMeasurementsSchema.extend({ ...personalFurnitureIdentity, ...configuredFurnitureUom }).strict(),
+  furnitureCountSchema.extend({ ...personalFurnitureIdentity, ...configuredFurnitureUom }).strict()
+]);
 const personalFurnitureUploadSchema = z.object({ confirmed: z.literal(true).optional(),
   rooms: z.array(z.object({ roomId: z.string().min(1), items: z.array(personalFurnitureItemSchema).min(1).max(200) }).strict()).min(1).max(100) }).strict();
 const clientFurnitureChoiceSchema = z.object({ hasFurniture: z.boolean(), needsAssistance: z.boolean().optional(), roomIds: z.array(z.string().min(1)).max(100).optional() }).strict();
@@ -330,9 +376,18 @@ async function applyClientFurnitureAction(input: { repository: AppRepository; pr
   note: string; eventId: string; stageId: string; timestamp: string }) {
   const { repository, projectId, state, actor, capabilities, action, data, note, eventId, stageId, timestamp } = input;
   const current = state.stages.existing_furniture_dimensions ??= {};
+  const prior = current.clientFurnitureRequest;
+  if (action === "furniture_fee_confirm") {
+    if (actor.role !== "client" || capabilities.representative || prior?.respondedById !== actor.id) missing();
+    if (Object.keys(data).length) throw new ApiError(400, "INVALID_FURNITURE_CHOICE", "Confirm the displayed furniture visit fee.");
+    if (!validClientFurnitureChoice(state, stageId) || !current.scopeEstimateId) blocked(["The assistance request could not be verified."]);
+    await repository.acceptFurnitureVisitFee(projectId, current.scopeEstimateId, actor.id, eventId, timestamp);
+    prior.assistanceFeePaise = FURNITURE_VISIT_FEE_PAISE;
+    prior.assistanceFeeEventId = eventId;
+    return { responseEventId: prior.responseEventId, assistanceFeePaise: FURNITURE_VISIT_FEE_PAISE };
+  }
   const source = await repository.findDesignWorkflowRoomContext(projectId, true);
   if (!source) blocked(["The approved project room source is unavailable."]);
-  const prior = current.clientFurnitureRequest;
   if (action === "furniture_choice") {
     if (actor.role !== "client" || capabilities.representative) missing();
     const parsed = clientFurnitureChoiceSchema.safeParse(data);
@@ -346,14 +401,20 @@ async function applyClientFurnitureAction(input: { repository: AppRepository; pr
         roomIds.some(id => !source.rooms.some(room => room.id === id))) {
       throw new ApiError(400, "INVALID_FURNITURE_ROOMS", "Select the applicable rooms from this project.");
     }
-    current.clientFurnitureRequest = { ...prior, hasFurniture, needsAssistance: hasFurniture ? needsAssistance! : null,
-      respondedById: actor.id, respondedAt: timestamp, responseEventId: eventId, roomIds, assistanceFeePaise: null };
+    const assistanceRequested = hasFurniture && needsAssistance === true;
+    const assistanceFeePaise = assistanceRequested ? FURNITURE_VISIT_FEE_PAISE : null;
+    if (assistanceRequested) {
+      await repository.acceptFurnitureVisitFee(projectId, source.estimateId, actor.id, eventId, timestamp);
+    }
+    const { assistanceFeeEventId: _previousFeeEventId, ...requestHistory } = prior ?? {};
+    current.clientFurnitureRequest = { ...requestHistory, hasFurniture, needsAssistance: hasFurniture ? needsAssistance! : null,
+      respondedById: actor.id, respondedAt: timestamp, responseEventId: eventId, roomIds, assistanceFeePaise };
     current.scopeEstimateId = source.estimateId; current.scopeEstimateVersion = source.estimateVersion;
     current.scopeRoomFingerprints = workflowGeometryFingerprints(source);
     current.acceptedAt = timestamp; current.noExistingFurniture = !hasFurniture;
     current.rooms = source.rooms.map(room => ({ id: room.id, name: room.name, required: roomIds.includes(room.id), uploadedAt: null, proceed: false }));
     delete current.completedAt; delete current.scopeReturn;
-    return { ...parsed.data, roomIds, ...(prior?.requestEventId ? { requestEventId: prior.requestEventId } : {}), assistanceFeePaise: null };
+    return { ...parsed.data, roomIds, ...(prior?.requestEventId ? { requestEventId: prior.requestEventId } : {}), assistanceFeePaise };
   }
   const request = prior;
   if (!request || current.scopeEstimateId !== source.estimateId || current.scopeEstimateVersion !== source.estimateVersion ||
@@ -361,7 +422,7 @@ async function applyClientFurnitureAction(input: { repository: AppRepository; pr
   if (!request.hasFurniture || !request.responseEventId) blocked(["The Client must confirm existing furniture before submitting measurements."]);
   if (action === "furniture_upload") {
     const parsed = personalFurnitureUploadSchema.safeParse(data);
-    if (!parsed.success) throw new ApiError(400, "INVALID_FURNITURE_DIMENSIONS", "Enter personal item names, stable item IDs, a configured UOM, and positive dimensions or a whole count.");
+    if (!parsed.success) throw new ApiError(400, "INVALID_FURNITURE_DIMENSIONS", "Enter personal item names, stable item IDs, and positive dimensions in mm, cm or ft, or a whole count with a configured unit.");
     const self = actor.role === "client";
     if (self ? request.needsAssistance !== false || parsed.data.confirmed !== true : !capabilities.designer || request.needsAssistance !== true || parsed.data.confirmed !== undefined) {
       throw new ApiError(403, "FORBIDDEN", "Only the Client can confirm self-entered dimensions; requested assistance must be submitted by an assigned Designer.");
@@ -373,11 +434,7 @@ async function applyClientFurnitureAction(input: { repository: AppRepository; pr
     const itemIds = [...parsed.data.rooms.flatMap(room => room.items.map(item => item.id)),
       ...(current.rooms ?? []).filter(room => !roomIds.includes(room.id)).flatMap(room => room.dimensions?.items.map(item => item.id) ?? [])];
     if (new Set(itemIds).size !== itemIds.length) throw new ApiError(400, "INVALID_FURNITURE_DIMENSIONS", "Each personal furniture item must have a unique ID.");
-    const uomIds = [...new Set(parsed.data.rooms.flatMap(room => room.items.map(item => item.uomId)))];
-    const uoms = new Map((await repository.referenceWorkflowUoms(uomIds)).map(uom => [uom.id, uom]));
-    if (uoms.size !== uomIds.length) throw new ApiError(400, "INVALID_FURNITURE_UOM", "Select active configured units for every item.");
-    const rooms = parsed.data.rooms.map(entry => ({ roomId: entry.roomId, items: entry.items.map(item => ({ ...item,
-      unit: uoms.get(item.uomId)!.code, uomName: uoms.get(item.uomId)!.name })) }));
+    const rooms = await snapshotFurnitureUnits(repository, parsed.data.rooms, "INVALID_FURNITURE_UOM");
     for (const entry of rooms) {
       const room = current.rooms!.find(saved => saved.id === entry.roomId)!;
       if (room.dimensions && room.dimensions.status !== "changes_requested") blocked(["Return the current furniture submission before replacing its measurements."]);
@@ -435,10 +492,32 @@ const furnitureRequirementsReviewSchema = z.object({ submissionEventId: z.string
 async function canonicalDimensionRooms(repository: AppRepository, source: WorkflowEstimateRoomContext, submitted: z.infer<typeof furnitureUploadSchema>["rooms"]) {
   const itemRooms = submitted.map(entry => ({ roomId: entry.roomId, items: canonicalFurnitureItems(source, entry.roomId, entry.items) }));
   for (const room of itemRooms) assertFurnitureMeasurementTypes(source, room.roomId, room.items);
-  const uomIds = [...new Set(itemRooms.flatMap(room => room.items.map(item => item.uomId)))];
-  const uoms = new Map((await repository.referenceWorkflowUoms(uomIds)).map(uom => [uom.id, uom]));
-  if (uomIds.some(id => !uoms.has(id))) throw new ApiError(400, "FURNITURE_UOM_UNAVAILABLE", "A selected UOM is no longer active. Choose an active configured UOM before submitting.");
-  return itemRooms.map(room => ({ roomId: room.roomId, items: room.items.map(item => ({ ...item, unit: uoms.get(item.uomId)!.code, uomName: uoms.get(item.uomId)!.name })) }));
+  return snapshotFurnitureUnits(repository, itemRooms, "FURNITURE_UOM_UNAVAILABLE");
+}
+
+type FurnitureInputItem = z.infer<typeof furnitureInputItemSchema> | z.infer<typeof personalFurnitureItemSchema>;
+
+async function snapshotFurnitureUnits(
+  repository: AppRepository, rooms: { roomId: string; items: (FurnitureInputItem & { id: string; name: string })[] }[], unavailableCode: string
+) {
+  const configuredIds = [...new Set(rooms.flatMap(room => room.items.flatMap(item => "uomId" in item ? [item.uomId] : [])))];
+  const configured = configuredIds.length ? await repository.referenceWorkflowUoms(configuredIds) : [];
+  const units = new Map(configured.map(uom => [uom.id, uom]));
+  return rooms.map(room => ({
+    roomId: room.roomId,
+    items: room.items.map(item => {
+      if ("dimensionUnit" in item) {
+        const { dimensionUnit, ...measurement } = item;
+        return { ...measurement, unit: dimensionUnit };
+      }
+      const selected = units.get(item.uomId);
+      if (!selected) throw new ApiError(400, unavailableCode, "A selected UOM is no longer active. Choose an active configured UOM before submitting.");
+      if (item.measurementType === "count") return { ...item, unit: selected.code, uomName: selected.name };
+      const unit = FURNITURE_DIMENSION_UNITS.find(code => code === selected.code.trim().toLowerCase());
+      if (!unit) throw new ApiError(400, "INVALID_FURNITURE_UOM", "Choose mm, cm, or ft for furniture dimensions.");
+      return { ...item, unit, uomName: selected.name };
+    })
+  }));
 }
 function nextFurnitureRevision(state: DesignWorkflowState, stageId: string, roomId: string) {
   const eventIds = new Set(state.history.flatMap(event => {
@@ -546,17 +625,22 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
             if (integrityIssue) throw new ApiError(409, "EXECUTION_CHOICE_UNAVAILABLE", integrityIssue);
           }
           if (input.action === "key_collection_schedule" && (actor.role !== "client" || actor.id !== project.clientId || capabilities.representative)) throw new ApiError(403, "FORBIDDEN", "Only the project Client can confirm the key collection appointment.");
-          if (input.action === "space_planning_complete" && (actor.role !== "client" || project.clientId !== actor.id || capabilities.representative)) throw new ApiError(403, "FORBIDDEN", "Only the project Client can complete this stage.");
           const repeated = state.history.find((event) => event.idempotencyKey === input.idempotencyKey);
+          if (input.action === "space_planning_complete" && !capabilities.designer &&
+              !(actor.role === "client" && project.clientId === actor.id && repeated?.actorId === actor.id &&
+                repeated.actorRole === "client" && repeated.action === "space_planning_complete" && !repeated.onBehalfOfClient)) {
+            throw new ApiError(403, "FORBIDDEN", "Only the assigned Designer can complete this stage.");
+          }
           if (repeated) {
             if (repeated.actorId !== actor.id || repeated.requestHash !== hash) throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "This action key was already used for a different request.");
             return { version: state.version, replayed: true };
           }
+          if (input.action === "space_planning_complete") throw new ApiError(400, "WORKFLOW_ACTION_RETIRED", "Submit the renders for Client review to complete space planning.");
           if (input.action === "furniture_request") throw new ApiError(400, "WORKFLOW_ACTION_RETIRED", "The Client can confirm existing furniture during Client kickoff.");
           if (input.action === "key_collection_schedule") state = await hydrateDesignWorkflowState(tx, projectId, state, true);
           if (mediaFiles.length && input.action !== "measurement_complete") throw new ApiError(400, "INVALID_WORKFLOW_EVIDENCE", "Photos and videos are supported only for measurement completion.");
           if (state.version !== input.expectedVersion) throw new ApiError(409, "WORKFLOW_VERSION_CONFLICT", "The workflow changed. Refresh and try again.");
-          if (state.estimationWorkflowVersion === 3 && state.designApprovalLocked && input.action.startsWith("furniture_")) {
+          if (state.estimationWorkflowVersion === 3 && state.designApprovalLocked && input.action.startsWith("furniture_") && input.action !== "furniture_fee_confirm") {
             throw new ApiError(409, "DESIGN_APPROVAL_LOCKED", "Reopen design review before changing furniture information.");
           }
           let onBehalfOfClient = false;
@@ -633,7 +717,7 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
             if (!stage) missing();
             const actionActor = workflowActionActor(state, input.action, capabilities);
             if (!actionActor || !capabilities[actionActor]) throw new ApiError(403, "FORBIDDEN", "You cannot perform this stage action.");
-            if (definition.type === "client_kickoff") {
+            if (definition.type === "client_kickoff" && input.action !== "client_kickoff_checklist_save") {
               const reason = kickoffChoiceBlocker(state, actor.role === "client");
               if (reason) blocked([reason]);
             }
@@ -654,6 +738,7 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
             if (state.estimationWorkflowVersion === 3 && definition.type === "existing_furniture_dimensions") {
               recordedData = await applyClientFurnitureAction({ repository: tx, projectId, state, actor, capabilities,
                 action: input.action, data: input.data, note: input.note, eventId, stageId: stage.id, timestamp });
+              if (input.action === "furniture_choice" || input.action === "furniture_fee_confirm") auditDetails = recordedData;
             } else switch (input.action) {
               case "internal_kickoff_complete": {
                 const handoffEstimate = await tx.findHandoffEstimate({ projectId });
@@ -668,13 +753,32 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
                 current.handoverAcknowledgedById = designer.id;
                 current.handoverAcknowledgedByName = designer.name;
                 current.completedAt = timestamp;
-                recordedData = { designHandoverAcknowledged: true, meetingAt: current.meetingAt, completedAt: timestamp, handoverAcknowledgedAt: timestamp, handoverAcknowledgedById: designer.id, handoverAcknowledgedByName: designer.name, ...(proof ? {} : { salesDesignHandoff: { estimateId: handoffEstimate.id, version: acknowledgedVersion } }) };
+                recordedData = { designHandoverAcknowledged: true, meetingAt: current.meetingAt, completedAt: timestamp, handoverAcknowledgedAt: timestamp, handoverAcknowledgedById: designer.id, handoverAcknowledgedByName: designer.name, ...(proof ? {} : { salesDesignHandoff: { estimateId: handoffEstimate.id, version: acknowledgedVersion, signedAt: handoffEstimate.handoff?.designerAcknowledgement?.at } }) };
                 auditDetails = recordedData;
                 break;
               }
               case "sales_calendar_accept": checkData(input.data, []); current.calendarAcceptedAt = timestamp; break;
               case "client_kickoff_request": checkData(input.data, ["preferredAt"]); current.preferredAt = dateField(input.data, "preferredAt", at.getTime(), true); current.requestedAt = timestamp; break;
               case "client_kickoff_schedule": checkData(input.data, ["scheduledAt"]); current.scheduledAt = dateField(input.data, "scheduledAt", at.getTime(), true); break;
+              case "client_kickoff_checklist_save": {
+                if (actor.id !== handoffDesignerId(project)) throw new ApiError(403, "FORBIDDEN", "Only the assigned primary Designer can save the Client Kick off checklist.");
+                if (proof || input.note) throw new ApiError(400, "INVALID_WORKFLOW_EVIDENCE", "Use the checklist fields and section remarks.");
+                const submitted = submittedInternalKickoffEvent(state, projectId, project.designWorkflowStages.find(stage => stage.type === "internal_kickoff")?.id);
+                if (!submitted || submitted.proof) blocked(["Complete Internal Kick off using the acknowledged Sales to Design handoff before filling this checklist."]);
+                const currentChecklist = matchingKickoffChecklist(state, submitted);
+                if (currentChecklist?.designerSignoff) blocked(["The signed checklist is read-only."]);
+                const parsed = clientKickoffChecklistInput.safeParse(input.data);
+                if (!parsed.success) throw new ApiError(400, "INVALID_CLIENT_KICKOFF_CHECKLIST", "Submit the checklist answers and acknowledgement.");
+                const version = (currentChecklist?.version ?? 0) + 1;
+                current.clientKickoffChecklist = {
+                  internalKickoffEventId: submitted.id, version,
+                  answers: validateClientKickoffAnswers(parsed.data.answers, parsed.data.acknowledge),
+                  ...(parsed.data.acknowledge ? { signedKickoffAt: current.scheduledAt ?? timestamp, designerSignoff: { actorId: actor.id, actorName: actor.name, at: timestamp, version } } : {})
+                };
+                recordedData = { checklistVersion: version, internalKickoffEventId: submitted.id, signed: parsed.data.acknowledge };
+                auditDetails = recordedData;
+                break;
+              }
               case "client_kickoff_complete": {
                 const furnitureBlocker = workflowKickoffFurnitureBlocker(state, project.designWorkflowStages.find(stage => stage.type === "existing_furniture_dimensions")?.id);
                 if (furnitureBlocker) blocked([furnitureBlocker]);
@@ -682,7 +786,17 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
                 const submitted = submittedInternalKickoffEvent(state, projectId, project.designWorkflowStages.find((stage) => stage.type === "internal_kickoff")?.id);
                 if (!submitted) throw new ApiError(409, "KICKOFF_DOCUMENT_UNAVAILABLE", KICKOFF_DOCUMENT_UNAVAILABLE);
                 const confirmationField = submitted.proof ? "reviewedDocumentEventId" : "confirmedHandoffEventId";
-                checkData(input.data, [confirmationField]);
+                const checklist = !submitted.proof ? kickoffChecklistSigned(state, submitted) : undefined;
+                if (!submitted.proof) {
+                  if (actor.role !== "client" || project.clientId !== actor.id || capabilities.representative) {
+                    throw new ApiError(403, "FORBIDDEN", "Only the project Client can acknowledge the checklist.");
+                  }
+                  if (!checklist) blocked([CLIENT_KICKOFF_SIGNOFF_REQUIRED]);
+                  if (input.data.checklistVersion !== checklist.version) {
+                    throw new ApiError(409, "CLIENT_KICKOFF_CHECKLIST_CHANGED", "Refresh and acknowledge the current signed checklist.");
+                  }
+                }
+                checkData(input.data, [confirmationField, ...(checklist ? ["checklistVersion"] : [])]);
                 if (input.data[confirmationField] !== submitted.id) {
                   if (submitted.proof) throw new ApiError(400, "KICKOFF_DOCUMENT_REVIEW_REQUIRED", "Review the submitted Internal Kick off document and confirm it before completing Client Kick off.");
                   throw new ApiError(400, "KICKOFF_HANDOFF_CONFIRMATION_REQUIRED", "Confirm the current Internal Kick off completion.");
@@ -690,7 +804,8 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
                 const supersededClientKickoff = current.notRequired === true && current.completedAt ? { completedAt: current.completedAt, timingBasis: current.timingBasis ?? "legacy" } : undefined;
                 current.completedAt = timestamp;
                 delete current.notRequired;
-                recordedData = { [confirmationField]: submitted.id, completedAt: timestamp, ...(supersededClientKickoff ? { supersededClientKickoff } : {}) };
+                if (checklist) checklist.clientAcknowledgement = { actorId: actor.id, at: timestamp, version: checklist.version };
+                recordedData = { [confirmationField]: submitted.id, ...(checklist ? { checklistVersion: checklist.version } : {}), completedAt: timestamp, ...(supersededClientKickoff ? { supersededClientKickoff } : {}) };
                 auditDetails = recordedData;
                 break;
               }
@@ -847,17 +962,6 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
                   auditDetails = { noLongerRequiredRoomIds };
                 }
                 if (current.rooms!.every((room) => workflowFurnitureRoomReady(current, room))) current.completedAt ??= timestamp;
-                break;
-              }
-              case "space_planning_complete": {
-                const parsed = z.object({ estimateId: z.string().min(1), designPlanVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), reviewRoundId: z.string().min(1) }).strict().safeParse(input.data);
-                if (!parsed.success) throw new ApiError(400, "INVALID_SPACE_PLANNING_CONFIRMATION", "Confirm the current estimate, Design plan version and review round.");
-                const source = await tx.findDesignWorkflowSpacePlanningSource(projectId, true);
-                if (!source?.readyForCompletion || source.estimateId !== parsed.data.estimateId || source.designPlanVersion !== parsed.data.designPlanVersion || source.reviewRoundId !== parsed.data.reviewRoundId) blocked(["The Design plan approval changed or is incomplete. Refresh and review the current plan before completing this stage."]);
-                current.spacePlanningApproval = parsed.data;
-                current.completedAt = timestamp;
-                recordedData = { ...parsed.data, completedAt: timestamp };
-                auditDetails = recordedData;
                 break;
               }
               case "furniture_proceed": blocked(["Required furniture dimensions need Client approval before proceeding."]);
@@ -1025,20 +1129,23 @@ function projectFurnitureProgress(current: WorkflowStageState, evidence?: Furnit
   return { phase, notApplicable: Boolean(current.noExistingFurniture), requiredRoomCount: requiredRooms.length, readyRoomCount, pendingRoomCount: requiredRooms.length - readyRoomCount, ...(requirementsSubmissionEventId && canReadProof ? { requirementsSubmissionEventId } : {}), ...(current.scopeReturn && canReadProof ? { scopeReturn: { ...current.scopeReturn } } : {}), ...(evidence ? { evidence } : {}) };
 }
 
-function confirmedSpacePlanning(state: DesignWorkflowState, stageId: string, source: WorkflowSpacePlanningSource | null | undefined): boolean {
+function confirmedSpacePlanning(state: DesignWorkflowState, stageId: string, source: WorkflowSpacePlanningSource | null | undefined, clientId?: string): boolean {
   const current = state.stages.space_planning_tentative_look_feel;
   const approval = current?.spacePlanningApproval;
   if (!current?.completedAt || !approval || !source?.readyForCompletion || approval.estimateId !== source.estimateId || approval.designPlanVersion !== source.designPlanVersion || approval.reviewRoundId !== source.reviewRoundId) return false;
   const events = state.history.filter(event => event.action === "space_planning_complete" && event.stageId === stageId && event.at === current.completedAt);
-  return events.length === 1 && events[0]!.actorRole === "client" && !events[0]!.onBehalfOfClient && Boolean(events[0]!.actorId) && events[0]!.data?.estimateId === approval.estimateId && events[0]!.data?.designPlanVersion === approval.designPlanVersion && events[0]!.data?.reviewRoundId === approval.reviewRoundId && events[0]!.data?.completedAt === current.completedAt;
+  return events.length === 1 && matchesSpacePlanningCompletion(events[0]!, approval, current.completedAt, clientId);
 }
 
 export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state: DesignWorkflowState, capabilities: WorkflowCapabilities, now: Date, actorId: string, measurementAssigneeName?: string, context?: WorkflowStageContext) {
   const stored = state.stages[stage.type] ?? {};
   const spacePlanning = stage.type === "space_planning_tentative_look_feel" ? context?.spacePlanning : undefined;
-  const validSpaceCompletion = stage.type !== "space_planning_tentative_look_feel" || confirmedSpacePlanning(state, stage.id, spacePlanning);
+  const validSpaceCompletion = stage.type !== "space_planning_tentative_look_feel" || spacePlanning?.reviewStatus !== "awaiting_designer_renders" && confirmedSpacePlanning(state, stage.id, spacePlanning, context?.projectClientId);
   const validKickoffCompletion = stage.type !== "client_kickoff" || workflowClientKickoffCompleted(state);
-  const current = validSpaceCompletion && validKickoffCompletion ? stored : { ...stored, completedAt: undefined };
+  const currentApprovalClient = spacePlanning?.portalApproverId === undefined || spacePlanning.portalApproverId === context?.projectClientId;
+  const submittedAt = currentApprovalClient && spacePlanning?.submittedAt && Date.parse(spacePlanning.submittedAt) <= now.getTime() ? spacePlanning.submittedAt : undefined;
+  const current = validSpaceCompletion && validKickoffCompletion ? stored :
+    submittedAt ? { ...stored, completedAt: submittedAt, timingBasis: "sequential" as const } : { ...stored, completedAt: undefined };
   const at = current.completedAt ? Date.parse(current.completedAt) : now.getTime();
   const clock = WORKFLOW_STAGE_CLOCKS[stage.type];
   const legacyCompleted = Boolean(clock && stored.completedAt && !stored.timingBasis);
@@ -1079,12 +1186,35 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
   const showSubmittedDocument = stage.type === "client_kickoff" ? capabilities.client : stage.type === "internal_kickoff" && stage.id === submitted?.stageId && canReadProof;
   const submittedDocument = showSubmittedDocument && submitted?.proof ? { eventId: submitted.id, filename: submitted.proof.originalFilename, mimeType: submitted.proof.mimeType, uploadedAt: submitted.at } : undefined;
   const digitalHandoff = stage.type === "client_kickoff" && capabilities.client && submitted && !submitted.proof ? { eventId: submitted.id } : undefined;
+  const checklist = stage.type === "client_kickoff" && submitted && !submitted.proof
+    ? matchingKickoffChecklist(state, submitted) : undefined;
+  const kickoffDesigner = stage.type === "client_kickoff" && submitted && !submitted.proof && capabilities.designer &&
+    actorId === context?.clientKickoffDesigner?.id ? context.clientKickoffDesigner : undefined;
+  const handoffSignedAt = digitalKickoffEvidence(submitted?.data)?.signedAt;
+  const checklistState = {
+    version: checklist?.version ?? 0,
+    designerSignedAt: checklist?.designerSignoff?.at ?? null,
+    clientAcknowledgedAt: checklist?.clientAcknowledgement?.at ?? null
+  };
+  const clientKickoffChecklist = kickoffDesigner && (checklist || !workflowClientKickoffCompleted(state)) ? {
+    ...checklistState,
+    header: {
+      projectId: state.projectId,
+      clientName: kickoffDesigner.clientName,
+      designer: checklist?.designerSignoff?.actorName ?? kickoffDesigner.name,
+      handoffSignedAt: typeof handoffSignedAt === "string" ? handoffSignedAt : kickoffDesigner.handoffSignedAt,
+      kickoffAt: checklist?.signedKickoffAt ?? current.scheduledAt ?? null
+    },
+    answers: checklist?.answers ?? {},
+    canEdit: actions.some(action => action.id === "client_kickoff_checklist_save" && !action.disabledReason)
+  } : capabilities.client && !capabilities.representative && checklist?.designerSignoff ? checklistState : undefined;
   const reasons: string[] = [];
   if (stage.type === "client_kickoff" && !current.completedAt) {
     const reason = kickoffChoiceBlocker(state, capabilities.client && !capabilities.representative);
     if (reason) reasons.push(reason);
   }
-  if (state.estimationWorkflowVersion === 3 && !state.quotationLocked) reasons.push("Awaiting Client approval of the Designer-revised quotation.");
+  if (state.estimationWorkflowVersion === 3 && !state.quotationLocked && !(state.furnitureVisitFeeRevision &&
+    ["existing_furniture_dimensions", "client_kickoff"].includes(stage.type))) reasons.push("Awaiting Client approval of the Designer-revised quotation.");
   else if (!workflowDesignStartAt(state)) reasons.push(state.estimationWorkflowVersion === 2 ? "Awaiting Client pre-estimate approval before design starts." : paymentBlockingReason(context));
   if (stage.type === "internal_kickoff" && !current.completedAt && capabilities.designer && context?.salesDesignHandoffRequired) reasons.push(HANDOFF_REQUIRED);
   if (paused) reasons.push("Site access is unavailable. All workflow clocks are paused.");
@@ -1103,12 +1233,10 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
     if (context?.spacePlanningIssue) { reasons.push(context.spacePlanningIssue); completionReasons.push(context.spacePlanningIssue); }
     if (spacePlanning) {
       reasons.push(...spacePlanning.entryBlockingReasons);
-      completionReasons.push(...spacePlanning.blockingReasons);
+      if (!current.completedAt) completionReasons.push(...spacePlanning.blockingReasons);
     }
-    if (stored.completedAt && !validSpaceCompletion) {
-      const staleCompletion = "The stage confirmation no longer matches the current approved Design plan. Reconcile the approval source.";
-      reasons.push(staleCompletion);
-      completionReasons.push(staleCompletion);
+    if (stored.completedAt && !current.completedAt && spacePlanning?.reviewStatus === "approved") {
+      reasons.push("The historical completion does not match the current approved Design plan.");
     }
     completionReasons.push(...reasons);
   }
@@ -1144,11 +1272,13 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
       band: clock && startsAt ? elapsed <= clock.bands[0] * DAY ? "On track" : elapsed <= clock.bands[1] * DAY ? "Yellow" : elapsed <= clock.bands[2] * DAY ? "Late" : "Overdue" : null,
       clockOwner: clock && startsAt ? owner : null, designerElapsedMs: Math.max(0, activeElapsed - clientElapsed), clientElapsedMs: clientElapsed
     }, blockingReasons: [...new Set(reasons)], facts, history, reminders,
-    ...(spacePlanning && canReadProof ? { spacePlanning: { estimateId: spacePlanning.estimateId, designPlanVersion: spacePlanning.designPlanVersion, reviewRoundId: spacePlanning.reviewRoundId, totalImages: spacePlanning.totalImages, approvedImages: spacePlanning.approvedImages, readyForCompletion: spacePlanning.readyForCompletion && completionReasons.length === 0 && !current.completedAt, completedAt: current.completedAt ?? null, completionBlockingReasons: [...new Set(completionReasons)] } } : {}),
+    ...(spacePlanning && canReadProof ? { spacePlanning: { estimateId: spacePlanning.estimateId, designPlanVersion: spacePlanning.designPlanVersion, reviewRoundId: spacePlanning.reviewRoundId, totalImages: spacePlanning.totalImages, approvedImages: spacePlanning.approvedImages, readyForCompletion: false, reviewStatus: currentApprovalClient && (spacePlanning.reviewStatus !== "awaiting_client_render_approval" || submittedAt) && (spacePlanning.reviewStatus !== "awaiting_client_layout_review" || Date.parse(spacePlanning.layoutSubmittedAt ?? "") <= now.getTime()) ? spacePlanning.reviewStatus : undefined, completedAt: current.completedAt ?? null, completionBlockingReasons: [...new Set(completionReasons)] } } : {}),
     ...(stage.type === "existing_furniture_dimensions" ? { furniture: projectFurnitureProgress(current, projectFurnitureEvidence(stage.id, state, canReadProof, context), canReadFurnitureDetails, furnitureSubmission?.kind === "combined" ? furnitureSubmission.event.id : undefined),
-      ...(current.clientFurnitureRequest && canReadFurnitureDetails ? { clientFurnitureRequest: structuredClone(current.clientFurnitureRequest) } : {}) } : {}),
+      ...(current.clientFurnitureRequest && canReadFurnitureDetails ? { clientFurnitureRequest: { ...structuredClone(current.clientFurnitureRequest),
+        assistanceFeePaise: state.furnitureVisitFeeAccepted ? current.clientFurnitureRequest.assistanceFeePaise : null } } : {}) } : {}),
     ...(submittedDocument ? { submittedDocument } : {}),
     ...(digitalHandoff ? { digitalHandoff } : {}),
+    ...(clientKickoffChecklist ? { clientKickoffChecklist } : {}),
     ...(current.rooms ? { rooms: current.rooms.map((room) => ({ id: room.id, name: room.name, required: room.required, hasDimensions: Boolean(room.uploadedAt), canProceed: workflowFurnitureRoomReady(current, room), ...(room.dimensions && canReadFurnitureDetails ? { dimensions: structuredClone(room.dimensions) } : {}) })) } : {})
   };
 }
@@ -1206,6 +1336,7 @@ export async function reconcileWorkflowRoomScope(repository: AppRepository, proj
       if (roomSetChanged || furniture.noExistingFurniture) { delete furniture.acceptedAt; delete furniture.requirementsSubmissionEventId; furniture.noExistingFurniture = false; }
       if (state.estimationWorkflowVersion === 3 && furniture.clientFurnitureRequest && responseNeedsRenewal) {
         furniture.clientFurnitureRequest.hasFurniture = null; furniture.clientFurnitureRequest.needsAssistance = null;
+        furniture.clientFurnitureRequest.assistanceFeePaise = null; delete furniture.clientFurnitureRequest.assistanceFeeEventId;
         delete furniture.clientFurnitureRequest.responseEventId; delete furniture.clientFurnitureRequest.respondedAt; delete furniture.clientFurnitureRequest.respondedById;
         delete furniture.acceptedAt;
       }

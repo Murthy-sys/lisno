@@ -7,9 +7,10 @@ import { lockInHouseComponentReferences } from "./ai-estimator-knowledge-in-hous
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import { createKnowledgeRevisionDigest } from "../domain/ai-estimator-knowledge-completeness.js";
+import { formatScaledDecimal, parseScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
 import { selectCurrentMainLineRevision } from "../domain/ai-estimator-knowledge-current-revision.js";
 import { AI_ESTIMATOR_KNOWLEDGE_SECTION_KEYS, type KnowledgeSectionApplicability, type KnowledgeSectionKey } from "../domain/ai-estimator-knowledge.js";
-import { analyzePurchaseOrderModeSettings, buildPurchaseOrderModeCalculationStages, suggestStandardSubVendorCost,
+import { analyzePurchaseOrderModeSettings, applyDesignerProcurementBaseRates, buildPurchaseOrderModeCalculationStages, suggestStandardSubVendorCost,
   purchaseOrderModeDecisionSaveSchema, purchaseOrderModePreviewSchema,
   type PurchaseOrderModeDecisionDto, type PurchaseOrderModeDecisionSaveInput, type PurchaseOrderModeDraftPreview,
   type PurchaseOrderModeDraftPreviewInput, type PurchaseOrderModeIntegrityBasis, type PurchaseOrderModeIssue,
@@ -27,6 +28,7 @@ import { ProjectPurchaseOrderModeDecisionModel, ProjectPurchaseOrderModeDecision
 import { ProjectPurchaseOrderRequestModel } from "../models/ProjectPurchaseOrderRequest.js";
 import { ProcurementBasketBaseRateModel } from "../models/ProcurementBasketBaseRate.js";
 import { procurementBasketExecutionLocked } from "./procurement-basket-execution-lock.service.js";
+import { resolveApprovedProcurementCustomCosts } from "./procurement-custom-cost-source.service.js";
 import type { EstimationPreparationSource } from "../domain/estimation-lifecycle.js";
 import { ProjectModel } from "../models/Project.js";
 import type { ProcurementBasketProjectRate } from "../domain/procurement-basket-base-rate.js";
@@ -154,7 +156,7 @@ export function createProjectPurchaseOrderModeDecisionService(input: { audit: Au
           throw new ApiError(422, "PURCHASE_ORDER_MODE_UNRESOLVED", "The selected mode cannot be calculated from the approved Configuration revision.",
             Object.fromEntries(resolution.issues.map((issue) => [issue.code, issue.message])));
         }
-        if (fields.exceptionReason && resolution.options.length > 0) {
+        if (fields.exceptionReason && (line.customizationType === "custom" || resolution.options.length > 0)) {
           throw new ApiError(422, "PURCHASE_ORDER_MODE_EXCEPTION_NOT_ALLOWED", "A manual exception is reserved for historical lines whose saved Configuration cannot be resolved.");
         }
         const at = now();
@@ -226,6 +228,7 @@ export async function resolvePurchaseOrderModes(
   if (!session.inTransaction()) throw new Error("Purchase order mode resolution requires an active transaction.");
   const at = options.at ?? new Date();
   const projectRates = options.projectRates ?? await readProcurementProjectRates(projectId, source, session);
+  const designerCosts = await resolveApprovedProcurementCustomCosts(source, session);
   const relevant = source.allLineItems.filter((line) => line.included && line.amountPaise !== null && line.amountPaise > 0);
   const currentMainLineIds = [...new Set(source.allLineItems.flatMap((line) =>
     line.source === "configuration" && line.mainLineId ? [line.mainLineId] : []))];
@@ -288,11 +291,13 @@ export async function resolvePurchaseOrderModes(
     const proposal = options.proposals?.get(line.key);
     const selected = proposal ?? decision;
     const executionPolicy = resolveProcurementExecutionPolicy(line);
+    const custom = line.customizationType === "custom";
+    const designerCost = custom ? designerCosts.get(line.key) ?? null : undefined;
     const unavailable = (code: string, message: string, revision: PurchaseOrderModeResolution["revision"] = null): PurchaseOrderModeResolution => ({
       executionPolicy,
       ...(line.selectedInHouseComponentIds === undefined && decision?.selectedInHouseComponentIds === undefined
         ? {} : { inHouseComponentVisibility: "hidden" as const }),
-      state: line.included && line.amountPaise !== null && line.amountPaise > 0 && decision?.exceptionReason ? "exception" : "unavailable",
+      state: !custom && line.included && line.amountPaise !== null && line.amountPaise > 0 && decision?.exceptionReason ? "exception" : "unavailable",
       options: [], availability: unavailableModeAvailability(code, message), decision, preview: null,
       issues: [{ code, message }], revision, uom: null, priceReferences: {}
     });
@@ -332,11 +337,6 @@ export async function resolvePurchaseOrderModes(
       id: String(revisionRow._id), version: Number(revisionRow.version), status: revisionRow.status,
       contentDigest: typeof revisionRow.contentDigest === "string" ? revisionRow.contentDigest : null
     };
-    if (revisionRow.category === "material") {
-      result.set(line.key, unavailable("CONFIGURATION_MATERIAL_NOT_SUPPORTED",
-        "This item's current Configuration is Material and does not provide Work pricing.", revision));
-      continue;
-    }
     const sectionRows = sectionsByRevision.get(selectedRevisionId) ?? [];
     const sectionMap = new Map(sectionRows.map((row) => [String(row.sectionKey), row]));
     if (sectionRows.some((row) => String(row.mainLineId) !== line.mainLineId) ||
@@ -367,6 +367,19 @@ export async function resolvePurchaseOrderModes(
     }
     const uom = { id: line.uomId, code: String(uomRow.code), name: String(uomRow.name),
       decimalScale: Number(uomRow.decimalScale) };
+    const approvedQuantity = canonicalPositiveQuantity(line.quantity == null ? null : String(line.quantity), uom.decimalScale);
+    if (approvedQuantity === null) {
+      const invalid = unavailable("APPROVED_QUANTITY_UNAVAILABLE",
+        "The approved quantity must be positive and fit its approved unit precision. Review the approved estimate line.", revision);
+      result.set(line.key, { ...invalid, state: "unavailable" });
+      continue;
+    }
+    if (proposal?.mode && canonicalPositiveQuantity(proposal.quantity, uom.decimalScale) !== approvedQuantity) {
+      throw new ApiError(422, "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH",
+        "Use the quantity approved by the client for this line. Refresh the approved scope and try again.");
+    }
+    const needsQuantityReconfirmation = !proposal && decision?.mode &&
+      canonicalPositiveQuantity(decision.quantity, uom.decimalScale) !== approvedQuantity;
     const modeTier = line.modeTier ?? "signature";
     const overview = sectionPayload(sectionMap.get("overview"));
     const applicableTiers = overview.applicableTiers === undefined ? ["signature"]
@@ -377,7 +390,8 @@ export async function resolvePurchaseOrderModes(
       result.set(line.key, unavailable("CONFIGURATION_TIER_UNAVAILABLE", "The selected estimate tier is unavailable in the current Configuration revision.", revision));
       continue;
     }
-    const advanced = knowledgeModeTierPayload(sectionPayload(advancedSection), modeTier);
+    const savedAdvanced = knowledgeModeTierPayload(sectionPayload(advancedSection), modeTier);
+    const advanced = designerCost ? applyDesignerProcurementBaseRates(savedAdvanced, designerCost) : savedAdvanced;
     const componentVisibility = procurementInHouseVisibility(advanced);
     const quantityMargin = sectionPayload(sectionMap.get("quantity-margin"));
     const components = readInHouseComponents(advanced);
@@ -389,29 +403,29 @@ export async function resolvePurchaseOrderModes(
         : decision?.mode === "in_house" ? decision.selectedInHouseComponentIds : configuredComponentIds;
     const selectedComponents = components === undefined ? [] : selectedInHouseComponents(components, selectedInHouseComponentIds) ?? [];
     const unavailableComponentIds = await lockInHouseComponentReferences(selectedComponents, session);
-    const analysis = analyzePurchaseOrderModeSettings({ advanced, quantityMargin, selectedInHouseComponentIds,
+    const analysis = analyzePurchaseOrderModeSettings({ advanced, quantityMargin, selectedInHouseComponentIds, designerCost,
       inHouseComponentReferencesAvailable: unavailableComponentIds.size === 0,
-      subVendorBaseRateOverridePaise: executionPolicy.intent === "execution" ? projectRates.get(line.key)?.overridePaise : null,
+      subVendorBaseRateOverridePaise: !custom && executionPolicy.intent === "execution" ? projectRates.get(line.key)?.overridePaise : null,
       uom, mode: selected?.mode ?? null,
-      quantity: selected?.quantity ?? null, discountBps: selected?.discountBps ?? 0,
+      quantity: approvedQuantity, discountBps: selected?.discountBps ?? 0,
       markupBasis: selected?.markupBasis ?? "starting" });
     analysis.options = analysis.options.filter(option => procurementModeMatchesPolicy(executionPolicy, option.key));
     analysis.availability = analysis.availability.filter(option => procurementModeMatchesPolicy(executionPolicy, option.key));
     const standardSuggestion: PurchaseOrderModeStandardSuggestion | null = options.standardSuggestionSink &&
-      executionPolicy.intent === "execution" && !decision && !proposal
-      ? typeof line.quantity === "number" && Number.isFinite(line.quantity)
-        ? suggestStandardSubVendorCost({ advanced,
-          uom, quantity: String(line.quantity),
-          baseRateOverridePaise: projectRates.get(line.key)?.overridePaise })
-        : { preview: null, issues: [{ code: "APPROVED_QUANTITY_UNAVAILABLE",
-          message: "The approved quantity cannot be used for the Sub-Vendor calculation." }] }
+      executionPolicy.intent === "execution" && !decision && !proposal && (!custom || designerCost?.kind === "unit")
+      ? suggestStandardSubVendorCost({ advanced,
+        uom, quantity: approvedQuantity,
+        baseRateOverridePaise: custom ? null : projectRates.get(line.key)?.overridePaise })
       : null;
     const integrity = digestMismatch && (revision.status === "active" || revision.status === "superseded") &&
       typeof revision.contentDigest === "string" && /^[a-f0-9]{64}$/u.test(revision.contentDigest) &&
       (analysis.options.length > 0 || Boolean(standardSuggestion?.preview))
       ? { status: "mismatch" as const, activatedDigest: revision.contentDigest,
         observedDigest: computedDigest, candidateAvailability: analysis.availability } : undefined;
-    const issues: PurchaseOrderModeIssue[] = [...analysis.issues];
+    const issues: PurchaseOrderModeIssue[] = needsQuantityReconfirmation
+      ? [{ code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH",
+        message: "The saved mode uses a different quantity from the client-approved scope." }, ...analysis.issues]
+      : [...analysis.issues];
     if (!proposal && decision?.mode === "in_house" && components !== undefined && !approvedComponentIds?.length &&
       (!configuredComponentIds || !decision.selectedInHouseComponentIds ||
         configuredComponentIds.length !== decision.selectedInHouseComponentIds.length ||
@@ -440,7 +454,7 @@ export async function resolvePurchaseOrderModes(
         });
       }
       if (!integrity || !selectedGuardMatches || issues.length || !selected?.mode || !analysis.preview) {
-        result.set(line.key, { executionPolicy, ...componentVisibility, state: decision?.exceptionReason ? "exception" : "unavailable", options: [],
+        result.set(line.key, { executionPolicy, ...componentVisibility, state: !custom && decision?.exceptionReason ? "exception" : "unavailable", options: [],
           availability: unavailableModeAvailability(mismatchIssue.code, mismatchIssue.message), decision,
           preview: null, issues: [mismatchIssue, ...issues], revision, uom, priceReferences: childRefs,
           ...(integrity ? { integrity } : {}) });
@@ -459,13 +473,23 @@ export async function resolvePurchaseOrderModes(
     if (decision?.integrityBasis && decision.revisionId === revision.id && !proposal) issues.push({ code: "RECOVERY_OBSERVED_DIGEST_CHANGED",
       message: "The saved Configuration content changed after the unverified mode decision. Review it again." });
     if (options.standardSuggestionSink && standardSuggestion) options.standardSuggestionSink.set(line.key, standardSuggestion);
-    const state: PurchaseOrderModeResolution["state"] = decision?.exceptionReason && analysis.options.length === 0 ? "exception"
+    const state: PurchaseOrderModeResolution["state"] = !custom && decision?.exceptionReason && analysis.options.length === 0 ? "exception"
       : issues.length || analysis.options.length === 0 ? "unavailable"
         : selected?.mode && analysis.preview ? "ready" : "selection_required";
     result.set(line.key, { executionPolicy, ...componentVisibility, state, options: analysis.options, availability: analysis.availability, decision,
       preview: issues.length ? null : analysis.preview, issues, revision, uom, priceReferences: childRefs });
   }
   return result;
+}
+
+function canonicalPositiveQuantity(value: string | null, decimalScale: number): string | null {
+  if (value === null) return null;
+  try {
+    const scaled = parseScaledDecimal(value, decimalScale);
+    return scaled > 0n ? formatScaledDecimal(scaled, decimalScale) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Project rates are scoped to the exact approved source, never the shared Main Line. */
@@ -477,7 +501,8 @@ export async function readProcurementProjectRates(projectId: string, source: Mod
   const lines = new Map(source.allLineItems.map(line => [line.key, line]));
   return new Map(rows.flatMap(row => {
     const line = lines.get(String(row.sourceLineItemKey));
-    if (!line || line.mainBasketId !== row.mainBasketId || resolveProcurementExecutionPolicy(line).intent !== "execution") return [];
+    if (!line || line.customizationType === "custom" || line.mainBasketId !== row.mainBasketId ||
+      resolveProcurementExecutionPolicy(line).intent !== "execution") return [];
     return [[line.key, { version: Number(row.version), overridePaise: row.overridePaise == null ? null : Number(row.overridePaise) }] as const];
   }));
 }

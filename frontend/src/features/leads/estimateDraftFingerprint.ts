@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import { canonicalEstimateDimensions } from "../../../../shared/estimation/estimateDimensions";
 import type { ConfiguredLineDraft } from "./configuredEstimate";
 import type { EstimateDraftInput } from "./leadsApi";
@@ -32,7 +33,7 @@ export function estimateDraftFingerprint(draft: EstimateDraftInput): string {
     rooms: draft.rooms.map(canonicalJson).sort(),
     scopes: [...draft.scopes].sort(),
     baskets: [...new Set(baskets)].sort().map(id => [id, classifications.get(id) ?? "standard"]),
-    lines: draft.lineItems.map(line => line.source === "configuration" ? {
+    lines: draft.lineItems.filter(line => !isFurnitureVisitFeeLine(line)).map(line => line.source === "configuration" ? {
       source: "configuration", mainLineId: line.mainLineId, roomId: line.roomId,
       roomName: line.roomName, mainBasketId: line.mainBasketId, subBasketId: line.subBasketId,
       revisionId: line.revisionId, uomId: line.uomId, included: line.included,

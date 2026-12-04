@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_LABEL, isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSplit, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { estimatePdfTax, formatPdfPaise, pmcFeeDetails, pdfPayableAmounts, recordedEstimateGrossRate, recordedPaise, vendorOnly } from "./estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid, type EstimateAggregatePricing } from "../domain/estimate-aggregate-pricing.js";
@@ -268,7 +269,7 @@ function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnTyp
     : null;
   if (line.modeTier !== undefined && !isKnowledgeModeTier(line.modeTier)) throw new Error("The selected estimate tier is invalid.");
   const tierLabel = line.modeTier === "premium" ? "Premium" : line.modeTier === "functional" ? "Functional" : "Signature";
-  const description = line.source === "configuration"
+  const description = isFurnitureVisitFeeLine(line) ? FURNITURE_VISIT_FEE_LABEL : line.source === "configuration"
     ? [lineDescription(line), `Tier: ${tierLabel}`, line.itemType === "temporary"
       ? ["Temporary item", line.subBasketName].filter(Boolean).join(" · ")
       : line.subBasketName, measurements, ...(line.estimateNotes ?? []), ...pmcFeeDetails(line, "INR")].filter(Boolean).join("\n")
@@ -280,7 +281,7 @@ function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnTyp
       maximumFractionDigits: line.source === "configuration" ? 6 : 2
     }).format(line.quantity)} ${line.unit}`,
     rate: estimateAggregateLineAmountIsValid(line) ? "Included" : estimateComponentLineAmountIsValid(line) ? "From components"
-      : `INR ${formatPdfPaise(recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax))}`,
+      : `INR ${formatPdfPaise(isFurnitureVisitFeeLine(line) ? grossAmount : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax))}`,
     total: `INR ${formatPdfPaise(grossAmount)}`
   };
 }
@@ -578,9 +579,10 @@ function groupedIncludedLines(input: EstimatePdfInput) {
   const payables = pdfPayableAmounts(input, included), tax = estimatePdfTax(input);
   for (const [index, line] of included.entries()) {
     const entry = line.source === "configuration" ? undefined : estimatePdfCatalogue.get(line.catalogueId);
-    const key = line.source === "configuration" ? line.mainBasketId ?? "" : entry?.sectionId ?? "legacy";
+    const furnitureVisitFee = isFurnitureVisitFeeLine(line);
+    const key = furnitureVisitFee ? "services" : line.source === "configuration" ? line.mainBasketId ?? "" : entry?.sectionId ?? "legacy";
     const group = groups.get(key) ?? {
-      label: line.source === "configuration" ? line.mainBasketName ?? "Configured basket" : entry?.sectionLabel ?? "Additional items",
+      label: furnitureVisitFee ? "Services" : line.source === "configuration" ? line.mainBasketName ?? "Configured basket" : entry?.sectionLabel ?? "Additional items",
       lines: []
     };
     group.lines.push(lineCellText(line, payables[index]!, tax));

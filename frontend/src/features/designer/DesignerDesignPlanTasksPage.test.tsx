@@ -142,8 +142,7 @@ function uploadWorkflow(projectId = "project-1"): DesignWorkflowView {
         ...(index === 5 ? { spacePlanning: {
           estimateId: projectId === "project-1" ? "estimate-1" : "estimate-2",
           designPlanVersion: 0, reviewRoundId: null, totalImages: 0, approvedImages: 0,
-          readyForCompletion: false, completedAt: null,
-          completionBlockingReasons: ["Upload and submit the design plan for Client review."]
+          readyForCompletion: false, completedAt: null, reviewStatus: "draft"
         } } : {}),
         timing: { ...template.operational!.timing, state: index === 5 ? "not_applicable" : "completed", slaAllowanceMs: null, remainingMs: null, startsAt: null, targetAt: null, originalTargetAt: null, band: null, clockOwner: null }
       }
@@ -583,7 +582,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     await waitFor(() => expect(uploadReads).toEqual(["estimate-1"]));
   });
 
-  it("keeps final Client requirements separate from an assigned v0 upload and submits the file by keyboard", async () => {
+  it("shows render preparation for an assigned v0 plan and uploads the file by keyboard", async () => {
     const user = userEvent.setup();
     const uploads: string[] = [];
     const uploadSpy = vi.spyOn(apiClient, "postMultipartWithProgress");
@@ -610,9 +609,9 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(stage).toHaveAttribute("aria-current", "step");
     expect(within(screen.getByRole("region", { name: "Selected project workspace" })).getByText("Upload the design plan", { selector: "dd" })).toBeVisible();
     await user.click(stage);
-    const requirements = screen.getByRole("group", { name: "Client completion requirements" });
-    expect(within(requirements).getByText("Upload and submit the design plan for Client review.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Approve and complete stage" })).not.toBeInTheDocument();
+    const planning = screen.getByRole("group", { name: "Space planning completion" });
+    expect(within(planning).getByRole("status")).toHaveTextContent("Prepare layouts for Client review");
+    expect(screen.queryByRole("button", { name: "Complete space planning" })).not.toBeInTheDocument();
     const fileInput = screen.getByLabelText<HTMLInputElement>("3D layout file");
     fileInput.focus();
     expect(fileInput).toHaveFocus();
@@ -1124,13 +1123,51 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(screen.queryByRole("button", { name: /Project status/ })).not.toBeInTheDocument();
   });
 
+  it("opens the render upload after layout review without advertising final approval", async () => {
+    const workflow = uploadWorkflow();
+    const stage = workflow.projectStages![5]!.operational!;
+    stage.spacePlanning!.reviewStatus = "awaiting_designer_renders";
+    let draftOpened = false;
+    server.use(
+      http.get("/api/v1/projects/project-1/design-workflow", () => HttpResponse.json({ data: workflow })),
+      http.get("/api/v1/designer/design-plan-tasks", () => HttpResponse.json({
+        data: [{ ...assignedTask, status: draftOpened ? "in_progress" : "approved", designPlanVersion: 2 }]
+      })),
+      http.get("/api/v1/estimates/estimate-1/design-uploads", () => HttpResponse.json({ data: emptyWorkspace() })),
+      http.post("/api/v1/estimates/estimate-1/design-renders/start", async ({ request }) => {
+        expect(await request.json()).toEqual({ expectedDesignPlanVersion: 2 });
+        draftOpened = true;
+        stage.spacePlanning!.reviewStatus = "draft_renders";
+        return HttpResponse.json({ data: { designPlanVersion: 2 } });
+      })
+    );
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Create and submit renders" })).toBeVisible();
+    expect(screen.queryByText(/Client design approval recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Designer signoff" })).not.toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start render upload" });
+    await waitFor(() => expect(start).toBeEnabled());
+    await userEvent.setup().click(start);
+    expect(await screen.findByRole("heading", { name: "Upload renders" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start render upload" })).not.toBeInTheDocument();
+  });
+
   it("keeps submitted extracted images visible and read-only", async () => {
     const readyTask: DesignPlanTask = {
       ...assignedTask,
       status: "ready_for_client",
       designPlanVersion: 1
     };
+    const workflow = uploadWorkflow();
+    const submittedStage = workflow.projectStages![5]!;
+    submittedStage.status = "completed";
+    submittedStage.operational!.status = "completed";
+    Object.assign(submittedStage.operational!.spacePlanning!, {
+      designPlanVersion: 1, reviewRoundId: "round-1", completedAt: "2026-12-03T11:00:00Z",
+      reviewStatus: "awaiting_client_render_approval", totalImages: 1
+    });
     server.use(
+      http.get("/api/v1/projects/project-1/design-workflow", () => HttpResponse.json({ data: workflow })),
       http.get("/api/v1/designer/design-plan-tasks", () =>
         HttpResponse.json({ data: [readyTask] })
       ),
@@ -1147,6 +1184,9 @@ describe("DesignerDesignPlanTasksPage", () => {
     renderPage();
 
     expect(await screen.findByText(/Submitted to the Client/)).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Selected project workspace" }))
+      .getByText("Awaiting Client render review", { selector: "dd" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Complete space planning" })).not.toBeInTheDocument();
     expect(
       await screen.findByRole("heading", { name: "Extracted images" })
     ).toBeVisible();
@@ -1173,7 +1213,7 @@ describe("DesignerDesignPlanTasksPage", () => {
       http.get("/api/v1/estimate-design-revisions/:revisionId/image", () => new HttpResponse(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } }))
     );
     renderPage();
-    const gallery = await screen.findByRole("region", { name: status === "approved" ? "Approved design" : "Design review" });
+    const gallery = await screen.findByRole("region", { name: status === "approved" ? "Reviewed design" : "Design review" });
     expect(await within(gallery).findByRole("article", { name: "Living Room Electrical Plan drawing" })).toBeVisible();
     expect(within(gallery).getByText(/Design version/)).toHaveTextContent("v7");
     expect(screen.getAllByText(/Design version/)).toHaveLength(1);

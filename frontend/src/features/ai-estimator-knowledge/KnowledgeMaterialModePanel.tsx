@@ -330,7 +330,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     {error && !pendingAction && !removeTarget ? <InlineMessage tone="error" role="alert">{error}{conflicted ? <Button variant="secondary" busy={reloading} onClick={() => void loadSaved()}>Discard edits and load saved values</Button> : null}</InlineMessage> : null}
     {!editable ? <><OptionQueryState query={options("brand")} label="brands" /><OptionQueryState query={options("material_type")} label="material types" /></> : null}
     <KnowledgeMaterialItemsTable items={items} brands={options("brand").data?.items ?? []} types={options("material_type").data?.items ?? []}
-      editable={editable} busy={busy} onAddVariant={id => requestAction({ kind: "variant", id })} onEdit={id => requestAction({ kind: "edit", id })} onRemove={id => requestAction({ kind: "remove", id })} />
+      showPrices={!dataSource} editable={editable} busy={busy} onAddVariant={id => requestAction({ kind: "variant", id })} onEdit={id => requestAction({ kind: "edit", id })} onRemove={id => requestAction({ kind: "remove", id })} />
     {pendingAction ? <KnowledgeUnsavedChangesDialog busy={busy} error={error} onStay={() => setPendingAction(null)}
       onDiscard={() => { const action = pendingAction; resetForm(savedRef.current); setPendingAction(null); performAction(action); }}
       onSave={() => { const action = pendingAction; void saveForm().then(saved => { if (saved) { setPendingAction(null); performAction(action); } }); }} /> : null}

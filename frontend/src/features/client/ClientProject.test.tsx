@@ -44,19 +44,20 @@ function kickoffWorkflow(state: "internal" | "client" | "keys" = "client"): Desi
   };
 }
 
-function installKickoffApi(getWorkflow: () => DesignWorkflowView, getDocuments = async () => Response.json({ data: { items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false } } }), complete?: (body: unknown) => void, currentProject = project, signoff?: (init?: RequestInit) => Response) {
+function installKickoffApi(getWorkflow: () => DesignWorkflowView, getDocuments = async () => Response.json({ data: { items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false } } }), complete?: (body: unknown) => void, currentProject = project, signoff?: (init?: RequestInit) => Response, evidence?: (url: string, init?: RequestInit) => Response) {
   tokenStorage.set("client-token");
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     if (url === "/api/v1/client/estimates") return Response.json({ data: [] });
     if (url === "/api/v1/auth/me") return Response.json({ data: client });
-    if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor("client", ["projects.read", "projects.design_workflow.read", "projects.design_workflow.act", "design.plan_response_tasks.read"]) });
+    if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor("client", ["projects.read", "projects.design_workflow.read", "projects.design_workflow.act", "projects.signoff_agreement.read", "projects.signoff_agreement.accept", "projects.signoff_payments.read", "projects.signoff_payments.submit", "design.plan_response_tasks.read"]) });
     if (url === "/api/v1/projects/project-villa") return Response.json({ data: currentProject });
     if (url === "/api/v1/projects/project-villa/design-workflow") return Response.json({ data: getWorkflow() });
     if (url === "/api/v1/projects/project-villa/design-plan/client-signoff") return signoff?.(init) ?? Response.json({ data: {
       projectId: project.id, estimateId: null, state: "awaiting_client_approval", source: null,
       clientSignoff: null, canClientSignOff: false, blockers: []
     } satisfies ClientDesignSignoffView });
+    if (url.startsWith("/api/v1/projects/project-villa/signoff-") && evidence) return evidence(url, init);
     if (url === "/api/v1/projects/project-villa/design-workflow/history/internal-document-1/proof") {
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer client-token");
       return new Response(new Blob(["brief"], { type: "application/pdf" }), { headers: { "Content-Type": "application/pdf", "Content-Disposition": "attachment; filename=Kickoff brief.pdf" } });
@@ -108,6 +109,7 @@ describe("ClientProject", () => {
         designScopeRevision: 3, sourceDigest: "b".repeat(64), signerId: client.id, signedAt: "2026-11-28T08:00:00.000Z" }
     };
     const commands: ClientDesignSignoffCommand[] = [];
+
     installKickoffApi(() => workflow, undefined, undefined, project, init => {
       if (init?.method === "POST") {
         commands.push(JSON.parse(String(init.body)));
@@ -119,18 +121,36 @@ describe("ClientProject", () => {
         } };
       }
       return Response.json({ data: view });
+    }, (url, init) => {
+      expect(init?.method ?? "GET").toBe("GET");
+      if (url.includes("/signoff-agreement")) {
+        return Response.json({ data: { current: null, canGenerate: false, currentAccepted: false, accepted: [] } });
+      }
+      return Response.json({ data: { sourceDigest: source.sourceDigest, receiptSubmitted: false, totalPaise: 20000, paidPaise: 0,
+        pendingPaise: 0, outstandingPaise: 20000, canSubmit: true, canReview: false, needsAgreement: false,
+        methods: [{ id: "upi", label: "UPI" }], items: [] } });
     });
     renderApp(["/client/projects/project-villa"]);
     const user = userEvent.setup();
     const region = within(await screen.findByRole("region", { name: "Client design signoff" }));
-    expect(region.getByText("Approved design version 3 · Scope revision 4")).toBeVisible();
+    expect(region.getByText("Awaiting Client signoff")).toBeVisible();
+    expect(region.getByText("Design version 3 · Scope revision 4")).toBeVisible();
     expect(region.getByText("Previous Client signoff")).toBeVisible();
     const sign = region.getByRole("button", { name: "Sign off on design" });
     expect(sign).toBeDisabled();
-    await user.click(region.getByRole("checkbox", { name: /I confirm this approved design/ }));
+    const confirmation = region.getByRole("checkbox", { name: /I confirm this approved design/ });
+    expect(confirmation).not.toBeChecked();
+    expect(region.queryByRole("button", { name: "Submit payment receipt" })).not.toBeInTheDocument();
+    fireEvent.submit(sign.closest("form")!);
+    expect(commands).toEqual([]);
+    await user.click(confirmation);
+    expect(sign).toBeEnabled();
     await user.click(sign);
     await user.click(await region.findByRole("button", { name: "Retry saved signoff" }));
-    expect(await region.findByRole("status")).toHaveTextContent("Client signoff recorded on");
+    expect(await screen.findByRole("region", { name: "Payment details" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Design flow" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Execution" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Awaiting Designer signoff.")).toBeVisible();
     expect(commands).toEqual([commands[0], commands[0]]);
     expect(commands[0]).toMatchObject({
       expectedReviewRoundId: source.reviewRoundId, expectedDesignPlanVersion: 3,

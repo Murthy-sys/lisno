@@ -1,3 +1,5 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
+import { currentFurnitureVisitQuote } from "./furniture-visit-quotation.service.js";
 import { clientEstimateRequestState } from "./estimate-change-request.js";
 import { estimatePmcPaymentsAreValid, readEstimatePmcPaymentSplit, readEstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
 import { presentEstimateInHouseResponse } from "./estimate-in-house-presentation.js";
@@ -150,11 +152,12 @@ function clientProjectedSnapshot({ snapshot, includedPayablesPaise }: ClientQuot
     ...snapshot,
     lineItems: snapshot.lineItems.map(line => {
       if (!line.included) return line;
+      const taxInclusiveAmountPaise = includedPayablesPaise[includedIndex++];
       return {
         ...line,
-        taxInclusiveAmountPaise: includedPayablesPaise[includedIndex++],
+        taxInclusiveAmountPaise,
         ...(line.ratePaise != null || line.rate != null
-          ? { taxInclusiveRatePaise: recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax) } : {})
+          ? { taxInclusiveRatePaise: isFurnitureVisitFeeLine(line) ? taxInclusiveAmountPaise : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax) } : {})
       };
     })
   };
@@ -182,8 +185,17 @@ export async function presentClientEstimateWithVisibility(
   const pre = readable.preApprovedReview && preRound
     ? clientProjectedSnapshot(await projection.project(preRound.estimateSnapshot, session)) : undefined;
   const presented = presentClientEstimate(actor, estimate, lead, round, project, preRound, { current, pre });
+  const feeQuote = presented && await currentFurnitureVisitQuote(estimate, quotationApproval, session);
+  const adjusted = feeQuote && (actor.role === "super_admin" || feeQuote.recipientEmailNormalized === normalizeEmail(actor.email))
+    ? clientProjectedSnapshot(await projection.project(feeQuote.snapshot, session)) : undefined;
   return presentEstimateInHouseResponse(presented && quotationApproval
-    ? { ...presented, ...quotationApprovalPublicFields(quotationApproval) }
+    ? { ...presented, ...quotationApprovalPublicFields(quotationApproval),
+      ...(adjusted && feeQuote ? {
+        currentFurnitureVisitQuote: { sourceReviewRoundId: feeQuote.sourceReviewRoundId, estimateVersion: feeQuote.estimateVersion, snapshot: adjusted },
+        lineItems: adjusted.lineItems, subtotal: adjusted.subtotal, gst: adjusted.gst, total: adjusted.total,
+        subtotalPaise: adjusted.subtotalPaise, gstPaise: adjusted.gstPaise, totalPaise: adjusted.totalPaise,
+        roundOffPaise: adjusted.roundOffPaise, pmcPaymentSummary: adjusted.pmcPaymentSummary
+      } : {}) }
     : presented, session);
 }
 

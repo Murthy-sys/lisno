@@ -116,12 +116,12 @@ export interface DesignStageInstructions {
 
 export type DesignWorkflowActionId =
   | "confirm_initial_payment" | "internal_kickoff_complete" | "sales_calendar_accept"
-  | "client_kickoff_request" | "client_kickoff_schedule" | "client_kickoff_complete"
+  | "client_kickoff_request" | "client_kickoff_schedule" | "client_kickoff_complete" | "client_kickoff_checklist_save"
   | "key_collection_schedule" | "keys_handed_over" | "keys_received" | "execution_path_select"
   | "measurement_assign" | "measurement_access_block" | "measurement_access_restore"
   | "measurement_complete" | "furniture_scope" | "furniture_accept"
   | "furniture_upload" | "furniture_proceed" | "furniture_scope_return"
-  | "furniture_request" | "furniture_choice"
+  | "furniture_request" | "furniture_choice" | "furniture_fee_confirm"
   | "furniture_dimensions_approve" | "furniture_dimensions_return" | "space_planning_complete";
 
 export type DesignWorkflowHistoricalActionId = DesignWorkflowActionId | "client_kickoff_not_required";
@@ -195,6 +195,21 @@ export interface DesignWorkflowAction {
   disabledReason?: string;
 }
 
+export interface ClientKickoffChecklistView {
+  version: number;
+  header?: {
+    projectId: string;
+    clientName: string | null;
+    designer: string | null;
+    handoffSignedAt: string | null;
+    kickoffAt: string | null;
+  };
+  answers?: Record<string, string | boolean | string[]>;
+  designerSignedAt: string | null;
+  clientAcknowledgedAt: string | null;
+  canEdit?: boolean;
+}
+
 export interface DesignStageOperational {
   workflowVersion?: 2 | 3;
   clientFurnitureRequest?: {
@@ -204,7 +219,7 @@ export interface DesignStageOperational {
     roomIds: string[];
     hasFurniture: boolean | null;
     needsAssistance: boolean | null;
-    assistanceFeePaise: null;
+    assistanceFeePaise: number | null;
     respondedById?: string;
     respondedAt?: string;
     responseEventId?: string;
@@ -218,9 +233,10 @@ export interface DesignStageOperational {
     reviewRoundId: string | null;
     totalImages: number;
     approvedImages: number;
+    reviewStatus?: "draft" | "awaiting_designer_renders" | "draft_renders" | "awaiting_client_layout_review" | "awaiting_client_render_approval" | "changes_requested" | "approved";
     readyForCompletion: boolean;
     completedAt: string | null;
-    /** Requirements for final Client completion, separate from stage entry/upload blockers. */
+    /** Legacy completion diagnostics, separate from stage entry/upload blockers. */
     completionBlockingReasons?: string[];
   };
   furniture?: {
@@ -236,6 +252,7 @@ export interface DesignStageOperational {
     scopeReturn?: { reason: string; at: string };
   };
   digitalHandoff?: { eventId: string };
+  clientKickoffChecklist?: ClientKickoffChecklistView;
   submittedDocument?: {
     eventId: string;
     filename: string;

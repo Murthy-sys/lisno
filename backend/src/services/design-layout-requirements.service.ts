@@ -47,6 +47,12 @@ export async function loadDesignLayoutChoice(estimate: Row, session?: ClientSess
   return { status: "selected", choice: view.selection, record: state.executionChoice, reason: null };
 }
 
+function designUploadTypes(estimate: Row, optionId: ExecutionChoiceRecord["optionId"]): DesignLayoutType[] {
+  const required = requiredDesignLayoutTypes(optionId);
+  if (Number.isSafeInteger(estimate.renderPreparationLayoutVersion) && estimate.renderPreparationLayoutVersion > 0) required.push("renders");
+  return required;
+}
+
 function conflict(message: string, code = "DESIGN_LAYOUT_CONFLICT"): never { throw new ApiError(409, code, message); }
 function requireChoice(context: DesignLayoutChoiceContext) {
   if (context.status !== "selected" || !context.record) conflict(context.reason ?? "Waiting for the Client to choose an execution path", "DESIGN_LAYOUT_CHOICE_REQUIRED");
@@ -60,7 +66,7 @@ export async function validateDesignLayoutUpload(estimate: Row, user: PublicUser
   const context = await loadDesignLayoutChoice(estimate, session);
   const choice = requireChoice(context);
   if (!isDesignLayoutType(layoutType)) throw new ApiError(400, "DESIGN_LAYOUT_TYPE_REQUIRED", "Choose the layout type for this upload.");
-  if (!requiredDesignLayoutTypes(choice.optionId).includes(layoutType)) throw new ApiError(400, "DESIGN_LAYOUT_TYPE_NOT_ALLOWED", "This execution choice accepts only 3D layouts.");
+  if (!designUploadTypes(estimate, choice.optionId).includes(layoutType)) throw new ApiError(400, "DESIGN_LAYOUT_TYPE_NOT_ALLOWED", "This file type is unavailable at the current design stage.");
   return { layoutType, layoutClassification: {
     classifiedAt: occurredAt.toISOString(), classifiedById: user.id,
     choiceHistoryEventId: choice.historyEventId, choiceDefinitionVersion: choice.definitionVersion
@@ -132,13 +138,16 @@ export function projectDesignLayoutRequirements(estimate: Row, lineage: PlanDocu
     revisions: lineage.revisions.map(row => [row._id, row.drawingId, row.revisionNumber, row.sourcePageId, row.reviewStatus, row.replacesRevisionId]),
     rounds: rounds.map(row => [row._id, row.status]) })).digest("hex");
   if (context.status !== "selected" || !context.record) return { ...base, revisionKey: identity() };
-  const required = requiredDesignLayoutTypes(context.record.optionId);
+  const required = designUploadTypes(estimate, context.record.optionId);
   base.allowedTypes = required; base.requiredTypes = required;
   const originals = lineage.uploads.filter(row => !row.deletedAt && deriveEstimateDesignUploadPurpose(row) === "ordinary" && String(row.estimateId) === lineage.estimateId);
   const qualifying = new Map<DesignLayoutType, Set<string>>(required.map(type => [type, new Set()]));
   const blockers = new Set<string>();
   const unclassified = new Set<string>();
   for (const upload of originals) {
+    if (upload.layoutType === "renders" && upload.renderPdfSha256 &&
+      Number(upload.renderDraftVersion) === base.designPlanVersion && upload.extractionStatus === "estimator_review" &&
+      upload.layoutClassification?.choiceHistoryEventId === context.record.historyEventId) qualifying.get("renders")?.add(String(upload._id));
     if (!isDesignLayoutType(upload.layoutType)) {
       if (!protectedRoot(String(upload._id), lineage, rounds)) unclassified.add(String(upload._id));
     } else if (!required.includes(upload.layoutType)) blockers.add("Remove unapproved layouts that are not allowed by the Client's execution choice.");
@@ -218,7 +227,7 @@ export async function requireReplacementLayout(estimate: Row, drawingIds: string
     if (root.layoutType != null || !protectedRoot(String(root._id), lineage, rounds)) conflict("Label the original draft layout before uploading its replacement.", "DESIGN_LAYOUT_CLASSIFICATION_REQUIRED");
     return {};
   }
-  if (!requiredDesignLayoutTypes(choice.optionId).includes(root.layoutType) || root.layoutClassification?.choiceHistoryEventId !== choice.historyEventId) conflict("The original layout type does not match the Client's execution choice.");
+  if (!designUploadTypes(estimate, choice.optionId).includes(root.layoutType) || root.layoutClassification?.choiceHistoryEventId !== choice.historyEventId) conflict("The original layout type does not match the Client's execution choice.");
   return { layoutType: root.layoutType, layoutClassification: root.layoutClassification };
 }
 
@@ -238,6 +247,7 @@ export async function classifyExistingDesignLayout(input: { user: PublicUser; up
         upload.layoutType === command.layoutType && upload.layoutClassification?.classifiedById === input.user.id) { saved = upload; return; }
       conflict("The layout type has already been saved and cannot be changed.");
     }
+    if (command.layoutType === "renders") conflict("Upload the original PDF in the render section.", "DESIGN_RENDER_PDF_REQUIRED");
     if (Number(estimate.designPlanVersion ?? 0) !== command.expectedDesignPlanVersion) conflict("The design plan changed. Refresh before labeling this file.", "DESIGN_PLAN_VERSION_CONFLICT");
     const state = await loadDesignLayoutState(estimate, session);
     const availability = layoutClassificationAvailability(input.user, estimate, upload, state.lineage, state.context, state.rounds);

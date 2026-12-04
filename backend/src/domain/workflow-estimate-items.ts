@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { approvedEstimateLineItemKey } from "./estimate-line-item.js";
 import { configuredEstimateParentIsValid } from "./estimate-client-review.js";
 import { estimatePdfCatalogue } from "./estimate-pdf-catalogue.js";
@@ -105,7 +106,7 @@ export function workflowEstimateRooms(estimateId: string, estimateVersion: numbe
   if (result.some((room) => !room.id?.trim() || !room.name?.trim()) || new Set(result.map((room) => room.id)).size !== result.length) throw new WorkflowEstimateSourceError("The approved estimate has invalid or duplicate room identities. Correct its room source before continuing.");
   const ids = new Set<string>();
   lines.forEach((line, index) => {
-    if (line.included !== true) return;
+    if (line.included !== true || isFurnitureVisitFeeLine(line)) return;
     if (!Number.isFinite(line.quantity) || line.quantity < 0) throw new WorkflowEstimateSourceError("The approved estimate has an invalid selected item quantity.");
     const matching = result.filter((room) => line.source === "configuration"
       ? room.id === line.roomId

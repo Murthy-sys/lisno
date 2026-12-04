@@ -1,3 +1,4 @@
+import { seedClientSignoffEvidence } from "./fixtures/client-signoff-evidence.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { readDesignSignoff } from "../src/services/design-signoff.service.js";
 import { layoutChoiceFixture, LAYOUT_AT } from "./fixtures/design-layout.js";
@@ -1037,9 +1038,9 @@ describe("Designer assignment and task access", () => {
     });
     expect(designTask).toMatchObject({
       assigneeUserId: designerId,
-      status: "completed",
-      progress: 100,
-      completedAt: NOW
+      status: "open",
+      progress: 0,
+      completedAt: null
     });
     expect(sendDesignPlan).toHaveBeenCalledOnce();
     expect(sendDesignPlan).toHaveBeenCalledWith(expect.objectContaining({
@@ -1555,6 +1556,9 @@ describe("Design review replacement delivery and Admin feedback", () => {
       )
     );
     expect(prepared.designPlanVersion).toBe(1);
+    await expect(createMongoRepository().findDesignWorkflowSpacePlanningSource(projectId)).resolves.toMatchObject({
+      reviewStatus: "awaiting_client_layout_review", layoutSubmittedAt: NOW.toISOString(), readyForCompletion: false
+    });
     const [preparedRound, preparedEstimate] = await Promise.all([
       DesignPlanReviewRoundModel.findById(prepared.roundId)
         .select("+attachments.storageReference")
@@ -1603,7 +1607,7 @@ describe("Design review replacement delivery and Admin feedback", () => {
     storedBytes.set(fullPlan.storageReference, fullPlanBytes);
     expect(await ProjectWorkflowTaskModel.findById(
       "workflow-replacement-design-task"
-    ).lean()).toMatchObject({ status: "completed", completedAt: NOW });
+    ).lean()).toMatchObject({ status: "open", completedAt: null });
 
     await workflow.deliverDesignReview(prepared.roundId, designer.id);
 
@@ -3825,6 +3829,7 @@ function commandFromSignoff(view: Awaited<ReturnType<typeof readDesignSignoff>>)
 async function signOffAsLinkedClient(workflow: ReturnType<typeof createProjectWorkflowService>, actor: Parameters<typeof workflow.readClientDesignSignoff>[0], projectId: string) {
   const { source } = await workflow.readClientDesignSignoff(actor, projectId);
   if (!source) throw new Error("Missing Client-approved design.");
+  await seedClientSignoffEvidence(projectId, actor.id, source);
   await workflow.signOffClientDesign(actor, projectId, {
     expectedReviewRoundId: source.reviewRoundId, expectedDesignPlanVersion: source.designPlanVersion,
     expectedDesignLifecycleVersion: source.designLifecycleVersion, expectedSourceDigest: source.sourceDigest,

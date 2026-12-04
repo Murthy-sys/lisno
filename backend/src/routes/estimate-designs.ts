@@ -93,6 +93,40 @@ export function createEstimateDesignsRouter(
   const router = Router();
   const protectedRoute = authenticate(authService);
 
+  router.post("/estimates/:estimateId/design-renders/start", protectedRoute, requireOperation("POST /estimates/:estimateId/design-renders/start"),
+    validateBody(z.object({ expectedDesignPlanVersion: z.number().int().positive() }).strict()), async (request, response, next) => {
+      try {
+        response.json({ data: await estimateDesigns.startRenders(request.authenticatedUser!, request.params.estimateId as string, request.body.expectedDesignPlanVersion) });
+      } catch (error) {
+        next(error);
+      }
+    });
+
+  router.post("/estimates/:estimateId/design-renders/send", protectedRoute, requireOperation("POST /estimates/:estimateId/design-renders/send"),
+    validateBody(z.object({ uploadId: z.string().trim().min(1).max(128), expectedDesignPlanVersion: z.number().int().positive() }).strict()),
+    async (request, response, next) => {
+      try { response.json({ data: await estimateDesigns.sendRender(request.authenticatedUser!, String(request.params.estimateId), request.body.uploadId, request.body.expectedDesignPlanVersion) }); }
+      catch (error) { next(error); }
+    });
+  router.get("/estimate-design-uploads/:uploadId/render-pdf", protectedRoute, requireOperation("GET /estimate-design-uploads/:uploadId/render-pdf"),
+    renderPdf((user, request) => estimateDesigns.designerRenderPdf(user, String(request.params.uploadId))));
+  router.get("/client/estimates/:estimateId/design-render", protectedRoute, requireOperation("GET /client/estimates/:estimateId/design-render"),
+    async (request, response, next) => {
+      try { response.json({ data: await estimateDesigns.readClientRender(request.authenticatedUser!, String(request.params.estimateId)) }); }
+      catch (error) { next(error); }
+    });
+  router.get("/client/design-render-rounds/:roundId/pdf", protectedRoute, requireOperation("GET /client/design-render-rounds/:roundId/pdf"),
+    renderPdf((user, request) => estimateDesigns.clientRenderPdf(user, String(request.params.roundId))));
+  router.post("/client/design-render-rounds/:roundId/decision", protectedRoute, requireOperation("POST /client/design-render-rounds/:roundId/decision"),
+    validateBody(z.discriminatedUnion("decision", [
+      z.object({ decision: z.literal("approve") }).strict(),
+      z.object({ decision: z.literal("request_changes"), note: z.string().trim().min(1).max(1000) }).strict()
+    ])),
+    async (request, response, next) => {
+      try { response.json({ data: await estimateDesigns.decideRender(request.authenticatedUser!, String(request.params.roundId), request.body.decision, request.body.note ?? "") }); }
+      catch (error) { next(error); }
+    });
+
   router.post(
     "/estimates/:estimateId/design-uploads",
     protectedRoute,
@@ -302,5 +336,16 @@ function streamImage(load: (user: NonNullable<Request["authenticatedUser"]>, id:
       }
       next(error);
     }
+  };
+}
+
+function renderPdf(load: (user: NonNullable<Request["authenticatedUser"]>, request: Request) => Promise<{ filename: string; bytes: Buffer }>) {
+  return async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      const file = await load(request.authenticatedUser!, request);
+      response.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox", "Content-Disposition": "inline" })
+        .type("application/pdf").send(file.bytes);
+    } catch (error) { next(error); }
   };
 }

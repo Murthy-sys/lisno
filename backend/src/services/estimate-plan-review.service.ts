@@ -1,3 +1,4 @@
+import { submittedRenderScope } from "../contracts/design-layout-requirements.js";
 import { legacyReviewManifest, loadPublishedPlanDocuments } from "./estimate-plan-document-publication.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -334,7 +335,11 @@ export function createEstimatePlanReviewService(input: CreateEstimatePlanReviewS
     } else {
       documents.push(...(await loadEstimatePlanDocumentManifest(estimateId, { session, revisionIds: round.submittedRevisionIds.map(String) })).documents.map(legacyReviewManifest));
     }
-    const page = documents.flatMap((document) => document.pages).find((candidate) => candidate.sourcePageId === pageId);
+    const render = submittedRenderScope(round);
+    const page = documents.filter(document => document.layoutType !== "renders" && !render.uploadIds.includes(document.sourceUploadId))
+      .flatMap(document => document.pages).find(candidate => candidate.sourcePageId === pageId);
+    if (rows.some(row => render.drawingIds.includes(dtoId(row.drawing._id)) ||
+      render.revisionIds.includes(dtoId(row.revision._id)))) staleReviewRound();
     if (!page || page.patches.length !== rows.length || page.patches.some((patch) => {
       const current = rows.find((row) => dtoId(row.drawing._id) === patch.drawingId);
       return !current || dtoId(current.revision._id) !== patch.revisionId ||

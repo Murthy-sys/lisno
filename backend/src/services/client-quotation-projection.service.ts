@@ -1,4 +1,4 @@
-import { allocateEstimatePayables } from "../domain/estimate-gst-presentation.js";
+import { allocateFurnitureVisitQuotePayables } from "../domain/furniture-visit-fee.js";
 import { estimatePdfTax, recordedPaise } from "./estimate-pdf-pricing.js";
 import type mongoose from "mongoose";
 import { sha256Hex, type EstimateClientReviewSnapshot } from "../domain/estimate-client-review.js";
@@ -70,7 +70,7 @@ export function createClientQuotationProjectionService(input: {
       const isVisible = (line: typeof source.lineItems[number]) => line.clientVisible !== false &&
         (line.source !== "configuration" || visible.has(line.mainLineId!));
       const included = source.lineItems.filter(line => line.included);
-      const payables = allocateEstimatePayables(included.map(line => recordedPaise(line.amountPaise, line.amount)), estimatePdfTax(source));
+      const payables = allocateFurnitureVisitQuotePayables(included, included.map(line => recordedPaise(line.amountPaise, line.amount)), estimatePdfTax(source));
       const includedPayablesPaise = payables.filter((_, index) => isVisible(included[index]!));
       const lineItems = source.lineItems.filter(isVisible).map(line => line.source === "configuration"
           ? { ...line, classification: line.classification ?? "standard" as const } : { ...line });

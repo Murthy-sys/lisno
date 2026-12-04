@@ -96,6 +96,7 @@ const PROJECT_FINANCE_PERMISSIONS = [
 ] as const;
 
 const PROCUREMENT_PERMISSIONS = [
+  "procurement.dashboard.read",
   "procurement.workspace.read",
   "procurement.expense.create",
   "procurement.document.read"

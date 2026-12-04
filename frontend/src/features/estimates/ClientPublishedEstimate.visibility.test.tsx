@@ -1,7 +1,8 @@
 import userEvent from "@testing-library/user-event";
-import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
+import { apiClient } from "../../api/client";
 import { renderWithQuery } from "../../test/render";
 import { ClientPublishedEstimate } from "./ClientPublishedEstimate";
 import { ClientQuotationSubmittedView } from "../client/ClientQuotationSubmittedView";
@@ -30,6 +31,56 @@ function projectedEstimate(showLine: boolean): EstimateQueueItem {
 }
 
 describe("client screen visibility projection", () => {
+  it("shows the recorded furniture measurement visit under Services", () => {
+    const estimate = projectedEstimate(false);
+    const snapshot = estimate.publishedReview!.snapshot;
+    snapshot.lineItems = [{
+      id: "lisno-furniture-measurement-visit", source: "legacy", catalogueId: "lisno-furniture-measurement-visit",
+      roomName: "Services", specification: "Lisno furniture measurement visit", unit: "visit",
+      quantity: 1, rate: 3_000, included: true, amount: 3_000,
+      amountPaise: 300_000, taxInclusiveRatePaise: 354_000, taxInclusiveAmountPaise: 354_000
+    }];
+    Object.assign(snapshot, { subtotal: 3_000, gst: 540, total: 3_540, subtotalPaise: 300_000, gstPaise: 54_000, totalPaise: 354_000 });
+    renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+    expect(screen.getByText("Lisno furniture measurement visit")).toBeVisible();
+    expect(screen.getByText("1 visit × ₹3,540")).toBeVisible();
+  });
+
+  it.each(["approved", "pending"] as const)("shows the server-adjusted estimate and preserves the %s submission document", async status => {
+    const estimate = projectedEstimate(true);
+    const review = estimate.publishedReview!;
+    review.status = status;
+    estimate.currentFurnitureVisitQuote = {
+      sourceReviewRoundId: status === "approved" ? review.id : "previously-approved-round",
+      estimateVersion: review.estimateVersion,
+      snapshot: {
+        ...review.snapshot,
+        lineItems: [...review.snapshot.lineItems, {
+          id: "lisno-furniture-measurement-visit", source: "legacy", catalogueId: "lisno-furniture-measurement-visit",
+          roomName: "Services", specification: "Lisno furniture measurement visit", unit: "visit",
+          quantity: 1, rate: 3_000, included: true, amount: 3_000, amountPaise: 300_000,
+          taxInclusiveRatePaise: 354_000, taxInclusiveAmountPaise: 354_000
+        }],
+        subtotal: 3_350, gst: 603, total: 3_953, subtotalPaise: 335_000, gstPaise: 60_300, totalPaise: 395_300
+      }
+    };
+    const pdf = vi.spyOn(apiClient, "getBlob").mockRejectedValue(new Error("Test PDF"));
+    try {
+      renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+      const current = status === "approved" ? screen.getByRole("region", { name: "Submitted estimate" })
+        : screen.getByRole("region", { name: "Current estimate including furniture visit" });
+      const user = userEvent.setup();
+      expect(within(current).getByText("Lisno furniture measurement visit")).toBeVisible();
+      expect(within(current).getByText("₹3,953")).toBeVisible();
+      if (status === "pending") expect(screen.getByText("₹413")).toBeVisible();
+      await user.click(within(current).getByRole("button", { name: status === "approved" ? "View quotation" : "View current quotation" }));
+      await waitFor(() => expect(pdf).toHaveBeenCalledWith("/client/estimates/estimate-visibility/pdf", expect.anything()));
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: status === "approved" ? "View original approved quotation" : "View quotation" }));
+      await waitFor(() => expect(pdf).toHaveBeenCalledWith("/client/estimates/estimate-visibility/pdf?roundId=round-visibility", expect.anything()));
+    } finally { pdf.mockRestore(); }
+  });
+
   it("renders the frozen gross rate and allocated line amount in client approval", () => {
     const estimate = projectedEstimate(true);
     Object.assign(estimate.publishedReview!.snapshot.lineItems[0]!, {

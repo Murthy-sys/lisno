@@ -1,4 +1,8 @@
-import { isDesignLayoutType, type ClassifyDesignLayoutCommand, type DesignLayoutRequirements, type DesignLayoutType } from "../contracts/design-layout-requirements.js";
+import { readDesignSignoff } from "./design-signoff.service.js";
+import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
+import { ProjectWorkflowTaskModel } from "../models/ProjectWorkflowTask.js";
+import { ProjectModel } from "../models/Project.js";
+import { isDesignLayoutType, originalRenderPdfAttachment, submittedRenderScope, type ClassifyDesignLayoutCommand, type DesignLayoutRequirements, type DesignLayoutType } from "../contracts/design-layout-requirements.js";
 import { assertDesignLayoutSubmission, classifyExistingDesignLayout, layoutClassificationAvailability, loadDesignLayoutState, projectDesignLayoutRequirements, requireReplacementLayout, uploadLayoutType, validateDesignLayoutUpload } from "./design-layout-requirements.service.js";
 import { isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { fenceCollaborativeEstimate } from "./estimate-collaboration-policy.service.js";
@@ -90,7 +94,7 @@ export interface CreateEstimateDesignServiceInput {
     | "prepareDesignReview"
     | "deliverDesignReview"
     | "recordClientDrawingDecision"
-  >;
+  > & Partial<Pick<ProjectWorkflowService, "recordClientRenderDecision">>;
 }
 
 export interface EstimateDesignUploadDto {
@@ -105,6 +109,7 @@ export interface EstimateDesignUploadDto {
   extractionStatus: EstimateDesignExtractionStatus;
   purpose: EstimateDesignUploadPurpose;
   layoutType: DesignLayoutType | null;
+  originalRenderPdf?: boolean;
   canClassifyLayoutType: boolean;
   classificationBlockedReason: string | null;
   requestReplacement: null | {
@@ -130,7 +135,24 @@ export interface EstimateDesignUploadDto {
   deleteBlockedReason?: string;
 }
 
+interface OriginalRenderReview {
+  roundId: string;
+  designPlanVersion: number;
+  filename: string;
+  status: "pending" | "approved" | "changes_requested" | "resend_required";
+  renderRevisionIds?: string[];
+  renderDrawingIds?: string[];
+  renderUploadIds?: string[];
+  layoutReviewPending?: boolean;
+  canStartRenderRecovery?: boolean;
+  decisionNote: string | null;
+}
+type RenderFile = { filename: string; bytes: Buffer };
+type StoredRenderPdf = { uploadId: string; filename: string; storageReference: string; layoutType: string; mimeType: string; byteSize: number; sha256: string };
+
 export interface EstimateDesignWorkspaceDto {
+  currentRenderDraftUploadId?: string | null;
+  originalRenderReview?: OriginalRenderReview | null;
   layoutRequirements: DesignLayoutRequirements;
   uploads: EstimateDesignUploadDto[];
   pages: Array<Record<string, unknown>>;
@@ -263,6 +285,12 @@ export interface EstimateDesignApprovalReadiness {
 }
 
 export interface EstimateDesignService {
+  sendRender(user: AuthenticatedUser, estimateId: string, uploadId: string, expectedVersion: number): Promise<{ roundId: string; designPlanVersion: number; deliveryStatus?: string }>;
+  readClientRender(user: AuthenticatedUser, estimateId: string): Promise<OriginalRenderReview | null>;
+  clientRenderPdf(user: AuthenticatedUser, roundId: string): Promise<RenderFile>;
+  designerRenderPdf(user: AuthenticatedUser, uploadId: string): Promise<RenderFile>;
+  decideRender(user: AuthenticatedUser, roundId: string, decision: "approve" | "request_changes", note: string): Promise<OriginalRenderReview | null>;
+  startRenders(user: AuthenticatedUser, estimateId: string, expectedDesignPlanVersion: number): Promise<{ designPlanVersion: number }>;
   upload(user: AuthenticatedUser, estimateId: string, file: ValidatedUpload, layoutType?: DesignLayoutType): Promise<EstimateDesignUploadDto>;
   uploadPlanRequestReplacement(
     user: AuthenticatedUser,
@@ -368,12 +396,201 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
     };
   };
 
+  async function readRenderBytes(reference: string, size: number, sha256: string) {
+    try {
+      const bytes = await input.storage.read(reference);
+      if (bytes.byteLength === size && createHash("sha256").update(bytes).digest("hex") === sha256) return bytes;
+    } catch {
+      // Return the same public error for missing and mismatched immutable files.
+    }
+    throw new ApiError(409, "DESIGN_PLAN_ATTACHMENT_CONFLICT", "The submitted render PDF is unavailable.");
+  }
+
+  async function readRoundRender(round: Record<string, any>, session?: mongoose.ClientSession) {
+    const pinned = originalRenderPdfAttachment<StoredRenderPdf>(round as { originalRenderPdfUploadId?: string; attachments: StoredRenderPdf[] });
+    if (pinned) return { filename: pinned.filename, bytes: await readRenderBytes(pinned.storageReference, pinned.byteSize, pinned.sha256) };
+    const { legacySourceId, revisionIds, drawingIds } = submittedRenderScope(round);
+    if (!legacySourceId) return null;
+    const upload = await EstimateDesignUploadModel.findOne({ _id: legacySourceId, estimateId: round.estimateId, leadId: round.leadId,
+      deletedAt: null, layoutType: "renders", mimeType: "application/pdf", purpose: { $in: ["ordinary", null] } }).session(session ?? null).lean();
+    if (!upload || upload.uploadedAt > round.submittedAt) return null;
+    const revisions = await EstimateDesignRevisionModel.find({ _id: { $in: revisionIds } })
+      .select("drawingId sourcePageId replacementUploadId").session(session ?? null).lean();
+    if (revisions.length !== revisionIds.length || revisions.some(revision =>
+      revision.replacementUploadId || !drawingIds.includes(String(revision.drawingId)))) return null;
+    const sourcePageIds = [...new Set(revisions.map(revision => String(revision.sourcePageId)))];
+    const originalPages = await EstimateDesignSourcePageModel.countDocuments({ _id: { $in: sourcePageIds }, uploadId: legacySourceId }).session(session ?? null);
+    if (originalPages !== sourcePageIds.length) return null;
+    try {
+      const bytes = await input.storage.read(upload.storedFileReference);
+      if (bytes.byteLength === upload.sizeBytes && bytes.subarray(0, 5).toString("ascii") === "%PDF-" &&
+        (!round.legacyRenderDecisionSha256 || createHash("sha256").update(bytes).digest("hex") === round.legacyRenderDecisionSha256)) return { filename: upload.originalFilename, bytes };
+    } catch {
+      // The original source may no longer be present in storage.
+    }
+    return null;
+  }
+
+  async function renderReviewDto(round: Record<string, any> | null, session?: mongoose.ClientSession): Promise<OriginalRenderReview | null> {
+    if (!round || !["pending", "approved", "changes_requested"].includes(round.status)) return null;
+    const scope = await resolveRenderSheetScope(round, session);
+    if (!scope.uploadIds.length) return null;
+    let filename = originalRenderPdfAttachment<StoredRenderPdf>(round as { originalRenderPdfUploadId?: string; attachments: StoredRenderPdf[] })?.filename;
+    if (!filename && scope.legacySourceId) filename = (await readRoundRender(round, session))?.filename;
+    const reviewedBySheet = round.status === "approved" && !round.originalRenderPdfUploadId && !round.legacyRenderDecisionSha256 &&
+      (await readDesignSignoff(String(round.projectId), session)).state === "awaiting_designer_renders";
+    const approvedLayoutCount = scope.layoutRevisionIds.length ? await EstimateDesignRevisionModel.countDocuments({
+      _id: { $in: scope.layoutRevisionIds }, reviewStatus: "approved"
+    }).session(session ?? null) : 0;
+    return { roundId: String(round._id), designPlanVersion: Number(round.designPlanVersion), filename: filename ?? "",
+      status: filename && !reviewedBySheet ? round.status : "resend_required", decisionNote: round.decisionNote ?? null,
+      renderRevisionIds: scope.revisionIds, renderDrawingIds: scope.drawingIds, renderUploadIds: scope.uploadIds,
+      layoutReviewPending: approvedLayoutCount !== scope.layoutRevisionIds.length };
+  }
+
   return {
+    async startRenders(user, estimateId, expectedDesignPlanVersion) {
+      await withMongoTransaction(async session => {
+        await AuthorizationCoordinationModel.updateOne({ _id: "authorization" }, { $inc: { revision: 1 }, $set: { updatedAt: now() } }, { session, upsert: true });
+        if (user.role !== "designer" || !await UserModel.exists({ _id: user.id, role: "designer", active: true, deletedAt: null }).session(session)) forbidden();
+        const estimate = await EstimateModel.findOne({ _id: estimateId, status: "client_approved", designPlanDesignerId: user.id }).session(session).lean();
+        if (!estimate) throw estimateNotFound();
+        const project = await ProjectModel.findById(estimate.projectId).session(session).lean();
+        if (!project || project.status === "completed" || project.actualStartAt ||
+          project.estimationWorkflowVersion === 3 && project.primaryDesignerId !== user.id) forbidden();
+        if (estimate.designPlanVersion !== expectedDesignPlanVersion) designLifecycleConflict();
+        if (estimate.designPlanStatus === "in_progress" && estimate.renderPreparationLayoutVersion === expectedDesignPlanVersion) return;
+        const signoff = await readDesignSignoff(String(estimate.projectId), session);
+        const currentRound = await DesignPlanReviewRoundModel.findOne({ estimateId, projectId: estimate.projectId,
+          designPlanVersion: expectedDesignPlanVersion }).session(session).lean();
+        const recoveryReview = currentRound?.status === "pending" && estimate.designPlanStatus === "ready_for_client"
+          ? await renderReviewDto(currentRound, session) : null;
+        const recovery = recoveryReview?.status === "resend_required" && !recoveryReview.layoutReviewPending;
+        if (!recovery && (estimate.designPlanStatus !== "approved" || signoff.state !== "awaiting_designer_renders")) {
+          throw new ApiError(409, "DESIGN_RENDER_PREPARATION_UNAVAILABLE", "Render preparation requires a current completed layout review.");
+        }
+        await assertEstimateDesignWorkflowAllowed(estimate, { phase: "upload" }, session);
+        if (isCollaborativeEstimate(estimate)) {
+          if (estimate.estimation.workflowVersion === 3 && !(await resolveCurrentQuotationApproval(estimate, session)).currentQuotationApproved)
+            throw new ApiError(409, "QUOTATION_APPROVAL_REQUIRED", "Approve the current quotation before starting design work.");
+          if (estimate.estimation.workflowVersion === 2 && (estimate.estimation.editClosedAt || estimate.estimation.finalApproval))
+            throw new ApiError(409, "ESTIMATE_EDIT_WINDOW_CLOSED", "The final estimate is approved; design changes are locked.");
+          await fenceCollaborativeEstimate(estimate, session);
+        }
+        const saved = await EstimateModel.updateOne({
+          _id: estimateId, designPlanDesignerId: user.id, designPlanStatus: estimate.designPlanStatus,
+          designPlanVersion: expectedDesignPlanVersion, designLifecycleVersion: lifecycleVersionFilter(Number(estimate.designLifecycleVersion ?? 0))
+        }, {
+          $set: {
+            designPlanStatus: "in_progress", renderPreparationLayoutVersion: expectedDesignPlanVersion,
+            designFrozenAt: null, designPlanApprovedAt: null, designPlanApprovedById: null,
+            designPlanApprovalSource: null, designPlanSubmittedAt: null,
+            ...(isCollaborativeEstimate(estimate) ? { "estimation.approvedDesignScopeRevision": null } : {}),
+            ...(estimate.estimation?.workflowVersion === 3 ? { "estimation.designApproval": null } : {})
+          },
+          $inc: { designLifecycleVersion: 1 }, $currentDate: { designLifecycleUpdatedAt: true }
+        }, { session, runValidators: true });
+        requireMatchedTransition(saved, designLifecycleConflict);
+        if (recovery) {
+          const withdrawn = await DesignPlanReviewRoundModel.updateOne({ _id: currentRound._id, status: "pending", version: currentRound.version }, {
+            $set: { status: "withdrawn", withdrawnAt: now(), withdrawnById: user.id, withdrawalReason: "Resend original render PDF" },
+            $inc: { version: 1 }
+          }, { session, runValidators: true });
+          requireMatchedTransition(withdrawn, designLifecycleConflict);
+        }
+        await ProjectWorkflowTaskModel.updateOne({ dedupeKey: `${estimateId}:design-plan-upload`, assigneeUserId: user.id },
+          { $set: { status: "open", progress: 0, completedAt: null, description: "Create and submit final renders for Client review." }, $inc: { version: 1 } }, { session });
+        await input.audit.appendInMongoTransaction({
+          actorId: user.id, action: "design_render_preparation_started", entityType: "estimate", entityId: estimateId,
+          occurredAt: now().toISOString(), newValues: { designPlanVersion: expectedDesignPlanVersion }
+        }, session);
+      });
+      return { designPlanVersion: expectedDesignPlanVersion };
+    },
+    async sendRender(user, estimateId, uploadId, expectedVersion) {
+      if (user.role !== "designer") forbidden();
+      const workflow = input.projectWorkflow;
+      if (!workflow) throw new ApiError(503, "DESIGN_REVIEW_UNAVAILABLE", "Render review is unavailable.");
+      const submittedAt = now();
+      let result: Awaited<ReturnType<typeof workflow.prepareDesignReview>> | undefined;
+      await withMongoTransaction(async session => {
+        await AuthorizationCoordinationModel.updateOne({ _id: "authorization" }, { $inc: { revision: 1 }, $set: { updatedAt: submittedAt } }, { session, upsert: true });
+        if (!await UserModel.exists({ _id: user.id, role: "designer", active: true, deletedAt: null }).session(session)) forbidden();
+        const estimate = await requireOwnedEstimate(user, estimateId, session);
+        const project = await ProjectModel.findById(estimate.projectId).session(session).lean();
+        if (!project || project.status === "completed" || project.actualStartAt ||
+          estimate.designPlanDesignerId !== user.id || project.estimationWorkflowVersion === 3 && project.primaryDesignerId !== user.id) forbidden();
+        if (Number(estimate.designPlanVersion) === expectedVersion + 1) {
+          const replay = await DesignPlanReviewRoundModel.findOne({ estimateId, projectId: estimate.projectId,
+            designPlanVersion: expectedVersion + 1, originalRenderPdfUploadId: uploadId, submittedById: user.id,
+            status: { $ne: "withdrawn" } }).session(session).lean();
+          if (!replay || !originalRenderPdfAttachment(replay)) designLifecycleConflict();
+          result = { roundId: String(replay._id), designPlanVersion: Number(replay.designPlanVersion) };
+          return;
+        }
+        if (Number(estimate.designPlanVersion) !== expectedVersion || !estimateDesignIsEditableForActor(estimate, user)) designLifecycleConflict();
+        const draft = await EstimateDesignUploadModel.findOne({ estimateId, deletedAt: null, layoutType: "renders",
+          renderDraftVersion: expectedVersion, renderPdfSha256: { $exists: true }, extractionStatus: "estimator_review" })
+          .sort({ uploadedAt: -1, _id: -1 }).session(session).lean();
+        if (!draft || String(draft._id) !== uploadId || draft.uploaderId !== user.id) designLifecycleConflict();
+        await readRenderBytes(draft.storedFileReference, draft.sizeBytes, draft.renderPdfSha256!);
+        await guardDesignLifecycle(estimate, session, { preservePlanStatus: true });
+        result = await workflow.prepareDesignReview(user, estimateId, [], [uploadId], submittedAt, session, undefined, uploadId);
+      });
+      if (!result) designLifecycleConflict();
+      const deliveryStatus = await workflow.deliverDesignReview(result.roundId, user.id) ??
+        (await DesignPlanReviewRoundModel.findById(result.roundId).select("deliveryStatus").lean())?.deliveryStatus;
+      return { ...result, deliveryStatus };
+    },
+    async readClientRender(user, estimateId) {
+      const { estimate } = await requireClientEstimate(user, estimateId);
+      if (!estimate.projectId) return null;
+      if (!await ProjectModel.exists({ _id: estimate.projectId, clientId: user.id })) throw estimateNotFound();
+      const round = await DesignPlanReviewRoundModel.findOne({ estimateId, projectId: estimate.projectId,
+        designPlanVersion: estimate.designPlanVersion }).lean();
+      return renderReviewDto(round);
+    },
+    async clientRenderPdf(user, roundId) {
+      if (user.role !== "client") forbidden();
+      const round = await DesignPlanReviewRoundModel.findById(roundId).select("+attachments.storageReference").lean();
+      if (!round || !["pending", "approved", "changes_requested"].includes(round.status)) throw estimateNotFound();
+      await requireClientEstimate(user, String(round.estimateId));
+      if (!await ProjectModel.exists({ _id: round.projectId, clientId: user.id })) throw estimateNotFound();
+      const file = await readRoundRender(round);
+      if (!file) throw estimateNotFound();
+      return file;
+    },
+    async designerRenderPdf(user, uploadId) {
+      const upload = await EstimateDesignUploadModel.findOne({ _id: uploadId, deletedAt: null, layoutType: "renders",
+        mimeType: "application/pdf", renderPdfSha256: { $exists: true } }).lean();
+      if (!upload || user.role !== "designer") throw estimateNotFound();
+      const estimate = await requireOwnedEstimate(user, upload.estimateId);
+      if (estimate.designPlanDesignerId !== user.id) throw estimateNotFound();
+      return { filename: upload.originalFilename, bytes: await readRenderBytes(upload.storedFileReference, upload.sizeBytes, upload.renderPdfSha256!) };
+    },
+    async decideRender(user, roundId, decision, note) {
+      if (user.role !== "client") forbidden();
+      if (!input.projectWorkflow?.recordClientRenderDecision) throw new ApiError(503, "DESIGN_REVIEW_UNAVAILABLE", "Render review is unavailable.");
+      await withMongoTransaction(async session => {
+        const round = await DesignPlanReviewRoundModel.findById(roundId).select("+attachments.storageReference").session(session).lean();
+        if (!round) throw estimateNotFound();
+        await requireClientEstimate(user, String(round.estimateId), session);
+        if (!await ProjectModel.exists({ _id: round.projectId, clientId: user.id }).session(session)) throw estimateNotFound();
+        const file = await readRoundRender(round, session);
+        if (!file) throw estimateNotFound();
+        const legacyHash = round.originalRenderPdfUploadId ? undefined : createHash("sha256").update(file.bytes).digest("hex");
+        await input.projectWorkflow!.recordClientRenderDecision!(roundId, user, decision, note, now(), session, legacyHash);
+      });
+      return renderReviewDto(await DesignPlanReviewRoundModel.findById(roundId).lean());
+    },
     async upload(user, estimateId, file, layoutType) {
       const estimate = await requireOwnedEditableEstimate(user, estimateId);
       await assertEstimateDesignWorkflowAllowed(estimate, { phase: "upload" });
       if (file.sizeBytes > input.maxUploadBytes) {
         throw new ApiError(413, "FILE_TOO_LARGE", "The uploaded file exceeds the configured size limit.");
+      }
+      if (layoutType === "renders" && (estimate.status !== "client_approved" || file.mimeType !== "application/pdf")) {
+        throw new ApiError(422, "DESIGN_RENDER_PDF_REQUIRED", "Upload the render as a PDF.");
       }
       const layoutMetadata = await validateDesignLayoutUpload(estimate, user, layoutType, now());
       const lead = await LeadModel.findById(estimate.leadId).lean();
@@ -417,7 +634,8 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
         sizeBytes: file.sizeBytes,
         uploaderId: user.id,
         uploadedAt: uploadedAt.toISOString(),
-        extractionStatus: "queued",
+        extractionStatus: layoutType === "renders" ? "estimator_review" : "queued",
+        ...(layoutType === "renders" ? { originalRenderPdf: true } : {}),
         purpose: "ordinary",
         layoutType: layoutMetadata.layoutType ?? null, canClassifyLayoutType: false, classificationBlockedReason: null,
         requestReplacement: null,
@@ -552,8 +770,18 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
           }
         }
       }
+      const renderReview = await renderReviewDto(await DesignPlanReviewRoundModel.findOne({ estimateId, projectId: estimate.projectId,
+        designPlanVersion: estimate.designPlanVersion }).lean());
       return {
         layoutRequirements: layoutState.requirements,
+        originalRenderReview: renderReview?.status === "resend_required" ? {
+          ...renderReview,
+          canStartRenderRecovery: user.role === "designer" && estimate.designPlanDesignerId === user.id &&
+            layoutState.requirements.status === "selected" && !renderReview.layoutReviewPending &&
+            ["approved", "ready_for_client"].includes(String(estimate.designPlanStatus))
+        } : renderReview,
+        currentRenderDraftUploadId: uploads.find(upload => upload.renderPdfSha256 &&
+          upload.renderDraftVersion === Number(estimate.designPlanVersion ?? 0) && upload.extractionStatus === "estimator_review")?._id ?? null,
         uploads: await Promise.all(
           uploads.map(async (upload) =>
             ({ ...uploadDto(upload, await canRetryUpload(upload)), layoutType: uploadLayoutType(upload, layoutState.lineage),
@@ -650,16 +878,16 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
 
     async saveAnnotationDraft(user, revisionId, draftInput) {
       const initial = await requireClientRevision(user, revisionId);
-      requireClientDesignReviewState(initial.estimate);
+      await requireClientDesignReviewState(initial.estimate, revisionId);
       requireAnnotationDimensions(initial.revision, draftInput.annotations);
       let draft: Record<string, any> | null = null;
       try {
         await withMongoTransaction(async (session) => {
           const current = await requireClientRevision(user, revisionId, session);
-          requireClientDesignReviewState(current.estimate);
+          await requireClientDesignReviewState(current.estimate, revisionId, session);
           requireAnnotationDimensions(current.revision, draftInput.annotations);
           if (current.revision.reviewStatus !== "submitted") drawingLocked();
-          await advanceDesignLifecycle(current.estimate, session);
+          await guardDesignLifecycle(current.estimate, session, { preservePlanStatus: true });
           const guarded = await EstimateDesignRevisionModel.updateOne(
             {
               _id: revisionId,
@@ -750,7 +978,7 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
       ) {
         return revisionDto(initial.revision);
       }
-      requireClientDesignReviewState(initial.estimate);
+      await requireClientDesignReviewState(initial.estimate, revisionId);
       if (initial.revision.reviewStatus !== "submitted") drawingLocked();
       if (
         decision.decision === "request_changes" &&
@@ -786,9 +1014,9 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
           saved = current.revision;
           return;
         }
-        requireClientDesignReviewState(current.estimate);
+        await requireClientDesignReviewState(current.estimate, revisionId, session);
         if (current.revision.reviewStatus !== "submitted") drawingLocked();
-        await advanceDesignLifecycle(current.estimate, session);
+        await guardDesignLifecycle(current.estimate, session, { preservePlanStatus: true });
         const reviewedAt = now();
         const update = decision.decision === "approve"
           ? {
@@ -2333,6 +2561,7 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
     async submitDrawings(user, estimateId) {
       const submittedAt = now();
       const requestEstimate = await requireOwnedEstimate(user, estimateId);
+      assertDrawingSubmissionIsLayout(requestEstimate);
       const requestDrawings = await EstimateDesignDrawingModel.find({
         estimateId,
         active: true
@@ -2368,6 +2597,7 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
       } | null = null;
       await withMongoTransaction(async (session) => {
         const estimate = await requireOwnedEstimate(user, estimateId, session);
+        assertDrawingSubmissionIsLayout(estimate);
         if (!estimateCanSubmitForActor(estimate, user)) {
           throw new ApiError(
             409,
@@ -3636,6 +3866,12 @@ async function persistUploadAndJob(input: {
       await assertEstimateDesignWorkflowAllowed(currentEstimate, { phase: "upload" }, session);
       const layoutMetadata = await validateDesignLayoutUpload(currentEstimate, input.user, input.layoutType, input.uploadedAt, session);
       await guardDesignLifecycle(currentEstimate, session);
+      const originalRenderPdf = input.layoutType === "renders" && !input.replacement;
+      if (originalRenderPdf) {
+        await EstimateDesignUploadModel.updateMany({
+          estimateId: input.estimate._id, deletedAt: null, extractionStatus: "estimator_review", renderPdfSha256: { $exists: true }
+        }, { $set: { deletedAt: input.uploadedAt, deletedById: input.user.id } }, { session });
+      }
       await EstimateDesignUploadModel.create(
         [{
           _id: input.uploadId,
@@ -3647,7 +3883,8 @@ async function persistUploadAndJob(input: {
           sizeBytes: input.file.sizeBytes,
           uploaderId: input.user.id,
           uploadedAt: input.uploadedAt,
-          extractionStatus: "queued",
+          extractionStatus: originalRenderPdf ? "estimator_review" : "queued",
+          ...(originalRenderPdf ? { renderPdfSha256: createHash("sha256").update(input.file.data).digest("hex"), renderDraftVersion: Number(currentEstimate.designPlanVersion ?? 0) } : {}),
           purpose: input.replacement ? "drawing_replacement" : "ordinary",
           ...layoutMetadata,
           replacementDrawingId: input.replacement?.drawingId ?? null,
@@ -3658,7 +3895,7 @@ async function persistUploadAndJob(input: {
         }],
         { session }
       );
-      await EstimateDesignExtractionJobModel.create(
+      if (!originalRenderPdf) await EstimateDesignExtractionJobModel.create(
         [{
           _id: randomUUID(),
           uploadId: input.uploadId,
@@ -4087,6 +4324,7 @@ function uploadDto(
     extractionStatus: upload.extractionStatus as EstimateDesignExtractionStatus,
     purpose,
     layoutType: isDesignLayoutType(upload.layoutType) ? upload.layoutType : null,
+    ...(upload.renderPdfSha256 ? { originalRenderPdf: true } : {}),
     canClassifyLayoutType: false, classificationBlockedReason: null,
     requestReplacement,
     failureCode: upload.failureCode === null ? null : String(upload.failureCode),
@@ -4445,6 +4683,12 @@ function stalePlanRequestReplacement(): never {
   );
 }
 
+function assertDrawingSubmissionIsLayout(estimate: Record<string, any>) {
+  if (estimate.status === "client_approved" && Number(estimate.renderPreparationLayoutVersion) > 0) {
+    throw new ApiError(409, "DESIGN_RENDER_PDF_REQUIRED", "Use Send render to client to submit the original PDF.");
+  }
+}
+
 function designLifecycleConflict(): never {
   throw new ApiError(
     409,
@@ -4514,15 +4758,69 @@ function estimateCanSubmitForActor(
   );
 }
 
-function requireClientDesignReviewState(estimate: Record<string, any>) {
+async function resolveRenderSheetScope(round: Record<string, any>, session?: mongoose.ClientSession) {
+  const scope = submittedRenderScope(round);
+  const unknownIds = (round.submittedRevisionIds ?? []).filter((id: string) =>
+    !scope.layoutRevisionIds.includes(id) && !scope.revisionIds.includes(id));
+  if (!scope.uploadIds.length || !unknownIds.length) return scope;
+
+  const revisions = await EstimateDesignRevisionModel.find({ _id: { $in: unknownIds } })
+    .select("sourcePageId drawingId").session(session ?? null).lean();
+  const pages = await EstimateDesignSourcePageModel.find({ _id: { $in: revisions.map(revision => revision.sourcePageId) } }).select("uploadId").session(session ?? null).lean();
+  const pinnedLayoutUploadIds = new Set<string>((round.attachments ?? []).filter((attachment: StoredRenderPdf) =>
+    attachment.layoutType === "layout_2d" || attachment.layoutType === "layout_3d").map((attachment: StoredRenderPdf) => attachment.uploadId));
+  const ancestry = new Map(pages.map(page => [page._id, page.uploadId]));
+  const additionalLayoutIds = revisions.filter(revision => pinnedLayoutUploadIds.has(ancestry.get(revision.sourcePageId) ?? "") &&
+    !scope.uploadIds.includes(ancestry.get(revision.sourcePageId) ?? "")).map(revision => revision._id);
+  const unresolved = unknownIds.filter((id: string) => !additionalLayoutIds.includes(id));
+  return { ...scope, layoutRevisionIds: [...scope.layoutRevisionIds, ...additionalLayoutIds],
+    revisionIds: [...scope.revisionIds, ...unresolved],
+    drawingIds: [...new Set([...scope.drawingIds, ...revisions.filter(revision => unresolved.includes(revision._id)).map(revision => revision.drawingId)])] };
+}
+
+async function requireClientDesignReviewState(
+  estimate: Record<string, any>,
+  revisionId: string,
+  session?: mongoose.ClientSession
+) {
   const status = String(estimate.status);
   if (["sent_to_client", "client_changes_requested"].includes(status)) return;
+  if (status === "client_approved") {
+    const round = await DesignPlanReviewRoundModel.findOne({
+      estimateId: String(estimate._id), designPlanVersion: Number(estimate.designPlanVersion)
+    }).session(session ?? null).lean();
+    if (round) {
+      const scope = await resolveRenderSheetScope(round, session);
+      if (scope.uploadIds.length) {
+        const revision = await EstimateDesignRevisionModel.findById(revisionId).select("sourcePageId drawingId").session(session ?? null).lean();
+        const page = revision && await EstimateDesignSourcePageModel.findById(revision.sourcePageId).select("uploadId").session(session ?? null).lean();
+        if (!revision || !page || !scope.layoutRevisionIds.includes(revisionId) || scope.drawingIds.includes(String(revision.drawingId)) ||
+          scope.uploadIds.includes(String(page.uploadId))) {
+          throw new ApiError(409, "DESIGN_PLAN_NOT_REVIEWABLE", "Review the submitted render PDF as a document.");
+        }
+      }
+    }
+  }
   if (
     status === "client_approved" &&
     String(estimate.designPlanStatus) === "ready_for_client" &&
     !estimate.designFrozenAt
   ) {
     return;
+  }
+  if (
+    status === "client_approved" &&
+    estimate.designPlanStatus === "changes_requested" &&
+    !estimate.designFrozenAt
+  ) {
+    const publishedRound = DesignPlanReviewRoundModel.exists({
+      estimateId: String(estimate._id),
+      designPlanVersion: Number(estimate.designPlanVersion),
+      status: "changes_requested",
+      submittedRevisionIds: revisionId
+    });
+    if (session) publishedRound.session(session);
+    if (await publishedRound) return;
   }
   throw new ApiError(
     409,
@@ -4621,7 +4919,8 @@ async function terminallyCancelFrozenWorkerJob(
 
 async function guardDesignLifecycle(
   estimate: Record<string, any>,
-  session: mongoose.ClientSession
+  session: mongoose.ClientSession,
+  { preservePlanStatus = false }: { preservePlanStatus?: boolean } = {}
 ) {
   if (isCollaborativeEstimate(estimate)) {
     if (estimate.estimation.workflowVersion === 3) {
@@ -4644,7 +4943,7 @@ async function guardDesignLifecycle(
         designPlanStatus: estimate.designPlanStatus
       }
     : { status: { $in: mutableDesignEstimateStatuses } };
-  const shouldMarkInProgress = postApprovalDesign &&
+  const shouldMarkInProgress = !preservePlanStatus && postApprovalDesign &&
     ["assigned", "in_progress", "changes_requested"].includes(
       String(estimate.designPlanStatus)
     );

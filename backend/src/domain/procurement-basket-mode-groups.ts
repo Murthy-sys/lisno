@@ -32,6 +32,7 @@ export interface ProcurementBasketModeSubset extends ProcurementBasketModeMetric
   id: string;
   name: string;
   sourceLineItemKeys: string[];
+  customItemCount?: number;
 }
 export interface ProcurementBasketModeGroup extends ProcurementBasketModeMetrics {
   inHouseComponentBreakdown?: ProcurementInHouseComponentBreakdown;
@@ -93,10 +94,12 @@ export function projectProcurementBasketModeGroups(baskets: readonly Procurement
       const committedNetPaise = sumPaise(lines.map(line => committedBySourceLine.get(line.sourceLineItemKey) ?? 0));
       if (actionable.length === 0 && committedNetPaise === 0) continue;
       const boqReadyLineCount = actionable.filter(line => procurementBasketLineBoqReady(basket, line)).length;
+      const customItemCount = actionable.filter(line => line.customizationType === "custom").length;
       // Validate every available value even when the aggregate is incomplete.
       const pricedTotal = sumPaise(costs.filter((cost): cost is number => cost !== null));
       grouped.get(mode)!.push({ id: basket.id, name: basket.name,
         sourceLineItemKeys: lines.map(line => line.sourceLineItemKey),
+        ...(customItemCount > 0 ? { customItemCount } : {}),
         includedLineCount: actionable.length, boqReadyLineCount,
         readinessPercent: actionable.length ? Math.round(boqReadyLineCount * 100 / actionable.length) : null,
         approvedEstimatePaise: sumPaise(actionable.map(line => line.approvedAmountPaise!)),

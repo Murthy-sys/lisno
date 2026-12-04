@@ -64,7 +64,7 @@ const basketSummary = { id, name: { type: "string" }, classification,
   approvedEstimatePaise: paise, baseCostPaise: paise, adjustedCostPaise: paise,
   workingTotalPaise: paise, workingTotalComplete: { type: "boolean" },
   committedNetPaise: paise, state: { type: "string", enum: ["ready", "partial", "unavailable"] } };
-const basketLine = object({ sourceLineItemKey: id, roomId: { ...id, nullable: true }, roomName: { type: "string" },
+const basketLineFields = { sourceLineItemKey: id, roomId: { ...id, nullable: true }, roomName: { type: "string" },
   estimateMode: ref("ProcurementEstimateMode"),
   subBasketId: { ...id, nullable: true }, subBasketName: { type: "string", nullable: true },
   mainLineId: { ...id, nullable: true }, mainLineName: { type: "string", nullable: true },
@@ -74,7 +74,9 @@ const basketLine = object({ sourceLineItemKey: id, roomId: { ...id, nullable: tr
   baseUnitRatePaise: { ...paise, nullable: true },
   projectRate: object({ version: { type: "integer", minimum: 0 }, overridePaise: { ...paise, nullable: true } }),
   mode: { ...ref("ProjectPurchaseOrderModeResolution"), nullable: true },
-  standardCost: { ...standardLineCost, nullable: true } });
+  standardCost: { ...standardLineCost, nullable: true } };
+const basketLine = object({ ...basketLineFields, customizationType: { type: "string", enum: ["custom"] } },
+  Object.keys(basketLineFields));
 
 export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
   ProcurementInHouseComponentBreakdown: object({ complete: { type: "boolean" },
@@ -91,7 +93,8 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
     reason: { type: "string", minLength: 3, maxLength: 2000 }, idempotencyKey: key }),
   ProcurementEstimateMode: estimateMode,
   ProcurementBasketModeSubset: object({ id, name: { type: "string" },
-    sourceLineItemKeys: { type: "array", items: id }, ...modeMetrics }),
+    sourceLineItemKeys: { type: "array", items: id }, customItemCount: { type: "integer", minimum: 1 }, ...modeMetrics },
+    ["id", "name", "sourceLineItemKeys", ...Object.keys(modeMetrics)]),
   ProcurementBasketModeGroup: object({ mode: { type: "string", enum: ["in_house", "sub_vendor", "pmc", "execution_pending", "unrecorded"] },
     inHouseComponentBreakdown: ref("ProcurementInHouseComponentBreakdown"),
     basketCount: { type: "integer", minimum: 0 }, baskets: { type: "array", items: ref("ProcurementBasketModeSubset") }, ...modeMetrics },

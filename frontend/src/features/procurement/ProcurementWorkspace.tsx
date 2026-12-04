@@ -1,4 +1,3 @@
-import { ProcurementAttention } from "../notifications/ProcurementNotificationInbox";
 import { useRef, useState } from "react";
 
 import type { ProcurementProject } from "../../api/types";
@@ -53,7 +52,7 @@ export function ProcurementWorkspace() {
       <header className="procurement-gallery__header">
         <div className="procurement-gallery__heading">
           <p className="eyebrow">Project procurement</p>
-          <h2 id="procurement-workspace-title">Procurement</h2>
+          <h2 id="procurement-workspace-title">Projects</h2>
           <p>View assigned project details and manage procurement when preparation is available.</p>
         </div>
         {available || assigned.projects ? (
@@ -85,7 +84,6 @@ export function ProcurementWorkspace() {
         ) : null}
       </header>
 
-      {canRead ? <ProcurementAttention /> : null}
       {!canRead ? (
         <PageState state="error" message="You do not have permission to view the procurement workspace." />
       ) : query.isPending ? (

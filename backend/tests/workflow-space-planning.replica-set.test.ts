@@ -1,4 +1,5 @@
-import { readDesignSignoff } from "../src/services/design-signoff.service.js";
+import { seedClientSignoffEvidence } from "./fixtures/client-signoff-evidence.js";
+import { readClientDesignSignoff, readDesignSignoff } from "../src/services/design-signoff.service.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
@@ -37,7 +38,7 @@ async function setup() {
   state.version = 1;
   await UserModel.create(seed.users.map(user => ({ ...user, _id: user.id })));
   await ProjectModel.create({ ...project, _id: project.id, clientMobile: "9000000000", clientAddress: "Test address" });
-  await EstimateModel.create({ _id: source.estimateId, leadId: estimate.leadId, projectId: project.id, ownerId: users.estimator_sales!.id, version: 4, status: "client_approved", propertyType: "villa", rooms: [], lineItems: [], subtotal: 1000, gst: 0, total: 1000, clientDecisionAt: now, designPlanStatus: "approved", designPlanVersion: 2, designPlanApprovedAt: now, designPlanApprovedById: users.client!.id, designPlanApprovalSource: "client_portal", designFrozenAt: now, designLifecycleVersion: 7 });
+  await EstimateModel.create({ _id: source.estimateId, leadId: estimate.leadId, projectId: project.id, ownerId: users.estimator_sales!.id, version: 4, status: "client_approved", propertyType: "villa", rooms: [], lineItems: [], subtotal: 1000, gst: 0, total: 1000, clientDecisionAt: now, designPlanStatus: "approved", designPlanDesignerId: users.designer!.id, designPlanVersion: 2, designPlanApprovedAt: now, designPlanApprovedById: users.client!.id, designPlanApprovalSource: "client_portal", designFrozenAt: now, designLifecycleVersion: 7 });
   await DesignWorkflowStateModel.create({ _id: project.id, ...state });
   await DesignPlanReviewRoundModel.create({ ...source.rounds[0], _id: "space-round", leadId: estimate.leadId, recipientEmail: users.client!.email, clientName: "Client", projectName: "Synthetic project", submittedById: users.designer!.id, submittedAt: now, assignedAdminId: users.admin!.id, attachments: [{ uploadId: "upload", filename: "plan.png", mimeType: "image/png", byteSize: 10, sha256: "a".repeat(64), storageReference: "opaque-synthetic" }] });
   for (const drawing of source.drawings) {
@@ -47,10 +48,10 @@ async function setup() {
   }
   const repository = createMongoRepository(), audit = createAuditService(repository), service = createDesignWorkflowStateService(repository, audit, () => now);
   const input: WorkflowActionInput = { action: "space_planning_complete", stageId, expectedVersion: 1, idempotencyKey: "space-confirm-1", note: "", data: { estimateId: source.estimateId, designPlanVersion: 2, reviewRoundId: "space-round" } };
-  return { ...fixture, repository, audit, service, input, act: (value = input) => service.act(users.client!, project.id, value, null) };
+  return { ...fixture, repository, audit, service, input, act: (value = input) => service.act(users.designer!, project.id, value, null) };
 }
 
-describe("transactional Client space-planning completion", () => {
+describe("transactional Designer space-planning completion", () => {
   it("reads retained commercial-stage drawings and new draft images without treating version zero as a source conflict", async () => {
     const { repository, project } = await setup();
     await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: {
@@ -82,68 +83,32 @@ describe("transactional Client space-planning completion", () => {
       readyForCompletion: false, entryBlockingReasons: [expect.stringMatching(/inconsistent/)]
     });
   });
-  it("serializes concurrent keys and same-key replays with exactly one audit and no Design side effects", async () => {
-    const { act, input, project } = await setup();
-    const results = await Promise.allSettled([act(), act({ ...input, idempotencyKey: "different-confirm-key" })]);
-    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
-    const state = await DesignWorkflowStateModel.findById(project.id).select("+history").lean();
-    expect(state!.history).toHaveLength(1);
-    expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded" })).toBe(1);
-    expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
-    expect(await ProjectFinanceBucketModel.countDocuments()).toBe(0);
-    expect(await DesignPlanReviewRoundModel.countDocuments()).toBe(1);
-    const winner = (state!.history as Array<{ idempotencyKey: string }>)[0]!.idempotencyKey;
-    expect(await act({ ...input, idempotencyKey: winner })).toMatchObject({ replayed: true, version: 2 });
-  });
-  it("rolls back estimate source locking and state when audit fails", async () => {
-    const { act, audit, project } = await setup();
-    vi.spyOn(audit, "append").mockRejectedValueOnce(new Error("failed audit"));
-    await expect(act()).rejects.toThrow("failed audit");
-    expect(await DesignWorkflowStateModel.findById(project.id).lean()).toMatchObject({ version: 1 });
-    expect(await EstimateModel.findById("space-estimate").lean()).toMatchObject({ designLifecycleVersion: 7 });
-  });
-  it.each(["pending-revision", "extra-revision", "missing-round", "wrong-source", "feedback", "wrong-client"])("rejects %s without completion", async cause => {
-    const { act, project, users } = await setup();
-    if (cause === "pending-revision") await EstimateDesignRevisionModel.updateOne({ _id: "revision-b" }, { $set: { reviewStatus: "submitted" } });
-    if (cause === "extra-revision") await EstimateDesignRevisionModel.collection.insertOne({ _id: "revision-c", drawingId: "drawing-a", revisionNumber: 3, reviewStatus: "approved", reviewerId: users.client!.id, reviewedAt: new Date(SPACE_NOW) } as never);
-    if (cause === "missing-round") await DesignPlanReviewRoundModel.deleteMany({});
-    if (cause === "wrong-source") await EstimateModel.collection.updateOne({ _id: "space-estimate" } as never, { $set: { projectId: "another-project" } });
-    if (cause === "feedback") await EstimatePlanChangeRequestModel.collection.insertOne({ _id: "open-feedback", estimateId: "space-estimate", status: "open" } as never);
-    if (cause === "wrong-client") await ProjectModel.updateOne({ _id: project.id }, { $set: { clientId: "someone-else" } });
-    await expect(act()).rejects.toMatchObject({ status: cause === "wrong-client" ? 404 : 409 });
-    expect(await DesignWorkflowStateModel.findById(project.id).lean()).toMatchObject({ version: 1 });
-  });
-  it("rejects an approval source changed after its read but before the lifecycle write", async () => {
-    const { act, project } = await setup();
-    let release!: () => void, signal!: () => void;
-    const ready = new Promise<void>(resolve => { signal = resolve; }), pause = new Promise<void>(resolve => { release = resolve; });
-    const original = EstimateModel.updateOne.bind(EstimateModel);
-    let intercepted = false;
-    const guard = vi.spyOn(EstimateModel, "updateOne").mockImplementation((...args: Parameters<typeof EstimateModel.updateOne>) => {
-      const filter = args[0] as Record<string, unknown>;
-      if (!intercepted && filter.designLifecycleVersion !== undefined) {
-        intercepted = true; signal();
-        return (async () => { await pause; return original(...args); })() as never;
-      }
-      return original(...args);
+  it("classifies untyped pending review as layout review and rejects a completion write", async () => {
+    const { repository, project, act } = await setup();
+    await mongoose.connection.transaction(async session => {
+      await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: { designPlanStatus: "ready_for_client",
+        designFrozenAt: null, designPlanApprovedAt: null, designPlanApprovedById: null, designPlanApprovalSource: null } }, { session });
+      await DesignPlanReviewRoundModel.updateOne({ _id: "space-round" }, { $set: {
+        status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null } }, { session });
+      await EstimateDesignRevisionModel.updateMany({}, { $set: { reviewStatus: "submitted", reviewerId: null, reviewedAt: null } }, { session });
     });
-    const completion = act();
-    await ready; // The acknowledgement has read the old round and estimate already.
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        await original({ _id: "space-estimate" }, { $inc: { designLifecycleVersion: 1 }, $set: { designPlanStatus: "changes_requested", designFrozenAt: null } }, { session });
-        await EstimateDesignRevisionModel.updateOne({ _id: "revision-b" }, { $set: { reviewStatus: "changes_requested" } }, { session });
-      });
-    } finally { release(); await session.endSession(); }
-    try { await expect(completion).rejects.toMatchObject({ status: 409 }); }
-    finally { guard.mockRestore(); }
-    expect(intercepted).toBe(true);
-    expect(await DesignWorkflowStateModel.findById(project.id).lean()).toMatchObject({ version: 1 });
+    await expect(repository.findDesignWorkflowSpacePlanningSource(project.id)).resolves.toMatchObject({
+      reviewStatus: "awaiting_client_layout_review", layoutSubmittedAt: SPACE_NOW, readyForCompletion: false
+    });
+    await expect(act()).rejects.toMatchObject({ code: "WORKFLOW_ACTION_RETIRED" });
+    expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded" })).toBe(0);
+  });
+  it("does not project an untyped approved round as final render completion in a configured workflow", async () => {
+    const { repository, project, users } = await setup();
+    expect(await readDesignSignoff(project.id, undefined, users.designer!)).toMatchObject({
+      state: "awaiting_designer_renders", source: null, clientApproval: null
+    });
+    const source = await repository.findDesignWorkflowSpacePlanningSource(project.id);
+    expect(source).toMatchObject({ reviewStatus: "awaiting_designer_renders", layoutSubmittedAt: SPACE_NOW });
+    expect(source?.submittedAt).toBeUndefined();
   });
   it("uses the immutable Finance estimate pin and rejects a mismatched approved baseline", async () => {
-    const { repository, project, act, input } = await setup();
+    const { repository, project } = await setup();
     const extra = await EstimateModel.findById("space-estimate").lean();
     await EstimateModel.create({ ...extra, _id: "unrelated-approved", leadId: "unrelated-lead", designPlanStatus: null, designPlanVersion: 0 });
     await expect(repository.findDesignWorkflowSpacePlanningSource(project.id)).rejects.toThrow(/ambiguous/);
@@ -151,12 +116,11 @@ describe("transactional Client space-planning completion", () => {
     const historicalRound = await DesignPlanReviewRoundModel.findById("space-round").select("+attachments.storageReference").lean();
     await DesignPlanReviewRoundModel.create({ ...historicalRound, _id: "unrelated-round", estimateId: "unrelated-approved", designPlanVersion: 1 });
     expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(true);
-    await expect(act({ ...input, data: { estimateId: "unrelated-approved", designPlanVersion: 1, reviewRoundId: "unrelated-round" } })).rejects.toMatchObject({ status: 409 });
     await ProjectFinanceBucketModel.collection.updateOne({ _id: "bucket" } as never, { $set: { estimateVersion: 2 } });
-    await expect(act()).rejects.toMatchObject({ code: "WORKFLOW_VERSION_CONFLICT" });
+    await expect(repository.findDesignWorkflowSpacePlanningSource(project.id)).rejects.toThrow();
     expect(await DesignWorkflowStateModel.findById(project.id).lean()).toMatchObject({ version: 1 });
     await ProjectFinanceBucketModel.collection.updateOne({ _id: "bucket" } as never, { $set: { estimateVersion: 3 } });
-    expect(await act()).toMatchObject({ version: 2, replayed: false });
+    expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.reviewStatus).toBe("awaiting_designer_renders");
   });
   it("rejects malformed representative proof timestamps and accepts the valid immutable proof", async () => {
     const { repository, project, users } = await setup();
@@ -167,12 +131,27 @@ describe("transactional Client space-planning completion", () => {
     await DesignPlanResponseProofModel.collection.updateOne({ _id: "space-proof" } as never, { $set: { uploadedAt: new Date(SPACE_NOW) } });
     expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(true);
   });
-  it("preserves last-image auto-finalization, and acknowledgement never repeats finance/tasks/mail", async () => {
-    const { act, repository, audit, users, project } = await setup();
+  it("requires a whole render decision before Client and Designer signoff", async () => {
+    const { repository, audit, users, project } = await setup();
     await ProjectModel.updateOne({ _id: project.id }, { $set: { status: "planning", actualStartAt: null } });
     await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: { designPlanDesignerId: users.designer!.id } });
     await EstimateModel.updateOne({ _id: "space-estimate" }, { $set: { designPlanStatus: "ready_for_client", designFrozenAt: null, designPlanApprovedAt: null, designPlanApprovedById: null, designPlanApprovalSource: null } });
     await DesignPlanReviewRoundModel.updateOne({ _id: "space-round" }, { $set: { status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null, decidedByRole: null } });
+    const choice = { optionId: "option_2", definitionVersion: 1, historyEventId: "render-option" };
+    await DesignWorkflowStateModel.collection.updateOne({ _id: project.id }, { $set: { executionChoice: choice } });
+    await DesignPlanReviewRoundModel.collection.updateOne({ _id: "space-round" }, { $set: {
+      attachments: [
+        { uploadId: "layout-file", sha256: "a".repeat(64), layoutType: "layout_3d" },
+        { uploadId: "render-file", sha256: "b".repeat(64), layoutType: "renders" }
+      ],
+      designLayoutSnapshot: {
+        version: 1, choice, requiredTypes: ["layout_3d", "renders"],
+        layouts: [
+          { layoutType: "layout_3d", sourceUploadId: "layout-file", revisionIds: ["revision-a"], documentId: "layout-doc", manifestHash: "a".repeat(64) },
+          { layoutType: "renders", sourceUploadId: "render-file", revisionIds: ["revision-b"], documentId: "render-doc", manifestHash: "b".repeat(64) }
+        ]
+      }
+    } });
     await EstimateDesignRevisionModel.updateOne({ _id: "revision-b" }, { $set: { reviewStatus: "submitted", reviewerId: null, reviewedAt: null } });
     const finance = { open: vi.fn(async () => ({})) }, mailer = { deliveryKind: "disabled" as const };
     const workflow = createProjectWorkflowService({ audit, finance, storage: {} as never, mailer, portalUrl: "https://example.test/client", now: () => new Date(SPACE_NOW) });
@@ -186,9 +165,26 @@ describe("transactional Client space-planning completion", () => {
       await EstimateDesignRevisionModel.updateOne({ _id: "revision-b" }, { $set: { reviewStatus: "approved", reviewerId: users.client!.id, reviewedAt: new Date(SPACE_NOW) } }, { session });
       await workflow.recordClientDrawingDecision("space-estimate", users.client!, "approve", "", new Date(SPACE_NOW), session);
     });
+    expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(false);
+    await session.withTransaction(async () => {
+      await workflow.recordClientRenderDecision("space-round", users.client!, "approve", "", new Date(SPACE_NOW), session, "f".repeat(64));
+    });
     await session.endSession();
     expect(finance.open).not.toHaveBeenCalled();
     expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
+    expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(true);
+    expect(finance.open).not.toHaveBeenCalled();
+    expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
+
+    const { source: clientSource } = await readClientDesignSignoff(users.client!, project.id);
+    await seedClientSignoffEvidence(project.id, users.client!.id, clientSource!);
+    await workflow.signOffClientDesign(users.client!, project.id, {
+      expectedReviewRoundId: clientSource!.reviewRoundId,
+      expectedDesignPlanVersion: clientSource!.designPlanVersion,
+      expectedDesignLifecycleVersion: clientSource!.designLifecycleVersion,
+      expectedSourceDigest: clientSource!.sourceDigest,
+      confirmation: true, idempotencyKey: "space-planning-client-signoff",
+    });
     const pending = await readDesignSignoff(project.id, undefined, users.designer!);
     await workflow.signOffDesign(users.designer!, project.id, { expectedReviewRoundId: pending.source!.reviewRoundId,
       expectedDesignPlanVersion: pending.source!.designPlanVersion, expectedDesignLifecycleVersion: pending.source!.designLifecycleVersion,
@@ -198,10 +194,9 @@ describe("transactional Client space-planning completion", () => {
     expect((await repository.findDesignWorkflowSpacePlanningSource(project.id))?.readyForCompletion).toBe(true);
     const tasksBefore = await ProjectWorkflowTaskModel.find({}).sort({ _id: 1 }).lean();
     expect(tasksBefore.length).toBeGreaterThan(0);
-    await act(); await act();
     expect(finance.open).toHaveBeenCalledTimes(1);
     expect(await ProjectWorkflowTaskModel.find({}).sort({ _id: 1 }).lean()).toEqual(tasksBefore);
     expect(await AuditEventModel.countDocuments({ action: "design_plan_approved" })).toBe(1);
-    expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded" })).toBe(1);
+    expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded" })).toBe(0);
   });
 });

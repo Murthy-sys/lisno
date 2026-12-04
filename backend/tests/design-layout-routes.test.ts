@@ -8,13 +8,27 @@ const body = { layoutType: "layout_3d", expectedDesignPlanVersion: 0, idempotenc
 function setup(role = "designer") {
   const actor = { id: "actor", role, name: "Actor", email: "actor@example.test" };
   const classifyLayoutType = vi.fn(async (_actor, id, command) => ({ id, layoutType: command.layoutType, canClassifyLayoutType: false }));
+  const startRenders = vi.fn(async (_actor, _estimateId, version) => ({ designPlanVersion: version }));
   const upload = vi.fn(async (_actor, estimateId, _file, layoutType) => ({ id: "new-upload", estimateId, layoutType }));
   const app = express(); app.use(express.json());
-  app.use(createEstimateDesignsRouter({ authenticate: vi.fn(async () => actor) } as never, { classifyLayoutType, upload } as never, 10_000));
-  app.use(errorHandler); return { app, actor, classifyLayoutType, upload };
+  app.use(createEstimateDesignsRouter({ authenticate: vi.fn(async () => actor) } as never, { classifyLayoutType, startRenders, upload } as never, 10_000));
+  app.use(errorHandler); return { app, actor, classifyLayoutType, startRenders, upload };
 }
 
 describe("layout HTTP contracts", () => {
+  it("starts render preparation under the authenticated Designer with the expected layout version", async () => {
+    const { app, actor, startRenders } = setup();
+    const start = (payload: unknown) => request(app).post("/estimates/estimate/design-renders/start").set("Authorization", "Bearer test").send(payload as object);
+    expect((await start({ expectedDesignPlanVersion: 1 })).body.data).toEqual({ designPlanVersion: 1 });
+    expect(startRenders).toHaveBeenCalledWith(actor, "estimate", 1);
+    expect((await start({ expectedDesignPlanVersion: 0 })).status).toBe(400);
+    expect(startRenders).toHaveBeenCalledTimes(1);
+
+    const client = setup("client");
+    expect((await request(client.app).post("/estimates/estimate/design-renders/start").set("Authorization", "Bearer test").send({ expectedDesignPlanVersion: 1 })).status).toBe(403);
+    expect(client.startRenders).not.toHaveBeenCalled();
+  });
+
   it("passes explicit type, expected version and command identity with the authenticated actor", async () => {
     const { app, actor, classifyLayoutType } = setup();
     const response = await request(app).patch("/estimate-design-uploads/original/layout-type").set("Authorization", "Bearer test").send(body);

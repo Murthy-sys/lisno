@@ -161,6 +161,8 @@ export interface EstimationLifecycle {
   preparationSnapshotId: string | null;
 }
 export interface EstimateDraft extends Omit<EstimateDraftInput, "lineItems"> {
+  furnitureVisitFeeChange?: "added" | "removed";
+  currentFurnitureVisitQuote?: { sourceReviewRoundId: string; estimateVersion: number; snapshot: EstimateClientReviewSnapshot };
   designerRemovableLineIds?: string[];
   salesRevisionRequest?: { lineId: string; reason: string };
   designerDraftContext?: { mode: "add" | "edit"; reason: string; lineId: string };

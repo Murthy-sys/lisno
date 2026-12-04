@@ -224,6 +224,66 @@ const approvedPendingBucket: ProjectFinanceBucket = {
 };
 
 describe("AdminProjectDetailPage", () => {
+  it.each([true, false])("shows signed agreements without finance access when permitted (%s)", async canRead => {
+    installSuperAdminFinanceSession(canRead ? ["projects.signoff_agreement.read"] : [], false);
+    let agreementReads = 0;
+    let signedPdfReads = 0;
+    server.use(
+      http.get("/api/v1/admin/projects/project-1", () => HttpResponse.json({ data: project })),
+      http.get("/api/v1/projects/project-1/signoff-agreement", () => {
+        agreementReads++;
+        return HttpResponse.json({ data: { current: null, currentAccepted: false, canGenerate: false, accepted: [
+          { id: "accepted-one", documentId: "document-one", fileName: "Signed agreement.pdf",
+            acceptedAt: "2026-12-04T04:00:00Z", signedOffAt: "2026-12-04T05:00:00Z" },
+          { id: "accepted-two", documentId: "document-two", fileName: "Unsigned agreement.pdf", acceptedAt: "2026-12-04T04:30:00Z" }
+        ] } });
+      }),
+      http.get("/api/v1/projects/project-1/signoff-agreement/document-one/pdf", () => {
+        signedPdfReads++;
+        return new HttpResponse("%PDF-fixture", { headers: { "Content-Type": "application/pdf" } });
+      })
+    );
+    renderApp(["/admin/projects/project-1"]);
+    await screen.findByRole("heading", { name: project.name });
+    if (canRead) {
+      await userEvent.setup().click(screen.getByText("Supporting Documents", { selector: "summary" }));
+      const documents = within(await screen.findByRole("region", { name: "Signed-off agreements" }));
+      expect(await documents.findByText("Signed agreement.pdf")).toBeVisible();
+      expect(documents.getByText(/^Accepted/)).toBeVisible();
+      expect(documents.getByText(/^Signed off/)).toBeVisible();
+      expect(documents.getByRole("button", { name: "View agreement PDF" })).toBeEnabled();
+      expect(documents.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+      expect(documents.queryByText("Unsigned agreement.pdf")).not.toBeInTheDocument();
+      await userEvent.setup().click(documents.getByRole("button", { name: "View agreement PDF" }));
+      expect(await screen.findByRole("dialog", { name: "Signed agreement.pdf" })).toBeVisible();
+      await waitFor(() => expect(signedPdfReads).toBe(1));
+      expect(agreementReads).toBeGreaterThan(0);
+    } else {
+      expect(screen.queryByText("Supporting Documents")).not.toBeInTheDocument();
+      expect(agreementReads).toBe(0);
+    }
+  });
+
+  it("shows Client payment screenshots on the project without requiring a finance bucket", async () => {
+    installSuperAdminFinanceSession(["projects.signoff_payments.read"], false);
+    server.use(
+      http.get("/api/v1/admin/projects/project-1", () => HttpResponse.json({ data: project })),
+      http.get("/api/v1/projects/project-1/signoff-payments", () => HttpResponse.json({ data: {
+        sourceDigest: null, totalPaise: 150000, paidPaise: 0, outstandingPaise: 150000, pendingPaise: 100000,
+        methods: [], canSubmit: false, canReview: false, receiptSubmitted: true, needsAgreement: false,
+        items: [{ id: "receipt-one", amountPaise: 100000, method: "upi", paidOn: "2026-12-02",
+          reference: "TEST-0001", status: "pending", fileName: "payment.png",
+          submittedAt: "2026-12-02T08:00:00Z", decidedAt: null, reason: null }]
+      } }))
+    );
+    renderApp(["/admin/projects/project-1"]);
+    await userEvent.setup().click(await screen.findByText("Client payments", { selector: "summary" }));
+    const panel = within(await screen.findByRole("region", { name: "Payment details" }));
+    expect(await panel.findByText(/UPI · Awaiting verification/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "View receipt" })).toBeEnabled();
+    expect(panel.queryByRole("button", { name: "Verify payment" })).not.toBeInTheDocument();
+  });
+
   it.each([undefined, null, "Lisno000042"])("shows the project number %s separately from internal identity", async (projectNumber) => {
     installSession();
     server.use(http.get("/api/v1/admin/projects/:id", () => HttpResponse.json({ data: { ...project, projectNumber } })));

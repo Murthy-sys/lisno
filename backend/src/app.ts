@@ -166,11 +166,15 @@ import { createLeadsRouter } from "./routes/leads.js";
 import { createOrganizationRouter } from "./routes/organization.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createProjectWorkflowRouter } from "./routes/project-workflow.js";
+import { createSignoffAgreementRouter } from "./routes/signoff-agreement.js";
+import { createSignoffPaymentsRouter } from "./routes/signoff-payments.js";
 import { createDesignerAssignmentRouter } from "./routes/designer-assignment.js";
 import { createEstimateCustomCostingRouter } from "./routes/estimate-custom-costing.js";
 import { createEstimateCustomCostingService } from "./services/estimate-custom-costing.service.js";
 import { createProjectFinanceRouter } from "./routes/project-finance.js";
 import { createProcurementRouter } from "./routes/procurement.js";
+import { createProcurementDashboardRouter } from "./routes/procurement-dashboard.js";
+import { createProcurementDashboardService } from "./services/procurement-dashboard.service.js";
 import { createVendorKpiRouter } from "./routes/vendor-kpi.js";
 import { createVendorKpiService } from "./services/vendor-kpi.service.js";
 import type { VendorKpiMailer } from "./services/vendor-kpi-mailer.js";
@@ -256,6 +260,8 @@ import { createLocalStorage } from "./storage/local-storage.js";
 import type { FileStorage } from "./storage/storage.js";
 
 export interface AppDependencies {
+  signoffAgreementTemplatePath?: string;
+  signoffPaymentMethods?: Parameters<typeof createSignoffPaymentsRouter>[4];
   chatRepository?: ProjectChatRepository;
   chatMentionMailer?: ChatMentionMailer;
   chatAttachmentPolicy?: ChatAttachmentPolicy;
@@ -786,6 +792,8 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
   app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
+  app.use("/api/v1", createSignoffAgreementRouter(authService, estimateClientReviewStorage, auditService, maxUploadBytes, dependencies.signoffAgreementTemplatePath));
+  app.use("/api/v1", createSignoffPaymentsRouter(authService, storage, auditService, maxUploadBytes, dependencies.signoffPaymentMethods));
   app.use("/api/v1", createSalesDesignHandoffRouter(authService, createSalesDesignHandoffService(repository, auditService, clock)));
   app.use("/api/v1", createDesignWorkflowStateRouter(authService, designWorkflowStateService, createWorkflowEvidenceStorage(storage), maxUploadBytes));
   app.use(
@@ -801,6 +809,9 @@ export function createApp(dependencies: AppDependencies) {
     "/api/v1",
     createProcurementRouter(authService, procurementService, maxUploadBytes)
   );
+  app.use("/api/v1", createProcurementDashboardRouter(authService, createProcurementDashboardService({
+    repository, procurement: procurementService, projectStatus: projectStatusService, now: clock
+  })));
   app.use("/api/v1", createProjectVendorSuggestionRouter(authService, projectVendorSuggestionService));
   app.use("/api/v1", createVendorKpiRouter(authService, vendorKpiService, vendorKpiPublicRateLimit, vendorKpiDeliveryRateLimit));
   app.use("/api/v1", createVendorInductionRouter(authService, vendorInductionService, vendorInductionPublicRateLimit, vendorInductionDeliveryRateLimit));

@@ -26,6 +26,7 @@ import {
   updateClientPlanChangeRequest
 } from "../leads/estimateDesignApi";
 import { clientKeys } from "../client/clientApi";
+import { clientRenderReviewScope } from "../leads/renderPdfApi";
 import { estimateWorkflowKeys } from "./estimateWorkflowApi";
 import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 
@@ -50,10 +51,12 @@ interface ClientEstimateDrawingsProps {
   estimateId: string;
   rooms: ClientEstimateDrawingOption[];
   scopes: ClientEstimateDrawingOption[];
+  estimateItems: { roomId: string; scopeSectionId: string; catalogueId: string }[];
   workspace: EstimateDesignClientWorkspace | undefined;
   isPending: boolean;
   isError: boolean;
   canReview: boolean;
+  showReadiness?: boolean;
   planWorkspace?: EstimatePlanClientWorkspace;
 }
 
@@ -206,10 +209,12 @@ export function ClientEstimateDrawings({
   estimateId,
   rooms,
   scopes,
+  estimateItems,
   workspace,
   isPending,
   isError,
   canReview,
+  showReadiness = true,
   planWorkspace
 }: ClientEstimateDrawingsProps) {
   const latest = useMemo(
@@ -219,13 +224,19 @@ export function ClientEstimateDrawings({
   const groups = useMemo<ClientDrawingGroup[]>(() => {
     const mapped = new Map<string, EstimateDesignDrawing[]>();
     const misc: EstimateDesignDrawing[] = [];
+    const included = new Set(estimateItems.map((item) => JSON.stringify([item.roomId, item.scopeSectionId, item.catalogueId])));
+    const roomIds = new Set(rooms.map((room) => room.id));
+    const scopeIds = new Set(scopes.map((scope) => scope.id));
     for (const drawing of workspace?.drawings ?? []) {
       if (!drawing.active || !latest.has(drawing.id)) continue;
       if (
         drawing.mappingStatus === "misc" ||
         drawing.roomId === null ||
         drawing.scopeSectionId === null ||
-        drawing.catalogueId === null
+        drawing.catalogueId === null ||
+        !roomIds.has(drawing.roomId) ||
+        !scopeIds.has(drawing.scopeSectionId) ||
+        !included.has(JSON.stringify([drawing.roomId, drawing.scopeSectionId, drawing.catalogueId]))
       ) {
         misc.push(drawing);
         continue;
@@ -244,7 +255,7 @@ export function ClientEstimateDrawings({
     return misc.length
       ? [...resolved, { kind: "misc" as const, drawings: misc }]
       : resolved;
-  }, [latest, rooms, scopes, workspace?.drawings]);
+  }, [estimateItems, latest, rooms, scopes, workspace?.drawings]);
 
   if (isPending) {
     return (
@@ -282,6 +293,29 @@ export function ClientEstimateDrawings({
     );
   };
 
+  const layoutTypes = new Map(workspace.uploads.map((upload) => [upload.id, upload.layoutType]));
+  const renderLayouts = (drawings: EstimateDesignDrawing[]) => {
+    const twoD = drawings.filter((drawing) => layoutTypes.get(drawing.uploadId) === "layout_2d");
+    const threeD = drawings.filter((drawing) => layoutTypes.get(drawing.uploadId) === "layout_3d");
+    const unclassified = drawings.filter((drawing) => {
+      const type = layoutTypes.get(drawing.uploadId);
+      return type !== "layout_2d" && type !== "layout_3d" && type !== "renders";
+    });
+    return <>
+      {twoD.length || threeD.length ? <div className="client-estimate-drawings__layouts">
+        {([{ label: "2D layouts", drawings: twoD }, { label: "3D layouts", drawings: threeD }]).map((layout) =>
+          layout.drawings.length ? <section key={layout.label} aria-label={layout.label} className="client-estimate-drawings__layout">
+            <h6>{layout.label}</h6>
+            {layout.drawings.map(renderDrawing)}
+          </section> : null)}
+      </div> : null}
+      {unclassified.length ? <section aria-label="Unclassified drawings" className="client-estimate-drawings__layout">
+        <h6>Unclassified drawings</h6>
+        {unclassified.map(renderDrawing)}
+      </section> : null}
+    </>;
+  };
+
   return (
     <section className="client-estimate-drawings" aria-labelledby={`client-estimate-${estimateId}-drawings-title`}>
       <header>
@@ -289,9 +323,9 @@ export function ClientEstimateDrawings({
           <p className="eyebrow">Design drawing review</p>
           <h4 id={`client-estimate-${estimateId}-drawings-title`}>Review drawings</h4>
         </div>
-        <p id={clientDrawingReadinessId(estimateId)}>
+        {showReadiness ? <p id={clientDrawingReadinessId(estimateId)}>
           {drawingReadinessText(workspace.readiness)}
-        </p>
+        </p> : null}
       </header>
       {groups.length ? groups.map((group) => group.kind === "mapped" ? (
         <section
@@ -300,7 +334,7 @@ export function ClientEstimateDrawings({
           key={`${group.room.id}:${group.scope.id}`}
         >
           <h5>{group.room.label} <span aria-hidden="true">→</span> {group.scope.label}</h5>
-          {group.drawings.map(renderDrawing)}
+          {renderLayouts(group.drawings)}
         </section>
       ) : (
         <section
@@ -311,10 +345,10 @@ export function ClientEstimateDrawings({
           <h5>Miscellaneous</h5>
           <p>
             {group.drawings.length === 1
-              ? "This drawing was submitted without an estimate-item assignment."
-              : "These drawings were submitted without an estimate-item assignment."}
+              ? "This drawing has no matching included estimate item."
+              : "These drawings have no matching included estimate items."}
           </p>
-          {group.drawings.map(renderDrawing)}
+          {renderLayouts(group.drawings)}
         </section>
       )) : <p className="inline-empty">No drawings have been submitted for this estimate.</p>}
     </section>
@@ -370,6 +404,7 @@ function ClientDrawingRow({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientWorkspace(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientPlanWorkspace(estimateId) }),
+        queryClient.invalidateQueries({ queryKey: clientRenderReviewScope(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateWorkflowKeys.client }),
         queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all }),
         queryClient.invalidateQueries({ queryKey: clientKeys.projects })
@@ -405,6 +440,7 @@ function ClientDrawingRow({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientWorkspace(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientPlanWorkspace(estimateId) }),
+        queryClient.invalidateQueries({ queryKey: clientRenderReviewScope(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateWorkflowKeys.client }),
         queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all })
       ]);
@@ -429,6 +465,7 @@ function ClientDrawingRow({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientWorkspace(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateDesignKeys.clientPlanWorkspace(estimateId) }),
+        queryClient.invalidateQueries({ queryKey: clientRenderReviewScope(estimateId) }),
         queryClient.invalidateQueries({ queryKey: estimateWorkflowKeys.client }),
         queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all })
       ]);

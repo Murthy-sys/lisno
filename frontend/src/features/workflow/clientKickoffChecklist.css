@@ -1,0 +1,113 @@
+.client-kickoff-checklist,
+.client-kickoff-checklist__sections {
+  display: grid;
+  min-width: 0;
+  gap: .75rem;
+}
+
+.client-kickoff-checklist__section,
+.client-kickoff-checklist__facts {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: .5rem;
+}
+
+.client-kickoff-checklist__section h4 {
+  margin: 0;
+  padding: .55rem .8rem;
+  background: #f4ece0;
+  color: var(--color-success-strong);
+  border-radius: .45rem .45rem 0 0;
+}
+
+.client-kickoff-checklist__facts,
+.client-kickoff-checklist__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(18rem, 45%)), 1fr));
+  align-items: start;
+  margin: 0;
+  padding: .75rem .8rem;
+  gap: .65rem 1rem;
+}
+
+.client-kickoff-checklist__facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.client-kickoff-checklist fieldset,
+.client-kickoff-checklist dl,
+.client-kickoff-checklist dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.client-kickoff-checklist fieldset {
+  border: 0;
+  padding: 0;
+}
+
+.client-kickoff-checklist dt {
+  font-weight: 600;
+}
+
+.client-kickoff-checklist__remarks {
+  grid-column: 1 / -1;
+}
+
+.client-kickoff-checklist__remarks dd {
+  white-space: pre-wrap;
+}
+
+.client-kickoff-checklist__attendees summary {
+  display: list-item;
+  width: 100%;
+  cursor: pointer;
+}
+
+.client-kickoff-checklist__attendees[open] .client-kickoff-checklist__options {
+  padding: .45rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: .35rem;
+}
+
+.client-kickoff-checklist__options,
+.client-kickoff-checklist__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+}
+
+.client-kickoff-checklist__options label,
+.client-kickoff-checklist__confirm {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .35rem;
+}
+
+.client-kickoff-checklist__form {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  padding: .75rem;
+}
+
+.client-kickoff-checklist__scroll {
+  max-block-size: min(55vh, 32rem);
+  max-block-size: min(55dvh, 32rem);
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: .5rem;
+}
+
+.client-kickoff-checklist__scroll:focus-visible {
+  outline: 2px solid var(--color-success-strong);
+  outline-offset: 2px;
+}
+
+.client-kickoff-checklist :is(.ui-radio, .ui-checkbox) {
+  accent-color: var(--color-success-strong);
+}

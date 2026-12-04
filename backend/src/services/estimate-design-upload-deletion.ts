@@ -36,6 +36,8 @@ export function uploadDeleteAvailability(
   let reason: string | undefined;
   if (user.role !== "designer" || String(estimate.designPlanDesignerId) !== user.id || String(upload.uploaderId) !== user.id) {
     reason = "Only the assigned Designer who uploaded this file can delete it.";
+  } else if (upload.renderPdfSha256 && upload.extractionStatus !== "estimator_review") {
+    reason = "Submitted render PDFs are kept in review history.";
   } else if (upload.deletedAt || String(estimate.status) !== "client_approved") {
     reason = "This design is read-only.";
   } else if (

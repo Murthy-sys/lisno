@@ -48,6 +48,22 @@ describe("Designer signoff", () => {
     expect(screen.queryByRole("button", { name: "Sign off design" })).not.toBeInTheDocument();
   });
 
+  it("displays final Client approval only when current Client signoff is recorded", () => {
+    const unconfirmed = designSignoffFixture("project-1", {
+      state: "awaiting_client_signoff", canSignOff: false, clientSignoff: null, signoff: null
+    });
+    const { unmount } = renderWithQuery(<DesignSignoffSection projectId="project-1" actorId="designer-1" view={unconfirmed} />);
+    expect(unconfirmed.clientApproval).toBeTruthy();
+    expect(screen.queryByText(/Client design approval recorded/)).not.toBeInTheDocument();
+    const clientSignoff = {
+      id: "client-signoff", reviewRoundId: "design-round-1", designPlanVersion: 1,
+      designScopeRevision: null, sourceDigest: "a".repeat(64), signerId: "client-1", signedAt: "2026-12-01T08:00:00.000Z"
+    };
+    unmount();
+    renderWithQuery(<DesignSignoffSection projectId="project-1" actorId="designer-1" view={{ ...pending(), clientSignoff }} />);
+    expect(screen.getByText(/Client design approval recorded/)).toBeVisible();
+  });
+
   it("fails closed for missing or cross-project readiness", () => {
     expect(designSignoffAllowed(undefined, "project-1")).toBe(false);
     expect(designSignoffAllowed(designSignoffFixture("project-2"), "project-1")).toBe(false);

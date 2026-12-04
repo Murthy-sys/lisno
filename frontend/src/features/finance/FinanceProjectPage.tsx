@@ -10,6 +10,8 @@ import { FinanceProjectWorkflowControl } from "./FinanceProjectWorkflowControl";
 import { ProjectFinancePanel } from "./ProjectFinancePanel";
 import { FinanceWorkOrderAssessments } from "./FinanceWorkOrderAssessments";
 import { ProcurementPaymentControls } from "./ProcurementPaymentControls";
+import { StaffSignoffAgreements } from "../workflow/SignoffAgreementPanel";
+import { SignoffPaymentHistory } from "../workflow/SignoffPaymentPanel";
 import { projectBudgetListHref } from "./projectBudgetNavigation";
 
 export function FinanceProjectPage() {
@@ -39,6 +41,8 @@ export function FinanceProjectPage() {
       {auth.user?.role === "finance_head" && hasFrontendPermission(auth.authorization, "finance.vendor_invoice.manage")
         ? <FinanceWorkOrderAssessments projectId={projectId} /> : null}
       <ProcurementPaymentControls projectId={projectId} />
+      {isProjectBudget && hasFrontendPermission(auth.authorization, "projects.signoff_agreement.manage") ? <StaffSignoffAgreements projectId={projectId} canPublish /> : null}
+      {hasFrontendPermission(auth.authorization, "projects.signoff_payments.read") ? <SignoffPaymentHistory projectId={projectId} staff /> : null}
       {canControlWorkflow ? <FinanceProjectWorkflowControl projectId={projectId} /> : null}
     </section>
   );

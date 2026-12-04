@@ -1,6 +1,6 @@
 import { apiClient } from "../../api/client";
 import type { MaterialModeDataSource, MaterialModeItem } from "../ai-estimator-knowledge/KnowledgeMaterialModePanel";
-import type { KnowledgeBasketListResponse, KnowledgeMainLineListResponse, KnowledgeSubBasketListResponse } from "../ai-estimator-knowledge/knowledgeTypes";
+import type { KnowledgeBasketListResponse, KnowledgeMainLine, KnowledgeMainLineListResponse, KnowledgeSubBasketListResponse } from "../ai-estimator-knowledge/knowledgeTypes";
 import type { KnowledgeMaterialOptionListResponse } from "../../../../shared/knowledge/knowledgeTypes";
 
 const prefix = "/procurement/material-configuration";
@@ -30,12 +30,14 @@ export const procurementMaterialApi = {
   )
 };
 
-export const procurementMaterialDataSource: MaterialModeDataSource = {
+interface ProcurementMaterialDetail extends MaterialModeItem, Pick<KnowledgeMainLine, "name" | "status"> {}
+
+export const procurementMaterialDataSource = {
   itemKey,
-  getItem: id => apiClient.get<MaterialModeItem>(itemPath(id)),
-  save: (id, revisionId, input) => apiClient.put<MaterialModeItem>(`${itemPath(id)}/revisions/${segment(revisionId)}/material-configuration`, input),
+  getItem: id => apiClient.get<ProcurementMaterialDetail>(itemPath(id)),
+  save: (id, revisionId, input) => apiClient.put<ProcurementMaterialDetail>(`${itemPath(id)}/revisions/${segment(revisionId)}/material-configuration`, input),
   listOptions: ({ kind, mainLineId }) => apiClient.get<KnowledgeMaterialOptionListResponse>(
     `${prefix}/material-options?${new URLSearchParams({ kind, ...(mainLineId ? { mainLineId } : {}) })}`
   ),
   createOption: input => apiClient.post(`${prefix}/material-options`, input)
-};
+} satisfies MaterialModeDataSource;

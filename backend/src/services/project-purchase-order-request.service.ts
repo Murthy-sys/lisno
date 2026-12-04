@@ -2,6 +2,7 @@ import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
+import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { ZodType } from "zod";
@@ -35,6 +36,7 @@ import { cutOverProjectAuthority, assertPreparedOrderIssueEligible, orderIssueRe
 import { activateCollaborativeProjectWorkflow } from "./project-workflow.service.js";
 import { assertNoIssuedBasketSourceOverlap } from "./project-purchase-order-tender-overlap.js";
 import { vendorActivation } from "./vendor-readiness.service.js";
+import { readWorkOrderVendorInduction, requireFencedWorkOrderVendorInduction, type WorkOrderVendorInduction } from "./vendor-induction-read.js";
 import { assertCompletionReviewAllowsOrderChanges } from "./site-completion-fence.js";
 
 import { projectWorkOrderIssueReadiness } from "./project-work-order-eligibility.service.js";
@@ -51,6 +53,7 @@ export interface PurchaseOrderRequestDto {
   requestNumber: string;
   status: string;
   issueReadiness?: Awaited<ReturnType<typeof projectWorkOrderIssueReadiness>>;
+  vendorInduction?: WorkOrderVendorInduction[];
   version: number;
   revision: number;
   submittedRevisionId: string;
@@ -130,7 +133,12 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
       }, session);
     }
     const readiness = await projectWorkOrderIssueReadiness(String(request.projectId), session);
-    if (readiness.required) dto.issueReadiness = orderIssueReadiness(request, readiness);
+    if (!["approved", "cancelled"].includes(request.status)) {
+      const induction: WorkOrderVendorInduction[] = [];
+      for (const vendor of dto.vendorTotals) induction.push(await readWorkOrderVendorInduction(vendor.vendorId, vendor.name, session));
+      dto.vendorInduction = induction;
+    }
+    if (readiness.required) dto.issueReadiness = orderIssueReadiness(request, readiness, dto.vendorInduction);
     return dto;
   }
 
@@ -180,12 +188,19 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
     const commitments = existingOrders.reduce((sum, order) => sum + BigInt(order.approvedNetPaise), BigInt(revision.totals.netPaise));
     if (commitments > BigInt(approvedEstimatePaise) && !decision.budgetOverrideReason) throw new ApiError(400, "PURCHASE_ORDER_BUDGET_OVERRIDE_REQUIRED", "This approval exceeds the approved estimate. Enter a Super Admin override reason.", { budgetOverrideReason: "Required above the approved estimate." });
     await assertPurchaseOrderAllocations({ projectId: String(request.projectId), lines }, session);
-    for (const vendor of revision.vendorTotals as PurchaseOrderRequestVendorTotal[]) await requireActiveVendor(vendor.vendorId, session);
-    if (collaborative && !issue) return { collaborative, approvedOrderIds };
+    const vendors = revision.vendorTotals as PurchaseOrderRequestVendorTotal[];
+    const releasing = !collaborative || issue;
+    const releaseVendors = [];
+    for (const vendor of vendors) {
+      const fencedVendor = await requireActiveVendor(vendor.vendorId, session);
+      if (releasing) releaseVendors.push({
+        vendor, proof: await requireFencedWorkOrderVendorInduction(fencedVendor, vendor.name, session)
+      });
+    }
+    if (!releasing) return { collaborative, approvedOrderIds };
     await activateCollaborativeProjectWorkflow(String(request.projectId), actor.id, timestamp, session);
     await cutOverProjectAuthority(String(request.projectId), actor.id, timestamp, input.audit, session);
-    for (const vendor of revision.vendorTotals as PurchaseOrderRequestVendorTotal[]) {
-      await requireActiveVendor(vendor.vendorId, session);
+    for (const { vendor, proof } of releaseVendors) {
       const vendorLines = lines.filter(line => line.vendorId === vendor.vendorId);
       if (!vendorLines.length) stateConflict();
       const orderId = `purchase-order-${randomUUID()}`;
@@ -215,6 +230,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
         draftNetPaise: totals.netPaise, draftGstPaise: totals.gstPaise, draftTotalPaise: totals.totalPaise,
         submittedRevisionId: orderRevisionId, approvedRevisionId: orderRevisionId, approvedRevision: 1,
         approvedNetPaise: totals.netPaise, approvedGstPaise: totals.gstPaise, approvedTotalPaise: totals.totalPaise,
+        releaseInductionProofs: [{ ...proof, revisionId: orderRevisionId }],
         approvedAt: timestamp, decisions: [{ id: `purchase-order-decision-${randomUUID()}`, revisionId: orderRevisionId,
           revision: 1, decision: "approve", actorId: decision.actorId ?? actor.id, reason: decision.reason, budgetOverrideReason: decision.budgetOverrideReason,
           decidedAt: decision.decidedAt ?? timestamp, idempotencyKey: generatedKey, requestDigest }], receipts: [],
@@ -226,6 +242,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
         lines: orderLines as ApprovedPurchaseOrderLine[] }, session);
       approvedOrderIds.push(orderId);
     }
+    await startProcurementInspectionSchedule(String(request.projectId), timestamp, session);
     return { collaborative, approvedOrderIds };
   }
 

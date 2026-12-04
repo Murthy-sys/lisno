@@ -49,6 +49,7 @@ export interface PurchaseOrderPreparationEstimateLine extends EstimateDimensionM
   included: boolean;
   source: "configuration" | "legacy";
   itemType?: "main_line" | "temporary";
+  customizationType?: "custom";
   mainBasketClassification?: "standard" | "special";
   /** True only when the immutable approved snapshot explicitly classified this Main Basket. */
   mainBasketClassificationExplicit?: boolean;

@@ -8,7 +8,20 @@ import { Button } from "../../components/ui/Button";
 import { Surface } from "../../components/ui/Surface";
 import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQueries";
 import { clientDesignSignoffKey, getClientDesignSignoff, submitClientDesignSignoff } from "./clientDesignSignoffApi";
+import { AcceptedAgreements, useSignoffAgreement } from "./SignoffAgreementPanel";
+import { signoffAgreementKey } from "./designSignoffEvidenceApi";
 import "./designSignoff.css";
+
+export function useClientDesignSignoff(projectId: string, enabled = true) {
+  const { user, authorization, reviewSession } = useAuth();
+  const canRead = user?.role === "client" && hasFrontendPermission(authorization, "projects.design_workflow.read");
+  const queryKey = clientDesignSignoffKey(projectId, user?.id ?? null, reviewSession?.id ?? null);
+  return useQuery({
+    queryKey, enabled: enabled && canRead,
+    queryFn: ({ signal }) => getClientDesignSignoff(projectId, user!.id, signal),
+    refetchOnMount: "always", retry: false
+  });
+}
 
 export function ClientDesignSignoffSection({ projectId }: { projectId: string }) {
   const { user, authorization, reviewSession } = useAuth();
@@ -17,34 +30,36 @@ export function ClientDesignSignoffSection({ projectId }: { projectId: string })
   const canRead = user?.role === "client" && hasFrontendPermission(authorization, "projects.design_workflow.read");
   const canAct = canRead && hasFrontendPermission(authorization, "projects.design_workflow.act");
   const queryKey = clientDesignSignoffKey(projectId, user?.id ?? null, reviewSession?.id ?? null);
-  const query = useQuery({
-    queryKey, enabled: canRead,
-    queryFn: ({ signal }) => getClientDesignSignoff(projectId, user!.id, signal),
-    refetchOnMount: "always", retry: false
-  });
+  const query = useClientDesignSignoff(projectId);
+  const view = query.data;
+  const source = view?.source;
+  const canSignOff = canAct && view?.state === "awaiting_client_signoff" && view.canClientSignOff;
+  const agreement = useSignoffAgreement(projectId, Boolean(canRead && (view?.clientSignoff || view?.previousClientSignoff)), source?.sourceDigest);
   if (!canRead || query.isPending) return null;
   if (query.isError) return <div role="status">
     <p>Design signoff could not be loaded.</p>
     <Button variant="secondary" onClick={() => void query.refetch()}>Retry design signoff</Button>
   </div>;
-  const view = query.data;
-  if (view.state === "awaiting_client_approval" && !view.previousClientSignoff) return null;
-  const source = view.source;
+  if (!view) return null;
+  if (["awaiting_client_approval", "awaiting_designer_renders"].includes(view.state) && !view.previousClientSignoff) return null;
   const signoff = view.clientSignoff;
   return <Surface as="section" className="design-signoff" aria-labelledby={titleId}>
     <h3 id={titleId}>Client design signoff</h3>
-    {source ? <p>Approved design version {source.designPlanVersion}
+    {view.state === "awaiting_client_signoff" ? <p role="status">Awaiting Client signoff</p> : null}
+    {source ? <p>Design version {source.designPlanVersion}
       {source.designScopeRevision === null ? null : <> · Scope revision {source.designScopeRevision}</>}</p> : null}
-    {signoff ? <p role="status">Client signoff recorded on <time dateTime={signoff.signedAt}>{formatSignoffTime(signoff.signedAt)}</time>.</p>
-      : view.state === "signed_off" ? <p role="status">Designer signoff has already been recorded for this approved design.</p>
-      : canAct && view.canClientSignOff && source ? <ClientSignoffForm
+    {agreement.data && !agreement.isError ? <AcceptedAgreements projectId={projectId} accepted={agreement.data.accepted} /> : null}
+    {signoff ? <p role="status">Client design approval recorded on <time dateTime={signoff.signedAt}>{formatSignoffTime(signoff.signedAt)}</time>.</p>
+      : view.state === "signed_off" ? <p role="status">Designer signoff has already been recorded for this design.</p>
+      : canSignOff && source ? <ClientSignoffForm
         key={`${projectId}:${user.id}:${source.reviewRoundId}:${source.designLifecycleVersion}:${source.sourceDigest}`}
         projectId={projectId} actorId={user.id} source={source} disabled={query.isFetching}
         onRecorded={next => {
           queryClient.setQueryData<ClientDesignSignoffView>(queryKey, current =>
             current?.source?.sourceDigest === source.sourceDigest &&
             current.source.designLifecycleVersion === source.designLifecycleVersion ? next : current);
-          void refreshEstimateCollaboration(queryClient).catch(() => undefined);
+          void Promise.all([refreshEstimateCollaboration(queryClient),
+            queryClient.invalidateQueries({ queryKey: signoffAgreementKey(projectId) })]).catch(() => undefined);
         }}
         onRefresh={() => void query.refetch()} />
       : view.blockers[0] ? <p role="status">{view.blockers[0].message}</p> : null}
@@ -115,7 +130,7 @@ function ClientSignoffForm({ projectId, actorId, source, disabled, onRecorded, o
       onChange={event => setConfirmed(event.target.checked)} />I confirm this approved design is ready for Designer signoff.</label>
     {error ? <p role="alert">{error}</p> : null}
     <div className="design-signoff__actions">
-      {blocked ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => { setBlocked(false); onRefresh(); }}>Refresh design signoff</Button>
+      {blocked ? <Button type="button" variant="secondary" onClick={() => { setBlocked(false); onRefresh(); }}>Refresh design signoff</Button>
         : <Button type="submit" busy={mutation.isPending} disabled={disabled || !confirmed}>{uncertain ? "Retry saved signoff" : "Sign off on design"}</Button>}
     </div>
   </form>;

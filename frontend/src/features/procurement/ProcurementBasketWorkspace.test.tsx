@@ -139,7 +139,7 @@ function install(initialEnquiry: BasketEnquiry | null = null) {
 async function renderWorkspace(onClient?: (client: QueryClient) => void) {
   function CaptureClient() { const client = useQueryClient(); onClient?.(client); return null; }
   const rendered = renderWithQuery(<MemoryRouter initialEntries={["/procurement/projects/project-one"]}><CaptureClient /><ProcurementBasketWorkspace projectId="project-one" projectName="Aurora Villa" projectSourceStale={false} currentEstimate={{ estimateId: "estimate-one", estimateVersion: 2 }} /></MemoryRouter>);
-  await userEvent.click(await screen.findByRole("button", { name: "By execution mode" }));
+  await screen.findByRole("heading", { name: "Main baskets" });
   return rendered;
 }
 
@@ -313,7 +313,6 @@ describe("Procurement basket workspace", () => {
     const user = userEvent.setup();
     try {
       render(<QueryClientProvider client={client}><MemoryRouter><ProjectReturn /></MemoryRouter></QueryClientProvider>);
-      await user.click(await screen.findByRole("button", { name: "By execution mode" }));
       await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
       expect(await screen.findByText("₹75.00")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Leave project" }));
@@ -323,7 +322,6 @@ describe("Procurement basket workspace", () => {
       await waitFor(() => expect(within(table).getByText("₹85.00")).toBeVisible());
       expect(within(table).getByText("₹93.50")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Projects" }));
-      await user.click(await screen.findByRole("button", { name: "By execution mode" }));
       expect(within(await screen.findByRole("button", { name: /Open Painting in /i })).getByText("₹93.50")).toBeVisible();
     } finally {
       client.clear();
@@ -353,6 +351,43 @@ describe("Procurement basket workspace", () => {
     expect(screen.getByText("Incomplete", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
     expect(screen.getByRole("button", { name: /Review mode for False Ceiling Painting/u })).toBeDisabled();
   });
+  it("shows the read-only Designer base for Custom lines and allows editing a Standard line", async () => {
+    access.manageBaseRate = true;
+    install();
+    const standard = { ...detail.lines[0]!, mode: executionMode };
+    const custom = { ...standard, sourceLineItemKey: "room-one:custom-one", mainLineName: "Custom ceiling",
+      customizationType: "custom" as const, baseUnitRatePaise: 200_000,
+      mode: { ...executionMode, decision: { ...executionMode.decision!, sourceLineItemKey: "room-one:custom-one" },
+        preview: { ...executionMode.preview!, baseCostPaise: 400_000, adjustedCostPaise: 440_000 } } };
+    const missing = { ...custom, sourceLineItemKey: "room-one:custom-two", mainLineName: "Custom panel", baseUnitRatePaise: null,
+      mode: { ...executionMode, state: "unavailable" as const, decision: null, preview: null,
+        options: [], issues: [{ code: "CUSTOM_COST_APPROVAL_REQUIRED", message: "Designer cost approval is unavailable." }] } };
+    const mixedDetail = { ...detail, includedLineCount: 3, readyLineCount: 2, boqReady: false, workingTotalComplete: false,
+      lines: [standard, custom, missing] };
+    server.use(
+      http.get("/api/v1/procurement/projects/project-one/baskets", () => HttpResponse.json({ data: groupedList([mixedDetail], [null], "sub_vendor") })),
+      http.get("/api/v1/procurement/projects/project-one/baskets/basket-painting", () => HttpResponse.json({ data: mixedDetail }))
+    );
+
+    const user = userEvent.setup();
+    await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in Sub-vendor/i }));
+    const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
+    const customRow = within(table).getByRole("rowheader", { name: /^Custom ceiling Custom/u }).closest("tr")!;
+    const missingRow = within(table).getByRole("rowheader", { name: /^Custom panel Custom/u }).closest("tr")!;
+    expect(within(customRow).getByRole("cell", { name: "₹2,000.00 Designer-approved" })).toBeVisible();
+    expect(within(customRow).getByText("₹4,400.00")).toBeVisible();
+    expect(within(customRow).queryByRole("button", { name: /Edit base amount/iu })).not.toBeInTheDocument();
+    expect(within(missingRow).getAllByRole("cell", { name: "Unavailable" })).toHaveLength(2);
+    expect(within(missingRow).getByText("Designer cost approval is unavailable.")).toBeVisible();
+    expect(within(missingRow).queryByText("Designer-approved")).not.toBeInTheDocument();
+    expect(within(missingRow).queryByRole("button", { name: /Edit base amount/iu })).not.toBeInTheDocument();
+    const edit = await within(table).findByRole("button", { name: "Edit base amount for Primer coat" });
+    edit.focus();
+    await user.keyboard("{Enter}");
+    expect(within(table).getByRole("textbox", { name: "Base amount for Primer coat (₹/sq-ft)" })).toHaveFocus();
+  });
+
   it("saves, updates, and clears a project Base amount with server-refreshed totals", async () => {
     access.manageBaseRate = true;
     const { writes } = installExecutionRate();
@@ -638,7 +673,7 @@ describe("Procurement basket workspace", () => {
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
-  it("preserves PMC intent, saved quantity and cost despite a legacy Standard suggestion", async () => {
+  it("keeps the approved quantity visible when a stale calculation uses a different quantity", async () => {
     install();
     const savedBasket = { ...basket, classification: "standard" as const, automaticSubVendor: true,
       adjustedCostPaise: 22_500,
@@ -660,8 +695,9 @@ describe("Procurement basket workspace", () => {
     const scope = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     const lineRow = within(scope).getByRole("rowheader", { name: /Primer coat/u }).closest("tr")!;
     expect(within(lineRow).getByText("PMC · Vendor handoff")).toBeVisible();
-    expect(within(lineRow).getByText("3")).toBeVisible();
-    expect(within(lineRow).getByText("₹225.00")).toBeVisible();
+    expect(within(lineRow).getByText("2")).toBeVisible();
+    expect(within(lineRow).queryByText("3")).not.toBeInTheDocument();
+    expect(within(lineRow).queryByText("₹225.00")).not.toBeInTheDocument();
     expect(within(lineRow).queryByText("₹150.00")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Sub-vendor" })).not.toBeInTheDocument();
   });

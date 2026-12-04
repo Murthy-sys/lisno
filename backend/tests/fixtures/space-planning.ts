@@ -12,11 +12,11 @@ export function spacePlanningFixture() {
   project.clientId = users.client!.id;
   project.assignedDesignerIds = [users.designer!.id];
   project.designWorkflowStages = createProjectDesignWorkflow(project.id);
-  seed.estimateSummaries = [{ id: "space-estimate", leadId: "space-lead", projectId: project.id, status: "client_approved", version: 4, subtotal: 1000, gst: 0, total: 1000, approvedBaseline: null, clientReview: null, assignedAdminId: null, clientDecisionAt: SPACE_NOW, clientDecisionSource: "client_portal", createdAt: SPACE_NOW, updatedAt: SPACE_NOW, rooms: [], lineItems: [] }];
+  seed.estimateSummaries = [{ id: "space-estimate", leadId: "space-lead", projectId: project.id, designPlanDesignerId: users.designer!.id, status: "client_approved", version: 4, subtotal: 1000, gst: 0, total: 1000, approvedBaseline: null, clientReview: null, assignedAdminId: null, clientDecisionAt: SPACE_NOW, clientDecisionSource: "client_portal", createdAt: SPACE_NOW, updatedAt: SPACE_NOW, rooms: [], lineItems: [] }];
   const source: WorkflowDesignPlanData = {
     estimateId: "space-estimate", projectId: project.id, designPlanStatus: "approved", designPlanVersion: 2,
     approvedAt: SPACE_NOW, approvedById: users.client!.id, approvalSource: "client_portal", frozenAt: SPACE_NOW,
-    rounds: [{ id: "space-round", estimateId: "space-estimate", projectId: project.id, designPlanVersion: 2, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: users.client!.id, decidedByRole: "client", decidedAt: SPACE_NOW, submittedRevisionIds: ["revision-a", "revision-b"] }],
+    rounds: [{ id: "space-round", estimateId: "space-estimate", projectId: project.id, designPlanVersion: 2, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: users.client!.id, decidedByRole: "client", decidedAt: SPACE_NOW, reviewContent: "renders", submittedRevisionIds: ["revision-a", "revision-b"] }],
     drawings: ["a", "b"].map(id => ({ id: `drawing-${id}`, revisions: [{ id: `revision-${id}`, revisionNumber: 2, reviewStatus: "approved", reviewerId: users.client!.id, reviewedAt: SPACE_NOW }] })), openFeedback: 0
   };
   const state = emptyDesignWorkflowState(project.id);

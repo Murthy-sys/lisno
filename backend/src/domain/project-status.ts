@@ -4,11 +4,11 @@ import type { ProjectPendingAction, ProjectStatusPerson, ProjectStatusSummary } 
 import type { ProjectCompletionSummary } from "./project-completion.js";
 import type { ChatEstimateSource, ChatWorkflowSource } from "../repositories/project-chat.js";
 import type { ProjectRecord } from "../repositories/types.js";
-import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowDesignStartAt, workflowFurnitureRoomReady, workflowIsPaused, workflowKickoffFurnitureBlocker, workflowStageHistoricalPrerequisiteBlockers, workflowStagePrerequisiteBlockers, workflowSubmissionBlockers, type DesignWorkflowState } from "./design-workflow-state.js";
+import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowDesignStartAt, workflowFurnitureRoomReady, workflowIsPaused, workflowKickoffFurnitureBlocker, workflowStageHistoricalPrerequisiteBlockers, workflowSubmissionBlockers, type DesignWorkflowState } from "./design-workflow-state.js";
 import { createProjectDesignWorkflow, type DesignStageType } from "./design-workflow.js";
 import { projectWorkflowBlueprints } from "./project-workflow.js";
 import type { Role } from "./roles.js";
-import type { WorkflowSpacePlanningSource } from "./workflow-space-planning.js";
+import { matchesSpacePlanningCompletion, type WorkflowSpacePlanningSource } from "./workflow-space-planning.js";
 import { effectiveCommercialStatus, isEstimationWorkflowVersion } from "./estimation-lifecycle.js";
 import type { QuotationApprovalResolution } from "../services/quotation-approval-state.service.js";
 import type { DesignerHandoffView } from "../contracts/designer-assignment.js";
@@ -80,7 +80,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   const salesIds = project.assignedEstimatorId ? [project.assignedEstimatorId] : salesCandidates.length === 1 ? salesCandidates : [];
   const designerIds = quotation ? [project.primaryDesignerId, ...(project.secondaryDesignerIds ?? [])] : [...project.assignedDesignerIds, project.initiatingDesignerId];
   const clientIds = [project.clientId];
-  const add = (key: string, source: string, action: string, role: Role, ids: readonly (string | null | undefined)[], extra: Partial<Pick<ProjectPendingAction, "state" | "scheduledAt" | "deadlineAt" | "blocker">> = {}, eligibleRoles: readonly Role[] = [role], resolvedPeople?: readonly ProjectStatusPerson[]) => {
+  const add = (key: string, source: string, action: string, role: Role, ids: readonly (string | null | undefined)[], extra: Partial<Pick<ProjectPendingAction, "state" | "scheduledAt" | "deadlineAt" | "blocker" | "stageLabel">> = {}, eligibleRoles: readonly Role[] = [role], resolvedPeople?: readonly ProjectStatusPerson[]) => {
     const assigned = resolvedPeople ? [...resolvedPeople] : people(eligibleRoles, ids);
     const item: ProjectPendingAction = {
       id: `${project.id}:${source}`, stageKey: key, stageLabel: stageLabel(key), action,
@@ -131,7 +131,9 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
       (lifecycle && project.estimationWorkflowVersion !== lifecycle.workflowVersion) ||
       (estimate && commercial.estimateVersion !== (lifecycle ? approval?.estimateVersion ?? estimate.version : commercial.state === "approved" ? Math.max(1, estimate.version - 1) : estimate.version))) return unavailable("estimate_approval");
 
-  if (project.completionAuthority === "vendor_client" && commercial.state !== "approved" && !quotationApproval?.currentQuotationApproved &&
+  const pendingQuotationRevision = Boolean(quotation?.preApproval && quotationApproval?.requiresClientReapproval &&
+    ["revision_draft", "revision_pending_client", "revision_changes_requested"].includes(quotationApproval.quotationApprovalState));
+  if (project.completionAuthority === "vendor_client" && commercial.state !== "approved" && !quotationApproval?.currentQuotationApproved && !pendingQuotationRevision &&
       (input.execution?.hasApprovedOrder || input.participants.some(person => person.role === "vendor"))) return unavailable("estimate_approval");
 
   if (quotation && !quotationApproval?.currentQuotationApproved) {
@@ -227,9 +229,7 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
     const approval = planning.spacePlanningApproval;
     const matchingEvents = workflow.history.filter(event => event.action === "space_planning_complete" && event.stageId === planningStageId && event.at === planning.completedAt);
     const confirmation = matchingEvents[0];
-    if (!approval || matchingEvents.length !== 1 || confirmation?.actorId !== project.clientId || confirmation.actorRole !== "client" || confirmation.onBehalfOfClient ||
-        confirmation.data?.estimateId !== approval.estimateId || confirmation.data?.designPlanVersion !== approval.designPlanVersion ||
-        confirmation.data?.reviewRoundId !== approval.reviewRoundId || confirmation.data?.completedAt !== planning.completedAt) return unavailable("space_planning_tentative_look_feel");
+    if (!approval || matchingEvents.length !== 1 || !matchesSpacePlanningCompletion(confirmation!, approval, planning.completedAt, project.clientId ?? undefined)) return unavailable("space_planning_tentative_look_feel");
   }
   const isPaused = workflowIsPaused(workflow);
   let current: DesignStageType = "space_planning_tentative_look_feel";
@@ -334,30 +334,37 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
       result.currentStage = null;
       return finish();
     }
-    if (!planning.completedAt) {
-      const key = "space_planning_tentative_look_feel";
-      if (!designStatus || designStatus === "pending_assignment") {
-        addDesignAssignment();
-      } else if (["assigned", "in_progress", "changes_requested"].includes(designStatus)) {
-        if (!design || design.entryBlockingReasons.length) return unavailable(key);
-        if (!isPaused) add(key, `estimate:${estimate.id}:prepare-design`, designStatus === "changes_requested" ? "Revise the Design plan and submit it again for Client review." : current === "existing_furniture_dimensions" ? "Prepare and upload the Design plan while furniture confirmation is in progress." : "Prepare and submit the Design plan for Client review.", "designer", [estimate.designPlanDesignerId]);
-      } else if (designStatus === "ready_for_client") {
-        if (!design || design.entryBlockingReasons.length) return unavailable(key);
-        add(key, `estimate:${estimate.id}:design-review:${design.reviewRoundId}`, "Review and approve the submitted Design plan or request changes.", "client", clientIds);
-      } else if (designStatus === "approved") {
-        if (!design?.readyForCompletion) return unavailable(key);
-        if (workflowEnabled && !isPaused && workflowStagePrerequisiteBlockers(workflow, key).length === 0) add(key, `design:${design.reviewRoundId}:acknowledge`, "Acknowledge the approved Design plan and complete the design workflow stage.", "client", clientIds);
-      } else return unavailable(key);
-    } else if (!design?.readyForCompletion || planning.spacePlanningApproval?.estimateId !== estimate.id || planning.spacePlanningApproval.designPlanVersion !== design.designPlanVersion || planning.spacePlanningApproval.reviewRoundId !== design.reviewRoundId) return unavailable("space_planning_tentative_look_feel");
+    const key = "space_planning_tentative_look_feel";
+    if (!designStatus || designStatus === "pending_assignment") {
+      addDesignAssignment();
+    } else if (["assigned", "in_progress", "changes_requested"].includes(designStatus)) {
+      if (!design || design.entryBlockingReasons.length) return unavailable(key);
+      if (!isPaused) add(key, `estimate:${estimate.id}:prepare-design`, designStatus === "changes_requested" ? "Revise the Design plan and submit it again for Client review." : design.reviewStatus === "draft_renders" ? "Create and submit final renders for Client review." : current === "existing_furniture_dimensions" ? "Prepare and upload the Design plan while furniture confirmation is in progress." : "Prepare and submit the Design plan for Client review.", "designer", [estimate.designPlanDesignerId]);
+    } else if (designStatus === "ready_for_client") {
+      const layoutReview = design?.reviewStatus === "awaiting_client_layout_review";
+      const submittedAt = layoutReview ? design?.layoutSubmittedAt : design?.submittedAt;
+      if (!design || (!layoutReview && design.reviewStatus !== "awaiting_client_render_approval") || !recordedDate(submittedAt) ||
+        Date.parse(submittedAt!) > Date.parse(input.serverNow) || design.entryBlockingReasons.length) return unavailable(key);
+      if (current === key) result.currentStage = null;
+      const stageLabel = layoutReview ? "Awaiting Client layout review" : "Awaiting Client render review";
+      add(key, `estimate:${estimate.id}:design-review:${design.reviewRoundId}`, `${stageLabel}.`, "client", clientIds, { stageLabel });
+    } else if (designStatus === "approved") {
+      if (!design?.readyForCompletion || design.portalApproverId !== undefined && design.portalApproverId !== project.clientId) return unavailable(key);
+      if (design.submittedAt) result.currentStage = null;
+      else if (planning.completedAt && (planning.spacePlanningApproval?.estimateId !== estimate.id || planning.spacePlanningApproval.designPlanVersion !== design.designPlanVersion || planning.spacePlanningApproval.reviewRoundId !== design.reviewRoundId)) return unavailable(key);
+    } else return unavailable(key);
   }
 
   if (project.status !== "completed" && estimate.designPlanStatus === "approved" && input.design?.readyForCompletion && !input.designSignoff?.procurementAllowed) {
     const earlierActions = result.pendingActions;
     result.pendingActions = [];
     result.currentStage = null;
-    if (input.designSignoff?.state === "awaiting_client_signoff") {
+    if (input.designSignoff?.state === "awaiting_designer_renders") {
+      if (!isPaused) add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:prepare-renders`,
+        "Create and submit final renders for Client review.", "designer", [estimate.designPlanDesignerId], { stageLabel: "Designer to submit renders" });
+    } else if (input.designSignoff?.state === "awaiting_client_signoff") {
       add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:client-signoff`,
-        "Sign off on the approved design.", "client", clientIds);
+        "Awaiting Client signoff on the approved design.", "client", clientIds, { stageLabel: "Awaiting Client signoff" });
     } else {
       add("space_planning_tentative_look_feel", `design:${input.design.reviewRoundId}:designer-signoff`,
         "Sign off the Client-approved design before Procurement proceeds.", "designer", [estimate.designPlanDesignerId],

@@ -23,7 +23,8 @@ export function DesignSignoffNotice({ view, projectId }: { view?: DesignSignoffV
   if (designSignoffAllowed(view, projectId)) return null;
   const valid = view?.projectId === projectId ? view : null;
   const titles: Partial<Record<DesignSignoffView["state"], string>> = {
-    awaiting_client_approval: "Awaiting Client design approval",
+    awaiting_client_approval: "Awaiting Client design review",
+    awaiting_designer_renders: "Awaiting Designer renders",
     awaiting_client_signoff: "Awaiting Client signoff",
     source_issue: "Design source needs review"
   };
@@ -93,8 +94,8 @@ function SignoffForm({ projectId, actorId, view, disabled = false, onRefresh }: 
   return <Surface as="section" className="design-signoff" aria-labelledby={`${id}-title`}>
     <div><p className="eyebrow">Design release</p><h2 id={`${id}-title`}>Designer signoff</h2></div>
     <p>The responsible designer confirms the Client-approved design is ready for Procurement.</p>
-    {current?.clientApproval ? <p>Client design approval recorded {at(current.clientApproval.at)}{current.clientApproval.actorName ? ` by ${current.clientApproval.actorName}` : ""}.</p> : null}
-    {source ? <p>Approved design version {source.designPlanVersion}</p> : null}
+    {current?.clientSignoff ? <p>Client design approval recorded {at(current.clientSignoff.signedAt)}.</p> : null}
+    {source ? <p>Design version {source.designPlanVersion}</p> : null}
     <DesignSignoffNotice view={current} projectId={projectId} />
     {current?.signoff ? <div className="design-signoff__record"><h3>{current.state === "signed_off" ? "Design signed off" : "Previous designer signoff"}</h3><p>Design version {current.signoff.designPlanVersion} · {current.signoff.signerName} · {at(current.signoff.signedAt)}</p>{current.signoff.note ? <p>{current.signoff.note}</p> : null}</div> : null}
     {signingAvailable && !saved ? <form onSubmit={event => void submit(event)} className="design-signoff__form">

@@ -55,6 +55,9 @@ export function DesignerEstimateChangeDrawer({ leadId, projectId, estimateId, on
     !draft.estimation.editClosedAt && Number.isSafeInteger(draft.version) &&
     (Boolean(draft.designerDraftContext) || approvalState === "revision_draft" || approvalState === "revision_changes_requested");
   const savedContext = canResume ? draft?.designerDraftContext : undefined;
+  const feeChangeReason = draft?.furnitureVisitFeeChange === "added" ? "Client requested Lisno furniture measurement assistance."
+    : draft?.furnitureVisitFeeChange === "removed" ? "Client withdrew Lisno furniture measurement assistance." : "";
+  const resumeReason = reason.trim() || feeChangeReason;
 
   async function requestExit(destination: "chooser" | "close") {
     if (closeInProgress.current) return;
@@ -114,10 +117,10 @@ export function DesignerEstimateChangeDrawer({ leadId, projectId, estimateId, on
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!reason.trim()}>Continue</Button>
         {canResume ? <Button ref={reviewButton} type="button" variant="secondary" onClick={() => setReviewVersion(draft?.version)}>Review saved draft</Button> : null}
-        {canResume && (savedContext || reason.trim()) ? <Button type="button" variant="secondary" onClick={() => {
+        {canResume && (savedContext || resumeReason) ? <Button type="button" variant="secondary" onClick={() => {
           setChange(savedContext
             ? { mode: savedContext.mode, reason: savedContext.reason, resume: true, resumeLineId: savedContext.lineId, resumeVersion: draft?.version }
-            : { mode: "edit", reason: reason.trim(), resume: true, resumeVersion: draft?.version });
+            : { mode: "edit", reason: resumeReason, resume: true, resumeVersion: draft?.version });
         }}>Resume draft</Button> : null}
       </div>
     </form>}

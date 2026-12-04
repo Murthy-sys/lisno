@@ -1,3 +1,4 @@
+import { SignoffPaymentHistory } from "../workflow/SignoffPaymentPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { ProjectChatNavigation } from "../messages";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectCompletionControl, ProjectFinancePanel, type ProjectFinanceExpectedSource } from "../finance/ProjectFinancePanel";
 import { ProjectWorkflowSnapshot } from "../finance/FinanceProjectWorkflowControl";
+import { SignedOffAgreementDocuments } from "../workflow/SignoffAgreementPanel";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
 import { VendorWorkProgressPanel } from "../workflow/VendorWorkProgressPanel";
 import { canAssignProjectDesigner, formatWorkflowLabel, isDesignerAssignmentPending } from "./adminProjectPresentation";
@@ -161,6 +163,16 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
         canAssignDesigner={permissions.canAssignDesigner} canAssignWorkers={permissions.canAssignWorkers}
         canManageProjectManager={permissions.canManageProjectManager} /> : null}
     </div>
+
+    {hasFrontendPermission(auth.authorization, "projects.signoff_agreement.read") ? <details className="admin-project-simple__tools ui-expansion-panel">
+      <summary className="ui-expansion-trigger">Supporting Documents</summary>
+      <SignedOffAgreementDocuments projectId={project.id} />
+    </details> : null}
+
+    {hasFrontendPermission(auth.authorization, "projects.signoff_payments.read") ? <details className="admin-project-simple__tools ui-expansion-panel">
+      <summary className="ui-expansion-trigger">Client payments</summary>
+      <SignoffPaymentHistory projectId={project.id} staff />
+    </details> : null}
 
     {tools.length ? <details className="admin-project-simple__tools ui-expansion-panel" open={toolsOpen} onToggle={event => setToolsOpen(event.currentTarget.open)}>
       <summary className="ui-expansion-trigger">More project tools</summary>

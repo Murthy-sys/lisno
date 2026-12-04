@@ -13,13 +13,17 @@ export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
   ProcurementLifecycleView: { type: "object", additionalProperties: true, description: "Current authorized project projection with server-derived blockers, allowedActions, immutable lineage and version/sourceDigest. Missing historical payment coverage is null, never a fabricated zero. Reads do not create records." },
   ProcurementLifecycleBlocker: { type: "object", required: ["code","message","tab"], properties: { code: id, message: { type: "string" }, tab: { type: "string", enum: ["vendors","payments","progress","handover","signoff"] }, entityId: id } },
   ProcurementLifecycleEvidenceUpload: { type: "object", required: ["entityId","purpose"], properties: { entityId: id, purpose: { type: "string", enum: ["payment","inspection","handover"] }, mediaFiles: { type: "array", maxItems: 12, items: { type: "string", format: "binary" } }, file: { type: "string", format: "binary" } }, description: "Authenticated project/record-bound evidence. File signatures and limits are checked; no public storage URL is returned." },
-  ProcurementLifecycleNotificationRead: { type: "object", additionalProperties: false, properties: {} }
+  ProcurementLifecycleNotificationRead: { type: "object", additionalProperties: false, properties: {} },
+  ProcurementInspectionScheduleCommand: { type: "object", additionalProperties: false,
+    required: ["expectedVersion", "sourceDigest", "idempotencyKey", "intervalDays", "ownerId", "reason"],
+    properties: { ...envelope, intervalDays: { type: "integer", enum: [2, 3] }, ownerId: id, reason: { type: "string", minLength: 3, maxLength: 2000 } } }
 };
 export const PROCUREMENT_LIFECYCLE_REQUESTS: Record<string, unknown> = {
   "POST /procurement/projects/:projectId/lifecycle/setup": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/policy": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/reviews/actions": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/inspection-plan": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule": { required: true, content: { "application/json": { schema: ref("ProcurementInspectionScheduleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/inspections": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/inspections/:inspectionId/corrections": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/findings": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
@@ -65,6 +69,7 @@ export const PROCUREMENT_LIFECYCLE_RESPONSES: Record<string, string> = {
   "POST /procurement/projects/:projectId/lifecycle/policy": "ProcurementLifecycleView",
   "POST /procurement/projects/:projectId/lifecycle/reviews/actions": "ProcurementLifecycleView",
   "POST /procurement/projects/:projectId/lifecycle/inspection-plan": "ProcurementLifecycleView",
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule": "ProcurementLifecycleView",
   "POST /procurement/projects/:projectId/lifecycle/inspections": "ProcurementLifecycleView",
   "POST /procurement/projects/:projectId/lifecycle/inspections/:inspectionId/corrections": "ProcurementLifecycleView",
   "POST /procurement/projects/:projectId/lifecycle/findings": "ProcurementLifecycleView",

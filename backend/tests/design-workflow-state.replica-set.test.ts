@@ -1,3 +1,4 @@
+import { CLIENT_KICKOFF_SECTIONS } from "../src/contracts/client-kickoff-fields.js";
 import { LeadModel } from "../src/models/Lead.js";
 import { createSalesDesignHandoffService } from "../src/services/sales-design-handoff.service.js";
 import { acknowledgedHandoffFixture, handoffAnswers } from "./helpers/sales-design-handoff.js";
@@ -159,15 +160,45 @@ describe("Mongo operational workflow state", () => {
     expect(internal).toMatchObject({ proof: null, data: { salesDesignHandoff: { estimateId, version: 2 } } });
     await expect(workflow.proof(client, PROJECT_ID, internal.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await chooseExecution(workflow, client, stages, 2);
-    const clientView = await createProjectService(repository, audit, () => DAY_TWO).designWorkflow(client, PROJECT_ID);
-    const clientKickoff = clientView.projectStages!.find(stage => stage.type === "client_kickoff")!.operational!;
+    const projects = createProjectService(repository, audit, () => DAY_TWO);
+    const clientKickoffFor = async (actor: typeof client) => (await projects.designWorkflow(actor, PROJECT_ID))
+      .projectStages!.find(stage => stage.type === "client_kickoff")!.operational!;
+    const clientKickoff = await clientKickoffFor(client);
     expect(clientKickoff.digitalHandoff).toEqual({ eventId: internal.id });
     expect(clientKickoff.submittedDocument).toBeUndefined();
-    const confirmation: WorkflowActionInput = { action: "client_kickoff_complete", stageId: stages.find(stage => stage.type === "client_kickoff")!.id,
+    expect(clientKickoff.clientKickoffChecklist).toBeUndefined();
+    const stageId = stages.find(stage => stage.type === "client_kickoff")!.id;
+    const confirmation: WorkflowActionInput = { action: "client_kickoff_complete", stageId,
       expectedVersion: 3, idempotencyKey: "digital-client-kickoff", data: { confirmedHandoffEventId: "stale" }, note: "" };
-    await expect(workflow.act(client, PROJECT_ID, confirmation, null)).rejects.toMatchObject({ code: "KICKOFF_HANDOFF_CONFIRMATION_REQUIRED" });
-    await expect(workflow.act(client, PROJECT_ID, { ...confirmation, data: { confirmedHandoffEventId: internal.id } }, null)).resolves.toMatchObject({ version: 4 });
-    expect((await repository.findDesignWorkflowState(PROJECT_ID))!.history.at(-1)).toMatchObject({ data: { confirmedHandoffEventId: internal.id }, proof: null });
+    await expect(workflow.act(client, PROJECT_ID, confirmation, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED", message: expect.stringContaining("checklist sign-off") });
+
+    const draft: WorkflowActionInput = { action: "client_kickoff_checklist_save", stageId,
+      expectedVersion: 3, idempotencyKey: "kickoff-checklist-draft", data: { answers: { kickoff_mode: "Phone" }, acknowledge: false }, note: "" };
+    await expect(workflow.act(client, PROJECT_ID, draft, null)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(workflow.act(foreignDesigner, PROJECT_ID, draft, null)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(workflow.act(designer, PROJECT_ID, draft, null)).resolves.toMatchObject({ version: 4, replayed: false });
+    await expect(workflow.act(designer, PROJECT_ID, draft, null)).resolves.toMatchObject({ version: 4, replayed: true });
+    expect((await clientKickoffFor(designer)).clientKickoffChecklist).toMatchObject({ version: 1, answers: { kickoff_mode: "Phone" }, canEdit: true });
+    expect((await clientKickoffFor(client)).clientKickoffChecklist).toBeUndefined();
+
+    const answers = Object.fromEntries(CLIENT_KICKOFF_SECTIONS.flatMap(section => section.fields.filter(field => !field.requiredWhenPending).map(field =>
+      [field.key, field.kind === "boolean" ? Boolean(field.mustBeYes) : field.kind === "date" ? "2026-12-10" : field.kind === "multi" ? [field.options![0]] : field.options![0]])));
+    const sign: WorkflowActionInput = { ...draft, expectedVersion: 4, idempotencyKey: "kickoff-checklist-sign",
+      data: { answers: { ...answers, call_remarks: "Designer-only note", up_site_photos: "Pending" }, acknowledge: true } };
+    await expect(workflow.act(designer, PROJECT_ID, { ...sign, expectedVersion: 3 }, null)).rejects.toMatchObject({ code: "WORKFLOW_VERSION_CONFLICT" });
+    await expect(workflow.act(designer, PROJECT_ID, sign, null)).rejects.toMatchObject({ code: "INVALID_CLIENT_KICKOFF_CHECKLIST", fields: { uploads_due_date: expect.any(String) } });
+    const validSign = { ...sign, data: { ...sign.data, answers: { ...(sign.data.answers as object), uploads_due_date: "2026-12-05" } } };
+    await expect(workflow.act(designer, PROJECT_ID, { ...validSign, data: { ...validSign.data, answers: { ...validSign.data.answers, dm_attended: false } } }, null))
+      .rejects.toMatchObject({ code: "INVALID_CLIENT_KICKOFF_CHECKLIST", fields: { dm_attended: expect.stringContaining("must be Yes") } });
+    await expect(workflow.act(designer, PROJECT_ID, validSign, null)).resolves.toMatchObject({ version: 5 });
+    await expect(workflow.act(designer, PROJECT_ID, { ...validSign, expectedVersion: 5, idempotencyKey: "kickoff-checklist-resign" }, null)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    expect((await clientKickoffFor(client)).clientKickoffChecklist).toEqual({ version: 2, designerSignedAt: DAY_TWO.toISOString(), clientAcknowledgedAt: null });
+    expect((await clientKickoffFor(designer)).clientKickoffChecklist).toMatchObject({ version: 2, header: { handoffSignedAt: DAY_TWO.toISOString() }, answers: { call_remarks: "Designer-only note" }, canEdit: false });
+    await expect(workflow.act(client, PROJECT_ID, { ...confirmation, expectedVersion: 5, data: { confirmedHandoffEventId: internal.id, checklistVersion: 1 } }, null)).rejects.toMatchObject({ code: "CLIENT_KICKOFF_CHECKLIST_CHANGED" });
+    await expect(workflow.act(client, PROJECT_ID, { ...confirmation, expectedVersion: 5, data: { ...confirmation.data, checklistVersion: 2 } }, null)).rejects.toMatchObject({ code: "KICKOFF_HANDOFF_CONFIRMATION_REQUIRED" });
+    await expect(workflow.act(client, PROJECT_ID, { ...confirmation, expectedVersion: 5, data: { confirmedHandoffEventId: internal.id, checklistVersion: 2 } }, null)).resolves.toMatchObject({ version: 6 });
+    expect((await repository.findDesignWorkflowState(PROJECT_ID))!.history.at(-1)).toMatchObject({ data: { confirmedHandoffEventId: internal.id, checklistVersion: 2 }, proof: null });
+    expect((await clientKickoffFor(client)).clientKickoffChecklist).toEqual({ version: 2, designerSignedAt: DAY_TWO.toISOString(), clientAcknowledgedAt: DAY_TWO.toISOString() });
   });
 
   it("serializes version-zero concurrent confirmations, preserves empty stages and hides history by default", async () => {
@@ -590,6 +621,20 @@ describe("Mongo furniture dimensions review", () => {
     expect(await AiEstimatorKnowledgeDisplayOrderSequenceModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
   });
+  it("persists a built-in linear unit without touching the catalogue", async () => {
+    const f = await ready();
+    const before = await AiEstimatorKnowledgeUomModel.findById("uom-cm").lean();
+    const data = { rooms: [{ roomId: "workflow-room", items: [
+      { estimateItemId: "workflow-room-item", measurementType: "dimensions", dimensionUnit: "ft", length: 6.25, width: 3, height: 2.5 }
+    ] }] };
+    await f.service.act(f.designer, PROJECT_ID, { ...f.input, data }, PROOF);
+    const saved = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
+    const room = saved.stages.existing_furniture_dimensions!.rooms![0]!;
+    expect(room.dimensions?.items).toEqual([{ id: "workflow-room-item", estimateItemId: "workflow-room-item",
+      name: "CUSTOM — Existing item", measurementType: "dimensions", length: 6.25, width: 3, height: 2.5, unit: "ft" }]);
+    expect(saved.history[0]!.data).toEqual({ rooms: [{ roomId: "workflow-room", items: room.dimensions!.items }] });
+    expect(await AiEstimatorKnowledgeUomModel.findById("uom-cm").lean()).toEqual(before);
+  });
   it.each(["inactive", "archived", "deleted"])("retains pending measurement snapshots after the UOM is %s and can approve them without re-reading the catalog", async status => {
     const f = await ready();
     await f.service.act(f.designer, PROJECT_ID, f.input, PROOF);
@@ -616,7 +661,7 @@ describe("Mongo furniture dimensions review", () => {
     const replacement = structuredClone(f.input.data) as { rooms: Array<{ items: Array<{ uomId: string }> }> }; replacement.rooms[0]!.items[0]!.uomId = added.uom.id;
     await f.service.act(f.designer, PROJECT_ID, { ...f.input, expectedVersion: saved.version, idempotencyKey: "new-uom-correction", data: replacement }, PROOF);
     const corrected = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
-    expect(corrected.stages.existing_furniture_dimensions!.rooms![0]!.dimensions).toMatchObject({ revision: 2, status: "pending", items: [{ uomId: added.uom.id, unit: "MM", uomName: "Millimetre" }] });
+    expect(corrected.stages.existing_furniture_dimensions!.rooms![0]!.dimensions).toMatchObject({ revision: 2, status: "pending", items: [{ uomId: added.uom.id, unit: "mm", uomName: "Millimetre" }] });
     expect(corrected.history[0]).toEqual(original);
   });
   it("serializes a selection with lifecycle writes and rejects subsequent stale references", async () => {
@@ -702,15 +747,15 @@ describe("Mongo combined furniture requirements", () => {
   });
   it("preserves submitted UOM snapshots across catalog changes and approves the exact combined token", async () => {
     const f = await ready();
-    await expect(f.service.createFurnitureUom(f.client, PROJECT_ID, { code: "m", name: "Metre" })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    const created = await f.service.createFurnitureUom(f.designer, PROJECT_ID, { code: "m", name: "Metre", decimalScale: 0 });
+    await expect(f.service.createFurnitureUom(f.client, PROJECT_ID, { code: "ft", name: "Feet" })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
+    const created = await f.service.createFurnitureUom(f.designer, PROJECT_ID, { code: "ft", name: "Feet", decimalScale: 0 });
     const dimensions = f.input.data.dimensions as Array<{ items: Array<{ uomId: string }> }>; dimensions[0]!.items[0]!.uomId = created.uom.id;
     await f.service.act(f.designer, PROJECT_ID, f.input, PROOF);
     const before = (await f.repository.findDesignWorkflowState(PROJECT_ID))!; const token = before.stages.existing_furniture_dimensions!.requirementsSubmissionEventId!;
     await AiEstimatorKnowledgeUomModel.updateOne({ _id: created.uom.id }, { $set: { status: "archived", code: "new-code", name: "Renamed unit", decimalScale: 3 }, $inc: { version: 1, dependencyEpoch: 1 } });
     await f.service.act(f.client, PROJECT_ID, { ...f.input, action: "furniture_accept", expectedVersion: before.version, idempotencyKey: "combined-snapshot-approve", data: { submissionEventId: token } }, null);
     const saved = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
-    expect(saved.stages.existing_furniture_dimensions!.rooms![0]!.dimensions).toMatchObject({ status: "approved", items: [{ uomId: created.uom.id, unit: "m", uomName: "Metre", length: 200.123456 }] });
+    expect(saved.stages.existing_furniture_dimensions!.rooms![0]!.dimensions).toMatchObject({ status: "approved", items: [{ uomId: created.uom.id, unit: "ft", uomName: "Feet", length: 200.123456 }] });
     expect(saved.history[0]).toEqual(before.history[0]);
   });
   it("returns then resubmits a new immutable revision, rejects a stale review token and rolls back a failed approval audit", async () => {
@@ -972,7 +1017,7 @@ describe("Mongo Client furniture quotation workflow", () => {
     const state = (await f.repository.findDesignWorkflowState(PROJECT_ID))!;
     expect(state.history.filter(event => event.action === "furniture_choice")).toHaveLength(1);
     expect(state.history.some(event => event.action === "furniture_request")).toBe(false);
-    expect(state.stages.existing_furniture_dimensions!.clientFurnitureRequest!.assistanceFeePaise).toBeNull();
+    expect(state.stages.existing_furniture_dimensions!.clientFurnitureRequest!.assistanceFeePaise).toBe(results[1].status === "fulfilled" ? 300_000 : null);
     expect(await f.service.act(f.client, PROJECT_ID, results[0].status === "fulfilled" ? no : yes, null)).toMatchObject({ replayed: true });
     expect(await AuditEventModel.countDocuments({ action: "design_workflow_action_recorded", "newValues.action": "furniture_choice" })).toBe(1);
   });
@@ -991,11 +1036,14 @@ describe("Mongo Client furniture quotation workflow", () => {
     expect(after.history.slice(0, before.history.length)).toEqual(before.history);
     expect(after.history).toHaveLength(before.history.length + 1);
     const stage = after.stages.existing_furniture_dimensions!;
-    expect(stage.clientFurnitureRequest!.assistanceFeePaise).toBeNull();
-    expect(results[0].status).toBe("rejected");
-    expect(stage.clientFurnitureRequest!.needsAssistance).toBe(true);
-    expect(stage.rooms![0]!.dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted" });
-    expect(after.history.at(-1)!.proof).toMatchObject({ storageReference: PROOF.storageReference });
+    if (results[0].status === "fulfilled") {
+      expect(stage.clientFurnitureRequest).toMatchObject({ assistanceFeePaise: null, needsAssistance: false });
+      expect(stage.rooms![0]!.dimensions).toBeUndefined();
+    } else {
+      expect(stage.clientFurnitureRequest).toMatchObject({ assistanceFeePaise: 300_000, needsAssistance: true });
+      expect(stage.rooms![0]!.dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted" });
+      expect(after.history.at(-1)!.proof).toMatchObject({ storageReference: PROOF.storageReference });
+    }
   });
 
   it("keeps personal IDs, assisted evidence and current-response CAS through a choice-versus-approval race", async () => {

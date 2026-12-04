@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 import { useState } from "react";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
@@ -46,17 +47,18 @@ function visibleSubtotal(lines: readonly SnapshotLine[], allocated: boolean) {
 function submittedRows(snapshot: EstimateClientReviewSnapshot) {
   return snapshot.lineItems.flatMap((line, index) => {
     if (!line.included || line.clientVisible === false) return [];
+    const visitFee = isFurnitureVisitFeeLine(line);
     const legacy = line.source !== "configuration" ? legacyCatalogue.get(line.catalogueId) : undefined;
     return [{
       id: line.id ? `line:${line.id}` : `snapshot-row:${index}`,
       line,
-      roomId: JSON.stringify(line.roomId ? ["room", line.roomId] : ["unassigned"]),
-      roomName: line.roomId ? line.roomName : "Other saved items",
+      roomId: JSON.stringify(line.roomId ? ["room", line.roomId] : visitFee ? ["services"] : ["unassigned"]),
+      roomName: line.roomId || visitFee ? line.roomName : "Other saved items",
       basketId: JSON.stringify(line.mainBasketId ? ["basket", line.mainBasketId] : legacy ? ["legacy", legacy.basketId] : ["unassigned"]),
-      basketName: line.mainBasketName ?? legacy?.basketName ?? "Other saved items",
+      basketName: visitFee ? "Services" : line.mainBasketName ?? legacy?.basketName ?? "Other saved items",
       subBasketId: line.subBasketId ? JSON.stringify(["sub-basket", line.subBasketId]) : null,
       subBasketName: line.subBasketName ?? "Saved Sub Basket",
-      name: line.mainLineName ?? legacy?.name ?? line.catalogueId
+      name: visitFee && line.specification ? line.specification : line.mainLineName ?? legacy?.name ?? line.catalogueId
     }];
   });
 }
@@ -113,7 +115,7 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
       </dl>
       <PmcPaymentLine value={line.pmcPaymentSplit} />
       {line.dimensions ? <p>Dimensions: {line.dimensions.length} × {line.dimensions.width} × {line.dimensions.height}{line.dimensionRule ? ` ${line.dimensionRule.inputUnit}` : ""} (L × W × H){line.dimensionsMandatory ? " · Quantity = L × W" : ""}</p> : null}
-      {line.specification ? <p>{line.specification}</p> : null}
+      {line.specification && !isFurnitureVisitFeeLine(line) ? <p>{line.specification}</p> : null}
       {line.estimateNotes?.map((note, index) => <p key={index}>{note}</p>)}
       {components ? <EstimateComponentBreakdown pricing={components} label={name} /> : null}
       {line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && !components && !aggregate ? <p role="status">{governed ? "Saved price including margin is unavailable." : "Saved component details are unavailable."}</p> : null}

@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_LINE_ID, FURNITURE_VISIT_FEE_LABEL } from "../src/contracts/furniture-visit-fee.js";
 import { acknowledgedHandoffFixture } from "./helpers/sales-design-handoff.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
@@ -124,13 +125,13 @@ async function publishDesigner() {
     expectedEstimateVersion: estimate!.version, expectedStatus: "draft" });
 }
 
-function submissionServer() {
+function submissionServer(pdf = {} as any, reviewReaders = reviews) {
   const app = express();
   app.use(express.json());
   const auth = { authenticate: async (token: string) => token === "designer" ? designer :
-    token === "secondary" ? secondaryDesigner : token === "unrelated" ? unrelatedDesigner : sales } as any;
+    token === "secondary" ? secondaryDesigner : token === "unrelated" ? unrelatedDesigner : token === "client" ? client : sales } as any;
   const leads = { get: async () => ({ id: "collab-lead", ownerId: sales.id, projectId: "collab-project" }) } as any;
-  app.use(createEstimatesRouter(auth, leads, {} as any, {} as any, audit, publication, decisions, reviews, {} as any));
+  app.use(createEstimatesRouter(auth, leads, pdf, {} as any, audit, publication, decisions, reviewReaders, {} as any));
   app.use(errorHandler);
   return app;
 }
@@ -200,6 +201,56 @@ async function createProcurementReader() {
 }
 
 describe("version 3 two-phase quotation approvals", () => {
+  it("projects the Client-accepted visit immediately without changing the issued approval or pending Designer scope", async () => {
+    const pre = await preApprove();
+    await assignPrimary();
+    const repository = createMongoRepository();
+    const before = (await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean())!;
+    const workingBefore = (await EstimateModel.findById("collab-estimate").lean())!;
+    const accept = (eventId: string) => repository.runInTransaction(tx =>
+      tx.acceptFurnitureVisitFee("collab-project", "collab-estimate", client.id, eventId, now.toISOString()));
+    await accept("visit-accepted");
+    await accept("visit-retry");
+    const first = (await EstimateModel.findById("collab-estimate").lean())!;
+    expect(first.version).toBe(workingBefore.version);
+    expect(first.estimation).toEqual(workingBefore.estimation);
+    expect(first.clientFurnitureVisitFee).toMatchObject({ actorId: client.id, eventId: "visit-accepted", sourceReviewRoundId: pre.clientReview.id });
+    expect(first.lineItems).toEqual(workingBefore.lineItems);
+    const assertQuote = async (roundId: string, totalPaise: number) => {
+      const [view] = await reviews.listClientEstimates(client);
+      expect(view.totalPaise).toBe(totalPaise);
+      expect(view.currentFurnitureVisitQuote).toMatchObject({ sourceReviewRoundId: roundId, snapshot: { totalPaise } });
+      expect(view.lineItems.filter((line: { id: string }) => line.id === FURNITURE_VISIT_FEE_LINE_ID))
+        .toEqual([expect.objectContaining({ roomName: "Services", specification: FURNITURE_VISIT_FEE_LABEL,
+          quantity: 1, amount: 3000, taxInclusiveAmountPaise: 354_000 })]);
+    };
+    await assertQuote(pre.clientReview.id, 472_000);
+    const generate = vi.fn(async () => ({ bytes, filename: "furniture-estimate.pdf" }));
+    const readClientPdf = vi.fn(async () => ({ bytes, filename: "historical.pdf", mimeType: "application/pdf" as const }));
+    const http = request(submissionServer({ generate }, { ...reviews, readClientPdf }));
+    await http.get("/client/estimates/collab-estimate/pdf").set("Authorization", "Bearer client").expect(200);
+    await http.get("/estimates/collab-estimate/pdf").set("Authorization", "Bearer sales").expect(200);
+    expect(generate).toHaveBeenCalledTimes(2);
+    for (const [pdfInput] of generate.mock.calls as unknown as Array<[{ totalPaise: number; lineItems: unknown[] }]>) {
+      expect(pdfInput).toMatchObject({ totalPaise: 472_000,
+        lineItems: expect.arrayContaining([expect.objectContaining({ id: FURNITURE_VISIT_FEE_LINE_ID, amount: 3000 })]) });
+    }
+    await http.get("/client/estimates/collab-estimate/pdf").query({ roundId: pre.clientReview.id })
+      .set("Authorization", "Bearer client").expect(200);
+    expect(readClientPdf).toHaveBeenCalledWith(client, pre.clientReview.id);
+    expect(generate).toHaveBeenCalledTimes(2);
+    await saveDesignerQuantity(12);
+    await assertQuote(pre.clientReview.id, 472_000);
+    const post = await publishDesigner();
+    await assertQuote(pre.clientReview.id, 472_000);
+    expect((await reviews.listClientEstimates(client))[0]!.publishedReview).toMatchObject({
+      id: post.clientReview.id, status: "pending", snapshot: { totalPaise: 141_600 }
+    });
+    expect(await EstimateClientReviewRoundModel.findById(pre.clientReview.id).lean()).toEqual(before);
+    await decide(post.clientReview);
+    await assertQuote(post.clientReview.id, 495_600);
+  });
+
   it("routes the initial change request to Sales and deduplicates a retry", async () => {
     const { clientReview } = await publish();
     await Promise.all([decide(clientReview, "request_changes"), decide(clientReview, "request_changes")]);

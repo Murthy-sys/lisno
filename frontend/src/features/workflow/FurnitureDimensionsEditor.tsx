@@ -1,18 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import { Field, Input } from "../../components/ui/Field";
+import { Field, Input, Select } from "../../components/ui/Field";
 import type { DesignStageOperational, FurnitureEstimateItem, FurnitureEstimateRoom, FurnitureUomOption } from "./projectWorkflowApi";
+import { furnitureLinearUnits, isFurnitureLinearUnit, savedFurnitureLinearUnit } from "./furnitureLinearUnits";
 import { FurnitureUomField } from "./FurnitureUomField";
 import "./furnitureDimensionsEditor.css";
 
 type DimensionDraft = { estimateItemId: string; uomId: string } & (
-  | { measurementType: "dimensions"; length: string; width: string }
+  | { measurementType: "dimensions"; length: string; width: string; height?: string; dimensionUnit?: string }
   | { measurementType: "count"; quantity: string }
 );
 export type FurnitureDimensionsDraft = Record<string, DimensionDraft[]>;
 type Room = NonNullable<DesignStageOperational["rooms"]>[number];
 type EditorRoom = Pick<Room, "id" | "name" | "dimensions"> & { estimateItems: FurnitureEstimateItem[]; estimateDimensions?: FurnitureEstimateRoom["estimateDimensions"] };
-export type FurnitureDraftField = "quantity" | "length" | "width" | "uomId";
+export type FurnitureDraftField = "quantity" | "length" | "width" | "height" | "uomId";
 export type FurnitureDraftIssueTarget = { roomId: string; estimateItemId: string; field: FurnitureDraftField };
 export type FurnitureDraftReveal = FurnitureDraftIssueTarget & { requestId: number };
 
@@ -34,7 +35,9 @@ export function createFurnitureDimensionsDraft(rooms: Pick<Room, "id" | "dimensi
       estimateItemId: item.id, measurementType: "dimensions" as const,
       length: dimensions ? String(dimensions.length) : "",
       width: dimensions ? String(dimensions.width) : "",
-      uomId: dimensions?.uomId ?? ""
+      height: dimensions?.height === undefined ? "" : String(dimensions.height),
+      dimensionUnit: dimensions ? savedFurnitureLinearUnit(dimensions.unit) : "",
+      uomId: ""
     };
   })]));
 }
@@ -42,7 +45,7 @@ export function createFurnitureDimensionsDraft(rooms: Pick<Room, "id" | "dimensi
 export function parseFurnitureDimensionsDraft(roomIds: string[], draft: FurnitureDimensionsDraft, estimateRooms: FurnitureEstimateRoom[], uoms: FurnitureUomOption[]) {
   const rooms = roomIds.map((roomId) => ({ roomId, items: (draft[roomId] ?? []).map((item) => item.measurementType === "count"
     ? { estimateItemId: item.estimateItemId, measurementType: "count" as const, quantity: Number(item.quantity), uomId: item.uomId }
-    : { estimateItemId: item.estimateItemId, length: Number(item.length), width: Number(item.width), uomId: item.uomId }) }));
+    : { estimateItemId: item.estimateItemId, measurementType: "dimensions" as const, dimensionUnit: item.dimensionUnit, length: Number(item.length), width: Number(item.width), ...(item.height?.trim() ? { height: Number(item.height) } : {}) }) }));
   if (rooms.some((room) => {
     const expected = estimateRooms.find((source) => source.id === room.roomId)?.estimateItems ?? [];
     return !expected.length || room.items.length !== expected.length || new Set(room.items.map((item) => item.estimateItemId)).size !== expected.length
@@ -57,15 +60,19 @@ export function parseFurnitureDimensionsDraft(roomIds: string[], draft: Furnitur
   }
   for (const roomId of roomIds) for (const item of draft[roomId] ?? []) {
     if (item.measurementType !== "dimensions") continue;
-    for (const field of ["length", "width"] as const) {
+    for (const field of ["length", "width", "height"] as const) {
+      if (field === "height" && !item.height?.trim()) continue;
       const value = Number(item[field]);
       if (!Number.isFinite(value) || value <= 0) {
-        return { error: "Enter positive length and width for every item requiring dimensions in each selected room.", invalidField: { roomId, estimateItemId: item.estimateItemId, field } } as const;
+        return { error: "Enter positive length and width, and a positive height when provided.", invalidField: { roomId, estimateItemId: item.estimateItemId, field } } as const;
       }
     }
   }
   for (const roomId of roomIds) for (const item of draft[roomId] ?? []) {
-    if (!uoms.some((uom) => uom.id === item.uomId)) {
+    if (item.measurementType === "dimensions" && !isFurnitureLinearUnit(item.dimensionUnit ?? "")) {
+      return { error: "Select mm, cm or ft for each item requiring dimensions.", invalidField: { roomId, estimateItemId: item.estimateItemId, field: "uomId" as const } } as const;
+    }
+    if (item.measurementType === "count" && !uoms.some((uom) => uom.id === item.uomId)) {
       return { error: "Select an active configured UOM for every estimate item. You can add a missing UOM here.", invalidField: { roomId, estimateItemId: item.estimateItemId, field: "uomId" as const } } as const;
     }
   }
@@ -112,7 +119,7 @@ export function FurnitureDimensionsEditor({ projectId, rooms, draft, onChange, u
     if (busy) busyFields.current.add(key); else busyFields.current.delete(key);
     onUomBusyChange(busyFields.current.size > 0);
   };
-  const update = (roomId: string, estimateItemId: string, changes: { length?: string; width?: string; quantity?: string; uomId?: string }) => onChange({
+  const update = (roomId: string, estimateItemId: string, changes: { length?: string; width?: string; height?: string; dimensionUnit?: string; quantity?: string; uomId?: string }) => onChange({
     ...draft, [roomId]: (draft[roomId] ?? []).map((item) => item.estimateItemId === estimateItemId ? { ...item, ...changes } : item)
   });
   return <div className="furniture-dimensions-editor">
@@ -153,11 +160,15 @@ export function FurnitureDimensionsEditor({ projectId, rooms, draft, onChange, u
           {incompatiblePrevious ? <p className="furniture-dimensions-editor__legacy-note">{item.measurementType === "count" ? "Earlier dimensional values do not represent a point count. Enter the actual number of points and select its UOM." : "The earlier point count does not represent dimensions. Enter the actual length and width and select their UOM."} The earlier submission stays in the history.</p> : null}
           {item.measurementType === "count"
             ? <Field id={`${id}-${room.id}-${index}-quantity`} label="Number of points" required error={validationTarget?.field === "quantity" ? itemError : undefined}>{(props) => <Input {...props} type="number" inputMode="numeric" min="1" max={Number.MAX_SAFE_INTEGER} step="1" value={item.quantity} onChange={(event) => update(room.id, source.id, { quantity: event.target.value })} />}</Field>
-            : (["length", "width"] as const).map((dimension) => <Field key={dimension} id={`${id}-${room.id}-${index}-${dimension}`} label={dimension[0]!.toUpperCase() + dimension.slice(1)} required error={validationTarget?.field === dimension ? itemError : undefined}>{(props) => <Input {...props} type="number" inputMode="decimal" min="0" step="any" value={item[dimension]} onChange={(event) => update(room.id, source.id, { [dimension]: event.target.value })} />}</Field>)}
-          <FurnitureUomField id={`${id}-${room.id}-${index}-unit`} projectId={projectId} value={item.uomId}
+            : (["length", "width", "height"] as const).map((dimension) => <Field key={dimension} id={`${id}-${room.id}-${index}-${dimension}`} label={dimension[0]!.toUpperCase() + dimension.slice(1)} required={dimension !== "height"} error={validationTarget?.field === dimension ? itemError : undefined}>{(props) => <Input {...props} type="number" inputMode="decimal" min="0" step="any" value={item[dimension] ?? ""} onChange={(event) => update(room.id, source.id, { [dimension]: event.target.value })} />}</Field>)}
+          {item.measurementType === "count" ? <FurnitureUomField id={`${id}-${room.id}-${index}-unit`} projectId={projectId} value={item.uomId}
             previousUnit={previous && !incompatiblePrevious ? { code: previous.unit, name: previous.uomName } : undefined}
             options={uoms} loading={uomsLoading} error={uomsError} validationError={validationTarget?.field === "uomId" ? itemError : undefined} disabled={disabled}
             onChange={(uomId) => update(room.id, source.id, { uomId })} onRetry={onRetryUoms} onBusyChange={(busy) => updateBusy(`${room.id}:${source.id}`, busy)} />
+            : <Field id={`${id}-${room.id}-${index}-unit`} label="Dimension unit" hint="Applies to length, width, and height." required error={validationTarget?.field === "uomId" ? itemError : undefined}>{props =>
+              <Select {...props} value={item.dimensionUnit ?? ""} disabled={disabled} onChange={event => update(room.id, source.id, { dimensionUnit: event.target.value })}>
+                <option value="">Choose unit</option>{furnitureLinearUnits.map(unit => <option key={unit} value={unit}>{unit}</option>)}
+              </Select>}</Field>}
           </div>
         </fieldset>;
       })}

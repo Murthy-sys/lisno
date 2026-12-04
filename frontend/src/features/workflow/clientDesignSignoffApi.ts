@@ -1,8 +1,10 @@
 import type { ClientDesignSignoffCommand, ClientDesignSignoffView } from "../../../../shared/projects/designSignoff";
 import { apiClient } from "../../api/client";
 
+export const clientDesignSignoffProjectKey = (projectId: string) => ["project-workflow", "client-design-signoff", projectId] as const;
+
 export const clientDesignSignoffKey = (projectId: string, actorId: string | null, sessionId: string | null) =>
-  ["project-workflow", "client-design-signoff", projectId, actorId, sessionId] as const;
+  [...clientDesignSignoffProjectKey(projectId), actorId, sessionId] as const;
 
 const endpoint = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/design-plan/client-signoff`;
 

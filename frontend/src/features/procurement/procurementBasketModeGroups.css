@@ -67,6 +67,7 @@
 .procurement-mode__card-heading { display: grid; align-content: start; gap: 3px; min-width: 0; }
 .procurement-mode__card-heading > strong { font-size: 13px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
 .procurement-mode__card-heading small { color: var(--basket-muted); font-size: 10px; line-height: 1.3; }
+.procurement-mode__custom-count { justify-self: start; }
 .procurement-mode__card-values { display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .procurement-mode__card-values > span { display: grid; flex: 1 1 64px; align-content: start; gap: 3px; min-width: min-content; }
 .procurement-mode__card-values > span > small { color: var(--basket-muted); font-size: 10px; line-height: 1.25; }

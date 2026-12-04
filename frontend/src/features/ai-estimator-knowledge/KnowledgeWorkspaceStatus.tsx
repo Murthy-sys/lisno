@@ -23,7 +23,8 @@ export interface KnowledgeWorkspaceSaveCommand {
 
 export interface KnowledgeWorkspaceStatusProps {
   readonly item: Pick<KnowledgeItemDetail, "completeness">;
-  readonly category?: "work" | "material";
+  /** Work completeness is available only for Work revisions. */
+  readonly showCompleteness?: boolean;
   /** Present only on tabs that save through the page and have a revision. */
   readonly command?: KnowledgeWorkspaceSaveCommand;
   /** The compact pinned action has taken over this button's keyboard target. */
@@ -42,10 +43,12 @@ const LAST_SAVED_REFRESH_MS = 30_000;
  * Exclusions) pass a `command`; Quality keeps its own save, so the bar shows
  * completeness alone there and whenever there is no revision.
  */
-export function KnowledgeWorkspaceStatus({ item, category = "work", command, pinnedSaveActive = false }: KnowledgeWorkspaceStatusProps) {
+export function KnowledgeWorkspaceStatus({ item, showCompleteness = true, command, pinnedSaveActive = false }: KnowledgeWorkspaceStatusProps) {
+  if (!showCompleteness && !command) return null;
+
   const percentage = item.completeness.percentage;
   const tabs = countConfiguredWorkspaceTabs(item.completeness.sections);
-  const tabCount = category === "material" ? "Material Mode" : `${tabs.configured} of ${tabs.total} tabs configured`;
+  const tabCount = `${tabs.configured} of ${tabs.total} tabs configured`;
 
   return (
     <Surface
@@ -54,7 +57,7 @@ export function KnowledgeWorkspaceStatus({ item, category = "work", command, pin
       variant="subtle"
       aria-label="Workspace status"
     >
-      <div className="knowledge-workspace-status__completeness">
+      {showCompleteness ? <div className="knowledge-workspace-status__completeness">
         <span className="knowledge-workspace-status__label">Configuration completeness</span>
         <strong className="knowledge-workspace-status__percentage">{percentage}%</strong>
         <span className="knowledge-workspace-status__tab-count">{tabCount}</span>
@@ -63,7 +66,7 @@ export function KnowledgeWorkspaceStatus({ item, category = "work", command, pin
           label="Configuration completeness"
           valueText={`${percentage}% complete, ${tabCount}`}
         />
-      </div>
+      </div> : null}
       {command ? <KnowledgeWorkspaceSaveCommands {...command} inlineSaveInactive={pinnedSaveActive} /> : null}
     </Surface>
   );

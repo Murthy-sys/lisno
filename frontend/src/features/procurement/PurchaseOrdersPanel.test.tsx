@@ -234,9 +234,9 @@ describe("purchase order drafting", () => {
     expect(screen.getAllByText("₹8,420.00").length).toBeGreaterThan(0);
   });
 
-  it("saves a pinned main-line mode with confirmed calculation quantity before a quote is allowed", async () => {
+  it("saves a pinned main-line mode at the approved quantity before a quote is allowed", async () => {
     const writes: Array<Record<string, unknown>> = [];
-    const unselected = { ...preparation.estimateLines[0], mode: { ...preparation.estimateLines[0].mode,
+    const unselected = { ...preparation.estimateLines[0], quantity: "1.25", mode: { ...preparation.estimateLines[0].mode,
       state: "selection_required", decision: null, preview: null } };
     let current: Record<string, unknown> = { ...preparation, digest: "b".repeat(64), estimateLines: [unselected, preparation.estimateLines[1]] };
     server.use(
@@ -245,7 +245,7 @@ describe("purchase order drafting", () => {
         const body = await request.json() as Record<string, unknown>;
         writes.push(body);
         const decision = { ...preparation.estimateLines[0].mode.decision, id: "new-mode", version: 1, quantity: "1.25" };
-        current = { ...preparation, digest: "c".repeat(64), estimateLines: [{ ...preparation.estimateLines[0],
+        current = { ...preparation, digest: "c".repeat(64), estimateLines: [{ ...preparation.estimateLines[0], quantity: "1.25",
           mode: { ...preparation.estimateLines[0].mode, decision, preview: { ...preparation.estimateLines[0].mode.preview, quantity: "1.25" } } }, preparation.estimateLines[1]] };
         return HttpResponse.json({ data: decision }, { status: 201 });
       })
@@ -257,14 +257,12 @@ describe("purchase order drafting", () => {
     const kitchenLine = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
     expect(screen.getByText(/Kitchen cabinetry: Confirm a configured mode/)).toBeVisible();
     await user.click(kitchenLine.getByRole("radio", { name: /PMC Project management calculation/ }));
-    await user.clear(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "1.25");
+    expect(kitchenLine.getByText("Approved quantity: 1.25 sq ft")).toBeVisible();
+    expect(kitchenLine.queryByRole("textbox", { name: /Calculation quantity/ })).not.toBeInTheDocument();
     await user.click(kitchenLine.getByRole("button", { name: "Discard changes" }));
     expect(kitchenLine.getByRole("radio", { name: /PMC Project management calculation/ })).not.toBeChecked();
     expect(kitchenLine.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument();
     await user.click(kitchenLine.getByRole("radio", { name: /PMC Project management calculation/ }));
-    await user.clear(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "1.25");
     await user.click(kitchenLine.getByRole("button", { name: "Save mode decision" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toEqual({ sourceLineItemKey: "line-one", expectedVersion: 0, mode: "pmc", quantity: "1.25",
@@ -273,6 +271,41 @@ describe("purchase order drafting", () => {
     expect(await screen.findByText("Mode decision saved. Review the updated calculation before quoting.")).toBeVisible();
     expect(kitchenLine.getByText("Explicit order quantity").nextElementSibling).toHaveTextContent("2 sq ft");
     expect(kitchenLine.getByText("Configured benchmark", { selector: ".purchase-orders__benchmark-title strong" })).toBeVisible();
+  });
+
+  it("previews and reconfirms a stale saved mode at the approved quantity", async () => {
+    const baseLine = preparation.estimateLines[0];
+    const stale = { ...baseLine, mode: { ...baseLine.mode, state: "unavailable",
+      decision: { ...baseLine.mode.decision, quantity: "4" }, preview: null,
+      issues: [{ code: "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH", message: "Reconfirm the mode at the approved quantity." }] } };
+    const previews: PreviewPurchaseOrderModeInput[] = [];
+    const saves: unknown[] = [];
+    server.use(
+      http.get("/api/v1/procurement/projects/project-one/purchase-order-preparation", () => HttpResponse.json({
+        data: { ...preparation, estimateLines: [stale, preparation.estimateLines[1]] }
+      })),
+      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
+        const input = await request.json() as PreviewPurchaseOrderModeInput;
+        previews.push(input);
+        return HttpResponse.json({ data: modePreviewData(input) });
+      }),
+      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+        saves.push(await request.json());
+        return HttpResponse.json({ data: { ...baseLine.mode.decision, version: 2 } }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<PurchaseOrdersPanel projectId="project-one" projectName="Aurora Villa" />);
+    await openEstimateLine(user, "Kitchen cabinetry");
+    const kitchenLine = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
+    expect(kitchenLine.getByText("Approved quantity: 2 sq ft")).toBeVisible();
+    expect(kitchenLine.getByText("Reconfirm the mode at the approved quantity.")).toBeVisible();
+    expect(kitchenLine.getByRole("button", { name: "Save mode decision" })).toBeDisabled();
+    await user.click(kitchenLine.getByRole("button", { name: "Preview at approved quantity" }));
+    await waitFor(() => expect(kitchenLine.getByRole("button", { name: "Save mode decision" })).toBeEnabled());
+    expect(previews).toEqual([expect.objectContaining({ sourceLineItemKey: "line-one", expectedVersion: 1, mode: "pmc", quantity: "2" })]);
+    await user.click(kitchenLine.getByRole("button", { name: "Save mode decision" }));
+    await waitFor(() => expect(saves).toEqual([expect.objectContaining({ sourceLineItemKey: "line-one", expectedVersion: 1, mode: "pmc", quantity: "2" })]));
   });
 
   it("guards an unverified mode preview and save with the observed digest, then refreshes before quoting", async () => {
@@ -465,25 +498,25 @@ describe("purchase order drafting", () => {
     renderWithQuery(<Host />);
     await openEstimateLine(user, "Kitchen cabinetry");
     const kitchenLine = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
-    const quantity = kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" });
-    await user.clear(quantity);
-    await user.type(quantity, "2.5");
+    const discount = kitchenLine.getByRole("textbox", { name: "Additional discount (%)" });
+    await user.clear(discount);
+    await user.type(discount, "2.5");
     current = { ...preparation, digest: "f".repeat(64), estimateLines: [{ ...preparation.estimateLines[0], mode: {
       ...preparation.estimateLines[0].mode, decision: { ...preparation.estimateLines[0].mode.decision, version: 2 }
     } }, preparation.estimateLines[1]] };
     act(() => publishPreparation());
-    expect(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" })).toHaveValue("2.5");
+    expect(discount).toHaveValue("2.5");
     await waitFor(() => expect(kitchenLine.getByText(/This mode decision or its saved configuration changed while you were editing/)).toBeVisible());
     expect(kitchenLine.getByRole("button", { name: "Save mode decision" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Review backend quote" })).toBeDisabled();
     expect(writes).toHaveLength(0);
     await user.click(kitchenLine.getByRole("button", { name: "Discard changes" }));
-    await user.clear(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "2.75");
+    await user.clear(discount);
+    await user.type(discount, "2.75");
     await user.click(kitchenLine.getByRole("button", { name: "Save mode decision" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ sourceLineItemKey: "line-one", expectedVersion: 2,
-      expectedEstimateSource: preparation.estimateSource, expectedRevisionDigest: "digest-kitchen", quantity: "2.75" });
+      expectedEstimateSource: preparation.estimateSource, expectedRevisionDigest: "digest-kitchen", quantity: "2", discountBps: 275 });
   });
 
   it("requires explicit discard when an approved review round replaces an open mode draft", async () => {
@@ -499,14 +532,14 @@ describe("purchase order drafting", () => {
     renderWithQuery(<Host />);
     await openEstimateLine(user, "Kitchen cabinetry");
     const kitchenLine = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
-    await user.clear(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "2.5");
+    await user.clear(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" }));
+    await user.type(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" }), "2.5");
     current = { ...preparation, digest: "g".repeat(64), estimateSource: {
       ...preparation.estimateSource, estimateVersion: 3, estimateReviewRoundId: "review-two"
     } };
     act(() => publishPreparation());
     await waitFor(() => expect(screen.getByText(/The approved estimate or main line changed while a mode draft was open/)).toBeVisible());
-    expect(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" })).toHaveValue("2");
+    expect(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("0");
     expect(screen.getByRole("button", { name: "Review backend quote" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Discard outdated mode changes" }));
     expect(screen.queryByText(/The approved estimate or main line changed while a mode draft was open/)).not.toBeInTheDocument();
@@ -519,11 +552,11 @@ describe("purchase order drafting", () => {
     renderWithQuery(<PurchaseOrdersPanel projectId="project-one" projectName="Aurora Villa" />);
     await openEstimateLine(user, "Kitchen cabinetry");
     const kitchenLine = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
-    await user.clear(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "2.5");
+    await user.clear(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" }));
+    await user.type(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" }), "2.5");
     const draftPreview = await kitchenLine.findByLabelText("Unsaved calculation preview for Kitchen cabinetry");
     expect(await within(draftPreview).findByText("Calculation service unavailable.")).toBeVisible();
-    expect(kitchenLine.getByRole("textbox", { name: "Calculation quantity (sq ft)" })).toHaveValue("2.5");
+    expect(kitchenLine.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("2.5");
     expect(screen.getByRole("button", { name: "Review backend quote" })).toBeDisabled();
   });
 
@@ -540,19 +573,19 @@ describe("purchase order drafting", () => {
     await openEstimateLine(user, "Living room lights");
     const kitchen = within(screen.getByText("Kitchen cabinetry", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
     const living = within(screen.getByText("Living room lights", { selector: ".purchase-orders__estimate-line > summary > span" }).closest("details")!);
-    await user.clear(kitchen.getByRole("textbox", { name: "Calculation quantity (sq ft)" }));
-    await user.type(kitchen.getByRole("textbox", { name: "Calculation quantity (sq ft)" }), "2.5");
-    await user.clear(living.getByRole("textbox", { name: "Calculation quantity (unit)" }));
-    await user.type(living.getByRole("textbox", { name: "Calculation quantity (unit)" }), "4");
+    await user.clear(kitchen.getByRole("textbox", { name: "Additional discount (%)" }));
+    await user.type(kitchen.getByRole("textbox", { name: "Additional discount (%)" }), "2.5");
+    await user.clear(living.getByRole("textbox", { name: "Additional discount (%)" }));
+    await user.type(living.getByRole("textbox", { name: "Additional discount (%)" }), "4");
     await waitFor(() => expect(previews.map((preview) => preview.sourceLineItemKey)).toEqual(expect.arrayContaining(["line-one", "line-two"])));
     expect(kitchen.getByLabelText("Unsaved calculation preview for Kitchen cabinetry")).toBeVisible();
     expect(living.getByLabelText("Unsaved calculation preview for Living room lights")).toBeVisible();
-    expect(kitchen.getByRole("textbox", { name: "Calculation quantity (sq ft)" })).toHaveValue("2.5");
-    expect(living.getByRole("textbox", { name: "Calculation quantity (unit)" })).toHaveValue("4");
+    expect(kitchen.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("2.5");
+    expect(living.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("4");
     await user.click(kitchen.getByRole("button", { name: "Discard changes" }));
-    expect(kitchen.getByRole("textbox", { name: "Calculation quantity (sq ft)" })).toHaveValue("2");
+    expect(kitchen.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("0");
     expect(kitchen.queryByLabelText("Unsaved calculation preview for Kitchen cabinetry")).not.toBeInTheDocument();
-    expect(living.getByRole("textbox", { name: "Calculation quantity (unit)" })).toHaveValue("4");
+    expect(living.getByRole("textbox", { name: "Additional discount (%)" })).toHaveValue("4");
     expect(living.getByLabelText("Unsaved calculation preview for Living room lights")).toBeVisible();
     expect(screen.getByRole("button", { name: "Review backend quote" })).toBeDisabled();
   });

@@ -1624,6 +1624,7 @@ export interface EstimateDesignUpload {
   purpose: "ordinary" | "drawing_replacement" | "plan_request_replacement";
   requestReplacement: EstimateDesignRequestReplacementSummary | null;
   layoutType?: DesignLayoutType | null;
+  originalRenderPdf?: boolean;
   canClassifyLayoutType?: boolean;
   classificationBlockedReason?: string | null;
 }
@@ -1719,12 +1720,27 @@ export interface EstimateDesignApprovalReadiness {
   changesRequested: number;
 }
 
+export interface OriginalRenderReview {
+  roundId: string;
+  designPlanVersion: number;
+  filename: string;
+  status: "pending" | "approved" | "changes_requested" | "resend_required";
+  decisionNote: string | null;
+  renderRevisionIds?: string[];
+  renderDrawingIds?: string[];
+  renderUploadIds?: string[];
+  layoutReviewPending?: boolean;
+  canStartRenderRecovery?: boolean;
+}
+
 export interface EstimateDesignWorkspace {
   uploads: EstimateDesignUpload[];
   pages: EstimateDesignSourcePage[];
   drawings: EstimateDesignDrawing[];
   revisions: EstimateDesignRevision[];
   layoutRequirements?: DesignLayoutRequirements;
+  currentRenderDraftUploadId?: string | null;
+  originalRenderReview?: OriginalRenderReview | null;
 }
 
 export interface EstimateDesignClientWorkspace

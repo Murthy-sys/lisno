@@ -1436,11 +1436,11 @@ describe("configured furniture UOMs", () => {
   });
   it("deduplicates concurrent creation and snapshots exact measurement precision independently of quantity decimalScale", async () => {
     const f = await ready();
-    const results = await Promise.all([f.service.createFurnitureUom(f.users.client!, f.project.id, { code: "M", name: "Metre", decimalScale: 0 }), f.service.createFurnitureUom(f.users.designer!, f.project.id, { code: "m", name: "METRE", decimalScale: 3 })]);
+    const results = await Promise.all([f.service.createFurnitureUom(f.users.client!, f.project.id, { code: "FT", name: "Feet", decimalScale: 0 }), f.service.createFurnitureUom(f.users.designer!, f.project.id, { code: "ft", name: "FEET", decimalScale: 3 })]);
     expect(results.map(row => row.reused).sort()).toEqual([false, true]); expect(results[0]!.uom.id).toBe(results[1]!.uom.id);
     const input = dimensionsData("room-living"); input.rooms[0]!.items[0]!.uomId = results[0]!.uom.id; input.rooms[0]!.items[0]!.length = 1.23456789;
     await f.act("designer", "furniture_upload", input, document);
-    expect((await f.state())!.stages.existing_furniture_dimensions!.rooms![0]!.dimensions!.items[0]).toMatchObject({ length: 1.23456789, uomId: results[0]!.uom.id, unit: results[0]!.uom.code, uomName: results[0]!.uom.name });
+    expect((await f.state())!.stages.existing_furniture_dimensions!.rooms![0]!.dimensions!.items[0]).toMatchObject({ length: 1.23456789, uomId: results[0]!.uom.id, unit: "ft", uomName: results[0]!.uom.name });
   });
   it.each(["missing", "inactive", "archived"])("rejects a %s selected UOM without workflow or audit writes", async status => {
     const f = await ready(seed => { if (status !== "missing") seed.knowledgeUoms!.push({ ...seed.knowledgeUoms![0]!, id: "unavailable-uom", status: status as "inactive" | "archived" }); });
@@ -1449,11 +1449,31 @@ describe("configured furniture UOMs", () => {
     await expect(f.act("designer", "furniture_upload", input, document)).rejects.toMatchObject({ code: "FURNITURE_UOM_UNAVAILABLE" });
     expect(await f.state()).toEqual(before); expect(await f.repository.listAuditEvents({})).toEqual(audits);
   });
+  it.each(["mm", "cm", "ft"])("submits and approves built-in %s dimensions without catalogue lookup", async dimensionUnit => {
+    const f = await ready(seed => { seed.knowledgeUoms = []; });
+    await f.act("designer", "furniture_upload", { rooms: [{ roomId: "room-living", items: [
+      { estimateItemId: "room-living-item", measurementType: "dimensions", dimensionUnit, length: 1.25, width: 2, height: 3 }
+    ] }] }, document);
+    const pending = (await f.state())!.stages.existing_furniture_dimensions!.rooms![0]!.dimensions!;
+    expect(pending.items[0]).toEqual({ id: "room-living-item", estimateItemId: "room-living-item", name: expect.any(String),
+      measurementType: "dimensions", unit: dimensionUnit, length: 1.25, width: 2, height: 3 });
+    await f.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "room-living", submissionEventId: pending.submissionEventId }] });
+    expect((await f.state())!.stages.existing_furniture_dimensions!.rooms![0]!.dimensions).toMatchObject({ status: "approved", items: pending.items });
+  });
+  it("rejects a configured area UOM for new dimensions", async () => {
+    const f = await ready(seed => {
+      seed.knowledgeUoms!.push({ ...seed.knowledgeUoms![0]!, id: "uom-sqft", code: "sq-ft", name: "Square feet" });
+    });
+    const input = dimensionsData("room-living"); input.rooms[0]!.items[0]!.uomId = "uom-sqft";
+    const before = await f.state();
+    await expect(f.act("designer", "furniture_upload", input, document)).rejects.toMatchObject({ code: "INVALID_FURNITURE_UOM" });
+    expect(await f.state()).toEqual(before);
+  });
   it("reviews legacy string-unit snapshots without silently assigning a catalog ID", async () => {
     const f = await ready(); await f.act("designer", "furniture_upload", dimensionsData("room-living"), document);
     const saved = (await f.state())!; const event = saved.history.at(-1)!;
     const item = saved.stages.existing_furniture_dimensions!.rooms![0]!.dimensions!.items[0]!;
-    delete item.uomId; delete item.uomName;
+    delete item.uomId; delete item.uomName; item.unit = "sq-ft";
     (event.data as { rooms: Array<{ items: unknown[] }> }).rooms[0]!.items = [structuredClone(item)];
     await f.repository.saveDesignWorkflowState(f.project.id, saved.version, saved);
     await f.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "room-living", submissionEventId: event.id }] });

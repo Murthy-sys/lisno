@@ -457,8 +457,8 @@ function procurementMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowled
     return { id, revisionNumber, status, category, material: material ? materialFields : null,
       materialItems: (materialItems ?? []).map(({ pricePaise: _price, ...item }) => item) };
   }
-  const { mainLineId, mainLineName, basketId, subBasketId, version, activeRevision, draftRevision } = detail;
-  return { mainLineId, name: mainLineName, basketId, subBasketId: subBasketId ?? null, version,
+  const { mainLineId, mainLineName, basketId, subBasketId, status, version, activeRevision, draftRevision } = detail;
+  return { mainLineId, name: mainLineName, basketId, subBasketId: subBasketId ?? null, status, version,
     activeRevision: materialRevision(activeRevision), draftRevision: materialRevision(draftRevision) };
 }
 

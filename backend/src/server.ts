@@ -197,6 +197,11 @@ export async function startServer(
       vendorPortalUrl,
       storage,
       maxUploadBytes: Math.floor(env.MAX_UPLOAD_MB * 1024 * 1024),
+      signoffAgreementTemplatePath: env.SIGNOFF_AGREEMENT_TEMPLATE_PATH,
+      signoffPaymentMethods: {
+        ...(env.CLIENT_SIGNOFF_ONLINE_PAYMENT_URL ? { online: { url: env.CLIENT_SIGNOFF_ONLINE_PAYMENT_URL } } : {}),
+        ...(env.CLIENT_SIGNOFF_UPI_INSTRUCTIONS ? { upi: { instructions: env.CLIENT_SIGNOFF_UPI_INSTRUCTIONS } } : {})
+      },
       chatAttachmentPolicy: createProjectChatAttachmentPolicy({
         enabled: env.CHAT_ATTACHMENTS_ENABLED === "true",
         maxFileBytes: env.CHAT_ATTACHMENT_MAX_FILE_MB * 1024 * 1024,

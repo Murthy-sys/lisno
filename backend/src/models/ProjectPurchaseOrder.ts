@@ -37,6 +37,13 @@ const receiptSchema = new Schema({
   recordedAt: { type: Date, required: true }
 }, { _id: false, strict: "throw" });
 
+const inductionProofSchema = new Schema({
+  revisionId: { type: String, required: true, immutable: true },
+  vendorId: { type: String, required: true, immutable: true },
+  submissionId: { type: String, required: true, immutable: true },
+  reviewId: { type: String, required: true, immutable: true }
+}, { _id: false, strict: "throw" });
+
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true },
   orderNumber: { type: String, required: true, immutable: true },
@@ -67,6 +74,7 @@ const schema = new Schema({
   approvedGstPaise: { type: Number, default: null, min: 0, max: MAX_FINANCE_AMOUNT_PAISE, validate: (value: number | null) => value === null || Number.isSafeInteger(value) },
   approvedTotalPaise: { type: Number, default: null, min: 0, max: MAX_FINANCE_AMOUNT_PAISE, validate: (value: number | null) => value === null || Number.isSafeInteger(value) },
   approvedAt: { type: Date, default: null },
+  releaseInductionProofs: { type: [inductionProofSchema], default: undefined },
   amendmentOfRevision: { type: Number, default: null, min: 1, validate: (value: number | null) => value === null || Number.isSafeInteger(value) },
   amendmentReason: { type: String, default: null, maxlength: 2_000 },
   cancelledAt: { type: Date, default: null },

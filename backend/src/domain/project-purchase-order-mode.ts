@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ProcurementExecutionPolicy } from "./procurement-execution-policy.js";
 import type { KnowledgeModeTier } from "./ai-estimator-knowledge-mode-tiers.js";
 import type { KnowledgeConfigurationContext, KnowledgeModeCalculationSettings } from "../contracts/ai-estimator-knowledge.js";
+import type { CustomCostApprovalReference, CustomCostInputs } from "../contracts/estimate-custom-costing.js";
 import { canonicalizeScaledDecimal, calculateProcurementQuantity, multiplyMoneyByQuantity, parseScaledDecimal } from "./ai-estimator-knowledge-calculation.js";
 import { buildKnowledgeConfigurationContext } from "./ai-estimator-knowledge-configuration-context.js";
 import { MAX_FINANCE_AMOUNT_PAISE } from "./project-finance.js";
@@ -88,6 +89,9 @@ export interface PurchaseOrderModeSourceLine {
   mainBasketId?: string;
   quantity?: number;
   mainLineId?: string;
+  roomId?: string;
+  customizationType?: "custom";
+  customCostApproval?: CustomCostApprovalReference;
   revisionId?: string;
   sourceRevisionVersion?: number;
   sourceRevisionStatus?: "draft" | "active" | "superseded";
@@ -284,8 +288,49 @@ export function suggestStandardSubVendorCost(input: {
   }
 }
 
+/** Replace only the configured monetary basis, before Configuration validation and calculation. */
+export function applyDesignerProcurementBaseRates(advanced: Record<string, unknown>, costs: CustomCostInputs): Record<string, unknown> {
+  const replaceRate = (value: unknown, baseRatePaise: number | null) => {
+    const scope = asObject(value);
+    return scope && baseRatePaise !== null ? { ...scope, baseRatePaise } : value;
+  };
+  if (costs.kind === "unit") {
+    if (!Object.hasOwn(advanced, "modeCalculations")) {
+      return { ...advanced, modeCalculation: replaceRate(advanced.modeCalculation, costs.baseCostPaise) };
+    }
+    const scopes = asObject(advanced.modeCalculations);
+    return scopes ? { ...advanced, modeCalculations: { ...scopes,
+      pmc: replaceRate(scopes.pmc, costs.baseCostPaise),
+      sub_vendor: replaceRate(scopes.sub_vendor, costs.baseCostPaise) } } : advanced;
+  }
+  if (!Array.isArray(advanced.inHouseComponents)) return advanced;
+  const byId = new Map(costs.components.map(component => [component.componentId, component]));
+  return { ...advanced, inHouseComponents: advanced.inHouseComponents.map(value => {
+    const component = asObject(value);
+    const approved = typeof component?.id === "string" ? byId.get(component.id) : undefined;
+    return approved ? { ...component,
+      labor: replaceRate(component?.labor, approved.laborCostPaise),
+      material: replaceRate(component?.material, approved.materialCostPaise) } : value;
+  }) };
+}
+
+function designerCostIssue(costs: CustomCostInputs | null | undefined, mode: PurchaseOrderModeKey,
+  componentIds: readonly string[] | undefined): PurchaseOrderModeIssue | undefined {
+  if (costs === undefined) return undefined;
+  if (costs === null) return { code: "CUSTOM_PROCUREMENT_COST_UNAVAILABLE",
+    message: "The approved estimate does not reference a valid Designer cost for this Custom item." };
+  if (mode !== "in_house" && costs.kind === "unit") return undefined;
+  if (mode === "in_house" && costs.kind === "components" && componentIds?.length === costs.components.length &&
+    componentIds.length > 0 && costs.components.every(component => componentIds.includes(component.componentId))) return undefined;
+  return { code: "CUSTOM_PROCUREMENT_COST_MODE_UNAVAILABLE",
+    message: mode === "in_house" ? "Approve Designer costs for the selected In-house components before calculating this Custom item."
+      : "Approve a Designer unit cost before calculating this mode for this Custom item." };
+}
+
 /** Applies Configuration's existing mode formulas to one explicitly confirmed line quantity. */
 export function analyzePurchaseOrderModeSettings(input: {
+  /** Undefined is Standard pricing. Null is Custom with unavailable approval evidence. */
+  designerCost?: CustomCostInputs | null;
   subVendorBaseRateOverridePaise?: number | null;
   selectedInHouseComponentIds?: string[];
   inHouseComponentReferencesAvailable?: boolean;
@@ -321,6 +366,11 @@ export function analyzePurchaseOrderModeSettings(input: {
         ? { ...calculation, settings: { ...calculation.settings, baseRatePaise: override } } : calculation) };
   };
   for (const selector of selectors) {
+    const evidenceIssue = designerCostIssue(input.designerCost, selector.key, input.selectedInHouseComponentIds);
+    if (evidenceIssue) {
+      availability.push({ key: selector.key, label: selector.label, available: false, issues: [evidenceIssue] });
+      continue;
+    }
     const context = contextFor(selector);
     contexts.set(selector.key, context);
     const validMargin = selector.key === "pmc" ? validPmcMargin(input.advanced.pmcMarginBps)
@@ -337,9 +387,14 @@ export function analyzePurchaseOrderModeSettings(input: {
       ] });
     if (available) options.push({ key: selector.key, label: selector.label });
   }
-  if (!input.mode || !input.quantity) return { options, availability, issues: [], preview: null };
+  if (!input.mode || !input.quantity) {
+    return { options, availability, issues: input.designerCost === null
+      ? availability.flatMap(entry => entry.issues).slice(0, 1) : [], preview: null };
+  }
   if (!options.some((option) => option.key === input.mode)) {
-    return { options, availability, issues: [{ code: "MODE_NOT_CONFIGURED", message: "This mode is not valid in the saved Configuration revision." }], preview: null };
+    const evidenceIssue = designerCostIssue(input.designerCost, input.mode, input.selectedInHouseComponentIds);
+    return { options, availability, issues: [evidenceIssue ??
+      { code: "MODE_NOT_CONFIGURED", message: "This mode is not valid in the saved Configuration revision." }], preview: null };
   }
   const selector = selectors.find((entry) => entry.key === input.mode)!;
   const context = contextFor(selector, input.quantity);

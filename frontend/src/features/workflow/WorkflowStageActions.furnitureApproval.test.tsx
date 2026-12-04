@@ -52,8 +52,8 @@ async function fillItem(user: ReturnType<typeof userEvent.setup>, room = "Bedroo
   const group = await openFurnitureItem(user, room, itemName);
   await user.type(group.getByRole("spinbutton", { name: "Length" }), "210.5");
   await user.type(group.getByRole("spinbutton", { name: "Width" }), "90");
-  expect(group.queryByRole("spinbutton", { name: "Height" })).not.toBeInTheDocument();
-  await user.selectOptions(group.getByRole("combobox", { name: "UOM" }), "uom-cm");
+  expect(group.getByRole("spinbutton", { name: "Height" })).not.toBeRequired();
+  await user.selectOptions(group.getByRole("combobox", { name: "Dimension unit" }), "cm");
 }
 
 describe("Furniture submission and Client decisions", () => {
@@ -72,7 +72,7 @@ describe("Furniture submission and Client decisions", () => {
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const body = post.mock.calls[0]![1];
-    expect(JSON.parse(body.get("data") as string)).toEqual({ rooms: [{ roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 210.5, width: 90, uomId: "uom-cm" }] }] });
+    expect(JSON.parse(body.get("data") as string)).toEqual({ rooms: [{ roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 210.5, width: 90, measurementType: "dimensions", dimensionUnit: "cm" }] }] });
     expect(body.get("action")).toBe("furniture_upload"); expect(body.get("expectedVersion")).toBe("7"); expect(body.get("file")).toBe(proof);
     expect(await screen.findByRole("status")).toHaveTextContent("Awaiting Client approval");
     expect(invalidate).toHaveBeenCalledWith({ queryKey: projectWorkflowKeys.all });
@@ -83,7 +83,7 @@ describe("Furniture submission and Client decisions", () => {
     await user.click(screen.getByRole("button", { name: submitAction.label }));
     await fillItem(user); await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     fireEvent.submit(screen.getByRole("form"));
-    expect(screen.getByRole("alert")).toHaveTextContent("each selected room");
+    expect(screen.getByRole("alert")).toHaveTextContent("positive length and width");
     await fillItem(user, "Living room");
     const width = within(screen.getByRole("group", { name: "Living room dimensions" })).getByRole("spinbutton", { name: "Width" });
     fireEvent.change(width, { target: { value: "0" } }); fireEvent.submit(screen.getByRole("form"));
@@ -119,7 +119,7 @@ describe("Furniture submission and Client decisions", () => {
     const bedroom = within(screen.getByRole("group", { name: "Bedroom dimensions" }));
     expect(bedroom.getByText("Sofa")).toBeVisible();
     expect(bedroom.getByRole("spinbutton", { name: "Width" })).toHaveValue(900);
-    expect(bedroom.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-mm");
+    expect(bedroom.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("mm");
     expect(within(screen.getByRole("dialog")).getByText(/Measure the armrest width again/)).toBeVisible();
   });
 
@@ -145,8 +145,8 @@ describe("Furniture submission and Client decisions", () => {
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({ rooms: [
-      { roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 210.5, width: 90, uomId: "uom-cm" }] },
-      { roomId: "room-living", items: [{ estimateItemId: "estimate-living", length: 210.5, width: 90, uomId: "uom-cm" }] }
+      { roomId: "room-bedroom", items: [{ estimateItemId: "estimate-bedroom", length: 210.5, width: 90, measurementType: "dimensions", dimensionUnit: "cm" }] },
+      { roomId: "room-living", items: [{ estimateItemId: "estimate-living", length: 210.5, width: 90, measurementType: "dimensions", dimensionUnit: "cm" }] }
     ] });
   });
 
@@ -161,7 +161,7 @@ describe("Furniture submission and Client decisions", () => {
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
-    expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({ rooms: [{ roomId: "room-living", items: [{ estimateItemId: "estimate-living", length: 210.5, width: 90, uomId: "uom-cm" }] }] });
+    expect(JSON.parse(post.mock.calls[0]![1].get("data") as string)).toEqual({ rooms: [{ roomId: "room-living", items: [{ estimateItemId: "estimate-living", length: 210.5, width: 90, measurementType: "dimensions", dimensionUnit: "cm" }] }] });
   });
 
   it("resolves multiple returned zero-value rooms without a document while keeping the submission and Client response", async () => {
@@ -265,7 +265,7 @@ describe("Furniture submission and Client decisions", () => {
     await user.click(screen.getByRole("checkbox", { name: "Bedroom" }));
     const bedroom = within(screen.getByRole("group", { name: "Bedroom dimensions" }));
     expect(bedroom.getByRole("spinbutton", { name: "Width" })).toHaveValue(90);
-    expect(bedroom.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-cm");
+    expect(bedroom.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("cm");
   });
 
   it("can close untouched preselected rooms without a discard warning", async () => {
@@ -277,23 +277,22 @@ describe("Furniture submission and Client decisions", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("shares one Configuration UOM lookup across rooms and requires an explicit choice", async () => {
+  it("offers linear units independently of Configuration and requires an explicit choice", async () => {
     const post = vi.spyOn(apiClient, "postMultipartWithProgress");
     setup(); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: submitAction.label }));
-    await screen.findAllByRole("option", { name: /Centimetres/ });
-    expect(apiClient.get).toHaveBeenCalledTimes(1);
-    expect(apiClient.get).toHaveBeenCalledWith("/projects/project-a/design-workflow/furniture-uoms", expect.objectContaining({ showGlobalLoader: false }));
+    for (const unit of ["mm", "cm", "ft"]) expect(screen.getByRole("option", { name: unit })).toBeVisible();
+    expect(apiClient.get).not.toHaveBeenCalled();
     await user.click(screen.getByRole("checkbox", { name: "Living room" }));
     for (const name of ["Length", "Width"]) await user.type(screen.getByRole("spinbutton", { name }), "90");
-    expect(screen.getByRole("combobox", { name: "UOM" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("");
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     fireEvent.submit(screen.getByRole("form"));
-    expect(screen.getByRole("alert")).toHaveTextContent("Select an active configured UOM");
+    expect(screen.getByRole("alert")).toHaveTextContent("Select mm, cm or ft");
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("preserves legacy dimensions but does not infer a Configuration ID from their unit label", async () => {
+  it("preserves legacy dimensions with a recognized unit", async () => {
     const data = fixture();
     const legacy = submission("bedroom", "changes_requested");
     delete legacy.items[0]!.uomId;
@@ -302,51 +301,43 @@ describe("Furniture submission and Client decisions", () => {
     setup(data); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: submitAction.label }));
     const bedroom = within(screen.getByRole("group", { name: "Bedroom dimensions" }));
-    await waitFor(() => expect(bedroom.getByRole("combobox", { name: "UOM" })).toBeEnabled());
+    await waitFor(() => expect(bedroom.getByRole("combobox", { name: "Dimension unit" })).toBeEnabled());
     expect(bedroom.getByRole("spinbutton", { name: "Width" })).toHaveValue(900);
-    expect(bedroom.getByRole("combobox", { name: "UOM" })).toHaveValue("");
+    expect(bedroom.getByRole("combobox", { name: "Dimension unit" })).toHaveValue("mm");
+    expect(bedroom.getByRole("spinbutton", { name: "Height" })).toHaveValue(850);
     expect(screen.getByRole("row", { name: "Sofa 2100 900 850 mm" })).toBeInTheDocument();
   });
 
-  it("keeps returned measurements and blocks an archived UOM until replaced", async () => {
+  it("keeps returned measurements and blocks an incompatible historical area unit until replaced", async () => {
     const post = vi.spyOn(apiClient, "postMultipartWithProgress");
-    vi.mocked(apiClient.get).mockResolvedValue([uomOptions[1]!]);
     const data = fixture(); data.stage.operational!.rooms![0]!.dimensions = submission("bedroom", "changes_requested");
+    data.stage.operational!.rooms![0]!.dimensions!.items[0]!.unit = "sq-ft";
     setup(data); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: submitAction.label }));
     await user.click(screen.getByRole("checkbox", { name: "Living room" }));
-    await screen.findByRole("option", { name: /Centimetres/ });
     expect(screen.getByRole("spinbutton", { name: "Width" })).toHaveValue(900);
     await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
     fireEvent.submit(screen.getByRole("form"));
-    expect(screen.getByRole("alert")).toHaveTextContent("Select an active configured UOM");
+    expect(screen.getByRole("alert")).toHaveTextContent("Select mm, cm or ft");
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("adds a reusable UOM for one item without losing measurements or submitting the parent form", async () => {
-    const upload = vi.spyOn(apiClient, "postMultipartWithProgress");
-    const created = { id: "uom-in", code: "in", name: "Inches", decimalScale: 3 };
-    const post = vi.spyOn(apiClient, "post").mockImplementation(async () => {
-      vi.mocked(apiClient.get).mockResolvedValue([...uomOptions, created]);
-      return { uom: created, reused: false } as never;
-    });
+  it("keeps separate linear units and optional height for different items", async () => {
+    const upload = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue({ version: 8 });
     setup(); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: submitAction.label }));
     await fillItem(user); await fillItem(user, "Living room");
-    const bedroom = within(screen.getByRole("group", { name: "Bedroom dimensions" }));
-    await user.click(bedroom.getByRole("button", { name: "Add UOM" }));
-    const add = within(screen.getByRole("dialog", { name: "Add UOM" }));
-    await user.type(add.getByRole("textbox", { name: "UOM code" }), "in");
-    await user.type(add.getByRole("textbox", { name: "UOM name" }), "Inches");
-    await user.click(add.getByRole("button", { name: "Save UOM" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add UOM" })).not.toBeInTheDocument());
-    expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/furniture-uoms", { code: "in", name: "Inches", decimalScale: 3 }, { showGlobalLoader: false });
-    expect(upload).not.toHaveBeenCalled();
-    expect(bedroom.getByRole("spinbutton", { name: "Length" })).toHaveValue(210.5);
-    expect(bedroom.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-in");
     const living = within(screen.getByRole("group", { name: "Living room dimensions" }));
-    expect(living.getByRole("combobox", { name: "UOM" })).toHaveValue("uom-cm");
-    expect(screen.getByRole("button", { name: submitAction.label })).toBeEnabled();
+    await user.selectOptions(living.getByRole("combobox", { name: "Dimension unit" }), "ft");
+    await user.type(living.getByRole("spinbutton", { name: "Height" }), "3.5");
+    await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
+    fireEvent.submit(screen.getByRole("form"));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    const payload = JSON.parse(upload.mock.calls[0]![1].get("data") as string);
+    expect(payload.rooms.map((room: { items: unknown[] }) => room.items[0])).toEqual([
+      expect.objectContaining({ dimensionUnit: "cm", length: 210.5, width: 90 }),
+      expect.objectContaining({ dimensionUnit: "ft", length: 210.5, width: 90, height: 3.5 })
+    ]);
   });
 
   it.each([approveAction, returnAction])("binds $id to the selected current submission", async (action) => {

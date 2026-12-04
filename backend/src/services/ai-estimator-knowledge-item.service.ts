@@ -1341,7 +1341,7 @@ export function createAiEstimatorKnowledgeItemService(
 
     async getItem(actor, mainLineId, procurement) {
       await (procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard).requireReadActor(actor);
-      return loadItemDetail(mainLineId);
+      return loadItemDetail(mainLineId, procurement);
     },
 
     async history(actor, mainLineId, pagination) {

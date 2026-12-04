@@ -38,11 +38,11 @@ const baseInduction: VendorInductionStaffDetail = {
   submission: null, review: null, history: { submissions: [], reviews: [] }
 };
 
-function staffPage() {
+function staffPage(search = "") {
   let client!: QueryClient;
   function Capture() { client = useQueryClient(); return <VendorKpiStaffPage />; }
   const path = role === "super_admin" ? "/admin/procurement/vendors/vendor-one" : "/procurement/vendors/vendor-one";
-  const view = renderWithQuery(<MemoryRouter initialEntries={[path]}><Routes><Route path="/admin/procurement/vendors/:vendorId" element={<Capture />} /><Route path="/procurement/vendors/:vendorId" element={<Capture />} /></Routes></MemoryRouter>);
+  const view = renderWithQuery(<MemoryRouter initialEntries={[`${path}${search}`]}><Routes><Route path="/admin/procurement/vendors/:vendorId" element={<Capture />} /><Route path="/procurement/vendors/:vendorId" element={<Capture />} /></Routes></MemoryRouter>);
   return { ...view, get client() { return client; } };
 }
 function publicPage() {
@@ -59,6 +59,14 @@ beforeEach(() => {
 });
 
 describe("staff vendor induction", () => {
+  it("opens induction directly from a work-order link", async () => {
+    server.use(http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(baseInduction)));
+    staffPage("?section=induction");
+    expect(await screen.findByRole("region", { name: "Questionnaire draft" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Induction" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("region", { name: "Vendor activation" })).not.toBeInTheDocument();
+  });
+
   it.each(["procurement", "super_admin"] as const)("shows the three backend gates and shared induction controls for %s", async (actor) => {
     role = actor;
     server.use(http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(baseInduction)));

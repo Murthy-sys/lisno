@@ -389,23 +389,48 @@ describe("project status furniture and Design", () => {
     expect(output.currentStage?.key).toBe("internal_kickoff");
     expect(output.pendingActions.some(action => action.stageKey === "space_planning_tentative_look_feel")).toBe(false);
   });
-  it.each(["assigned", "in_progress", "changes_requested", "ready_for_client"])("resolves Design %s", status => {
+  it.each(["assigned", "in_progress", "changes_requested"])("resolves Design %s", status => {
     const input = fixture(); through(input, "furniture"); input.estimate!.designPlanStatus = status;
-    expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({ responsibleRole: status === "ready_for_client" ? "client" : "designer", people: [{ id: status === "ready_for_client" ? "client-a" : "designer-b" }] });
+    expect(deriveProjectStatus(input).pendingActions[0]).toMatchObject({ responsibleRole: "designer", people: [{ id: "designer-b" }] });
   });
-  it("keeps separate Client acknowledgement alongside already generated execution work", () => {
-    const input = fixture(); through(input, "furniture"); readyDesign(input);
-    const output = deriveProjectStatus(input);
-    expect(output.pendingActions[0]).toMatchObject({ responsibleRole: "client", action: expect.stringMatching(/Acknowledge/) });
-    expect(output.pendingActions.filter(action => action.stageKey === "execution")).toHaveLength(4);
+  it("withholds the Client review task without valid submission evidence", () => {
+    const input = fixture(); through(input, "furniture");
+    input.estimate!.designPlanStatus = "ready_for_client";
+    expect(deriveProjectStatus(input).pendingActions.some(action => action.responsibleRole === "client")).toBe(false);
   });
-  it("keeps Client Design acknowledgement primary when an earlier Sales calendar acceptance is outstanding", () => {
-    const input = fixture(); through(input, "furniture"); readyDesign(input);
-    delete input.workflow!.stages.internal_kickoff!.calendarAcceptedAt;
+  it("shows the Client render review task after successful Designer submission", () => {
+    const input = fixture(); through(input, "furniture");
+    input.estimate!.designPlanStatus = "ready_for_client";
+    input.design = { ...input.design!, submittedAt: input.serverNow, reviewStatus: "awaiting_client_render_approval", reviewRoundId: "round-a" };
     const output = deriveProjectStatus(input);
-    expect(output.currentStage?.key).toBe("space_planning_tentative_look_feel");
-    expect(output.pendingActions[0]).toMatchObject({ stageKey: "space_planning_tentative_look_feel", responsibleRole: "client", action: expect.stringMatching(/Acknowledge/) });
-    expect(output.pendingActions.at(-1)).toMatchObject({ stageKey: "internal_kickoff", responsibleRole: "estimator_sales", people: [{ id: "sales-a" }] });
+    expect(output.currentStage?.label).toBe("Awaiting Client render review");
+    expect(output.pendingActions[0]).toMatchObject({ responsibleRole: "client", action: "Awaiting Client render review." });
+  });
+  it("routes preliminary layout review back to the Designer's final render task", () => {
+    const input = fixture(); through(input, "furniture"); readyDesign(input);
+    input.design = { ...input.design!, layoutSubmittedAt: input.serverNow, reviewStatus: "awaiting_designer_renders" };
+    input.designSignoff = { state: "awaiting_designer_renders", blockers: [], procurementAllowed: false } as typeof input.designSignoff;
+    const output = deriveProjectStatus(input);
+    expect(output.currentStage?.label).toBe("Designer to submit renders");
+    expect(output.pendingActions).toEqual([expect.objectContaining({ responsibleRole: "designer", action: "Create and submit final renders for Client review." })]);
+  });
+  it("shows Client signoff after approved renders without a second Designer completion", () => {
+    const input = fixture(); through(input, "furniture"); readyDesign(input);
+    input.design = { ...input.design!, submittedAt: input.serverNow, reviewStatus: "approved" };
+    input.designSignoff = { state: "awaiting_client_signoff", blockers: [], procurementAllowed: false } as typeof input.designSignoff;
+    const output = deriveProjectStatus(input);
+    expect(output.currentStage?.label).toBe("Awaiting Client signoff");
+    expect(output.pendingActions[0]).toMatchObject({ responsibleRole: "client", action: "Awaiting Client signoff on the approved design." });
+  });
+  it("retains a Designer completion after the plan is reassigned", () => {
+    const input = fixture(); through(input, "design");
+    const event = input.workflow!.history[0]!;
+    event.actorRole = "designer";
+    event.actorId = "designer-original";
+    event.data = { ...event.data, assignedDesignerId: event.actorId };
+    expect(deriveProjectStatus(input).state).not.toBe("unavailable");
+    event.data.assignedDesignerId = input.estimate!.designPlanDesignerId;
+    expect(deriveProjectStatus(input).state).toBe("unavailable");
   });
   it("does not accept a completion acknowledgement for another Design round", () => {
     const input = fixture(); through(input, "design"); input.workflow!.stages.space_planning_tentative_look_feel!.spacePlanningApproval!.reviewRoundId = "old-round";
@@ -637,6 +662,22 @@ describe("quotation project status responsibility", () => {
     input.estimate!.estimation!.status = "sent_to_client";
     input.quotationApproval = { ...input.quotationApproval, quotationApprovalState: "revision_pending_client" };
     expect(deriveProjectStatus(input).pendingActions).toEqual([expect.objectContaining({ stageKey: "estimate_approval", responsibleRole: "client" })]);
+  });
+
+  it("reports current quotation reapproval when prior vendor work was issued", () => {
+    const input = quotation();
+    input.project.completionAuthority = "vendor_client";
+    input.execution = { completion: null, hasApprovedOrder: true, procurementOwnerIds: ["procurement-a"], pendingVendorUserIds: [] };
+    input.commercial = { state: "pending", estimateId: "estimate-a", estimateVersion: input.estimate!.version };
+    input.estimate!.estimation!.status = "sent_to_client";
+    input.quotationApproval = { quotationApprovalState: "revision_pending_client", currentQuotationApproved: false,
+      requiresClientReapproval: true, quotationApprovalSource: null, currentQuotationApproval: null };
+    expect(deriveProjectStatus(input)).toMatchObject({
+      state: "active", currentStage: { key: "estimate_approval" },
+      pendingActions: [expect.objectContaining({ stageKey: "estimate_approval", responsibleRole: "client" })]
+    });
+    input.quotationApproval = { ...input.quotationApproval, quotationApprovalState: "source_issue", requiresClientReapproval: false };
+    expect(deriveProjectStatus(input)).toMatchObject({ state: "unavailable", pendingActions: [] });
   });
 
   it("starts operational design from unchanged initial approval without a second Client review", () => {

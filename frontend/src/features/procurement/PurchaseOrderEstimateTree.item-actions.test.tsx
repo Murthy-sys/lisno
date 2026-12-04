@@ -72,6 +72,18 @@ async function openLine(user: ReturnType<typeof userEvent.setup>, roomName: stri
 }
 
 describe("purchase order estimate tree item actions", () => {
+  it("keeps manual exceptions unavailable for Custom lines that need Designer costing", async () => {
+    const mode = configuredMode({ state: "unavailable", options: [], availability: [] });
+    const custom = line("source-custom", "Kitchen", { customizationType: "custom", mode });
+    const standard = line("source-standard", "Bedroom", { mode });
+    renderTree([custom, standard], [], { canManage: true, frozen: false });
+    const user = userEvent.setup();
+    const customDetail = await openLine(user, "Kitchen");
+    expect(within(customDetail).queryByRole("radio", { name: /Manual exception/ })).not.toBeInTheDocument();
+    const standardDetail = await openLine(user, "Bedroom");
+    expect(within(standardDetail).getByRole("radio", { name: /Manual exception/ })).toBeEnabled();
+  });
+
   it("shows a component visibility issue without disabling unrelated purchase-item actions", async () => {
     const source = line("source-hidden", "Kitchen", { mode: configuredMode({ inHouseComponentVisibility: "hidden",
       inHouseComponentVisibilityIssue: { code: "IN_HOUSE_USAGE_INVALID", message: "The saved In-house use configuration needs review. Component details are unavailable." } }) });
@@ -219,7 +231,7 @@ describe("purchase order estimate tree mode selection", () => {
     expect(within(detail).getByRole("radio", { name: /^PMC/ })).toHaveFocus();
     expect(within(detail).getByRole("radio", { name: /^Execution/ })).toBeEnabled();
     await user.click(within(detail).getByRole("radio", { name: /^PMC/ }));
-    expect(within(detail).getByRole("textbox", { name: "Calculation quantity (sq-ft)" })).toHaveValue("10");
+    expect(within(detail).getByText("Approved quantity: 10 sq-ft")).toBeVisible();
     expect(within(detail).getByText("Current unverified saved values preview")).toBeVisible();
     expect(within(detail).getByRole("textbox", { name: "Why use these current unverified saved values?" })).toBeVisible();
     await user.click(within(detail).getByRole("button", { name: "Save mode decision" }));
@@ -235,7 +247,7 @@ describe("purchase order estimate tree mode selection", () => {
     expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
-  it("selects PMC or Execution per main line and suggests a valid approved quantity", async () => {
+  it("selects PMC or Execution per main line and uses the read-only approved quantity", async () => {
     const kitchen = line("kitchen-mode", "Kitchen", { quantity: "10.5", mode: configuredMode() });
     const bedroom = line("bedroom-mode", "Bedroom", { quantity: "4", mode: configuredMode() });
     const { onSaveMode } = renderTree([kitchen, bedroom], [], { canManage: true, frozen: false });
@@ -245,7 +257,8 @@ describe("purchase order estimate tree mode selection", () => {
     pmc.focus();
     await user.keyboard(" ");
     expect(pmc).toBeChecked();
-    expect(within(kitchenDetail).getByRole("textbox", { name: "Calculation quantity (sq-ft)" })).toHaveValue("10.5");
+    expect(within(kitchenDetail).queryByRole("textbox", { name: /Calculation quantity/ })).not.toBeInTheDocument();
+    expect(within(kitchenDetail).getByText("Approved quantity: 10.5 sq-ft")).toBeVisible();
     await user.click(within(kitchenDetail).getByRole("button", { name: "Save mode decision" }));
     expect(onSaveMode).toHaveBeenLastCalledWith(expect.objectContaining({ sourceLineItemKey: "kitchen-mode", mode: "pmc", quantity: "10.5", expectedVersion: 0 }));
 
@@ -255,13 +268,13 @@ describe("purchase order estimate tree mode selection", () => {
     expect(within(bedroomDetail).getByRole("radio", { name: /^In-house/ })).toBeVisible();
     expect(within(bedroomDetail).getByRole("button", { name: "Save mode decision" })).toBeDisabled();
     await user.click(within(bedroomDetail).getByRole("radio", { name: /^In-house/ }));
-    expect(within(bedroomDetail).getByRole("textbox", { name: "Calculation quantity (sq-ft)" })).toHaveValue("4");
+    expect(within(bedroomDetail).getByText("Approved quantity: 4 sq-ft")).toBeVisible();
     await user.click(within(bedroomDetail).getByRole("button", { name: "Save mode decision" }));
     expect(onSaveMode).toHaveBeenLastCalledWith(expect.objectContaining({ sourceLineItemKey: "bedroom-mode", mode: "in_house", quantity: "4" }));
     expect(pmc).toBeChecked();
   });
 
-  it("explains unavailable choices and does not suggest an invalid precision quantity", async () => {
+  it("explains unavailable choices and blocks a quantity with invalid precision", async () => {
     const source = line("source-mode", "Kitchen", { quantity: "10.555", mode: configuredMode({
       options: [{ key: "in_house", label: "Execution / In-house" }],
       availability: [
@@ -270,7 +283,7 @@ describe("purchase order estimate tree mode selection", () => {
         { key: "in_house", label: "Execution / In-house", available: true, issues: [] }
       ]
     }) });
-    renderTree([source], [], { canManage: true, frozen: false });
+    const { onSaveMode } = renderTree([source], [], { canManage: true, frozen: false });
     const user = userEvent.setup();
     const detail = await openLine(user, "Kitchen");
     expect(within(detail).getByRole("radio", { name: /^PMC/ })).toBeDisabled();
@@ -279,7 +292,10 @@ describe("purchase order estimate tree mode selection", () => {
     expect(within(detail).getByRole("radio", { name: /^Sub-vendor/ })).toBeDisabled();
     expect(within(detail).getByText(/Sub-vendor unavailable: Sub-vendor base rate is missing/)).toBeVisible();
     await user.click(within(detail).getByRole("radio", { name: /^In-house/ }));
-    expect(within(detail).getByRole("textbox", { name: "Calculation quantity (sq-ft)" })).toHaveValue("");
+    expect(within(detail).getByText("Approved quantity: 10.555 sq-ft")).toBeVisible();
+    await user.click(within(detail).getByRole("button", { name: "Save mode decision" }));
+    expect(within(detail).getByRole("alert")).toHaveTextContent("The approved quantity is invalid for this unit.");
+    expect(onSaveMode).not.toHaveBeenCalled();
   });
 
   it("shows the server's unsaved stage breakdown without relabeling sub-vendor cost as a floor or payable", async () => {
@@ -311,7 +327,7 @@ describe("purchase order estimate tree mode selection", () => {
     expect(within(detail).queryByText(/Sub-Vendor balance/)).not.toBeInTheDocument();
     await user.click(within(detail).getByRole("radio", { name: /^PMC/ }));
     expect(within(detail).getByText("Saved configured benchmark")).toBeVisible();
-    expect(within(detail).getByText("This is the saved calculation. The changed mode or quantity has not been saved.")).toBeVisible();
+    expect(within(detail).getByText("This is the saved calculation. Your changes have not been saved.")).toBeVisible();
     const calculation = within(detail).getByRole("region", { name: "Unsaved calculation preview for POP false ceiling" });
     expect(within(calculation).getByText("Base rate × quantity")).toBeVisible();
     expect(within(calculation).getByText("At or below 10 sq-ft · Met")).toBeVisible();

@@ -20,7 +20,7 @@ function fixture(action: DesignWorkflowAction = { id: "furniture_choice", label:
 }
 function setup(data = fixture()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return { ...data, ...render(<WorkflowStageActions {...data} presentation="client" />, { wrapper: ({ children }) => <QueryClientProvider client={client}><FeedbackProvider>{children}</FeedbackProvider></QueryClientProvider> }) };
+  return { ...data, client, ...render(<WorkflowStageActions {...data} presentation="client" />, { wrapper: ({ children }) => <QueryClientProvider client={client}><FeedbackProvider>{children}</FeedbackProvider></QueryClientProvider> }) };
 }
 function furnitureRadio(name: "Yes" | "No") {
   return within(screen.getByRole("radiogroup", { name: /Do you have existing furniture/ })).getByRole("radio", { name });
@@ -34,7 +34,7 @@ function roomsButton() {
 describe("Client-owned existing furniture", () => {
   it.each([true, false])("records explicit existing furniture choice without a manufactured charge: %s", async hasFurniture => {
     const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); setup(data); const user = userEvent.setup();
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); const { client } = setup(data); const invalidations = vi.spyOn(client, "invalidateQueries"); const user = userEvent.setup();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(furnitureRadio(hasFurniture ? "Yes" : "No"));
     if (hasFurniture) {
@@ -49,12 +49,38 @@ describe("Client-owned existing furniture", () => {
       await user.click(screen.getByRole("button", { name: "Remove Living room" }));
       await user.click(assistanceRadio("Yes"));
       expect(screen.getByText("₹3,000")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Acknowledge and request" })).toBeEnabled();
     } else {
       expect(screen.queryByRole("button", { name: /Select rooms/ })).not.toBeInTheDocument();
     }
     expect((await axe.run(screen.getByRole("form"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({ expectedVersion: 8, action: "furniture_choice", data: hasFurniture ? { hasFurniture: true, roomIds: ["bedroom"], needsAssistance: true } : { hasFurniture: false } }), { showGlobalLoader: false }));
+    await waitFor(() => expect(invalidations).toHaveBeenCalledWith({ queryKey: ["client", "estimates"] }));
+  });
+  it("confirms the fee for an earlier assistance request without resubmitting room choices", async () => {
+    const data = fixture({ id: "furniture_fee_confirm", label: "Acknowledge visit fee", actor: "client", requiresProof: false });
+    Object.assign(data.stage.operational!.clientFurnitureRequest!, { hasFurniture: true, needsAssistance: true });
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 });
+    const { client } = setup(data);
+    const invalidations = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByText("₹3,000")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Acknowledge visit fee" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", {
+      expectedVersion: 8, stageId: "furniture", action: "furniture_fee_confirm", data: {}, idempotencyKey: expect.any(String)
+    }, { showGlobalLoader: false }));
+    await waitFor(() => expect(invalidations).toHaveBeenCalledWith({ queryKey: ["client", "estimates"] }));
+    expect(screen.getByRole("button", { name: "Acknowledge visit fee" })).toBeDisabled();
+  });
+
+  it("shows the server-recorded visit fee after assistance is confirmed", () => {
+    const data = fixture();
+    data.stage.operational!.availableActions = [];
+    Object.assign(data.stage.operational!.clientFurnitureRequest!, { hasFurniture: true, needsAssistance: true, assistanceFeePaise: 300_000 });
+    setup(data);
+    expect(screen.getByText("Lisno assistance requested. ₹3,000 per visit before GST.")).toBeVisible();
   });
   it("keeps the Designer read-only until the Client asks for assistance", () => {
     const data = fixture({ id: "furniture_request", label: "Request existing furniture details", actor: "designer", requiresProof: false });
@@ -97,7 +123,7 @@ describe("Client-owned existing furniture", () => {
     await user.click(screen.getByRole("button", { name: "Enter furniture dimensions" }));
     expect(screen.queryByRole("checkbox", { name: "Bedroom" })).not.toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Item name in Living room" }), "Existing sofa");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Unit for item 1" }), "uom-mm");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Dimension unit for item 1" }), "mm");
     await user.type(screen.getByRole("textbox", { name: "Length for item 1" }), "2100");
     await user.type(screen.getByRole("textbox", { name: "Width for item 1" }), "900");
     fireEvent.submit(screen.getByRole("form"));
@@ -105,7 +131,7 @@ describe("Client-owned existing furniture", () => {
     await user.click(screen.getByRole("checkbox", { name: /I have checked and confirm/ }));
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0]![1]).toMatchObject({ action: "furniture_upload", expectedVersion: 8, data: { confirmed: true, rooms: [{ roomId: "living", items: [{ id: expect.any(String), name: "Existing sofa", uomId: "uom-mm", measurementType: "dimensions", length: 2100, width: 900 }] }] } });
+    expect(post.mock.calls[0]![1]).toMatchObject({ action: "furniture_upload", expectedVersion: 8, data: { confirmed: true, rooms: [{ roomId: "living", items: [{ id: expect.any(String), name: "Existing sofa", dimensionUnit: "mm", measurementType: "dimensions", length: 2100, width: 900 }] }] } });
     expect(JSON.stringify(post.mock.calls[0]![1])).not.toContain("estimateItemId");
   });
   it("reviews only the assisted submission's exact room and version", async () => {
@@ -126,8 +152,8 @@ describe("Client-owned existing furniture", () => {
     const post = vi.spyOn(apiClient, "postMultipartWithProgress").mockResolvedValue({ version: 9 }); setup(data); const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Submit assisted dimensions" }));
     await user.type(screen.getByRole("textbox", { name: "Item name in Living room" }), "Chairs");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Unit for item 1" }), "uom-count");
     await user.selectOptions(screen.getByRole("combobox", { name: "Measurement type for item 1" }), "count");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Unit for item 1" }), "uom-count");
     await user.type(screen.getByRole("textbox", { name: "Count for item 1" }), "4");
     expect(screen.queryByRole("checkbox", { name: /I have checked and confirm/ })).not.toBeInTheDocument();
     fireEvent.submit(screen.getByRole("form"));

@@ -1,6 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { CLIENT_KICKOFF_STATEMENTS } from "../../../../shared/projects/clientKickoffFields";
+import { ClientKickoffChecklist } from "./ClientKickoffChecklist";
 import { ApiError } from "../../api/client";
 import { ROLE_LABELS } from "../../api/authorization-contract";
 import { Button } from "../../components/ui/Button";
@@ -36,6 +38,7 @@ const actionNames: Record<DesignWorkflowHistoricalActionId, string> = {
   client_kickoff_request: "Client Kick off requested",
   client_kickoff_schedule: "Client meeting time confirmed",
   client_kickoff_complete: "Client Kick off completed",
+  client_kickoff_checklist_save: "Client Kick off checklist saved",
   client_kickoff_not_required: "Historical Client Kick off exemption",
   key_collection_schedule: "Key collection time confirmed",
   keys_handed_over: "Keys handed over",
@@ -48,13 +51,14 @@ const actionNames: Record<DesignWorkflowHistoricalActionId, string> = {
   furniture_scope: "Furniture dimensions requirement recorded",
   furniture_request: "Furniture collection requested from Client",
   furniture_choice: "Client furniture preference saved",
+  furniture_fee_confirm: "Furniture visit fee acknowledged",
   furniture_accept: "Furniture dimensions request accepted",
   furniture_upload: "Furniture dimensions submitted for Client approval",
   furniture_scope_return: "Furniture requirements sent back",
   furniture_dimensions_approve: "Furniture dimensions approved",
   furniture_dimensions_return: "Furniture dimensions sent back",
   furniture_proceed: "Rooms cleared to proceed",
-  space_planning_complete: "Space planning approved and completed"
+  space_planning_complete: "Space planning completed"
 };
 const actionLabel = (action: DesignWorkflowAction) => action.id === "measurement_complete" ? "Complete measurement" : action.label;
 const canSubmitDimensions = (room: NonNullable<DesignStageOperational["rooms"]>[number]) => room.required && !room.canProceed && (!room.dimensions || room.dimensions.status === "changes_requested");
@@ -70,7 +74,8 @@ export function WorkflowStageActions(props: WorkflowStageActionsProps) {
 
 function LegacyWorkflowStageActions({ workflow, stage, expandKickoff = false, presentation = "full", refreshError = false, refreshing = false }: WorkflowStageActionsProps) {
   const id = useId();
-  const availableActions = (stage.operational?.availableActions ?? []).filter((action) => !isRetiredDesignWorkflowAction(action.id) && action.id !== "furniture_proceed" && action.id !== "space_planning_complete" && action.id !== "execution_path_select");
+  const checklistAction = stage.operational?.availableActions.find(action => action.id === "client_kickoff_checklist_save");
+  const availableActions = (stage.operational?.availableActions ?? []).filter((action) => !isRetiredDesignWorkflowAction(action.id) && action.id !== "furniture_proceed" && action.id !== "space_planning_complete" && action.id !== "execution_path_select" && action.id !== "client_kickoff_checklist_save");
   const automaticActionId = presentation === "client" && stage.type === "client_kickoff" ? "client_kickoff_complete" : expandKickoff ? "internal_kickoff_complete" : undefined;
   const [selected, setSelected] = useState<DesignWorkflowAction | null>(() => automaticActionId
     ? availableActions.find((action) => action.id === automaticActionId && !action.disabledReason) ?? null : null);
@@ -106,9 +111,16 @@ function LegacyWorkflowStageActions({ workflow, stage, expandKickoff = false, pr
   if (!operational) return null;
   return <div className={`workflow-stage-actions${presentation !== "full" ? ` workflow-stage-actions--${presentation}` : ""}`} ref={container} tabIndex={-1}>
     {success ? <p role="status" className="workflow-stage-actions__success">{success}</p> : null}
-    {stage.type === "space_planning_tentative_look_feel" ? <SpacePlanningCompletion workflow={workflow} stage={stage} refreshError={refreshError} refreshing={refreshing} reviewHref={presentation === "client" && operational.spacePlanning ? `/client?estimate=${encodeURIComponent(operational.spacePlanning.estimateId)}` : undefined} /> : null}
+    {stage.type === "space_planning_tentative_look_feel" ? <SpacePlanningCompletion stage={stage} reviewHref={presentation === "client" && operational.spacePlanning ?
+      operational.spacePlanning.reviewStatus === "awaiting_client_render_approval" ? "#render-review" : "#design-review" : undefined} /> : null}
     {stage.type === "existing_furniture_dimensions" && (presentation === "client" || operational.rooms) ? <FurnitureRequirementsReview key={`${workflow.projectId}:${stage.id}:${operational.version}`} projectId={workflow.projectId} operational={operational} /> : null}
     {document ? <WorkflowSubmittedDocument projectId={workflow.projectId} document={document} materialSelectionsLink={presentation === "client" && stage.type === "client_kickoff"} onReady={(eventId, ready) => setReadyDocument(ready ? `${workflow.projectId}:${eventId}` : undefined)} /> : stage.type === "client_kickoff" && !operational.digitalHandoff && presentation !== "designer" ? <p>The Designer’s Internal Kick off document is not available yet.</p> : null}
+    {stage.type === "client_kickoff" && operational.clientKickoffChecklist && presentation !== "client" && operational.clientKickoffChecklist.answers !== undefined
+      ? <ClientKickoffChecklist checklist={operational.clientKickoffChecklist} projectId={workflow.projectId} stageId={stage.id}
+        version={operational.version} disabledReason={checklistAction?.disabledReason} refreshing={refreshing} refreshError={refreshError} />
+      : null}
+    {stage.type === "client_kickoff" && operational.clientKickoffChecklist?.clientAcknowledgedAt && presentation === "client"
+      ? <p role="status">Client Kick off acknowledged.</p> : null}
     {availableActions.length > 0 || selectedAction ? <section aria-label={`${stage.name} available actions`}>
       {presentation === "full" ? <h5>{expandKickoff ? "Acknowledgement and completion" : "Available actions"}</h5> : null}
       {selectedAction ? <StageActionForm key={selectedAction.id} action={selectedAction} workflow={workflow} stage={stage} autoFocus={focusRequested} documentReady={documentReady} presentation={presentation}
@@ -165,6 +177,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const [designHandoverAcknowledged, setDesignHandoverAcknowledged] = useState(false);
   const [documentEventId] = useState(stage.operational?.submittedDocument?.eventId);
   const [handoffEventId] = useState(stage.operational?.digitalHandoff?.eventId);
+  const [checklistVersion] = useState(stage.operational?.clientKickoffChecklist?.version);
   const [kickoffConfirmed, setKickoffConfirmed] = useState(false);
   const [designerId, setDesignerId] = useState("");
   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
@@ -188,13 +201,14 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const [requirementsSubmissionEventId] = useState(stage.operational?.furniture?.requirementsSubmissionEventId);
   const [noFurniture, setNoFurniture] = useState(initialScope.noFurniture);
   const dimensionsNeeded = isDimensionEntry && !noFurniture && roomIds.length > 0;
+  const countUnitsNeeded = dimensionsNeeded && dimensionRooms.some(room => roomIds.includes(room.id) && room.estimateItems.some(item => item.measurementType === "count"));
   const uoms = useQuery({
     queryKey: projectWorkflowKeys.furnitureUoms(workflow.projectId),
     queryFn: ({ signal }) => getFurnitureUoms(workflow.projectId, signal),
-    enabled: dimensionsNeeded,
+    enabled: countUnitsNeeded,
     staleTime: 60_000
   });
-  const uomsUnavailable = dimensionsNeeded && (uoms.isPending || uoms.isError);
+  const uomsUnavailable = countUnitsNeeded && (uoms.isPending || uoms.isError);
   const [file, setFile] = useState<File | null>(null);
   const submissionFile = isScope && noFurniture && !action.requiresProof ? null : file;
   const mediaByteSize = useMemo(() => mediaFiles.reduce((sum, media) => sum + media.size, 0), [mediaFiles]);
@@ -210,7 +224,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const roomCheckboxes = useRef(new Map<string, HTMLInputElement>());
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (autoFocus) heading.current?.focus(); }, [autoFocus]);
-  useEffect(() => { setKickoffConfirmed(false); }, [stage.operational?.digitalHandoff?.eventId, stage.operational?.submittedDocument?.eventId, stage.operational?.version, documentReady]);
+  useEffect(() => { setKickoffConfirmed(false); }, [stage.operational?.digitalHandoff?.eventId, stage.operational?.clientKickoffChecklist?.version, stage.operational?.submittedDocument?.eventId, stage.operational?.version, documentReady]);
   const mutation = useMutation({
     mutationFn: (data: Record<string, unknown>) => performDesignWorkflowAction({
       projectId: workflow.projectId, stageId: stage.id, expectedVersion: version,
@@ -219,7 +233,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     onSuccess: async (result) => { await refresh(); onSaved(result.version); },
     onError: async (error) => {
       if (error instanceof ApiError && (error.status === 409 || action.id === "measurement_complete" && [403, 404].includes(error.status))) await refresh();
-      if (dimensionsNeeded) await uoms.refetch();
+      if (countUnitsNeeded) await uoms.refetch();
     },
     onSettled: () => { inFlight.current = false; }
   });
@@ -240,7 +254,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const blockedReason = stage.operational?.availableActions.find((candidate) => candidate.id === action.id)?.disabledReason;
   const isClientKickoff = action.id === "client_kickoff_complete";
   const isDimensionReview = dimensionReviewActions.has(action.id);
-  const kickoffEvidenceChanged = isClientKickoff && (stage.operational?.digitalHandoff?.eventId !== handoffEventId || stage.operational?.submittedDocument?.eventId !== documentEventId);
+  const kickoffEvidenceChanged = isClientKickoff && (stage.operational?.digitalHandoff?.eventId !== handoffEventId || stage.operational?.clientKickoffChecklist?.version !== checklistVersion || stage.operational?.submittedDocument?.eventId !== documentEventId);
   const kickoffEvidenceReady = Boolean(handoffEventId || documentEventId && documentReady);
   const dimensionsChanged = isDimensionReview && Object.entries(reviewSubmissions).some(([roomId, eventId]) => !stage.operational?.rooms?.some((room) => room.id === roomId && room.dimensions?.submissionEventId === eventId && room.dimensions.status === "pending"));
   const requirementsChanged = isScopeReview && stage.operational?.furniture?.requirementsSubmissionEventId !== requirementsSubmissionEventId;
@@ -316,7 +330,10 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     const data: Record<string, unknown> = {};
     if (isInternalKickoff) data.designHandoverAcknowledged = true;
     if (isClientKickoff) {
-      if (handoffEventId) data.confirmedHandoffEventId = handoffEventId;
+      if (handoffEventId) {
+        data.confirmedHandoffEventId = handoffEventId;
+        if (checklistVersion !== undefined) data.checklistVersion = checklistVersion;
+      }
       else data.reviewedDocumentEventId = documentEventId;
     }
     if (meetingActions.has(action.id)) {
@@ -385,7 +402,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
         {rooms.some((room) => !returnedZeroValueRooms.some((returned) => returned.id === room.id)) ? <p>Other returned rooms still need measurements and a furniture dimensions document below.</p> : null}
       </section> : null}
       {isClientKickoff ? <div className="workflow-stage-actions__handover">
-        <label><Checkbox required checked={kickoffConfirmed} disabled={!kickoffEvidenceReady || stale} onChange={(event) => setKickoffConfirmed(event.target.checked)} />{handoffEventId ? "I confirm Client Kick off is complete." : "I have reviewed the document submitted by the Designer"}</label>
+        <label><Checkbox required checked={kickoffConfirmed} disabled={!kickoffEvidenceReady || stale} onChange={(event) => setKickoffConfirmed(event.target.checked)} />{handoffEventId ? checklistVersion !== undefined ? CLIENT_KICKOFF_STATEMENTS.client : "I confirm Client Kick off is complete." : "I have reviewed the document submitted by the Designer"}</label>
       </div> : null}
       {isInternalKickoff ? <div className="workflow-stage-actions__handover">
         {presentation !== "designer" ? <strong>Design handover acknowledgement</strong> : null}

@@ -1,0 +1,79 @@
+.signoff-evidence,
+.signoff-evidence__payment,
+.signoff-evidence__records {
+  display: grid;
+  gap: .75rem;
+}
+.signoff-evidence__form,
+.signoff-evidence__totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+}
+.signoff-evidence__form > label {
+  display: grid;
+  gap: .35rem;
+}
+.signoff-evidence__method {
+  grid-column: 1 / -1;
+}
+.signoff-evidence__totals dd {
+  margin: .2rem 0 0;
+  font-weight: 650;
+}
+.signoff-evidence__records ul,
+.signoff-evidence__transactions {
+  display: grid;
+  gap: .4rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.signoff-evidence__records li,
+.signoff-evidence__transactions li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  padding: .6rem;
+  border: 1px solid var(--color-border, #d7dbd3);
+}
+.signoff-evidence__pdf,
+.signoff-evidence__thumbnail,
+.signoff-evidence__pdf-mark {
+  border: 1px solid var(--color-border, #d7dbd3);
+}
+.signoff-evidence__pdf {
+  width: 100%;
+  height: min(50vh, 32rem);
+}
+.signoff-evidence__thumbnail,
+.signoff-evidence__pdf-mark {
+  width: 3.5rem;
+  height: 4.25rem;
+  pointer-events: none;
+}
+.signoff-evidence__pdf-mark { display: grid; place-items: center; }
+.signoff-evidence__dialog-body { display: grid; gap: .65rem; }
+.ui-dialog.signoff-evidence__dialog {
+  width: min(52rem, calc(100vw - 2rem));
+  max-width: 100%;
+}
+.signoff-evidence__transactions p { overflow-wrap: anywhere; }
+
+.signoff-evidence__receipt-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 65dvh;
+  margin-inline: auto;
+  object-fit: contain;
+}
+.signoff-evidence__receipt-form { align-items: start; }
+.signoff-evidence__receipt-form .ui-file-input { padding-block: 0; }
+.signoff-evidence__receipt-form .ui-file-input::file-selector-button {
+  min-block-size: calc(var(--control-height) - 2px);
+  margin-inline-end: var(--space-2);
+  padding-inline: var(--space-2);
+}
+.signoff-evidence__receipt-form > button { align-self: end; justify-self: start; }

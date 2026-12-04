@@ -49,21 +49,21 @@ function setup(data = fixture()) {
 }
 async function open(user: ReturnType<typeof userEvent.setup>, action = scopeAction) {
   await user.click(screen.getByRole("button", { name: action.label }));
-  await screen.findAllByRole("option", { name: /Points/ });
   await openFurnitureItem(user, "Bedroom", "Light / fan / switch points");
+  await screen.findAllByRole("option", { name: /Points/ });
 }
 const pointGroup = () => within(screen.getByRole("group", { name: "Light / fan / switch points measurements" }));
 async function fill(user: ReturnType<typeof userEvent.setup>) {
   const dimensions = within(screen.getByRole("group", { name: "Wardrobe measurements" }));
   for (const [name, value] of [["Length", "1800"], ["Width", "600"]]) await user.type(dimensions.getByRole("spinbutton", { name }), value!);
-  await user.selectOptions(dimensions.getByRole("combobox", { name: "UOM" }), "uom-mm");
+  await user.selectOptions(dimensions.getByRole("combobox", { name: "Dimension unit" }), "mm");
   await user.type(pointGroup().getByRole("spinbutton", { name: "Number of points" }), "9");
   await user.selectOptions(pointGroup().getByRole("combobox", { name: "UOM" }), "uom-pts");
   await user.upload(screen.getByLabelText(/Furniture dimensions document/), proof);
 }
 
 const expectedItems = [
-  { estimateItemId: "wardrobe", length: 1800, width: 600, uomId: "uom-mm" },
+  { estimateItemId: "wardrobe", measurementType: "dimensions", dimensionUnit: "mm", length: 1800, width: 600 },
   { estimateItemId: "lights", measurementType: "count", quantity: 9, uomId: "uom-pts" }
 ];
 
@@ -75,7 +75,7 @@ describe("Point-count entry and submission", () => {
     expect(pointGroup().queryByRole("spinbutton", { name: /Length|Width|Height/ })).not.toBeInTheDocument();
     const count = pointGroup().getByRole("spinbutton", { name: "Number of points" });
     expect(count).toHaveAttribute("min", "1"); expect(count).toHaveAttribute("step", "1"); expect(count).toHaveAttribute("max", String(Number.MAX_SAFE_INTEGER));
-    expect(within(screen.getByRole("group", { name: "Wardrobe measurements" })).getAllByRole("spinbutton")).toHaveLength(2);
+    expect(within(screen.getByRole("group", { name: "Wardrobe measurements" })).getAllByRole("spinbutton")).toHaveLength(3);
     await fill(user); fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     const body = post.mock.calls[0]![1];
@@ -138,11 +138,13 @@ describe("Point-count entry and submission", () => {
 
   it("uses only canonical measurement metadata, never item names or UOM labels", async () => {
     const data = fixture(); delete data.workflow.furnitureRooms![0]!.estimateItems![1]!.measurementType;
-    setup(data); const user = userEvent.setup(); await open(user);
+    setup(data); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: scopeAction.label }));
+    await openFurnitureItem(user, "Bedroom", "Light / fan / switch points");
     expect(pointGroup().queryByRole("spinbutton", { name: "Number of points" })).not.toBeInTheDocument();
-    expect(pointGroup().getAllByRole("spinbutton")).toHaveLength(2);
-    await user.selectOptions(pointGroup().getByRole("combobox", { name: "UOM" }), "uom-pts");
-    expect(pointGroup().getAllByRole("spinbutton")).toHaveLength(2);
+    expect(pointGroup().getAllByRole("spinbutton")).toHaveLength(3);
+    await user.selectOptions(pointGroup().getByRole("combobox", { name: "Dimension unit" }), "cm");
+    expect(pointGroup().getAllByRole("spinbutton")).toHaveLength(3);
   });
 
   it("blocks an open draft when the canonical measurement mode changes", async () => {

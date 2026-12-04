@@ -22,6 +22,7 @@ export interface ProcurementBasketLineDto {
   approvedAmountPaise: number | null;
   included: boolean;
   source: PurchaseOrderPreparationEstimateLine["source"];
+  customizationType?: "custom";
   mode: PurchaseOrderPreparationEstimateLine["mode"];
   baseUnitRatePaise: number | null;
   projectRate: ProcurementBasketProjectRate;
@@ -132,6 +133,7 @@ export function projectProcurementBaskets(preparation: ProjectPurchaseOrderPrepa
         approvedQuantity: line.quantity, approvedUnit: line.unit,
         ...(line.specification === undefined ? {} : { specification: line.specification }),
         approvedAmountPaise: line.amountPaise, included: line.included, source: line.source, mode: line.mode,
+        ...(line.customizationType ? { customizationType: line.customizationType } : {}),
         baseUnitRatePaise: projectBaseUnitRate(line, standardCost), standardCost,
         projectRate: line.projectRate ?? DEFAULT_PROCUREMENT_BASKET_PROJECT_RATE
       };

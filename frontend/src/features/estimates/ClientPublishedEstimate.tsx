@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, clientEstimateMoney, clientEstimateTotal, PmcPaymentSummary, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 export { clientEstimateMoney } from "./estimatePmcPaymentPresentation";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
@@ -27,12 +28,16 @@ export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onP
   const reviewSectionRef = useRef<HTMLElement>(null);
   const review = estimate.publishedReview;
   const quotationWorkflow = (review?.workflowVersion ?? estimate.workflowVersion) === 3;
-  const displayedItemCount = review?.snapshot.lineItems.filter((item) => item.included && item.clientVisible !== false).length ?? 0;
+
   if (!review || estimate.reviewSourceIssue) return <div className="client-commercial-state" role="status">
     <strong>Submitted estimate unavailable</strong>
     <p>The submitted version could not be verified. Please ask your Sales team to submit the estimate again.</p>
   </div>;
 
+  const furnitureQuote = estimate.currentFurnitureVisitQuote;
+  const renderAdjustedReview = review.status === "approved" && furnitureQuote?.sourceReviewRoundId === review.id;
+  const snapshot = renderAdjustedReview ? furnitureQuote.snapshot : review.snapshot;
+  const displayedItemCount = snapshot.lineItems.filter(item => item.included && item.clientVisible !== false).length;
   const lifecycle = estimate.estimation;
   const correctRound = lifecycle?.pendingReviewRoundId === review.id && estimate.version === review.estimateVersion &&
     lifecycle.phase === review.phase && lifecycle.status === "sent_to_client" && !lifecycle.editClosedAt &&
@@ -48,14 +53,31 @@ export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onP
     <span className="client-commercial-status" data-status={review.status}>{review.status === "pending" && !revisionDecisionCurrent ? "Review status unavailable" : review.status === "approved" ? "Approved" : review.status === "changes_requested" ? "Changes requested" : review.status === "superseded" ? "Review withdrawn" : "Awaiting your review"}</span>
   </div>;
   return <section className={summaryLayout ? "client-commercial-review client-commercial-review--summary" : "client-commercial-review"} aria-label="Submitted estimate" ref={reviewSectionRef} tabIndex={-1}>
+    {furnitureQuote && !renderAdjustedReview ? <CurrentFurnitureVisitQuote estimate={estimate} summaryLayout={summaryLayout} /> : null}
     <ClientEstimateDecision key={`${review.id}:${review.version}`} estimate={estimate} review={review} decisionBlocked={decisionBlocked} approvalBlocked={!revisionDecisionCurrent || (review.phase === "post" && (!estimate.preApprovedReview || !estimate.changesFromPre))} fallbackRef={reviewSectionRef}
-      actionContext={summaryLayout ? metadata : undefined} pdfAction={<ClientSubmittedQuotationPdf estimate={estimate} primary={summaryLayout} label="View quotation" onVerificationError={onPdfVerificationError} />}>
+      actionContext={summaryLayout ? metadata : undefined} pdfAction={<ClientSubmittedQuotationPdf estimate={estimate} primary={summaryLayout} label="View quotation" currentFurnitureQuote={renderAdjustedReview} onVerificationError={onPdfVerificationError} />}>
       {!summaryLayout && metadata}
       <p className="client-commercial-review__title">{[review.snapshot.clientName, review.snapshot.location].filter(Boolean).join(" · ")}</p>
       <p className="client-commercial-review__hint">{displayedItemCount ? `${displayedItemCount} ${displayedItemCount === 1 ? "item" : "items"} shown · ` : ""}GST included</p>
       {review.phase === "post" ? <PreEstimateComparison estimate={estimate} /> : null}
-      <PublishedEstimateDetails snapshot={review.snapshot} summaryLayout={summaryLayout} />
+      {renderAdjustedReview ? <p>Includes your confirmed Lisno furniture measurement visit.</p> : null}
+      <PublishedEstimateDetails snapshot={snapshot} summaryLayout={summaryLayout} />
+      {renderAdjustedReview ? <ClientSubmittedQuotationPdf estimate={estimate} label="View original approved quotation" /> : null}
     </ClientEstimateDecision>
+  </section>;
+}
+
+/** Keep the current fee-adjusted quote separate from a Designer submission awaiting review. */
+export function CurrentFurnitureVisitQuote({ estimate, summaryLayout = false }: { estimate: EstimateQueueItem; summaryLayout?: boolean }) {
+  const quote = estimate.currentFurnitureVisitQuote;
+  if (!quote) return null;
+  return <section className="client-commercial-state" aria-label="Current estimate including furniture visit">
+    <strong>Current estimate including furniture visit</strong>
+    <ClientSubmittedQuotationPdf estimate={estimate} label="View current quotation" currentFurnitureQuote />
+    <PublishedEstimateDetails snapshot={quote.snapshot} summaryLayout={summaryLayout} />
+    {estimate.publishedReview?.id !== quote.sourceReviewRoundId ? <DownloadButton label="Download original approved quotation"
+      loadingLabel="Preparing quotation…" errorMessage="The original approved quotation could not be downloaded."
+      fallbackFilename="approved-quotation.pdf" getFile={() => downloadClientEstimatePdf(estimate.id, quote.sourceReviewRoundId)} /> : null}
   </section>;
 }
 
@@ -95,14 +117,15 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false }: { snapsho
   const groups: Array<{ id: string; label: string; items: typeof included }> = [];
   for (const item of included) {
     const legacySection = item.source === "configuration" ? undefined : catalogue.get(item.catalogueId)?.sectionId;
-    const id = item.source === "configuration" ? `configured:${item.mainBasketId}` : legacySection ?? "other";
+    const visitFee = isFurnitureVisitFeeLine(item);
+    const id = item.source === "configuration" ? `configured:${item.mainBasketId}` : visitFee ? "services" : legacySection ?? "other";
     let group = groups.find((entry) => entry.id === id);
     if (!group) {
       group = {
         id,
         label: item.source === "configuration"
           ? item.mainBasketName ?? "Configured items"
-          : estimateBuilderSections.find((section) => section.id === legacySection)?.label ?? "Other items",
+          : visitFee ? "Services" : estimateBuilderSections.find((section) => section.id === legacySection)?.label ?? "Other items",
         items: []
       };
       groups.push(group);
@@ -130,7 +153,7 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false }: { snapsho
         <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(groupAmount(group.items))}</strong></summary>
         <div className="client-commercial-lines">
           {group.items.map((item, index) => <div className="client-commercial-line" key={`${item.catalogueId}:${item.roomName}:${index}`}>
-            <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {summaryLayout ? <span className="client-commercial-line__tier">{KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
+            <div><strong>{item.source === "configuration" ? item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line") : isFurnitureVisitFeeLine(item) ? item.specification : catalogue.get(item.catalogueId)?.description ?? item.catalogueId}</strong><span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {summaryLayout ? <span className="client-commercial-line__tier">{KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification && !isFurnitureVisitFeeLine(item) ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
             <div className="client-commercial-line__quantity"><span>{hasGovernedInHousePrice(item) ? "Price including margin" : item.taxInclusiveRatePaise !== undefined ? item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate incl. GST" : "Quantity / rate incl. GST" : item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate before GST" : item.pmcPaymentSplit !== undefined ? "Quantity / vendor rate before GST" : "Quantity / rate"}</span><span>{item.quantity} {item.source === "configuration" ? item.uomName ?? item.unit : item.unit}{hasGovernedInHousePrice(item)
               ? lineAggregatePrice(item, item) ? ` · ${clientEstimateMoney(lineAggregatePrice(item, item)!.totalPaise / 100)}` : " · Price unavailable"
               : <> × {pricing(item) ? "Calculated from components" : item.taxInclusiveRatePaise !== undefined ? item.taxInclusiveRatePaise === null ? "Rate unavailable" : clientEstimateMoney(item.taxInclusiveRatePaise / 100) : item.rate === null ? "Rate unavailable" : clientEstimateMoney(item.ratePaise === undefined || item.ratePaise === null ? item.rate : item.ratePaise / 100)}</>}</span></div>

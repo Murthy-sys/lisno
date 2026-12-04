@@ -42,6 +42,7 @@ export function lifecycleApi(projectId: string, audience: LifecycleAudience = "p
     reviewCommand: (input: unknown) => post<ProcurementReviewDetail>("/reviews/actions", input),
     inspections: (query: Record<string, string | number | undefined> = {}) => apiClient.get<ProcurementInspectionPage>(`${base}/inspections${queryString(query)}`),
     planInspections: (input: unknown) => post<ProcurementInspectionPage>("/inspection-plan", input),
+    configureInspectionSchedule: (input: unknown) => post<ProcurementInspectionPage>("/inspection-schedule", input),
     recordInspection: (input: unknown) => post<ProcurementInspectionVisit>("/inspections", input),
     correctInspection: (id: string, input: unknown) => post<ProcurementInspectionVisit>(`/inspections/${encodeURIComponent(id)}/corrections`, input),
     handover: (query: Record<string, string | number | undefined> = {}) => apiClient.get<HandoverWorkspace>(`${base}/handover${queryString(query)}`),

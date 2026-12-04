@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
@@ -30,7 +30,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return <><button onClick={() => navigate(-1)}>Back one page</button><button onClick={() => void client.invalidateQueries({ queryKey: lifecycleKeys.all })}>Refresh lifecycle</button><output aria-label="Current query">{location.search}</output>{children}</>;
 }
 function Vendors() { const [value, setValue] = useState(""); return <label>Vendor appointment draft<input value={value} onChange={event => setValue(event.target.value)} /></label>; }
-function workspace() { return renderWithQuery(<MemoryRouter initialEntries={["/procurement/projects/project-a?basket=basket-a"]}><Shell><LifecycleWorkspace {...props}><Vendors /></LifecycleWorkspace></Shell></MemoryRouter>); }
+function workspace(search = "?basket=basket-a") { return renderWithQuery(<MemoryRouter initialEntries={[`/procurement/projects/project-a${search}`]}><Shell><LifecycleWorkspace {...props}><Vendors /></LifecycleWorkspace></Shell></MemoryRouter>); }
 
 describe("Procurement project lifecycle", () => {
   it("reveals a linked active tab on narrow layouts and resize without vertical scrolling", async () => {
@@ -48,18 +48,18 @@ describe("Procurement project lifecycle", () => {
     try {
       renderWithQuery(<MemoryRouter initialEntries={["/?tab=signoff&basket=basket-a"]}><LifecycleWorkspace {...props}><Vendors /></LifecycleWorkspace></MemoryRouter>);
       const strip = screen.getByRole("navigation", { name: "Project procurement stages" });
-      expect(strip.scrollLeft).toBe(780); strip.scrollTop = 71;
+      expect(strip.scrollLeft).toBe(340); strip.scrollTop = 71;
       width = 260; act(() => resize([], {} as ResizeObserver));
-      expect(strip.scrollLeft).toBe(840); expect(strip.scrollTop).toBe(71);
-      screen.getByRole("tab", { name: /Project Signoff/ }).focus(); await user.keyboard("{Home}");
+      expect(strip.scrollLeft).toBe(400); expect(strip.scrollTop).toBe(71);
+      screen.getByRole("tab", { name: /Project Sign-off/ }).focus(); await user.keyboard("{Home}");
       expect(strip.scrollLeft).toBe(0); expect(strip.scrollTop).toBe(71); expect(pageScroll).not.toHaveBeenCalled();
       expect(screen.getByLabelText("Vendor appointment draft")).toBeVisible();
     } finally { globalThis.ResizeObserver = originalObserver; bounds.mockRestore(); pageScroll.mockRestore(); }
   });
 
-  it("keeps five keyboard tabs, basket selection, browser history, and vendor drafts", async () => {
+  it("keeps three keyboard tabs, basket selection, browser history, and vendor drafts", async () => {
     install(); const user = userEvent.setup(); const view = workspace();
-    expect(screen.getAllByRole("tab")).toHaveLength(5);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
     await user.type(screen.getByLabelText("Vendor appointment draft"), "Keep this bid draft");
     const vendor = screen.getByRole("tab", { name: /Bids & Vendor Appointment/ }); vendor.focus(); await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: /Payments/ })).toHaveFocus();
@@ -69,16 +69,112 @@ describe("Procurement project lifecycle", () => {
     await user.click(screen.getByRole("button", { name: "Back one page" }));
     expect(screen.getByLabelText("Vendor appointment draft")).toHaveValue("Keep this bid draft");
     vendor.focus(); await user.keyboard("{End}");
+    await user.click(await screen.findByText("Project sign-off", { selector: "summary" }));
     expect(await screen.findByRole("heading", { name: "Project signoff" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Workshop A final payment is outstanding." })).toHaveAttribute("href", "/procurement/projects/project-a?basket=basket-a&tab=payments&entity=order-a");
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
+  it("nests induction, inspections, and work updates inside the bidding disclosure", async () => {
+    install();
+    workspace();
+    const user = userEvent.setup();
+    const bidding = screen.getByText("Bidding & awards", { selector: "summary" });
+    const parent = bidding.closest("details")!;
+    const scope = within(parent);
+    await scope.findByText("Work updates", { selector: "summary" });
+    const sections = scope.getAllByText(/^(Vendor induction|Inspection schedule and visits|Work updates)$/, { selector: "summary" });
+    expect(sections.map(section => section.textContent)).toEqual(["Vendor induction", "Inspection schedule and visits", "Work updates"]);
+    for (const section of sections) {
+      await user.click(section);
+      expect(section.closest("details")).toHaveAttribute("open");
+    }
+    await user.click(bidding);
+    for (const section of sections) expect(section).not.toBeVisible();
+    await user.click(bidding);
+    for (const section of sections) {
+      expect(section).toBeVisible();
+      expect(section.closest("details")).toHaveAttribute("open");
+    }
+  });
+
+  it("reveals bidding, inspections, and work updates from a legacy progress link", async () => {
+    install();
+    workspace("?tab=progress&basket=basket-a");
+    const bidding = screen.getByText("Bidding & awards", { selector: "summary" });
+    const parent = bidding.closest("details")!;
+    expect(screen.getByRole("tab", { name: /Bids & Vendor Appointment/ })).toHaveAttribute("aria-selected", "true");
+    expect(await within(parent).findByRole("heading", { name: "Priority work reviews" })).toBeVisible();
+    expect(within(parent).getByText("Inspection schedule and visits", { selector: "summary" }).closest("details")).toHaveAttribute("open");
+    expect(parent).toHaveAttribute("open");
+  });
+
   it("clears protected lifecycle panels when project access is revoked", async () => {
-    const fixture = install(); const user = userEvent.setup(); workspace(); await user.click(screen.getByRole("tab", { name: /Progress & Inspections/ }));
+    const fixture = install(); const user = userEvent.setup(); workspace(); await user.click(await screen.findByText("Work updates", { selector: "summary" }));
     await screen.findByText("Ceiling framework"); fixture.revoke(); await user.click(screen.getByRole("button", { name: "Refresh lifecycle" }));
     expect(await screen.findByText("This project information is no longer available to your account.")).toBeVisible();
     expect(screen.queryByText("Ceiling framework")).not.toBeInTheDocument();
+  });
+
+  it("configures an inspection cadence inside vendor appointments", async () => {
+    const { data } = install();
+    data.inspections.schedule = null;
+    data.inspections.ownerChoices = [{ id: "buyer-a", name: "Arun Procurement" }];
+    data.inspections.allowedActions.push("configure_schedule");
+    let configured: Record<string, unknown> | undefined;
+    server.use(http.post(`${path}/inspection-schedule`, async ({ request }) => {
+      configured = await request.json() as Record<string, unknown>;
+      data.inspections.schedule = {
+        version: 1, intervalDays: 3, ownerId: "buyer-a", timezone: "Asia/Kolkata",
+        state: "scheduled", nextTask: { id: "inspection-task-a", dueDate: "2026-12-06", originalDueDate: "2026-12-06" },
+        latestVisitId: null
+      };
+      return HttpResponse.json({ data: data.inspections });
+    }));
+    workspace();
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("Inspection schedule and visits", { selector: "summary" }));
+    await user.click(await screen.findByRole("button", { name: "Set inspection schedule" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Inspection interval" }), "3");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Inspection owner" }), "buyer-a");
+    await user.type(screen.getByRole("textbox", { name: "Reason" }), "Visits during finishing work.");
+    await user.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(await screen.findByText("Every 3 days")).toBeVisible();
+    expect(screen.getByText("6 Dec 2026")).toHaveAttribute("datetime", "2026-12-06");
+    expect(configured).toMatchObject({
+      expectedVersion: 0, sourceDigest: data.inspections.sourceDigest, intervalDays: 3,
+      ownerId: "buyer-a", reason: "Visits during finishing work.", idempotencyKey: expect.any(String)
+    });
+  });
+
+  it("records a scheduled inspection and refreshes the next due task", async () => {
+    const { data } = install();
+    data.inspections.schedule = {
+      version: 3, intervalDays: 2, ownerId: "buyer-a", timezone: "Asia/Kolkata",
+      state: "scheduled", nextTask: { id: "task-current", dueDate: "2026-12-04", originalDueDate: "2026-12-04" },
+      latestVisitId: null
+    };
+    data.inspections.ownerChoices = [{ id: "buyer-a", name: "Arun Procurement" }];
+    data.inspections.allowedActions.push("record_scheduled");
+    let recorded: Record<string, unknown> | undefined;
+    server.use(http.post(`${path}/inspections`, async ({ request }) => {
+      recorded = await request.json() as Record<string, unknown>;
+      data.inspections.schedule = {
+        ...data.inspections.schedule!, version: 4, latestVisitId: String(recorded.visitId),
+        nextTask: { id: "task-next", dueDate: "2026-12-06", originalDueDate: "2026-12-06" }
+      };
+      return HttpResponse.json({ data: { id: recorded.visitId } });
+    }));
+    workspace();
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("Inspection schedule and visits", { selector: "summary" }));
+    await user.click(await screen.findByRole("button", { name: "Record scheduled inspection" }));
+    expect(screen.getByRole("combobox", { name: "Planned visit" })).toHaveValue("");
+    await user.click(screen.getByRole("checkbox", { name: /Ceiling framework/ }));
+    await user.type(screen.getByRole("textbox", { name: "Inspection notes" }), "Verified the ceiling framework on site.");
+    await user.click(screen.getByRole("button", { name: "Submit inspection" }));
+    expect(await screen.findByText("6 Dec 2026")).toBeVisible();
+    expect(recorded).toMatchObject({ taskId: "task-current", scheduleVersion: 3, expectedVersion: 1, slotId: null, itemIds: ["item-1"] });
   });
 
   it("records a not-started P1 check and unlocks P2 without requiring completion", async () => {

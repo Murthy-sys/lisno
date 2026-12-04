@@ -191,7 +191,9 @@ describe("basket configured mode editor", () => {
     await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
     expect(screen.getByRole("radio", { name: "Sub-vendor" })).not.toBeChecked();
     await user.click(screen.getByRole("radio", { name: "Sub-vendor" }));
-    expect(screen.getByRole("textbox", { name: "Calculation quantity for POP false ceiling" })).toHaveValue("2");
+    expect(screen.getByText("Approved quantity")).toBeVisible();
+    expect(screen.getByText("2 sq-ft")).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Preview calculation" }));
     await waitFor(() => expect(previews).toHaveLength(1));
     expect(previews[0]).toMatchObject({ mode: "sub_vendor", quantity: "2", expectedVersion: 0 });
@@ -200,17 +202,9 @@ describe("basket configured mode editor", () => {
     expect(screen.getByText("Total")).toBeVisible();
     expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();
     expect(screen.queryByText("Working")).not.toBeInTheDocument();
-    const quantity = screen.getByRole("textbox", { name: "Calculation quantity for POP false ceiling" });
-    await user.clear(quantity);
-    await user.type(quantity, "3");
-    expect(screen.queryByRole("button", { name: "Save mode" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Preview the changed calculation before saving/u)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
-    await waitFor(() => expect(previews).toHaveLength(2));
-    expect(previews[1]).toMatchObject({ mode: "sub_vendor", quantity: "3" });
     await user.click(screen.getByRole("button", { name: "Save mode" }));
     await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0]).toMatchObject({ mode: "sub_vendor", quantity: "3", expectedVersion: 0 });
+    expect(saves[0]).toMatchObject({ mode: "sub_vendor", quantity: "2", expectedVersion: 0 });
     expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
@@ -278,7 +272,8 @@ describe("basket configured mode editor", () => {
     await user.click(screen.getByRole("radio", { name: "Sub-vendor" }));
     await user.click(screen.getByRole("button", { name: "Receive saved decision" }));
     expect(screen.getByRole("radio", { name: "In-house" })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: "Calculation quantity for POP false ceiling" })).toHaveValue("3");
+    expect(screen.getByText("2 sq-ft")).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByText("In-house labor base rate / sq-ft")).not.toBeInTheDocument();
     expect(screen.queryByText("In-house material base rate / sq-ft")).not.toBeInTheDocument();
     expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();

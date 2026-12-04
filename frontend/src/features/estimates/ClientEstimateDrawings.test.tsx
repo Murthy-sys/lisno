@@ -55,13 +55,13 @@ function estimate(id: string, projectName: string, status = "sent_to_client") {
     leadId: `lead-${id}`,
     propertyType: "3BHK",
     rooms: [
-      { id: "room-living", label: "Living Room", icon: "🛋️", typeId: "living", sqft: 200 },
+      { id: "room-living", label: "Living Room", aliases: ["lounge"], icon: "🛋️", typeId: "living", sqft: 200 },
       { id: "room-bedroom", label: "Bedroom", icon: "🛏️", typeId: "bedroom", sqft: 160 }
     ],
     scopes: ["FC", "EL"],
     lineItems: [{
       catalogueId: "FC01",
-      roomName: "Living Room",
+      roomName: "  LOUNGE Layout  ",
       specification: "plain_gyp",
       unit: "sqft",
       rate: 95,
@@ -359,7 +359,26 @@ describe("client estimate drawings", () => {
       if (url.endsWith("/api/v1/client/estimates")) return json(estimates);
       if (url.endsWith("/api/v1/client/estimates/estimate-a/design-drawings")) {
         requestedWorkspaces.push("estimate-a");
-        return json(workspace());
+        const data = workspace();
+        return json({
+          ...data,
+          uploads: [{ id: "upload-1", layoutType: "layout_2d" }, { id: "upload-3d", layoutType: "layout_3d" }, { id: "upload-render", layoutType: "renders" }],
+          drawings: [
+            ...data.drawings.map((item) => item.id === "drawing-detail" ? { ...item, uploadId: "upload-3d", sourcePageId: "page-3d" } : item),
+            { ...drawing("drawing-excluded", "Excluded ceiling detail", "room-living", "FC"), catalogueId: "FC02" },
+            drawing("drawing-extra", "Another 2D plan", "room-living", "FC"),
+            { ...drawing("drawing-render", "Living room render", "room-living", "FC"), uploadId: "upload-render" },
+            { ...drawing("drawing-legacy", "Unclassified plan", "room-living", "FC"), uploadId: "upload-legacy" }
+          ],
+          pages: [...data.pages, { ...page, id: "page-3d", uploadId: "upload-3d" }],
+          revisions: [
+            ...data.revisions.map((item) => item.id === "revision-detail" ? { ...item, sourcePageId: "page-3d" } : item),
+            revision("revision-excluded", "drawing-excluded", "Excluded ceiling detail", "room-living", "FC", "submitted"),
+            revision("revision-extra", "drawing-extra", "Another 2D plan", "room-living", "FC", "submitted"),
+            revision("revision-render", "drawing-render", "Living room render", "room-living", "FC", "submitted"),
+            revision("revision-legacy", "drawing-legacy", "Unclassified plan", "room-living", "FC", "submitted")
+          ]
+        });
       }
       if (url.endsWith("/api/v1/client/estimates/estimate-b/design-drawings")) {
         requestedWorkspaces.push("estimate-b");
@@ -405,11 +424,18 @@ describe("client estimate drawings", () => {
     const ceilingGroup = await within(villa).findByRole("region", {
       name: "Living Room, False Ceiling drawings"
     });
-    expect(within(ceilingGroup).getByText("Living ceiling")).toBeVisible();
-    expect(within(ceilingGroup).getByText("Living detail")).toBeVisible();
-    expect(within(villa).getByRole("region", {
-      name: "Bedroom, Electrical drawings"
-    })).toHaveTextContent("Bedroom electrical");
+    const layout2d = within(ceilingGroup).getByRole("region", { name: "2D layouts" });
+    const layout3d = within(ceilingGroup).getByRole("region", { name: "3D layouts" });
+    expect(layout2d).toHaveTextContent("Living ceiling");
+    expect(layout2d).toHaveTextContent("Another 2D plan");
+    expect(layout3d).toHaveTextContent("Living detail");
+    expect(within(ceilingGroup).queryByRole("region", { name: "Renders" })).not.toBeInTheDocument();
+    expect(within(ceilingGroup).queryByText("Living room render")).not.toBeInTheDocument();
+    expect(within(ceilingGroup).getByText("Unclassified plan")).toBeVisible();
+    expect(within(villa).queryByRole("region", { name: "Bedroom, Electrical drawings" })).not.toBeInTheDocument();
+    const misc = within(villa).getByRole("region", { name: "Miscellaneous drawings" });
+    expect(misc).toHaveTextContent("Bedroom electrical");
+    expect(misc).toHaveTextContent("Excluded ceiling detail");
     expect(within(loft).queryByText("Living ceiling")).not.toBeInTheDocument();
     expect(requestedWorkspaces).toEqual(["estimate-a"]);
 
@@ -521,7 +547,7 @@ describe("client estimate drawings", () => {
       level: 5
     })).toBeVisible();
     expect(misc).toHaveTextContent(
-      "This drawing was submitted without an estimate-item assignment."
+      "This drawing has no matching included estimate item."
     );
     expect(within(misc).getByRole("article", {
       name: "Unassigned TV detail drawing"
@@ -623,7 +649,7 @@ describe("client estimate drawings", () => {
       name: "Miscellaneous drawings"
     });
     expect(misc).toHaveTextContent(
-      "These drawings were submitted without an estimate-item assignment."
+      "These drawings have no matching included estimate items."
     );
   });
 

@@ -36,6 +36,8 @@ import { createProjectProcurementService } from "../src/services/project-procure
 import { onPurchaseOrderApproved } from "../src/services/vendor-work.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
+import { VendorInductionReviewModel } from "../src/models/VendorInduction.js";
 
 vi.mock("../src/services/vendor-readiness.service.js", () => ({
   vendorActivation: vi.fn(async () => ({ effectiveStatus: "active", gates: { physicalAddressVerified: true } })),
@@ -88,6 +90,8 @@ beforeEach(async () => {
     { $set: { "procurementProfile.vendorType": "execution" } });
   await AiEstimatorKnowledgeVendorModel.collection.updateOne({ _id: "request-vendor-b" },
     { $set: { "procurementProfile.vendorType": "supplier" } });
+  await seedApprovedWorkOrderInduction("request-vendor-a", "execution", buyer.id, now);
+  await seedApprovedWorkOrderInduction("request-vendor-b", "supplier", buyer.id, now);
   await ProjectProcurementItemModel.create([
     item("request-project-a", "a", "CA", "line-first", "request-vendor-a", 10_001, 1_250, 20_000),
     item("request-project-a", "b", "CB", "line-second", "request-vendor-b", 20_000, 2_000, 50_000),
@@ -181,6 +185,7 @@ async function configureFirstApprovedLine() {
     "estimateSnapshot.lineItems.0.source": "configuration", "estimateSnapshot.lineItems.0.itemType": "main_line",
     "estimateSnapshot.lineItems.0.pricingMode": "pmc",
     "estimateSnapshot.lineItems.0.catalogueId": mainLineId,
+    "estimateSnapshot.lineItems.0.quantity": 2,
     "estimateSnapshot.lineItems.0.amountPaise": 1_000_000,
     "estimateSnapshot.lineItems.0.roomId": "request-room-a",
     "estimateSnapshot.lineItems.0.mainBasketId": "request-basket-a",
@@ -760,6 +765,12 @@ describe("collaborative project request issuance", () => {
     const finalReady = await service.decide(admin, submitted.id, { expectedVersion: submitted.version, submittedRevisionId: submitted.submittedRevisionId, decision: "approve", reason: null, budgetOverrideReason: null, idempotencyKey: "request-approve-final" });
     expect(finalReady.status).toBe("ready_to_issue");
     const issue = { expectedVersion: finalReady.version, idempotencyKey: "request-issue-final" };
+    const approval = await VendorInductionReviewModel.findOneAndDelete({ vendorId: "request-vendor-b" }).lean();
+    await expect(service.issue(buyer, "request-project-a", ready.id, issue)).rejects.toMatchObject({ code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" });
+    expect(await ProjectPurchaseOrderModel.countDocuments()).toBe(0);
+    expect(await VendorWorkAssignmentModel.countDocuments()).toBe(0);
+    expect(committed).not.toHaveBeenCalled();
+    await VendorInductionReviewModel.collection.insertOne(approval!);
     const results = await Promise.all([service.issue(buyer, "request-project-a", ready.id, issue), service.issue(buyer, "request-project-a", ready.id, issue)]);
     expect(results[0].approvedOrderIds).toEqual(results[1].approvedOrderIds);
     expect(results[0].approvedOrderIds).toHaveLength(2);
@@ -768,6 +779,10 @@ describe("collaborative project request issuance", () => {
     expect(await VendorWorkAssignmentModel.countDocuments()).toBe(2);
     const orders = await ProjectPurchaseOrderModel.find().lean();
     expect(orders.every(order => order.decisions[0].actorId === admin.id && order.estimateReviewRoundId === "final-request-project-a")).toBe(true);
+    for (const order of orders) expect(order.releaseInductionProofs).toEqual([
+      { revisionId: order.approvedRevisionId, vendorId: order.vendorId,
+        reviewId: `induction-review-${order.vendorId}`, submissionId: `induction-submission-${order.vendorId}` }
+    ]);
   });
 });
 

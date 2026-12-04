@@ -3,6 +3,7 @@ import type { EstimationPreparationSource } from "../../api/types";
 import { apiClient } from "../../api/client";
 import type { PurchaseOrderComponentIdentity, PurchaseOrderModeResolution } from "./purchaseOrderApi";
 import type { PMVendorSuggestionQuery, ProcurementMainLineSuggestionPage } from "../project-manager/pmEstimateTypes";
+import type { WorkOrderVendorInductionState } from "./workOrderVendorInductionApi";
 
 export interface BasketEstimateSource {
   estimateId: string;
@@ -96,6 +97,7 @@ export interface ProcurementModeBasketSubset extends ProcurementModeGroupMetrics
   id: string;
   name: string;
   sourceLineItemKeys: string[];
+  customItemCount?: number;
 }
 
 export interface ProcurementBasketModeGroup extends ProcurementModeGroupMetrics {
@@ -153,6 +155,7 @@ export interface ProcurementBasketLine {
   approvedAmountPaise: number | null;
   included: boolean;
   source: "configuration" | "legacy";
+  customizationType?: "custom";
   mode: PurchaseOrderModeResolution | null;
   baseUnitRatePaise: number | null;
   projectRate: { version: number; overridePaise: number | null };
@@ -281,6 +284,8 @@ export function hasValidProcurementModeGroups(data: ProcurementBasketList): data
         typeof basket.name !== "string" || !basket.name.trim() || !validModeMetrics(basket) ||
         !Array.isArray(basket.sourceLineItemKeys) || basket.sourceLineItemKeys.length === 0 ||
         (basket.includedLineCount as number) > basket.sourceLineItemKeys.length) return false;
+      if (basket.customItemCount !== undefined && (!nonNegativeInteger(basket.customItemCount) ||
+        (basket.customItemCount as number) > (basket.includedLineCount as number))) return false;
       basketIds.add(basket.id);
       return basket.sourceLineItemKeys.every((key: unknown) => {
         if (typeof key !== "string" || !key || sourceKeys.has(key)) return false;
@@ -542,6 +547,7 @@ export interface BasketAward {
   issuedPurchaseOrderId: string | null;
   autoIssueOnApproval?: boolean;
   issueBlocker?: { code: string; message: string } | null;
+  vendorInduction?: WorkOrderVendorInductionState[];
 }
 
 export interface VendorBoqInspection {

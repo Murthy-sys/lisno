@@ -21,15 +21,16 @@ const readiness: WorkOrderIssueReadiness = {
 const order = { designSignoff: designSignoffFixture("project-one"), id: "order-one", projectId: "project-one", version: 5, status: "ready_to_issue", issueReadiness: readiness };
 
 describe("procurement release conditions", () => {
-  it.each([2, 3] as const)("shows ready v%s work without requesting initial-payment confirmation", (workflowVersion) => {
+  it.each([[2, "Final approved estimate"], [3, "Approved quotation"]] as const)("shows only the source and ready status for v%s work", (workflowVersion, label) => {
     render(<ProcurementEstimateSource source={{ ...source, workflowVersion }} readiness={readiness} />);
-    expect(screen.getByText("Ready for work order issue")).toBeVisible();
-    expect(screen.getByText(/Initial payment confirmation is optional for release/)).toBeVisible();
-    expect(screen.queryByText("Work order issue is blocked")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const banner = screen.getByRole("region", { name: "Procurement estimate source" });
+    expect(within(banner).getByText(`${label} · Version 4`)).toBeVisible();
+    expect(within(banner).getByText("Ready for work order issue")).toBeVisible();
+    expect(banner).toHaveTextContent(new RegExp(`^${label} · Version 4\\s*Ready for work order issue$`));
+    expect(within(banner).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("keeps current approval failures authoritative while initial receipt recording is optional", () => {
+  it("shows current approval blockers in the banner and order controls", () => {
     const client = new QueryClient();
     const blocked = { ...readiness, canIssue: false, blockers: ["The current quotation requires Client approval."] };
     render(<QueryClientProvider client={client}>
@@ -37,6 +38,7 @@ describe("procurement release conditions", () => {
       <PreparedOrderActions source={{ ...order, issueReadiness: blocked }} kind="order" canManage />
     </QueryClientProvider>);
     expect(screen.getAllByText("The current quotation requires Client approval.")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Procurement estimate source" })).getByText("Work order issue is blocked")).toBeVisible();
     expect(screen.getByRole("button", { name: "Issue approved work orders" })).toBeDisabled();
   });
 
@@ -50,6 +52,7 @@ describe("procurement release conditions", () => {
     const client = new QueryClient();
     render(<QueryClientProvider client={client}><PreparedOrderActions source={order} kind="order" canManage={false} /></QueryClientProvider>);
     expect(screen.getByText("Ready for work order issue")).toBeVisible();
+    expect(screen.getByText(/Release conditions are satisfied/)).toBeVisible();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 

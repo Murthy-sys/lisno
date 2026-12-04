@@ -454,6 +454,7 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
     target?.focus({ preventScroll: true });
   }
   async function refresh() { await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["procurement", "dashboard"] }),
     queryClient.invalidateQueries({ queryKey: procurementBasketKeys.enquiries(projectId, basket.id) }),
     queryClient.invalidateQueries({ queryKey: enquiry ? procurementBasketKeys.comparison(projectId, basket.id, enquiry.id) : procurementBasketKeys.enquiries(projectId, basket.id), refetchType: "none" }),
     queryClient.invalidateQueries({ queryKey: ["procurement", "basket-award", projectId, basket.id] }),

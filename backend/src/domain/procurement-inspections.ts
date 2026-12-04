@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ProcurementInspectionWindow } from "../contracts/procurement-inspections.js";
-import { lcCommand, lcDate, lcEvidenceIds, lcId, lcInstant, lcReason } from "./procurement-lifecycle.js";
+import { lcCommand, lcDate, lcEvidenceIds, lcId, lcInstant, lcReason, lcVersion } from "./procurement-lifecycle.js";
 
 const text = z.string().trim().min(1).max(2000);
 const windowSchema = z.object({ id: lcId, startsAt: lcInstant, endsAt: lcInstant }).strict();
@@ -17,6 +17,9 @@ export const procurementInspectionPlanSchema = z.object({
   }
 });
 export const procurementInspectionFindingSchema = z.object({ id: lcId, itemId: lcId.nullable(), title: z.string().trim().min(1).max(180), note: text, ownerId: lcId, dueAt: lcInstant, evidenceIds: lcEvidenceIds }).strict();
+export const procurementInspectionScheduleSchema = z.object({
+  ...lcCommand, intervalDays: z.union([z.literal(2), z.literal(3)]), ownerId: lcId, reason: lcReason
+}).strict();
 const visitFields = {
   inspectedAt: lcInstant, itemIds: z.array(lcId).min(1).max(500).refine(ids => new Set(ids).size === ids.length, "Inspect each item once per visit."),
   notes: text, delayed: z.boolean().default(false), delayReason: lcReason.nullable().default(null),
@@ -26,7 +29,14 @@ const visitFields = {
 const validateDelay = (value: { delayed: boolean; delayReason: string | null; responsibleParty: string | null; recoveryAction: string | null; recoveryDate: string | null }, ctx: z.RefinementCtx) => {
   if (value.delayed && (!value.delayReason || !value.responsibleParty || !value.recoveryAction || !value.recoveryDate)) ctx.addIssue({ code: "custom", path: ["delayReason"], message: "A delayed inspection needs a reason, responsible party, recovery action, and recovery date." });
 };
-export const procurementInspectionRecordSchema = z.object({ ...lcCommand, visitId: lcId, slotId: lcId.nullable(), ...visitFields }).strict().superRefine(validateDelay);
+export const procurementInspectionRecordSchema = z.object({
+  ...lcCommand, visitId: lcId, slotId: lcId.nullable(), taskId: lcId.optional(), scheduleVersion: lcVersion.optional(), ...visitFields
+}).strict().superRefine((value, ctx) => {
+  validateDelay(value, ctx);
+  if (Boolean(value.taskId) !== (value.scheduleVersion !== undefined)) {
+    ctx.addIssue({ code: "custom", path: ["taskId"], message: "Provide both the inspection task and its schedule version." });
+  }
+});
 export const procurementInspectionCorrectionSchema = z.object({ ...lcCommand, correctionId: lcId, reason: lcReason, ...visitFields }).strict().superRefine(validateDelay);
 export type ProcurementInspectionPlanInput = z.infer<typeof procurementInspectionPlanSchema>;
 export type ProcurementInspectionRecordInput = z.infer<typeof procurementInspectionRecordSchema>;

@@ -19,6 +19,7 @@ import { ProcurementBasketWorkspace } from "./ProcurementBasketWorkspace";
 import { AssignedProjectOverview } from "../projects/AssignedProjectOverview";
 import { projectReadDenied, useAssignedProject } from "../projects/projectReadQueries";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
+import { ProjectVendorInduction } from "./WorkOrderVendorInduction";
 import {
   procurementError,
   useProcurementProjects
@@ -92,7 +93,10 @@ export function ProcurementProjectPage() {
         />
       ) : null}
       {visibleProject ? <DesignSignoffNotice projectId={projectId} view={visibleProject.designSignoff} /> : null}
-      {canRead && !accessRevoked && (visibleProject || details.project) ? <LifecycleWorkspace key={`${actor}:${projectId}`} projectId={projectId} actorId={auth.user?.id ?? ""} disabled={projectSourceStale || !designSignoffAllowed(visibleProject?.designSignoff, projectId)}>
+      {canRead && !accessRevoked && (visibleProject || details.project) ? <LifecycleWorkspace key={`${actor}:${projectId}`} projectId={projectId} actorId={auth.user?.id ?? ""}
+        disabled={projectSourceStale || !designSignoffAllowed(visibleProject?.designSignoff, projectId)}
+        scheduleDisabled={Boolean(integrityError) || details.query.isError}
+        induction={<ProjectVendorInduction projectId={projectId} actorId={auth.user?.id ?? ""} />}>
       {canRead && !accessRevoked && visibleProject && hasFrontendPermission(auth.authorization, "execution.tracker.read") ? <p><Link to={`/projects/${encodeURIComponent(projectId)}/execution`}>View Main Line execution</Link></p> : null}
       {canRead && !accessRevoked && visibleProject ? <ProcurementEstimateSource source={visibleProject.preparationSource} readiness={visibleProject.issueReadiness} stale={projectSourceStale} /> : null}
       {canRead && !accessRevoked && visibleProject ? <VendorAccessPanel projectId={projectId} /> : null}

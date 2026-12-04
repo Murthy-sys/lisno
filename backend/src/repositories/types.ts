@@ -435,6 +435,8 @@ export interface EstimatorOption {
 
 export interface EstimateSummaryRecord {
   ownerId?: string;
+  furnitureVisitFeePricedRevision?: number;
+  clientFurnitureVisitFee?: import("../contracts/furniture-visit-fee.js").ClientFurnitureVisitFee;
   salesDesignHandoff?: SalesDesignHandoff;
   pmcPaymentSummary?: import("../domain/estimate-pmc-payment-split.js").EstimatePmcPaymentSummary;
   estimation?: EstimationLifecycle | null;
@@ -1123,6 +1125,8 @@ export interface AppRepository {
     designStartedAt: string | null;
     designApproval: import("../domain/estimation-lifecycle.js").QuotationDesignApproval | null;
     quotationLocked: boolean;
+    furnitureVisitFeeRevision?: boolean;
+    furnitureVisitFeeAccepted?: boolean;
     designScopeRevision: number;
     approvedDesignScopeRevision: number | null;
     finalApproval: FinalEstimationApprovalReference | null;
@@ -1142,6 +1146,7 @@ export interface AppRepository {
   saveDesignWorkflowState(projectId: string, expectedVersion: number, state: DesignWorkflowState, options?: { purpose: "execution_choice" }): Promise<DesignWorkflowState>;
   listDesignWorkflowPaymentProjects(): Promise<ProjectRecord[]>;
   activateCollaborativeExecution(projectId: string, actorId: string, occurredAt: string): Promise<void>;
+  acceptFurnitureVisitFee(projectId: string, estimateId: string, actorId: string, eventId: string, at: string): Promise<void>;
   findDesignWorkflowRoomContext(projectId: string, includeEstimateItems?: boolean, includeZeroValueItems?: boolean): Promise<WorkflowEstimateRoomContext | null>;
   findDesignWorkflowRoomOptions(projectId: string): Promise<WorkflowEstimateRoom[]>;
   runInTransaction<T>(

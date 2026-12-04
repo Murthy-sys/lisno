@@ -342,7 +342,6 @@ describe("synthetic enterprise route harness", () => {
   it("renders Procurement component targets and links them to the original source basket", async () => {
     const user = userEvent.setup();
     const { client } = mount("/procurement/projects/project-one?qaComponentAmounts=ready", "procurement");
-    await user.click(await screen.findByRole("button", { name: "By execution mode" }));
     const group = await screen.findByRole("region", { name: "Current In-house component costs by Sub-Basket" });
     expect(group).toHaveTextContent("1,150");
     await user.click(within(group).getByText(/Finishes \/ Ceiling/));
@@ -816,14 +815,14 @@ describe("Procurement project gallery browser scenario", () => {
     expect(normal[0]!.sections.reduce((sum, section) => sum + section.estimatedAmountPaise, 0)).toBe(375_000);
   });
 
-  it.each(["/procurement", "/home"])("renders %s with local filters and navigates by project ID into the full mixed-mode basket", async (path) => {
+  it("renders Projects with local filters and navigates by project ID into the full mixed-mode basket", async () => {
     // React Router creates native Requests on navigation; align their signal with Node's runtime.
     const controller = transferableAbortController();
     vi.stubGlobal("AbortController", controller.constructor);
     vi.stubGlobal("AbortSignal", controller.signal.constructor);
-    const { client, router } = mount(`${path}?qaProcurementGallery=ready`, "procurement");
-    const workspace = await screen.findByRole("region", { name: "Procurement" });
-    await within(workspace).findByRole("article", { name: "Aurora Villa" });
+    const { client, router } = mount("/procurement?qaProcurementGallery=ready", "procurement");
+    const workspace = await screen.findByRole("region", { name: "Projects" });
+    await within(workspace).findByRole("link", { name: "View procurement items for Aurora Villa" });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const before = [...transport!.requests];
     await userEvent.type(within(workspace).getByRole("searchbox", { name: "Search projects" }), "  AuRoRa  ");
@@ -833,7 +832,6 @@ describe("Procurement project gallery browser scenario", () => {
     expect(transport!.requests).toEqual(before);
     await userEvent.click(within(workspace).getByRole("link", { name: "View procurement items for Aurora Villa" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/procurement/projects/project-one"));
-    await userEvent.click(await screen.findByRole("button", { name: "By execution mode" }));
     const card = await screen.findByRole("button", { name: "Open POP / Gypsum in PMC" });
     await userEvent.click(card);
     expect(await screen.findByText("PMC ceiling supervision")).toBeVisible();

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
 import { workflowSpacePlanningSource } from "../src/domain/workflow-space-planning.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createDesignWorkflowStateService, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
@@ -13,7 +14,7 @@ function setup(change?: (fixture: ReturnType<typeof spacePlanningFixture>) => vo
   const projects = createProjectService(repository, audit, clock);
   const input: WorkflowActionInput = { action: "space_planning_complete", stageId: fixture.stageId, expectedVersion: 0, idempotencyKey: "space-confirm-1", note: "", data: { estimateId: "space-estimate", designPlanVersion: 2, reviewRoundId: "space-round" } };
   const view = async (role = "client") => (await projects.designWorkflow(fixture.users[role]!, fixture.project.id)).projectStages!.find(stage => stage.id === fixture.stageId)!;
-  return { ...fixture, repository, audit, service, input, view, act: (role = "client", value = input) => service.act(fixture.users[role]!, fixture.project.id, value, null) };
+  return { ...fixture, repository, audit, service, input, view, act: (role = "designer", value = input) => service.act(fixture.users[role]!, fixture.project.id, value, null) };
 }
 
 function assignedPreReview(fixture: ReturnType<typeof spacePlanningFixture>) {
@@ -135,7 +136,7 @@ describe("space planning source integrity", () => {
   });
 });
 
-describe("Client space-planning acknowledgement", () => {
+describe("Designer submission completes space planning", () => {
   it("opens the assigned first-upload stage without offering Client completion", async () => {
     const { view } = setup(assignedPreReview);
     expect(await view("designer")).toMatchObject({ status: "in_progress", operational: {
@@ -188,60 +189,60 @@ describe("Client space-planning acknowledgement", () => {
     expect(stage.operational?.blockingReasons.length).toBeGreaterThan(0);
     expect(stage.operational?.status).not.toBe("in_progress");
   });
-  it("exposes final approval only to the Client, persists source and audit, then completes and replays once", async () => {
-    const { view, act, repository, project, input } = setup();
-    expect(await view()).toMatchObject({ status: "in_progress", operational: { availableActions: [{ id: "space_planning_complete", requiresProof: false }], spacePlanning: { readyForCompletion: true, approvedImages: 2, completedAt: null } } });
-    expect(await act()).toEqual({ version: 1, replayed: false });
-    expect(await act()).toEqual({ version: 1, replayed: true });
-    expect(await view()).toMatchObject({ status: "completed", progress: 100, operational: { availableActions: [], spacePlanning: { completedAt: SPACE_NOW, readyForCompletion: false } } });
-    const state = await repository.findDesignWorkflowState(project.id);
-    expect(state?.history).toHaveLength(1);
-    expect(state?.stages.space_planning_tentative_look_feel).toEqual({ completedAt: SPACE_NOW, spacePlanningApproval: input.data });
-    expect(state?.history[0]).toMatchObject({ actorRole: "client", onBehalfOfClient: false, data: { ...input.data, completedAt: SPACE_NOW } });
+  it("completes space planning on a committed Designer submission before any Client approval", async () => {
+    const { view, act, repository, project, users } = setup(({ source, users }) => {
+      Object.assign(source, { designPlanStatus: "ready_for_client", approvedAt: null, approvedById: null, approvalSource: null, frozenAt: null });
+      Object.assign(source.rounds[0]!, { status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null,
+        submittedById: users.designer!.id, submittedAt: SPACE_NOW });
+      for (const drawing of source.drawings) Object.assign(drawing.revisions[0]!, { reviewStatus: "submitted", reviewerId: null, reviewedAt: null });
+    });
+    for (const role of [users.designer!.role, users.client!.role]) {
+      expect(await view(role)).toMatchObject({ status: "completed", progress: 100, operational: {
+        availableActions: [], spacePlanning: { reviewStatus: "awaiting_client_render_approval", readyForCompletion: false, approvedImages: 0, completedAt: SPACE_NOW }
+      } });
+    }
+    await expect(act()).rejects.toMatchObject({ code: "WORKFLOW_ACTION_RETIRED" });
+    expect((await repository.findDesignWorkflowState(project.id))?.history).toEqual([]);
   });
-  it.each(["designer", "super_admin", "design_head", "finance_head"])("does not expose or permit %s acknowledgement", async role => {
+  it.each(["missing-submitter", "draft-image", "stale-revision", "changes-requested"])("does not project current completion for %s", async cause => {
+    const { view } = setup(({ source, users }) => {
+      Object.assign(source, { designPlanStatus: "ready_for_client", approvedAt: null, approvedById: null, approvalSource: null, frozenAt: null });
+      Object.assign(source.rounds[0]!, { status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null,
+        submittedById: users.designer!.id, submittedAt: SPACE_NOW });
+      for (const drawing of source.drawings) Object.assign(drawing.revisions[0]!, { reviewStatus: "submitted", reviewerId: null, reviewedAt: null });
+      if (cause === "missing-submitter") source.rounds[0]!.submittedById = null;
+      if (cause === "draft-image") source.drawings[0]!.revisions[0]!.reviewStatus = "draft";
+      if (cause === "stale-revision") source.drawings[0]!.revisions[0]!.id = "never-submitted";
+      if (cause === "changes-requested") source.designPlanStatus = source.rounds[0]!.status = "changes_requested";
+    });
+    const stage = await view("designer");
+    expect(stage.operational?.spacePlanning?.completedAt).toBeNull();
+    expect(stage.operational?.availableActions).toEqual([]);
+    if (cause === "changes-requested") expect(stage.operational?.spacePlanning?.reviewStatus).toBe("changes_requested");
+  });
+  it("preserves completed stages and exact retries for historical Client commands", async () => {
+    const test = setup(({ state, users, stageId }) => {
+      const data = { estimateId: "space-estimate", designPlanVersion: 2, reviewRoundId: "space-round" };
+      state.version = 1;
+      state.stages.space_planning_tentative_look_feel = { completedAt: SPACE_NOW, spacePlanningApproval: data };
+      const action = "space_planning_complete";
+      const requestHash = createHash("sha256").update(JSON.stringify({ action, stageId, data, note: "" })).digest("hex");
+      state.history.push({ id: "historical-completion", action, stageId, requestHash, idempotencyKey: "space-confirm-1",
+        actorId: users.client!.id, actorRole: "client", actorName: users.client!.name, onBehalfOfClient: false,
+        at: SPACE_NOW, note: "", data: { ...data, completedAt: SPACE_NOW }, proof: null });
+    });
+    expect(await test.view("designer")).toMatchObject({ status: "completed", operational: { availableActions: [] } });
+    expect(await test.act("client")).toEqual({ version: 1, replayed: true });
+    await expect(test.act("client", { ...test.input, expectedVersion: 1, idempotencyKey: "new-client-command" })).rejects.toMatchObject({ status: 403 });
+  });
+  it.each(["client", "super_admin", "design_head", "finance_head"])("does not expose or permit %s acknowledgement", async role => {
     const { view, act } = setup();
     if (role !== "finance_head") expect((await view(role)).operational?.availableActions).toEqual([]);
     await expect(act(role)).rejects.toMatchObject({ status: 403 });
   });
-  it("does not allow representative replay of a Client key", async () => { const test = setup(); await test.act(); await expect(test.act("super_admin")).rejects.toMatchObject({ status: 403 }); });
-  it.each(["estimateId", "reviewRoundId", "designPlanVersion"])("rejects stale %s without writes", async field => {
-    const { act, input, repository, project } = setup();
-    await expect(act("client", { ...input, data: { ...input.data, [field]: field === "designPlanVersion" ? 1 : "another" } })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
-    expect((await repository.findDesignWorkflowState(project.id))?.history).toEqual([]);
-  });
-  it.each(["prerequisite", "pause", "pending", "feedback", "foreign", "ambiguous", "missing", "no-round"])("does not offer or accept confirmation for %s", async cause => {
-    const test = setup(({ state, source, seed }) => {
-      if (cause === "prerequisite") delete state.stages.existing_furniture_dimensions!.completedAt;
-      if (cause === "pause") state.pauses.push({ startedAt: SPACE_NOW, endedAt: null });
-      if (cause === "pending") source.drawings[1]!.revisions[0]!.reviewStatus = "submitted";
-      if (cause === "feedback") source.openFeedback = 1;
-      if (cause === "foreign") source.projectId = "other";
-      if (cause === "ambiguous") seed.estimateSummaries!.push({ ...seed.estimateSummaries![0]!, id: "other-estimate" });
-      if (cause === "missing") seed.estimateSummaries = [];
-      if (cause === "no-round") source.rounds = [];
-    });
-    expect((await test.view()).operational?.availableActions).toEqual([]);
-    await expect(test.act()).rejects.toMatchObject({ status: 409 });
-  });
-  it("checks workflow version and idempotency payload, with one concurrent completion", async () => {
-    const { act, input, repository, project } = setup();
-    await expect(act("client", { ...input, expectedVersion: 1 })).rejects.toMatchObject({ code: "WORKFLOW_VERSION_CONFLICT" });
-    const results = await Promise.all([act(), act()]);
-    expect(results.map(result => result.replayed).sort()).toEqual([false, true]);
-    await expect(act("client", { ...input, note: "different" })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
-    expect((await repository.findDesignWorkflowState(project.id))?.history).toHaveLength(1);
-  });
-  it("rolls back completion if audit persistence fails", async () => {
-    const { service, users, project, input, audit, repository } = setup();
-    vi.spyOn(audit, "append").mockRejectedValueOnce(new Error("audit failed"));
-    await expect(service.act(users.client!, project.id, input, null)).rejects.toThrow("audit failed");
-    expect((await repository.findDesignWorkflowState(project.id))?.version).toBe(0);
-  });
   it("isolates the canonical estimate from another same-project historical Design source", async () => {
-    const { view, act } = setup(({ seed, source }) => { seed.designPlanReviewSources!.push({ ...structuredClone(source), estimateId: "other-estimate" }); });
-    expect((await view()).operational?.spacePlanning?.readyForCompletion).toBe(true);
-    expect(await act()).toMatchObject({ replayed: false });
+    const { view } = setup(({ seed, source }) => { seed.designPlanReviewSources!.push({ ...structuredClone(source), estimateId: "other-estimate" }); });
+    expect((await view()).operational?.spacePlanning?.reviewStatus).toBe("approved");
   });
   it("does not fall back to legacy tasks when a Design plan lost its approved estimate source", async () => {
     const { view, act } = setup(({ seed }) => {
@@ -250,7 +251,7 @@ describe("Client space-planning acknowledgement", () => {
       seed.estimateSummaries![0]!.designPlanStatus = "approved";
     });
     expect(await view()).toMatchObject({ status: "blocked", operational: { availableActions: [] } });
-    await expect(act()).rejects.toMatchObject({ status: 409 });
+    await expect(act()).rejects.toMatchObject({ code: "WORKFLOW_ACTION_RETIRED" });
   });
   it("keeps legacy floor-only projections and does not offer a new acknowledgement", async () => {
     const { view } = setup(({ seed }) => { seed.designPlanReviewSources = []; });
@@ -281,10 +282,6 @@ describe("Client space-planning acknowledgement", () => {
     const result = await view();
     expect(result.tasks.length).toBeGreaterThan(0);
     expect(result).toMatchObject({ status: "completed", progress: 100, operational: { availableActions: [] } });
-  });
-  it.each([{}, { estimateId: "space-estimate", designPlanVersion: 2, reviewRoundId: null }, { estimateId: "space-estimate", designPlanVersion: 2, reviewRoundId: "space-round", approved: true }])("rejects malformed or augmented confirmation data", async data => {
-    const { act, input } = setup();
-    await expect(act("client", { ...input, data })).rejects.toMatchObject({ code: "INVALID_SPACE_PLANNING_CONFIRMATION" });
   });
   it("cannot manufacture completion by writing a bare completion timestamp", async () => {
     const { view } = setup(({ state }) => { state.stages.space_planning_tentative_look_feel = { completedAt: SPACE_NOW }; });

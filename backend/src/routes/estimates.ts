@@ -1,3 +1,7 @@
+import { quotationSnapshotDigest } from "../services/quotation-digest.js";
+import { currentFurnitureVisitQuote } from "../services/furniture-visit-quotation.service.js";
+import { projectFurnitureVisitFee } from "../domain/furniture-visit-fee.js";
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { assertSalesEstimateRevisionScope, currentSalesEstimateRevisionRequest, requireSalesEstimateRevisionRequest, salesEstimateRevisionBaseline, salesEstimateRevisionDesignerAllowed } from "../services/sales-estimate-revision.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertEstimateCustomCostingReady, normalizeCustomCostLine, customCostEstimateTotals } from "../services/estimate-custom-costing-pricing.js";
@@ -449,11 +453,28 @@ export function createEstimatesRouter(
       Array.isArray(estimate.lineItems) && estimate.lineItems.some(line => line.included === true && line.id === savedContext.lineId)
       ? { mode: savedContext.mode, reason: savedContext.reason, lineId: savedContext.lineId }
       : undefined;
+    let furnitureVisitFeeChange: "added" | "removed" | undefined;
+    if (actor.role === "designer" && canPrepareQuotationSubmission && quotationApproval?.requiresClientReapproval && lifecycle?.workflowVersion === 3) {
+      const finalReference = lifecycle.finalApproval;
+      const finalRound = finalReference && await EstimateClientReviewRoundModel.findOne({
+        _id: finalReference.reviewRoundId, estimateId: estimate.id, projectId: estimate.projectId,
+        estimateVersion: finalReference.estimateVersion, status: "approved", decision: "approve"
+      }).select("estimateSnapshot.lineItems").lean();
+      const approvedLines = finalReference ? finalRound?.estimateSnapshot.lineItems : preApprovedReview?.snapshot.lineItems;
+      if (Array.isArray(approvedLines) && Array.isArray(estimate.lineItems)) {
+        const currentHasFee = estimate.lineItems.some(isFurnitureVisitFeeLine);
+        if (currentHasFee !== approvedLines.some(isFurnitureVisitFeeLine)) furnitureVisitFeeChange = currentHasFee ? "added" : "removed";
+      }
+    }
     const canChangePricingMode = canChangeEstimatePricingMode(actor, estimate, project);
-    return presentEstimateInHouseResponse({ ...estimate,
+    const feeQuote = await currentFurnitureVisitQuote(estimate, quotationApproval);
+    const displayedEstimate = feeQuote ? projectFurnitureVisitFee(estimate) : estimate;
+    return presentEstimateInHouseResponse({ ...displayedEstimate,
+      ...(feeQuote ? { currentFurnitureVisitQuote: { sourceReviewRoundId: feeQuote.sourceReviewRoundId, estimateVersion: feeQuote.estimateVersion, snapshot: feeQuote.snapshot } } : {}),
       ...(designerRemovableLineIds === undefined ? {} : { designerRemovableLineIds }),
       ...(salesRequest && (salesRequest.salesId === actor.id || salesRequest.designerId === actor.id)
         ? { salesRevisionRequest: { lineId: salesRequest.lineId, reason: salesRequest.reason } } : {}),
+      ...(furnitureVisitFeeChange ? { furnitureVisitFeeChange } : {}),
       ...(designerDraftContext ? { designerDraftContext } : {}), ...(lifecycle?.workflowVersion === 3 ? { ...quotationApprovalPublicFields(quotationApproval!), capabilities: { canUnlockQuotation, canPublishQuotation, canPrepareQuotationSubmission, canChangePricingMode, canSaveEstimateDraft, canRequestSalesEstimateRevision } } : {}), ...(clientReview ? { clientReview } : {}), ...(clientFeedback ? { clientFeedback } : {}),
       ...(isCollaborativeEstimate(estimate) ? { preApprovedReview, changesFromPre: preApprovedReview
         ? comparePublishedEstimateSnapshots(preApprovedReview.snapshot, estimate) : null } : {}) });
@@ -614,7 +635,7 @@ export function createEstimatesRouter(
       const previousLines = (estimate?.toObject().lineItems ?? []) as Record<string, unknown>[];
       const previousConfigured = new Map(previousLines.filter((line) => line.source === "configuration")
         .map((line) => [`${String(line.roomId)}\u0000${String(line.mainLineId)}`, line]));
-      const requestedLines = req.body.lineItems as EstimateLineInput[];
+      const requestedLines = (req.body.lineItems as EstimateLineInput[]).filter(line => !isFurnitureVisitFeeLine(line));
       const selectedMainBasketIds: string[] = req.body.selectedMainBasketIds ?? estimate?.selectedMainBasketIds ?? [];
       const explicitBasketClassifications = req.body.selectedMainBasketClassifications as
         z.infer<typeof selectedMainBasketClassificationSchema>[] | undefined;
@@ -879,6 +900,8 @@ export function createEstimatesRouter(
         };
       });
       await fenceEstimateInHouseComponentReferences(lineItems.filter(line => !preservedSnapshotIds.has(line.id)), configured, session);
+      const furnitureVisitFee = previousLines.find(isFurnitureVisitFeeLine);
+      if (furnitureVisitFee) lineItems.push(furnitureVisitFee as (typeof lineItems)[number]);
       const subtotalPaise = lineItems.reduce((sum, line) => {
         const next = sum + (line.amountPaise ?? 0);
         if (!Number.isSafeInteger(next)) throw new ApiError(400, "ESTIMATE_AMOUNT_INVALID", "The estimate total is too large.");
@@ -1058,6 +1081,23 @@ export function createEstimatesRouter(
     const estimate = await EstimateModel.findOne(filter).lean();
     if (!estimate || !canStaffEditEstimate(req.authenticatedUser!, estimate)) throw estimateNotFound();
     await requireEstimateStaffActor(req.authenticatedUser!.id, estimate, undefined, req.authenticatedUser!.role);
+    const feeQuote = estimate.clientFurnitureVisitFee
+      ? await currentFurnitureVisitQuote(estimate, await resolveCurrentQuotationApproval(estimate)) : undefined;
+    if (feeQuote) {
+      const lead = await LeadModel.findById(estimate.leadId).lean();
+      if (!lead) throw estimateNotFound();
+      const snapshot = await presentEstimateInHouseResponse(feeQuote.snapshot);
+      const generated = await estimatePdf.generate({ ...snapshot, id: String(estimate._id), version: feeQuote.estimateVersion,
+        status: "client_approved", lead: { clientName: snapshot.clientName, clientEmail: lead.clientEmail,
+          projectName: snapshot.projectName, location: snapshot.location }
+      }, { profile: "compact_client_delivery" });
+      const latest = await EstimateModel.findOne({ ...filter, version: estimate.version }).lean();
+      if (!latest) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "The estimate changed while its PDF was generated.");
+      await requireEstimateStaffActor(req.authenticatedUser!.id, latest, undefined, req.authenticatedUser!.role);
+      res.set("Cache-Control", "private, no-store").set("X-Content-Type-Options", "nosniff");
+      sendDownload(res, { ...generated, mimeType: "application/pdf" });
+      return;
+    }
     if (["sent_to_client", "client_approved"].includes(effectiveCommercialStatus(estimate))) {
       const historical = await EstimateClientReviewRoundModel.findOne({ estimateId: estimate._id, status: { $in: ["pending", "approved"] } })
         .sort({ sendGeneration: -1, estimateVersion: -1 }).select({ _id: 1 }).lean();
@@ -1187,11 +1227,26 @@ export function createEstimatesRouter(
   } catch (error) { next(error); } });
 
   router.get("/client/estimates/:estimateId/pdf", protectedRoute, requireOperation("GET /client/estimates/:estimateId/pdf"), async (req, res, next) => { try {
-    const roundId = z.string().trim().min(1).safeParse(req.query.roundId);
-    if (!roundId.success) throw new ApiError(400, "ESTIMATE_REVIEW_ROUND_REQUIRED", "Refresh the estimate before downloading its PDF.");
     const actor = req.authenticatedUser!;
     const [estimate] = await reviews.listClientEstimates(actor, String(req.params.estimateId));
     if (!estimate) throw estimateNotFound();
+    if (req.query.roundId === undefined && estimate.currentFurnitureVisitQuote) {
+      const { snapshot, estimateVersion } = estimate.currentFurnitureVisitQuote;
+      const generated = await estimatePdf.generate({ ...snapshot, id: estimate.id, version: estimateVersion, status: "client_approved",
+        includedPayablesPaise: snapshot.lineItems.filter((line: { included: boolean }) => line.included)
+          .map((line: { taxInclusiveAmountPaise: number }) => line.taxInclusiveAmountPaise),
+        lead: { clientName: snapshot.clientName, clientEmail: actor.email, projectName: snapshot.projectName, location: snapshot.location }
+      }, { profile: "compact_client_delivery" });
+      const [latest] = await reviews.listClientEstimates(actor, String(req.params.estimateId));
+      if (!latest?.currentFurnitureVisitQuote ||
+        quotationSnapshotDigest(latest.currentFurnitureVisitQuote) !== quotationSnapshotDigest(estimate.currentFurnitureVisitQuote))
+        throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "The estimate changed while its PDF was generated.");
+      res.set("Cache-Control", "private, no-store").set("X-Content-Type-Options", "nosniff");
+      sendDownload(res, { ...generated, mimeType: "application/pdf" });
+      return;
+    }
+    const roundId = z.string().trim().min(1).safeParse(req.query.roundId);
+    if (!roundId.success) throw new ApiError(400, "ESTIMATE_REVIEW_ROUND_REQUIRED", "Refresh the estimate before downloading its PDF.");
     if (!estimate.estimation && (!estimate.publishedReview || estimate.publishedReview.id !== roundId.data)) {
       throw new ApiError(409, "ESTIMATE_NOT_REVIEWABLE", "The submitted estimate changed. Refresh before downloading its PDF.");
     }

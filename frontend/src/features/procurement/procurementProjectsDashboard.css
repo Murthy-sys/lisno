@@ -1,0 +1,47 @@
+.procurement-insights { gap: 18px; }
+.procurement-insights__section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  background: var(--directory-paper);
+  border: 1px solid var(--directory-border);
+  border-radius: var(--radius-control);
+}
+.procurement-insights__section :is(h2, h3, p) { margin: 0; }
+.procurement-insights__section > p { color: var(--directory-muted); font-size: .875rem; }
+.procurement-insights__table { --vendor-table-min-width: 34rem; }
+.procurement-insights__table[data-bounded] { max-block-size: 26rem; overflow: auto; }
+.procurement-insights__table[data-bounded] thead th { position: sticky; inset-block-start: 0; z-index: 1; }
+.procurement-insights__table :is(th, td):first-child { width: 44%; }
+.procurement-insights__charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.procurement-insights__chart-keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.procurement-insights__chart-keys button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 5px 7px;
+  border: 1px solid var(--directory-border);
+  border-radius: var(--radius-control);
+  background: var(--directory-paper);
+  color: var(--directory-ink);
+  font-size: .8rem;
+  text-align: start;
+}
+.procurement-insights__chart-keys button[aria-expanded="true"] { background: var(--directory-selected); border-color: var(--directory-olive); }
+.procurement-insights__chart-keys button:focus-visible { outline: 2px solid var(--directory-olive); outline-offset: 2px; }
+@media (max-width: 1100px) {
+  .procurement-insights__charts { grid-template-columns: minmax(0, 1fr); }
+}

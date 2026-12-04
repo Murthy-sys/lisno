@@ -10,6 +10,8 @@ const schema = new Schema({
   designScopeRevision: { type: Number, default: null, immutable: true, min: 1 },
   sourceDigest: { ...text, match: /^[a-f0-9]{64}$/u },
   signerId: text,
+  agreementAcceptanceId: { type: String, immutable: true },
+  paymentReceiptId: { type: String, immutable: true },
   signedAt: { type: Date, required: true, immutable: true },
   idempotencyKey: text,
   commandDigest: { ...text, match: /^[a-f0-9]{64}$/u },

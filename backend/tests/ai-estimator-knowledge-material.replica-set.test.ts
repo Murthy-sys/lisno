@@ -374,7 +374,7 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     expect((await request(appFor(admin)).put(path).set("Authorization", "Bearer test").send({ expectedVersion: line.version, category: "material", material: { packSize: "123abc", brandId: created.body.data.id } })).status).toBe(200);
   });
 
-  it("shares scoped Procurement saves with Super Admin and Designer while protecting the active Work revision", async () => {
+  it.each([procurement, admin])("shares scoped Procurement saves from $role with Designer and protects the active Work revision", async actor => {
     const item = service();
     const reference = createAiEstimatorKnowledgeReferenceService({ audit: createAuditService(createMemoryRepository()) });
     const subBasket = await reference.createSubBasket(admin, "material-basket", { name: "Sheet materials" });
@@ -412,45 +412,79 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     const savePath = `${detailPath}/revisions/${activeRevisionId}/material-configuration`;
     const adminPath = `/api/v1/admin/ai-estimator-knowledge/main-lines/${line.mainLineId}`;
     const headers = { Authorization: "Bearer test" };
+    const editor = http(actor);
     await http(estimator).get(detailPath).set(headers).expect(403);
     await http(procurement).get(adminPath).set(headers).expect(403);
     await http(procurement).put(`${adminPath}/revisions/${activeRevisionId}/sections/pricing`).set(headers).send({}).expect(403);
-    const hierarchy = await http(procurement).get(`${prefix}/baskets/material-basket/main-lines?subBasketId=${subBasket.id}`).set(headers).expect(200);
+    const hierarchy = await editor.get(`${prefix}/baskets/material-basket/main-lines?subBasketId=${subBasket.id}`).set(headers).expect(200);
     expect(hierarchy.body.data.items.map((row: { id: string }) => row.id)).toEqual([line.mainLineId]);
-    const ungrouped = await http(procurement).get(`${prefix}/baskets/material-basket/main-lines?ungrouped=true`).set(headers).expect(200);
+    const ungrouped = await editor.get(`${prefix}/baskets/material-basket/main-lines?ungrouped=true`).set(headers).expect(200);
     expect(ungrouped.body.data.items.map((row: { id: string }) => row.id)).toEqual([neighbor.mainLineId]);
-    const detail = await http(procurement).get(detailPath).set(headers).expect(200);
-    expect(detail.body.data).toMatchObject({ draftRevision: null, activeRevision: { category: "work", materialItems: [{ id: "admin-item" }] } });
+    const detail = await editor.get(detailPath).set(headers).expect(200);
+    expect(detail.body.data).toMatchObject({
+      name: "Shared Main Line", status: "active", draftRevision: null,
+      activeRevision: { id: activeRevisionId, category: "work", materialItems: [{ id: "admin-item" }] }
+    });
     expect(JSON.stringify(detail.body.data)).not.toMatch(/pricePaise|Existing Work brand/);
 
     const { pricePaise, ...material } = initialValue;
-    const brand = await http(procurement).post(`${prefix}/material-options`).set(headers).send({ kind: "brand", name: "Procurement brand" }).expect(201);
+    const brand = await editor.post(`${prefix}/material-options`).set(headers).send({ kind: "brand", name: "Procurement brand" }).expect(201);
     const command = { expectedVersion: line.version, category: "material", itemChange: {
       operation: "add", id: "procurement-item", value: { ...material, description: "Procurement item", brandId: brand.body.data.id }
     } };
     await http(estimator).put(savePath).set(headers).send(command).expect(403);
-    await http(procurement).put(savePath).set(headers).send({ ...command, category: "work" }).expect(400);
-    await http(procurement).put(savePath).set(headers).send({ ...command, itemChange: {
+    await editor.put(savePath).set(headers).send({ ...command, category: "work" }).expect(400);
+    await editor.put(savePath).set(headers).send({ ...command, itemChange: {
       ...command.itemChange, value: { ...command.itemChange.value, pricePaise }
     } }).expect(400);
-    await http(procurement).put(savePath).set(headers).send({ ...command, expectedVersion: line.version - 1 }).expect(409);
-    await http(procurement).put(savePath).set(headers).send({ ...command, itemChange: {
+    await editor.put(savePath).set(headers).send({ ...command, expectedVersion: line.version - 1 }).expect(409);
+    await editor.put(savePath).set(headers).send({ ...command, itemChange: {
       ...command.itemChange, value: { ...command.itemChange.value, brandId: "absent" }
     } }).expect(422);
     expect((await item.getItem(admin, line.mainLineId)).draftRevision).toBeNull();
-    const saved = await http(procurement).put(savePath).set(headers).send(command).expect(200);
+    const saved = await editor.put(savePath).set(headers).send(command).expect(200);
     const draftRevisionId = saved.body.data.draftRevision.id;
+    expect(draftRevisionId).not.toBe(activeRevisionId);
+    expect(saved.body.data).toMatchObject({ status: "active", version: line.version + 2 });
     expect(saved.body.data.draftRevision).toMatchObject({ category: "work", materialItems: [{ id: "admin-item" }, { id: "procurement-item" }] });
+    const description = "Updated from Procurement";
+    const nextSave = await editor.put(`${detailPath}/revisions/${draftRevisionId}/material-configuration`).set(headers).send({
+      category: "material", expectedVersion: saved.body.data.version,
+      itemChange: { operation: "update", id: "admin-item", value: { ...material, description } }
+    }).expect(200);
+    expect(nextSave.body.data).toMatchObject({
+      status: "active", version: line.version + 3,
+      draftRevision: { id: draftRevisionId, category: "work", materialItems: [{ id: "admin-item", description }, { id: "procurement-item" }] }
+    });
+    expect(JSON.stringify(nextSave.body.data)).not.toContain("pricePaise");
     expect(await AiEstimatorKnowledgeRevisionModel.findById(activeRevisionId).lean()).toEqual(original);
     expect(await item.getSection(admin, line.mainLineId, draftRevisionId, "pricing")).toMatchObject({ payload: workPayload });
     expect((await item.getItem(admin, line.mainLineId)).draftRevision?.materialItems).toEqual([
-      { ...initialValue, id: "admin-item" }, { ...command.itemChange.value, id: "procurement-item" }
+      { ...initialValue, id: "admin-item", description }, { ...command.itemChange.value, id: "procurement-item" }
     ]);
     expect(await mongoMaterialSelectionSource("project-material-sync")).toMatchObject({ lines: [{
       mainLineId: line.mainLineId, sourceRevisionId: draftRevisionId, materials: [{ id: "admin-item" }, { id: "procurement-item" }]
     }] });
     expect(await item.getItem(admin, neighbor.mainLineId)).toEqual(neighbor);
-    expect(await AuditEventModel.findOne({ actorId: procurement.id, action: "ai_estimator_knowledge_material_configuration_updated" }).lean()).not.toBeNull();
+    const events = await AuditEventModel.find({ actorId: actor.id, entityId: draftRevisionId }).lean();
+    expect(events.map(event => event.action).sort()).toEqual([
+      "ai_estimator_knowledge_material_configuration_updated",
+      "ai_estimator_knowledge_material_configuration_updated",
+      "ai_estimator_knowledge_revision_created"
+    ]);
+
+    await AiEstimatorKnowledgeMainLineModel.collection.updateOne({ _id: line.mainLineId } as never, { $set: { status: "archived" } });
+    const archived = await editor.get(detailPath).set(headers).expect(200);
+    expect(archived.body.data).toMatchObject({ status: "archived", draftRevision: { id: draftRevisionId } });
+    expect(JSON.stringify(archived.body.data)).not.toContain("pricePaise");
+    await http(admin).get(adminPath).set(headers).expect(404);
+    await http(estimator).get(detailPath).set(headers).expect(403);
+    await editor.put(`${detailPath}/revisions/${draftRevisionId}/material-configuration`).set(headers).send({
+      ...command, expectedVersion: archived.body.data.version,
+      itemChange: { operation: "remove", id: "admin-item" }
+    }).expect(409);
+    const afterRejectedSave = await editor.get(detailPath).set(headers).expect(200);
+    expect(afterRejectedSave.body.data).toEqual(archived.body.data);
   });
 
   it("preserves legacy Work digests and includes retained Material changes", () => {

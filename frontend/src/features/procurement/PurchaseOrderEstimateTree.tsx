@@ -7,7 +7,7 @@ import { purchaseOrderComponentKey, purchaseOrderComponentLabel, type PurchaseOr
 export interface PurchaseOrderModeDraft {
   modeKind: "" | "pmc" | "execution" | "exception";
   executionSource: "" | "sub_vendor" | "in_house";
-  quantity: string;
+  reconfirmQuantity: boolean;
   discountPercent: string;
   markupBasis: "starting" | "minimum" | "";
   exceptionReason: string;
@@ -28,7 +28,7 @@ export function modeDraftFromLine(line: PurchaseOrderPreparationEstimateLine): P
   return {
     modeKind: decision?.mode === "pmc" ? "pmc" : decision?.mode === "sub_vendor" || decision?.mode === "in_house" ? "execution" : decision?.exceptionReason ? "exception" : "",
     executionSource: decision?.mode === "sub_vendor" || decision?.mode === "in_house" ? decision.mode : "",
-    quantity: decision?.quantity ?? "",
+    reconfirmQuantity: false,
     discountPercent: String((decision?.discountBps ?? 0) / 100),
     markupBasis: decision?.markupBasis ?? "starting",
     exceptionReason: decision?.exceptionReason ?? "",
@@ -157,7 +157,9 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
   const actionable = line.included && typeof line.amountPaise === "number" && line.amountPaise > 0;
   const unverified = mode.integrity?.status === "mismatch" || mode.decision?.integrityBasis?.kind === "observed_unverified";
   const reviewingUnverified = unverified && draft.recoveryReviewed;
-  const canException = actionable && (mode.options.length === 0 || Boolean(mode.decision?.exceptionReason));
+  const quantityNeedsConfirmation = mode.issues.some(issue => issue.code === "PURCHASE_ORDER_MODE_QUANTITY_MISMATCH");
+  const canException = actionable && line.customizationType !== "custom" &&
+    (mode.options.length === 0 || Boolean(mode.decision?.exceptionReason));
   const modeAvailability = (key: PurchaseOrderModeKey) => {
     if (unverified) {
       if (!reviewingUnverified) return { available: false,
@@ -182,7 +184,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
   const controlsDisabled = !canManage || !actionable || frozen || modeBusy;
   const visibleModeIssues = mode.issues.filter((issue) => !(unverified && issue.code === "PINNED_DIGEST_MISMATCH"));
   const showModeAvailability = !unverified || reviewingUnverified;
-  const stateLabel = !actionable ? "Reference only" : !line.mode ? "No saved configuration" : unverified ? (mode.decision?.integrityBasis ? "Unverified saved values" : "Saved values need review") : mode.state === "ready" ? "Calculated" : mode.state === "selection_required" ? "Mode needed"
+  const stateLabel = !actionable ? "Reference only" : !line.mode ? "No saved configuration" : unverified ? (mode.decision?.integrityBasis ? "Unverified saved values" : "Saved values need review") : quantityNeedsConfirmation ? "Confirmation needed" : mode.state === "ready" ? "Calculated" : mode.state === "selection_required" ? "Mode needed"
     : mode.state === "exception" ? "Manual exception" : "Configuration unavailable";
   const lineLabel = line.mainLineName || (line.itemType === "temporary" ? "Temporary estimate item" : "Estimate main line");
   const lineContext = [line.roomName, line.mainBasketName, line.subBasketName, lineLabel].filter(Boolean).join(" / ");
@@ -190,9 +192,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
   const eligibleItems = items.filter((item) => !item.blockers.some((blocker) => blocker.code === "ALREADY_ORDERED"));
 
   function chooseModeKind(modeKind: PurchaseOrderModeDraft["modeKind"]) {
-    const quantity = draft.quantity || (validQuantityForUom(line.quantity, mode.uom?.decimalScale) ? line.quantity : "");
     onDraftChange({ ...draft, modeKind, executionSource: modeKind === "execution" ? (draft.modeKind === "execution" ? draft.executionSource : "") : "",
-      quantity: modeKind === "pmc" || modeKind === "execution" ? quantity : draft.quantity,
       exceptionReason: modeKind === "exception" ? draft.exceptionReason : "" });
     setValidation("");
   }
@@ -219,8 +219,11 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
     }
     const scale = mode.uom?.decimalScale;
     if (scale == null) { setValidation("The saved unit precision is unavailable. Refresh this line."); return; }
-    if (!validQuantityForUom(draft.quantity, scale)) {
-      setValidation(`Enter a positive calculation quantity with up to ${scale} decimal place${scale === 1 ? "" : "s"}.`); return;
+    if (!validQuantityForUom(line.quantity, scale)) {
+      setValidation("The approved quantity is invalid for this unit. Review the approved estimate."); return;
+    }
+    if (quantityNeedsConfirmation && (draftPreview?.status !== "ready" || !draftPreview.result?.preview)) {
+      setValidation("Preview the calculation at the approved quantity before saving."); return;
     }
     const discount = draft.discountPercent.trim();
     const discountPattern = /^(?:\d{1,3})(?:\.\d{1,2})?$/u;
@@ -241,7 +244,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
       }
     }
     onSaveMode({ sourceLineItemKey: line.key, expectedVersion: mode.decision?.version ?? 0,
-      mode: modeKey, quantity: draft.quantity.trim(), discountBps: discountBps ?? 0,
+      mode: modeKey, quantity: line.quantity.trim(), discountBps: discountBps ?? 0,
       markupBasis: draft.markupBasis || "starting",
       ...(unverified ? { recovery: { expectedObservedDigest: mode.integrity!.observedDigest,
         reason: draft.recoveryReason.trim(), acknowledge: true as const } } : {}) });
@@ -250,7 +253,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
   return <Scope className="purchase-orders__estimate-line" label={lineLabel}
     summary={`${line.included ? moneyOrDash(line.amountPaise) + " approved estimate" : "Excluded"} · ${line.itemIds.length} purchase item${line.itemIds.length === 1 ? "" : "s"} · ${stateLabel}`}>
     <div className="purchase-orders__estimate-line-meta">
-      <span>Approved quantity: {line.quantity} {line.unit}</span>
+      <span>Approved quantity: {line.quantity || "Unavailable"} {line.unit}</span>
       <span>Source: {line.source === "configuration" ? "Saved configuration" : "Legacy estimate"}</span>
       {mode.revision ? <span>Saved revision {mode.revision.version} ({mode.revision.status})</span> : null}
     </div>
@@ -266,7 +269,6 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
     {mode.inHouseComponentVisibilityIssue ? <p className="purchase-orders__estimate-issues" role="status">{mode.inHouseComponentVisibilityIssue.message}</p> : null}
     {actionable ? <div className="purchase-orders__mode-workspace">
       <div className="purchase-orders__mode-heading"><strong>Configured mode</strong><span>{stateLabel}</span></div>
-      <p>Confirm the calculation quantity for this main line. It does not set any supplier order quantity or rate.</p>
       {unverified ? <div className="purchase-orders__integrity-review" role="status">
         <strong>Current saved Configuration values could not be verified against activation.</strong>
         <p>{mode.decision?.integrityBasis ? "A reasoned decision uses these unverified values. Any change needs a new review." : "Review the current saved values before selecting PMC or Execution. A mode decision does not add a vendor purchase item."}</p>
@@ -313,10 +315,6 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
       {draft.modeKind === "execution" && !draft.executionSource ? <p className="purchase-orders__estimate-note">Choose an execution source to preview the calculation.</p> : null}
       <div className="purchase-orders__mode-fields">
         {selectedMode(draft) ? <>
-          <label>Calculation quantity ({mode.uom?.code ?? line.unit})
-            <input value={draft.quantity} inputMode="decimal" maxLength={24} disabled={controlsDisabled}
-              onChange={(event) => { onDraftChange({ ...draft, quantity: event.target.value }); setValidation(""); }} />
-          </label>
           <label>Additional discount (%)
             <input value={draft.discountPercent} inputMode="decimal" maxLength={6} disabled={controlsDisabled}
               onChange={(event) => { onDraftChange({ ...draft, discountPercent: event.target.value }); setValidation(""); }} placeholder="0" />
@@ -346,7 +344,10 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
       {modeError ? <p className="purchase-orders__field-error" role="alert">{modeError}</p> : null}
       {modeConflict ? <p className="purchase-orders__field-error" role="alert">{modeConflict}</p> : null}
       {canManage && actionable && !frozen ? <div className="purchase-orders__mode-actions">
-        <button type="button" disabled={!dirty || (!draft.modeKind && !mode.decision) || (draft.modeKind === "execution" && !draft.executionSource) || modeBusy || Boolean(modeConflict)} onClick={saveMode}>
+        {quantityNeedsConfirmation && !dirty && selectedMode(draft) ? <button type="button" disabled={controlsDisabled}
+          onClick={() => { onDraftChange({ ...draft, reconfirmQuantity: true }); setValidation(""); }}>Preview at approved quantity</button> : null}
+        <button type="button" disabled={!dirty || (!draft.modeKind && !mode.decision) || (draft.modeKind === "execution" && !draft.executionSource) ||
+          Boolean(quantityNeedsConfirmation && selectedMode(draft) && (draftPreview?.status !== "ready" || !draftPreview.result?.preview)) || modeBusy || Boolean(modeConflict)} onClick={saveMode}>
           {modeBusy ? "Saving…" : !draft.modeKind && mode.decision ? "Clear mode decision" : "Save mode decision"}
         </button>
         {dirty ? <button type="button" className="purchase-orders__text-action" disabled={modeBusy} onClick={() => { onDiscardMode(); setValidation(""); }}>Discard changes</button> : null}
@@ -355,7 +356,7 @@ function LineDetail({ line, items, canManage, frozen, canManageItems, itemsBusy,
     {dirty && selectedMode(draft) && draftPreview && !modeConflict ? <DraftCalculation state={draftPreview} lineLabel={lineLabel} unverified={unverified} componentNames={line} /> : null}
     {mode.preview ? <div className="purchase-orders__benchmark" aria-label={`${mode.decision?.integrityBasis ? "Saved unverified" : "Saved configured"} calculation for ${lineLabel}`}>
       <div className="purchase-orders__benchmark-title"><strong>{unverified ? "Saved unverified benchmark" : dirty ? "Saved configured benchmark" : "Configured benchmark"}</strong><small>{mode.preview.quantity} {mode.uom?.code ?? line.unit} · {mode.preview.formulaVersion}</small></div>
-      {dirty ? <p>This is the saved calculation. The changed mode or quantity has not been saved.</p> : null}
+      {dirty ? <p>This is the saved calculation. Your changes have not been saved.</p> : null}
       <dl><div><dt>Base cost</dt><dd>{formatPaise(mode.preview.baseCostPaise)}</dd></div>
         <div><dt>Adjusted cost</dt><dd>{formatPaise(mode.preview.adjustedCostPaise)}</dd></div>
         <div><dt>Calculated selling</dt><dd>{formatPaise(mode.preview.sellingPaise)}</dd></div>

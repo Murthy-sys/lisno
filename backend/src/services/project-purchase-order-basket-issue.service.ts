@@ -1,6 +1,8 @@
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
 import { assertProjectWorkOrderIssueEligible } from "./project-work-order-eligibility.service.js";
+import { fenceAndRequireWorkOrderVendorInduction } from "./vendor-induction-read.js";
+import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { activateCollaborativeProjectWorkflow } from "./project-workflow.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
@@ -117,6 +119,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
         if (candidate.kpiScoreBps === null || candidate.kpiScoreBps !== proposal.officialKpiScoreBps)
           conflict("The selected vendor KPI changed after this award proposal. Refresh the comparison and approvals.");
         await assertProposalFresh(award, proposal, session);
+        const vendorInduction = await fenceAndRequireWorkOrderVendorInduction(candidate.vendorId, candidate.name, session);
         const termsByBoqLineId = new Map((resolveProcurementBasketAwardLineTerms(proposal.lineTerms,
           boq.lines as ProcurementBasketBoqLine[], true) ?? []).map(line => [line.boqLineId, line]));
         const gross = Number(bid.totals?.totalPaise);
@@ -163,6 +166,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
         const timestamp = now();
         const orderId = `purchase-order-${randomUUID()}`;
         const revisionId = `purchase-order-revision-${randomUUID()}`;
+        const inductionProof = { ...vendorInduction, revisionId };
         const orderNumber = `PO-${timestamp.toISOString().slice(0, 10).replace(/-/gu, "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
         const approvedLines: ApprovedPurchaseOrderLine[] = [];
         for (const boqLine of boq.lines as Row[]) {
@@ -245,6 +249,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           draftNetPaise: totals.netPaise, draftGstPaise: totals.gstPaise, draftTotalPaise: totals.totalPaise,
           submittedRevisionId: revisionId, approvedRevisionId: revisionId, approvedRevision: 1,
           approvedNetPaise: totals.netPaise, approvedGstPaise: totals.gstPaise, approvedTotalPaise: totals.totalPaise,
+          releaseInductionProofs: [inductionProof],
           approvedAt: timestamp, decisions: [{ id: `purchase-order-decision-${randomUUID()}`, revisionId,
             revision: 1, decision: "approve", actorId: actor.id, reason: "Basket award approvals complete",
             budgetOverrideReason: override?.reason ?? null, decidedAt: timestamp,
@@ -253,6 +258,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           createdById: actor.id, updatedById: actor.id, createdAt: timestamp, updatedAt: timestamp });
         await order.validate();
         await ProjectPurchaseOrderModel.collection.insertOne(order.toObject(), { session });
+        await startProcurementInspectionSchedule(projectId, timestamp, session);
         await input.onApproved({ actorId: actor.id, approvedRevisionId: revisionId, occurredAt: timestamp, orderId, projectId, vendorId: candidate.vendorId, revision: 1, lines: approvedLines }, session);
         const issued = await ProcurementBasketAwardModel.updateOne({ _id: awardId, version: fields.expectedVersion,
           status: "ready_to_issue", currentProposalRevisionId: proposal._id }, {
@@ -268,7 +274,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
         await input.audit.appendInMongoTransaction({ actorId: actor.id, action: "procurement_basket_work_order_issued",
           entityType: "project_purchase_order", entityId: orderId, occurredAt: timestamp.toISOString(),
           newValues: { projectId, basketId, enquiryId, awardId, proposalRevisionId: proposal._id, bidId: bid._id,
-            vendorId: candidate.vendorId, netPaise: totals.netPaise, gstPaise: totals.gstPaise, totalPaise: totals.totalPaise,
+            vendorId: candidate.vendorId, inductionProof, netPaise: totals.netPaise, gstPaise: totals.gstPaise, totalPaise: totals.totalPaise,
             issueTrigger: trigger?.kind ?? "manual", triggeringApprovalActorId: trigger?.triggeringApprovalActorId ?? null,
             triggeringApprovalId: trigger?.triggeringApprovalId ?? null,
             submittedById: award.submittedById ?? null } }, session);

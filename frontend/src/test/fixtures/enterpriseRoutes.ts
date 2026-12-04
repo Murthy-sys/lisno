@@ -21,6 +21,8 @@ import type { KnowledgeSectionKey } from "../../features/ai-estimator-knowledge/
 import type { EstimationCatalogueBasket } from "../../features/leads/estimationCatalogueApi";
 import { executionFixture, executionPageFixture } from "../../features/execution/executionTestFixtures";
 import { enterpriseVendorHistory, enterpriseVendorOrder, enterpriseVendorReview, enterpriseVendorWorks } from "./enterpriseVendorData";
+import { lifecycleFixtures } from "../../features/procurement/lifecycle/lifecycleFixtures.test-support";
+import type { ProcurementDashboard } from "../../../../shared/procurement/dashboard";
 
 const lead: Lead = { id: "lead-1", projectId: "project-1", ownerId: "estimator_sales-1", clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "+91 90000 00000", projectName: "Asha home — complete residence and terrace refurbishment", location: "Pune", propertyType: "3BHK", budgetMin: 800000, budgetMax: 1200000, source: "Referral", stage: "estimate_in_progress", nextAction: "Review updated living room measurements", nextActionAt: "2026-09-15T10:00:00.000Z", builder: null, areaSqft: 1400, targetHandoverAt: null, notes: "Synthetic project record for visual review.", latestActivityAt: null, createdAt: "2026-08-23T10:00:00.000Z", updatedAt: "2026-09-10T10:00:00.000Z" };
 const estimate = { id: "estimate-1", leadId: lead.id, projectId: lead.projectId, propertyType: "3BHK", rooms: [{ id: "living-room", label: "Living Room", type: "living", length: 16, width: 12, height: 10 }], scopes: ["FC"], lineItems: responses.pendingDetail.estimateSnapshot.lineItems, subtotal: 1200, gst: 216, total: 1416, status: "draft", approvalRequired: false, updatedAt: lead.updatedAt, lead };
@@ -648,6 +650,40 @@ export function enterpriseDataFor(path: string, params: URLSearchParams, scenari
     return path.endsWith("/entries") ? page(financeLedgerFor(bucket)) : bucket;
   }
   if (path === "/procurement/projects") return list(galleryProjects ?? [procurement.procurementProject]);
+  if (path === "/procurement/dashboard") {
+    const projects = empty ? [] : (galleryProjects ?? [procurement.procurementProject]).map(entry => ({
+      id: entry.projectId, projectNumber: entry.projectNumber ?? null, name: entry.projectName,
+      status: entry.taskStatus === "completed" ? "Procurement complete" : "Procurement in progress",
+      latestActivityAt: entry.updatedAt, canOpen: true
+    }));
+    return {
+      serverNow: "2026-12-04T10:00:00Z", timezone: "Asia/Kolkata", projects,
+      weeks: [
+        { startsOn: "2026-11-07", endsOn: "2026-11-13", projectIds: [] },
+        { startsOn: "2026-11-14", endsOn: "2026-11-20", projectIds: [] },
+        { startsOn: "2026-11-21", endsOn: "2026-11-27", projectIds: [] },
+        { startsOn: "2026-11-28", endsOn: "2026-12-04", projectIds: projects.slice(0, 3).map(entry => entry.id) }
+      ],
+      pipeline: [
+        { stage: "estimation", projectIds: [] }, { stage: "estimation_approval", projectIds: [] },
+        { stage: "design_approval", projectIds: [] }, { stage: "initial_payment", projectIds: [] }
+      ], needsReviewProjectIds: []
+    } satisfies ProcurementDashboard;
+  }
+  const lifecyclePath = /^\/procurement\/projects\/([^/]+)\/lifecycle(?:\/(reviews|inspections|handover|readiness))?$/.exec(path);
+  if (lifecyclePath) {
+    const projectId = decodeURIComponent(lifecyclePath[1]!);
+    const entry = (galleryProjects ?? [procurement.procurementProject]).find(row => row.projectId === projectId);
+    if (entry) {
+      const { summary, reviews, inspections, handover, readiness } = lifecycleFixtures();
+      if (lifecyclePath[2] === "reviews") return { ...reviews, projectId };
+      if (lifecyclePath[2] === "inspections") return { ...inspections, projectId };
+      if (lifecyclePath[2] === "handover") return { ...handover, projectId };
+      if (lifecyclePath[2] === "readiness") return { ...readiness, projectId };
+      return { ...summary, projectId, projectName: entry.projectName,
+        designSignoff: { ...summary.designSignoff, projectId } };
+    }
+  }
   if (galleryProjects && /^\/procurement\/projects\/[^/]+\/(baskets|purchase-order-requests|purchase-order-commitments)$/.test(path)) {
     const galleryProject = galleryProjects.find((entry) => entry.projectId === decodeURIComponent(path.split("/")[3]!));
     if (galleryProject && path.endsWith("/purchase-order-requests")) return { items: [], total: 0, limit: 50, offset: 0 };

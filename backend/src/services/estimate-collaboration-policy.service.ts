@@ -1,3 +1,4 @@
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import type mongoose from "mongoose";
 import { isDeepStrictEqual } from "node:util";
 import { isCollaborativeEstimate, estimateWorkingCopyEditable, clientQuotationEditable, type EstimationLifecycle } from "../domain/estimation-lifecycle.js";
@@ -121,7 +122,7 @@ export function estimatePhysicalScopeChanged(before: Row, after: Row): boolean {
   const scope = (value: Row) => ({
     propertyType: value.propertyType, bedroomCount: value.bedroomCount ?? null,
     rooms: value.rooms ?? [], scopes: value.scopes ?? [], selectedMainBasketIds: value.selectedMainBasketIds ?? [],
-    lines: (value.lineItems ?? []).filter((line: Row) => line.included).map((line: Row) => ({
+    lines: (value.lineItems ?? []).filter((line: Row) => line.included && !isFurnitureVisitFeeLine(line)).map((line: Row) => ({
       id: line.id, roomId: line.roomId ?? null, roomName: line.roomName,
       mainBasketId: line.mainBasketId ?? null, mainLineId: line.mainLineId ?? line.catalogueId,
       dimensionsMandatory: line.dimensionsMandatory === true, dimensionRule: line.dimensionRule ?? null, dimensions: line.dimensions ?? null,

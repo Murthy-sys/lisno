@@ -32,7 +32,7 @@ const roleNavigation = [
   ["admin", [["My Projects", "/admin/projects", FolderKanban], ["Procurement", "/admin/procurement", ShoppingCart], ["Client responses", "/admin/client-responses", MailCheck], ["Design approvals", "/admin/design-approvals", Palette], ["Access requests", "/admin/access-requests", ClipboardCheck]]],
   ["estimator_sales", [["Leads & estimates", "/estimator-sales", BriefcaseBusiness]]],
   ["designer", [["Workspace", "/designer", LayoutDashboard], ["Design plans", "/designer/design-plans", Palette], ["My access requests", "/access-requests/mine", KeyRound]]],
-  ["procurement", [["My access requests", "/access-requests/mine", KeyRound], ["Home", "/home", House]]],
+  ["procurement", [["My access requests", "/access-requests/mine", KeyRound], ["Dashboard", "/home", House]]],
   ["finance_head", [["Finance", "/finance", WalletCards], ["My access requests", "/access-requests/mine", KeyRound], ["Home", "/home", House]]],
   ["site_manager", [["Dashboard", "/execution", ClipboardCheck], ["Project messages", "/project-messages", MessagesSquare], ["Leaderboard", "/project-manager/leaderboard", UsersRound], ["My Bonus", "/project-manager/bonus", WalletCards]]],
   ["worker_electrician", [["Home", "/home", House]]],
@@ -204,6 +204,7 @@ describe("role navigation", () => {
       icon: ShoppingCart,
       children: [
         { label: primaryLabel, to: primaryRoute, sidebarIcon: "procurement-dashboard" },
+        { label: "Material Configuration", to: role === "super_admin" ? "/admin/procurement/material-configuration" : "/procurement/material-configuration" },
         { label: "Vendors", to: vendors, sidebarIcon: "procurement-vendors" },
         ...(role === "procurement" ? [{ label: "All my requests", to: "/procurement/requests" }] : [])
       ]

@@ -16,6 +16,12 @@ import {
   type BasketMilestoneReviewers, type BasketMilestoneReviewerSlot
 } from "./procurementBasketApi";
 import { procurementError, procurementRequestKey } from "./procurementPresentation";
+import { WorkOrderVendorInduction } from "./WorkOrderVendorInduction";
+import { hasOutstandingVendorInduction } from "./workOrderVendorInductionApi";
+
+function inductionBlocksIssue(award: BasketAward | null) {
+  return award?.issueBlocker?.code === "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" || hasOutstandingVendorInduction(award?.vendorInduction);
+}
 
 function score(value: number | null) { return value === null ? "Not rated" : `${(value / 100).toFixed(1)}`; }
 function basisPoints(percent: string): number | null {
@@ -209,7 +215,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
         slot: "procurement", decision: "approve", idempotencyKey });
       rememberSaved(saved);
       // Older submitted proposals use manual issue; the same Procurement action completes them.
-      if (!collaborative && saved.status === "ready_to_issue" && !saved.autoIssueOnApproval && procurementCanIssue(saved.proposal)) {
+      if (!collaborative && saved.status === "ready_to_issue" && !saved.autoIssueOnApproval && procurementCanIssue(saved.proposal) && !inductionBlocksIssue(saved)) {
         await issueSaved(saved);
         saved = await getBasketAward(projectId, basketId, enquiry.id, saved.id);
         rememberSaved(saved);
@@ -259,7 +265,12 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
   const approvals = current?.approvals ?? [];
   const awaiting = (current?.proposal.requiredSlots ?? []).filter((slot) => !approvals.some((entry) => entry.slot === slot && entry.decision === "approve"));
   const directIssue = Boolean(result && procurementCanIssue(result));
-  const approvalStatus = collaborative && current?.status !== "issued" ? current?.status === "ready_to_issue" ? "Internally approved. Issue the work order separately when current Client and design approvals and release checks are complete." : "Prepare this award for internal approval. Vendor work remains unissued until current Client and design approvals, release checks and explicit issue are complete." : !current ? directIssue ? "Procurement can issue this work order and lock the payment schedule directly." : "Select the required approvers, then send this award for approvals."
+  const inductionBlocked = inductionBlocksIssue(current);
+  const currentVendorMatches = !bid || bid.vendorId === current?.vendorId;
+  const currentVendorInductionBlocked = inductionBlocked && currentVendorMatches;
+  const vendorInduction = currentVendorMatches ? current?.vendorInduction : undefined;
+  const approvalStatus = currentVendorInductionBlocked && current?.status !== "issued" ? "Complete vendor induction before releasing the work order. Award approvals can continue."
+    : collaborative && current?.status !== "issued" ? current?.status === "ready_to_issue" ? "Internally approved. Issue the work order separately when current Client and design approvals and release checks are complete." : "Prepare this award for internal approval. Vendor work remains unissued until current Client and design approvals, release checks and explicit issue are complete." : !current ? directIssue ? "Procurement can issue this work order and lock the payment schedule directly." : "Select the required approvers, then send this award for approvals."
     : current.status === "issued" ? "Work order issued and payment schedule locked."
     : current.status === "rejected" ? directIssue ? "This revision was rejected. Issue a new revision with Procurement approval." : "This revision was rejected. Send a new revision for approvals."
     : current.status === "draft" ? directIssue ? "Procurement can issue this work order and lock the payment schedule directly." : "Not sent. Send this award to create approval tasks."
@@ -286,6 +297,8 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
     current.status === "pending_approvals" && directIssue && awaiting.includes("procurement"));
   const canRetryIssue = current?.status === "ready_to_issue" && Boolean(current.proposalRevisionId) && !current.requiresRevision &&
     (!bid || upToDate && approverBlockers.length === 0 && !missingAssignment);
+  const awardActionLabel = collaborative ? "Submit for internal approval"
+    : !directIssue ? "Send for approvals" : currentVendorInductionBlocked ? "Approve award" : "Issue work order & lock payment";
   const displayVendor = bid?.vendorName ?? current?.proposal.vendorName;
   const displayTotals = bid ? { netPaise: bid.quoteNetPaise, gstPaise: bid.quoteGstPaise, totalPaise: bid.quoteGrossPaise } : current?.proposal.totals;
   return <Dialog title="Award vendor" eyebrow="Vendor award" description="Review the vendor, payment schedule and required approvals."
@@ -298,6 +311,11 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
       {bid && current && current.bidId !== bid.bidId ? <p className="procurement-basket__notice">Sending this bid will create a new proposal revision. Existing approvals remain in history and the new revision needs its own approvals.</p> : null}
       {bid && current && current.bidId === bid.bidId && preview.data && !upToDate ? <p className="procurement-basket__notice">The saved proposal differs from the current inputs or server calculation. Sending it will create a new approval revision.</p> : null}
       <div className="procurement-basket__award-vendor"><div><span>{bid ? "Selected vendor" : "Saved award"}</span><h3>{displayVendor ?? "Vendor unavailable"}</h3><p>{bid ? `KPI ${score(bid.officialKpiScoreBps)} · Comparison ${score(bid.comparisonScoreBps)}` : `Proposal revision ${current?.proposal.revision ?? "unavailable"}`}</p></div><strong>{displayTotals ? formatPaise(displayTotals.totalPaise) : "Amount unavailable"}</strong></div>
+      {vendorInduction?.length ? <WorkOrderVendorInduction vendors={vendorInduction} /> : null}
+      {currentVendorInductionBlocked ? <button type="button" disabled={busy || award.isFetching} onClick={async () => {
+        const updated = await award.refetch();
+        if (updated.isSuccess && !inductionBlocksIssue(updated.data)) setMessage("");
+      }}>Refresh induction status</button> : null}
       {displayTotals ? <div className="procurement-basket__award-total"><span>Quote before GST <strong>{formatPaise(displayTotals.netPaise)}</strong></span><span>GST <strong>{formatPaise(displayTotals.gstPaise)}</strong></span><span>Contract gross <strong>{formatPaise(displayTotals.totalPaise)}</strong></span></div> : null}
       <div className="procurement-basket__award-schedule"><div className="procurement-basket__section-head"><div><h3>Payment schedule</h3></div></div><label>Advance payment percentage <input type="text" inputMode="decimal" value={advance} onChange={(event) => setAdvance(event.target.value)} disabled={!proposalEditable || busy} aria-describedby="award-advance-hint" /> %</label><p id="award-advance-hint">The server calculates each rupee amount. The milestone shares must total 100%.</p>
         {needsSiteManager && currentPreview?.assignedSiteManager ? <p>Assigned project Project Manager: <strong>{currentPreview.assignedSiteManager.name}</strong></p> : null}
@@ -316,7 +334,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
       {approverBlockers.map((blocker) => <p key={`${blocker.slot}:${blocker.code}`} role="alert" className="procurement-basket__error">{blocker.message}</p>)}
       {message ? <p role={sendForApprovals.isError || issue.isError ? "alert" : "status"} className={sendForApprovals.isError || issue.isError ? "procurement-basket__error" : "procurement-basket__notice"}>{message}</p> : null}
     </div></div>
-    <div className="procurement-basket__award-modal-footer ui-dialog__actions"><div className="procurement-basket__drawer-actions"><button type="button" onClick={closeModal} disabled={dismissBusy}>Close</button>{canSend ? <button type="button" disabled={busy || missingReviewers.length > 0 || bps === null || !previewReady || approverBlockers.length > 0 || missingAssignment} onClick={() => sendForApprovals.mutate()}>{collaborative ? "Submit for internal approval" : directIssue ? "Issue work order & lock payment" : "Send for approvals"}</button> : null}{canRetryIssue ? <button type="button" disabled={busy || collaborative && !issueReadiness?.canIssue} onClick={() => issue.mutate()}>{collaborative ? "Issue approved work order" : "Retry issue and lock"}</button> : null}</div></div>
+    <div className="procurement-basket__award-modal-footer ui-dialog__actions"><div className="procurement-basket__drawer-actions"><button type="button" onClick={closeModal} disabled={dismissBusy}>Close</button>{canSend ? <button type="button" disabled={busy || missingReviewers.length > 0 || bps === null || !previewReady || approverBlockers.length > 0 || missingAssignment} onClick={() => sendForApprovals.mutate()}>{awardActionLabel}</button> : null}{canRetryIssue ? <button type="button" disabled={busy || inductionBlocked || collaborative && !issueReadiness?.canIssue} onClick={() => issue.mutate()}>{collaborative ? "Issue approved work order" : "Retry issue and lock"}</button> : null}</div></div>
   </Dialog>;
 }
 

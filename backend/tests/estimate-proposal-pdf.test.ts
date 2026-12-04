@@ -1,3 +1,4 @@
+import { FURNITURE_VISIT_FEE_LABEL, FURNITURE_VISIT_FEE_LINE_ID } from "../src/contracts/furniture-visit-fee.js";
 import { toEstimateAggregatePricing } from "../src/domain/estimate-aggregate-pricing.js";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,18 @@ async function readPdf(bytes: Buffer) {
 }
 
 describe("reference proposal booklet", () => {
+  it("renders a furniture measurement visit in Services with its GST-inclusive payable", async () => {
+    const fixture = { ...proposalFixture(), subtotal: 3000, subtotalPaise: 300_000, gst: 540, gstPaise: 54_000,
+      total: 3540, totalPaise: 354_000, roundOffPaise: 0,
+      lineItems: [{ id: FURNITURE_VISIT_FEE_LINE_ID, catalogueId: FURNITURE_VISIT_FEE_LINE_ID, source: "legacy" as const,
+        roomName: "Services", unit: "visit", quantity: 1, included: true, rate: 3000, amount: 3000, specification: FURNITURE_VISIT_FEE_LABEL }] };
+    expect(proposalGroups(fixture)).toMatchObject([{ title: "Services", amountPaise: 354_000,
+      lines: [{ title: FURNITURE_VISIT_FEE_LABEL, quantity: "1", unit: "visit", amountPaise: 354_000 }] }]);
+    const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
+    expect(pdf.text).toContain(FURNITURE_VISIT_FEE_LABEL);
+    expect(pdf.text).not.toContain(FURNITURE_VISIT_FEE_LINE_ID);
+  });
+
   it.each([[2_222, 33, 14_600], [2_205, -50, 14_500], [2_255, 0, 14_600]])(
     "shows the saved final adjustment without changing GST (%i paise)", async (gstPaise, roundOffPaise, totalPaise) => {
       const fixture = proposalFixture();

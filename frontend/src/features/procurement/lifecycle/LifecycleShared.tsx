@@ -52,7 +52,7 @@ export function Pager({ offset, limit, total, onChange, label }: { offset: numbe
   if (total <= limit) return null;
   return <nav className="lc-actions" aria-label={label}><Button variant="secondary" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>Previous</Button><span>{offset + 1}–{Math.min(offset + limit, total)} of {total}</span><Button variant="secondary" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next</Button></nav>;
 }
-export function TargetRecord({ id, children, className = "" }: { id: string; children: ReactNode; className?: string }) {
+export function TargetRecord({ id, children, className = "", as: Element = "article" }: { id: string; children: ReactNode; className?: string; as?: "article" | "li" }) {
   const [params] = useSearchParams(); const location = useLocation(); const ref = useRef<HTMLElement>(null); const targeted = params.get("entity") === id;
   useEffect(() => {
     const record = ref.current;
@@ -63,7 +63,7 @@ export function TargetRecord({ id, children, className = "" }: { id: string; chi
     }
     record.scrollIntoView?.({ block: "center" }); record.focus({ preventScroll: true });
   }, [targeted, id, location.key]);
-  return <article id={`lc-${id}`} ref={ref} tabIndex={targeted ? -1 : undefined} data-targeted={targeted || undefined} className={`lc-record ${className}`}>{children}</article>;
+  return <Element id={`lc-${id}`} ref={node => { ref.current = node; }} tabIndex={targeted ? -1 : undefined} data-targeted={targeted || undefined} className={`lc-record ${className}`}>{children}</Element>;
 }
 export function ReasonAction({ label, disabled, onSubmit, pending, error, children }: { label: string; disabled?: boolean; onSubmit: (reason: string) => void; pending: boolean; error: unknown; children?: ReactNode }) {
   const [reason, setReason] = useState("");

@@ -22,7 +22,7 @@ const proof = { storageReference: "synthetic-proof", originalFilename: "dimensio
   byteSize: 5, sha256: sha256Hex("proof") };
 const media = { id: "synthetic-site", storageReference: "synthetic-site", originalFilename: "site.png", mimeType: "image/png", byteSize: 5, sha256: sha256Hex("photo"), kind: "image" as const };
 
-function setup(options: { locked?: boolean; primary?: boolean; designApproved?: boolean; designQuoteId?: string } = {}) {
+function setup(options: { locked?: boolean; primary?: boolean; designApproved?: boolean; designQuoteId?: string; existingWorkflow?: Awaited<ReturnType<ReturnType<typeof createMemoryRepository>["findDesignWorkflowState"]>> } = {}) {
   const seed = structuredClone(demoSeedData);
   const project = seed.projects[0];
   const actors: Record<string, PublicUser> = {};
@@ -61,7 +61,7 @@ function setup(options: { locked?: boolean; primary?: boolean; designApproved?: 
   const pre = seed.estimateReviewRounds[0]!;
   seed.projectStatusEstimateEvidence = [{ projectId: project.id, estimates: seed.estimateSummaries, rounds: [{ ...pre, leadId: "furniture-lead",
     projectId: project.id, sendGeneration: 1, proofValid: false, createdAt: AT }], financeSource: null }];
-  seed.designWorkflowStates = [];
+  seed.designWorkflowStates = options.existingWorkflow ? [options.existingWorkflow] : [];
   if (options.designApproved) seed.designPlanReviewSources = [{ estimateId: "furniture-estimate", projectId: project.id,
     designPlanStatus: "approved", designPlanVersion: 1, approvedAt: AT, approvedById: actors.client.id, approvalSource: "client_portal", frozenAt: AT,
     rounds: [{ id: "furniture-design", estimateId: "furniture-estimate", projectId: project.id, designPlanVersion: 1, designScopeRevision: 1,
@@ -74,7 +74,7 @@ function setup(options: { locked?: boolean; primary?: boolean; designApproved?: 
   const service = createDesignWorkflowStateService(repository, createAuditService(repository), () => new Date(AT));
   const state = () => repository.findDesignWorkflowState(project.id);
   const stage = (type: string) => project.designWorkflowStages!.find(stage => stage.type === type)!;
-  let counter = 0;
+  let counter = options.existingWorkflow?.history.length ?? 0;
   const input = async (action: WorkflowActionInput["action"], data: Record<string, unknown> = {}): Promise<WorkflowActionInput> => {
     const type = action.startsWith("internal") ? "internal_kickoff" : action.startsWith("client_kickoff") ? "client_kickoff" : action === "execution_path_select" || action.startsWith("keys") ? "key_collection" : action.startsWith("measurement") ? "site_measurement" : "existing_furniture_dimensions";
     return { action, data, expectedVersion: (await state())?.version ?? 0, ...(action === "confirm_initial_payment" ? {} : { stageId: stage(type).id }), note: "Synthetic confirmation", idempotencyKey: `furniture-action-${++counter}` };
@@ -226,7 +226,7 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     expect(projectStatusWorkflowEvidence(state, h.project.designWorkflowStages!).furniture).toBe(false);
     expect(workflowSubmissionBlockers(state)).toEqual([]);
   });
-  it("keeps assistance pending and fee unknown until Designer evidence and Client approval", async () => {
+  it("records the charge and keeps assistance pending until Designer evidence and Client approval", async () => {
     const h = setup(); await h.openKickoff();
     await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] });
     expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBeUndefined();
@@ -236,11 +236,31 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     const pending = (await h.state())!.stages.existing_furniture_dimensions!;
     const dimensions = pending.rooms!.find(room => room.id === "personal-only")!.dimensions!;
     expect(dimensions).toMatchObject({ status: "pending", provenance: "designer_assisted", submittedById: h.actors.secondary.id });
-    expect(pending.clientFurnitureRequest?.assistanceFeePaise).toBeNull();
+    expect(pending.clientFurnitureRequest?.assistanceFeePaise).toBe(300_000);
     await expect(h.finishKickoff()).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     await h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId: dimensions.submissionEventId }] });
-    await h.finishMeasurements();
-    expect((await h.state())?.stages.existing_furniture_dimensions?.completedAt).toBe(AT);
+    await h.finishKickoff();
+    expect((await h.state())?.stages.client_kickoff?.completedAt).toBe(AT);
+    await h.act("client", "keys_handed_over");
+  });
+  it("confirms the fee on an existing assisted request with saved dimensions", async () => {
+    const source = setup();
+    await source.openKickoff();
+    await source.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] });
+    await source.act("designer", "furniture_upload", source.upload(false), proof);
+    const state = (await source.state())!;
+    const furniture = state.stages.existing_furniture_dimensions!;
+    const h = setup({ existingWorkflow: state });
+    await expect(h.act("designer", "furniture_fee_confirm")).rejects.toMatchObject({ status: 403 });
+    const command = await h.input("furniture_fee_confirm");
+    await h.service.act(h.actors.client, h.project.id, command, null);
+    expect(await h.service.act(h.actors.client, h.project.id, command, null)).toMatchObject({ replayed: true });
+    const current = (await h.state())!.stages.existing_furniture_dimensions!;
+    expect(current.rooms).toEqual(furniture.rooms);
+    expect(current.clientFurnitureRequest).toMatchObject({ assistanceFeePaise: 300_000,
+      responseEventId: furniture.clientFurnitureRequest!.responseEventId });
+    const submissionEventId = current.rooms!.find(room => room.id === "personal-only")!.dimensions!.submissionEventId;
+    await h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId }] });
   });
   it("allows primary Designer to return invalid self-entry and retains old evidence on resubmission", async () => {
     const h = setup(); await h.openKickoff();
@@ -256,6 +276,23 @@ describe("Client-owned furniture in quotation workflow v3", () => {
     const current = (await h.state())!;
     expect(current.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions?.revision).toBe(2);
     expect(current.history.find(event => event.id === first.submissionEventId)?.data).toMatchObject({ confirmed: true, provenance: "client_self" });
+  });
+  it("stores mixed built-in linear units for separate personal items and approves the same values", async () => {
+    const h = setup(); await h.openKickoff();
+    await h.act("client", "furniture_choice", { hasFurniture: true, needsAssistance: true, roomIds: ["personal-only"] });
+    const dimensions = ["mm", "cm", "ft"].map((dimensionUnit, index) => ({
+      id: `item-${index}`, name: `Personal item ${index}`, measurementType: "dimensions", dimensionUnit,
+      length: 11 + index, width: 3.25, ...(index ? { height: 2 } : {})
+    }));
+    await expect(h.act("designer", "furniture_upload", { rooms: [{ roomId: "personal-only", items: [
+      { ...dimensions[0], dimensionUnit: "sq-ft" }
+    ] }] }, proof)).rejects.toMatchObject({ code: "INVALID_FURNITURE_DIMENSIONS" });
+    await h.act("designer", "furniture_upload", { rooms: [{ roomId: "personal-only", items: dimensions }] }, proof);
+    const saved = () => h.state().then(state => state!.stages.existing_furniture_dimensions!.rooms!.find(room => room.id === "personal-only")!.dimensions!);
+    const pending = await saved();
+    expect(pending.items).toEqual(dimensions.map(({ dimensionUnit, ...value }) => ({ ...value, unit: dimensionUnit })));
+    await h.act("client", "furniture_dimensions_approve", { submissions: [{ roomId: "personal-only", submissionEventId: pending.submissionEventId }] });
+    expect(await saved()).toMatchObject({ status: "approved", items: pending.items });
   });
   it("keeps an assisted submission and approved dimensions when a second choice is sent", async () => {
     const h = setup(); await h.openKickoff();
