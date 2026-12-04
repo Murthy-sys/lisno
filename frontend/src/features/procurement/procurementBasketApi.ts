@@ -1,3 +1,5 @@
+import type { MaterialVendorPrice } from "../../../../shared/knowledge/materialVendorPricing";
+import type { MaterialDemandProjection, MaterialDemandSnapshot, VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { EstimationPreparationSource } from "../../api/types";
 import { apiClient } from "../../api/client";
@@ -143,6 +145,9 @@ export interface ProcurementBasketSummary {
 }
 
 export interface ProcurementBasketLine {
+  materialDemand?: MaterialDemandProjection;
+  materialVendorPrices?: readonly MaterialVendorPrice[];
+  materialVendorPriceIssue?: string;
   sourceLineItemKey: string;
   roomId: string | null;
   roomName: string;
@@ -324,6 +329,7 @@ export interface BasketBoqLineInput {
   sourceLineItemKey: string;
 }
 export interface BasketBoqLine extends BasketBoqLineInput {
+  materialRequirements?: readonly MaterialDemandSnapshot[];
   description: string;
   quantityMilliUnits: number;
   scopeType?: BasketBoqScope;
@@ -554,7 +560,7 @@ export interface VendorBoqInspection {
   projectName: string;
   basketName: string;
   expiresAt: string;
-  lines: Array<{ id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string }>;
+  lines: Array<{ id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string; materialRequirements?: readonly VendorMaterialRequirement[] }>;
 }
 export interface VendorBoqReceipt { bidId: string; submittedAt: string; totals: { netPaise: number; gstPaise: number; totalPaise: number } }
 

@@ -25,7 +25,12 @@ const slug = (value: string) => normalize(value).replace(/[^\p{L}\p{N}]+/gu, "_"
 const errorResult = (message: string): VendorInductionWorkbookResult => ({ questions: [], issues: [{ row: null, message }], legacy: false });
 
 /** Bounds ZIP expansion and rejects encrypted, executable, or externally linked workbooks before ExcelJS reads them. */
-function inspectArchive(buffer: ArrayBuffer): void {
+export function inspectWorkbookArchive(buffer: ArrayBuffer, inspectEntry?: (entry: {
+  name: string;
+  compressed: Uint8Array<ArrayBuffer>;
+  method: number;
+  expandedBytes: number;
+}) => void): void {
   if (buffer.byteLength > VENDOR_INDUCTION_WORKBOOK_MAX_BYTES) throw new Error("The workbook must be 5 MiB or smaller.");
   const view = new DataView(buffer);
   if (view.byteLength < 22 || view.getUint32(0, true) !== 0x04034b50) throw new Error("This file is not a valid .xlsx workbook.");
@@ -39,6 +44,7 @@ function inspectArchive(buffer: ArrayBuffer): void {
   let offset = view.getUint32(end + 16, true);
   if (view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0 || view.getUint16(end + 8, true) !== entries || entries > 2000 || directorySize > VENDOR_INDUCTION_WORKBOOK_MAX_BYTES || offset + directorySize !== end) throw new Error("This workbook archive format is not supported. Save a fresh .xlsx copy.");
   const directoryEnd = offset + directorySize;
+  const directoryStart = offset;
   let total = 0;
   const names = new Set<string>();
   for (let index = 0; index < entries; index++) {
@@ -56,6 +62,16 @@ function inspectArchive(buffer: ArrayBuffer): void {
     if (/vbaproject|macrosheets|externallinks|embeddings|activex/iu.test(name)) throw new Error("Remove macros, embedded objects and external links before importing.");
     total += size;
     if (total > MAX_EXPANDED_BYTES) throw new Error("The expanded workbook is too large. Remove unused sheets and formatting.");
+    if (inspectEntry) {
+      const local = view.getUint32(offset + 42, true);
+      const compressedSize = view.getUint32(offset + 20, true);
+      if (local + 30 > directoryStart || view.getUint32(local, true) !== 0x04034b50 || view.getUint16(local + 8, true) !== method) {
+        throw new Error("The workbook archive is malformed.");
+      }
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      if (start + compressedSize > directoryStart) throw new Error("The workbook archive is malformed.");
+      inspectEntry({ name, compressed: new Uint8Array(buffer, start, compressedSize), method, expandedBytes: size });
+    }
     offset += 46 + length + extra + comment;
   }
   if (offset !== directoryEnd || !names.has("xl/workbook.xml") || !names.has("[content_types].xml")) throw new Error("This file is not a valid Excel workbook.");
@@ -126,7 +142,7 @@ function parseNumber(value: string | number | boolean | null, row: number, colum
 
 export function createVendorInductionWorkbookTools(loadExcelJS: () => Promise<{ default: { Workbook: typeof import("exceljs").Workbook } }>) {
   async function parseBuffer(buffer: ArrayBuffer): Promise<VendorInductionWorkbookResult> {
-    try { inspectArchive(buffer); } catch (error) { return errorResult(error instanceof Error ? error.message : "The workbook is invalid."); }
+    try { inspectWorkbookArchive(buffer); } catch (error) { return errorResult(error instanceof Error ? error.message : "The workbook is invalid."); }
     let book: Workbook;
     try { const ExcelJS = await loadExcelJS(); book = new ExcelJS.default.Workbook(); await book.xlsx.load(buffer); }
     catch { return errorResult("The workbook is malformed or unsupported. Save a fresh .xlsx copy and try again."); }

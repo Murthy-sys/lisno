@@ -185,6 +185,10 @@ export interface KnowledgeMaterialConfiguration {
   stockCheckRequired?: boolean;
   materialTypeId?: KnowledgeStableId;
   pricePaise?: KnowledgePaise;
+  specification?: { definitionId: KnowledgeStableId; values: Record<string, string | boolean> };
+  packQuantity?: { quantity: string; unit: string };
+  materialGroupId?: KnowledgeStableId;
+  consumption?: { workUomId: KnowledgeStableId; unitsPerWorkUnit: string; materialUnit: string };
 }
 
 export interface KnowledgeMaterialItem extends KnowledgeMaterialConfiguration {

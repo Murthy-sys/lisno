@@ -1,3 +1,4 @@
+import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
@@ -154,10 +155,11 @@ vi.mock("../src/services/procurement-vendor-allocation.service.js", async import
 const audit = { appendInMongoTransaction: vi.fn(async () => ({})) } as unknown as AuditService;
 let rawToken = "";
 const rawTokens = new Map<string, string>();
-const enquiries = createProcurementBasketEnquiryService({ audit, now: () => at,
+const testEnquiries = (materialEngineEnabled = false) => createProcurementBasketEnquiryService({ materialEngineEnabled, audit, now: () => at,
   mailer: { deliveryKind: "local_test", sendRequest: async message => {
     rawToken = message.rawToken; rawTokens.set(message.recipient.email, message.rawToken);
   } } });
+const enquiries = testEnquiries();
 const awards = createProcurementBasketAwardService({ audit, now: () => at });
 const committedReads: unknown[] = [];
 const committed = vi.fn(async () => {
@@ -239,16 +241,17 @@ beforeEach(async () => {
 });
 afterAll(async () => { await replica?.stop(); });
 
-async function approvedAward(options: { unitPricePaise?: number; withChips?: boolean;
+async function approvedAward(options: { unitPricePaise?: number; withChips?: boolean; materialEngineEnabled?: boolean;
   legacyStored?: boolean; noLineTerms?: boolean; noTerms?: boolean } = {}) {
-  const enquiry = await enquiries.create(buyer, "project-a", "basket-a", {
+  const scopedEnquiries = options.materialEngineEnabled ? testEnquiries(true) : enquiries;
+  const enquiry = await scopedEnquiries.create(buyer, "project-a", "basket-a", {
     expectedPreparationDigest: digest, idempotencyKey: "create-enquiry-key",
     lines: [{ sourceLineItemKey: "line-a" }] });
-  const sent = await enquiries.dispatch(buyer, "project-a", "basket-a", enquiry.id, {
+  const sent = await scopedEnquiries.dispatch(buyer, "project-a", "basket-a", enquiry.id, {
     expectedVersion: enquiry.version, expectedPreparationDigest: digest,
     idempotencyKey: "send-enquiry-key", vendorIds: ["vendor-a"] });
-  const publicBoq = await enquiries.inspectVendorBoq(rawToken);
-  const bid = await enquiries.submitVendorBid({ token: rawToken, idempotencyKey: "submit-bid-key",
+  const publicBoq = await scopedEnquiries.inspectVendorBoq(rawToken);
+  const bid = await scopedEnquiries.submitVendorBid({ token: rawToken, idempotencyKey: "submit-bid-key",
     lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise: options.unitPricePaise ?? 100_000, gstBasisPoints: 0 }] });
   const award = await awards.create(buyer, "project-a", "basket-a", sent.id, {
     expectedVersion: sent.version, idempotencyKey: "create-award-key", bidId: bid.bidId,
@@ -365,6 +368,30 @@ async function largeReviewers(): Promise<Array<{ id: "advance" | "mobilisation" 
 }
 
 describe("approved basket award issuance", () => {
+  it("copies the dispatched material requirements into issued scope without changing approved commitments", async () => {
+    const variant = { id: "primer-material", description: "Approved primer", minimumOrderQuantity: 2,
+      packSize: "1.25 kg pack", packQuantity: { quantity: "1.25", unit: "kg" },
+      consumption: { workUomId: "uom-a", materialUnit: "kg", unitsPerWorkUnit: "0.125" }, verificationAfterDelivery: true };
+    await AiEstimatorKnowledgeRevisionModel.create({
+      _id: "revision-a", mainLineId: "main-a", revisionNumber: 1, status: "active", contentDigest: digest,
+      activatedAt: at, activatedById: buyer.id, createdById: buyer.id, updatedById: buyer.id,
+      completeness: { percentage: 100 }, materialItems: [variant]
+    });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { activeRevisionId: "revision-a" } });
+    const ready = await approvedAward({ materialEngineEnabled: true, unitPricePaise: 100_000 });
+    await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: "main-a" }, { $set: { activeRevisionId: null } });
+    const issued = await issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
+      { expectedVersion: ready.awardVersion, idempotencyKey: "issue-frozen-material" });
+    const revision = await ProjectPurchaseOrderRevisionModel.findOne({ orderId: issued.purchaseOrderId }).lean();
+    expect(revision?.lines[0]?.materialRequirements).toMatchObject([{
+      revisionId: "revision-a", materialItemId: variant.id, requiredQuantity: "1.25", orderPacks: "2"
+    }]);
+    expect(revision?.netPaise).toBe(1_000_000);
+    const visible = await monitor.get(buyer, "project-a", "basket-a", ready.awardId);
+    expect(visible.order.lines[0]?.materialRequirements).toEqual(ready.publicBoq.lines[0]?.materialRequirements);
+    expect(visible.order.totals.netPaise).toBe(1_000_000);
+  });
+
   it("blocks new basket issue without signoff and preserves an issued replay and monitor history", async () => {
     const ready = await approvedAward();
     const command = { expectedVersion: ready.awardVersion, idempotencyKey: "issue-design-signoff" };

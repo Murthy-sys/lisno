@@ -1,3 +1,4 @@
+import type { VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { DesignSignoffView } from "../../../../shared/projects/designSignoff";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import type { EstimationPreparationSource, WorkOrderIssueReadiness } from "../../api/types";
@@ -83,7 +84,7 @@ export interface VendorPurchaseOrder {
   revision: number;
   approvedAt: string;
   terms: string | null;
-  lines: PurchaseOrderLine[];
+  lines: Array<PurchaseOrderLine & { materialRequirements?: readonly VendorMaterialRequirement[] }>;
   totals: PurchaseOrderTotals;
 }
 

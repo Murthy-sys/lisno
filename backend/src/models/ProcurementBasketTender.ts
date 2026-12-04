@@ -1,3 +1,4 @@
+import { materialDemandSnapshotList } from "./MaterialDemandSnapshot.js";
 import { estimationPreparationSourceSchema } from "./EstimationPreparationSource.js";
 import { MAX_FINANCE_AMOUNT_PAISE } from "../domain/project-finance.js";
 import { model, models, Schema } from "./mongoose.js";
@@ -16,6 +17,7 @@ const boqLineSchema = new Schema({
   subBasketId: { type: String, default: null }, subBasketName: { type: String, default: null },
   mainLineId: { type: String, default: null }, mainLineName: { type: String, default: null },
   approvedQuantity: requiredId, approvedUnit: requiredId,
+  materialRequirements: materialDemandSnapshotList,
   specification: { type: String, default: undefined },
   approvedQuoteAmountPaise: { type: Number, default: null, min: 0, max: MAX_FINANCE_AMOUNT_PAISE,
     validate: (value: unknown) => value === null || Number.isSafeInteger(value) },

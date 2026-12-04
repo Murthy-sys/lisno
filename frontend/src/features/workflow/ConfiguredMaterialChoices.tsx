@@ -16,7 +16,8 @@ export function initialMaterialChoices(rows: MaterialSelectionConfiguredRow[], o
 }
 export function sameConfiguredMaterial(snapshot: MaterialSelectionConfiguredSnapshot | null | undefined, row: MaterialSelectionConfiguredRow | undefined) {
   return Boolean(snapshot && row?.selectable && snapshot.id === row.id && snapshot.description === row.description &&
-    snapshot.brandName === row.brandName && snapshot.materialTypeName === row.materialTypeName && snapshot.packSize === row.packSize && snapshot.minimumOrderQuantity === row.minimumOrderQuantity);
+    snapshot.brandName === row.brandName && snapshot.materialTypeName === row.materialTypeName && snapshot.packSize === row.packSize && snapshot.minimumOrderQuantity === row.minimumOrderQuantity &&
+    snapshot.specificationFingerprint === row.specificationFingerprint);
 }
 export function ConfiguredMaterialFacts({ material }: { material: Pick<MaterialSelectionConfiguredRow, "description" | "brandName" | "materialTypeName" | "packSize" | "minimumOrderQuantity"> }) {
   return <span className="material-selection-facts"><strong>{material.description ?? "Description not set"}</strong>

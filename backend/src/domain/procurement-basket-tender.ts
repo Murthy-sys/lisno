@@ -1,3 +1,4 @@
+import type { MaterialDemandSnapshot } from "./material-demand.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MAX_FINANCE_AMOUNT_PAISE } from "./project-finance.js";
@@ -139,6 +140,7 @@ export type ProcurementBasketAwardWithdrawInput = z.infer<typeof procurementBask
 export type ProcurementBasketAwardDecisionInput = z.infer<typeof procurementBasketAwardDecisionSchema>;
 
 export interface ProcurementBasketBoqLine extends ProcurementBasketBoqLineInput {
+  materialRequirements?: readonly MaterialDemandSnapshot[];
   id: string;
   description: string;
   quantityMilliUnits: number;

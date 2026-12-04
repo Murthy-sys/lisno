@@ -65,6 +65,7 @@ const environmentSchema = z.object({
     .string()
     .default("mongodb://127.0.0.1:27017/lisno?replicaSet=rs0"),
   JWT_SECRET: z.string().min(32),
+  MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED: z.enum(["true", "false"]).optional(),
   JWT_EXPIRES_IN_SECONDS: z.coerce
     .number()
     .int()

@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
@@ -11,9 +11,14 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { KnowledgeBasketCard } from "../ai-estimator-knowledge/KnowledgeBasketCard";
 import { KnowledgeMaterialModePanel, type KnowledgeMaterialModePanelHandle } from "../ai-estimator-knowledge/KnowledgeMaterialModePanel";
 import { KnowledgeUnsavedChangesDialog } from "../ai-estimator-knowledge/KnowledgeUnsavedChangesDialog";
+import { knowledgeQueryKeys } from "../ai-estimator-knowledge/knowledgeQueryKeys";
 import { useUnsavedKnowledgeGuard } from "../ai-estimator-knowledge/useUnsavedKnowledgeGuard";
 import type { KnowledgeMainLine, KnowledgePageEnvelope } from "../ai-estimator-knowledge/knowledgeTypes";
-import { procurementMaterialApi, procurementMaterialDataSource, procurementMaterialKeys } from "./procurementMaterialConfigurationApi";
+import { materialSelectionKeys } from "../workflow/materialSelectionsApi";
+import { MaterialWorkbookPanel } from "./MaterialWorkbookPanel";
+import { ProcurementMaterialItemSettings } from "./ProcurementMaterialItemSettings";
+import { ProcurementMaterialVendorPrices } from "./ProcurementMaterialVendorPrices";
+import { invalidateMaterialDemandConsumers, procurementMaterialApi, procurementMaterialDataSource, procurementMaterialKeys, type ProcurementMaterialDetail } from "./procurementMaterialConfigurationApi";
 import "../ai-estimator-knowledge/ai-estimator-knowledge.css";
 import "../ai-estimator-knowledge/knowledge-configuration-ui.css";
 import "../ai-estimator-knowledge/knowledge-index.css";
@@ -167,6 +172,16 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
   lineId: string; lineName?: string; canManage: boolean; canCreateOptions: boolean;
   linked: boolean; close: () => void;
 }) {
+  const { user, authorization } = useAuth();
+  const queryClient = useQueryClient();
+  const admin = user?.role === "super_admin";
+  const canReadSpecifications = hasFrontendPermission(authorization, "procurement.material_configuration.specifications.read");
+  const canManageSpecifications = admin && hasFrontendPermission(authorization, "procurement.material_configuration.specifications.manage");
+  const canManageConsumption = admin && hasFrontendPermission(authorization, "procurement.material_configuration.consumption.manage");
+  const canManageVendorPrices = admin && hasFrontendPermission(authorization, "procurement.material_configuration.vendor_prices.manage");
+  const canExport = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.export");
+  const canPreview = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.preview");
+  const canApply = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.apply");
   const mode = useRef<KnowledgeMaterialModePanelHandle>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -184,6 +199,26 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
     onDiscard: () => mode.current?.discard()
   });
   const archived = currentItem?.status === "archived";
+  const engineEnabled = currentItem?.materialEngineEnabled !== false;
+  const revision = currentItem?.draftRevision ?? currentItem?.activeRevision;
+  const rowSettingsDisabled = dirty || saving || archived || isError;
+
+  async function refreshMaterialSettings() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: procurementMaterialKeys.item(lineId) }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.item(lineId) }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.itemLists() }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
+      queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all }),
+      invalidateMaterialDemandConsumers(queryClient)
+    ]);
+  }
+
+  async function saveMaterialSettings(saved: ProcurementMaterialDetail) {
+    queryClient.setQueryData(procurementMaterialKeys.item(lineId), saved);
+    await refreshMaterialSettings();
+    setAnnouncement("Material settings saved.");
+  }
 
   function back() {
     if (linked) close();
@@ -199,12 +234,23 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
     </InlineMessage> : data && data.mainLineId !== lineId ? <InlineMessage tone="error" role="alert">
       Could not load materials for this Main Line. <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
     </InlineMessage> : currentItem?.draftRevision || currentItem?.activeRevision ? <>
+      {engineEnabled && revision && (canExport || (!archived && !isError && (canPreview || canApply))) && <MaterialWorkbookPanel
+        mainLineId={lineId} revisionId={revision.id} expectedVersion={currentItem.version}
+        canExport={canExport} canImport={canPreview && canApply && !archived && !isError}
+        canPreview={canPreview && !archived && !isError} canApply={canApply && !archived && !isError}
+        hasUnsavedChanges={dirty || saving} onApplied={refreshMaterialSettings} />}
       {isError && <InlineMessage tone="warning" role="status">
         Could not refresh material settings. Retry before editing. <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
       </InlineMessage>}
       {archived && <InlineMessage tone="info">Archived materials are read-only.</InlineMessage>}
       <KnowledgeMaterialModePanel ref={mode} item={currentItem}
         dataSource={procurementMaterialDataSource} editable={canManage && !archived && !isError} canCreateOptions={canCreateOptions} onDirtyChange={setDirty}
+        enableMaterialEngine={engineEnabled} canReadSpecifications={canReadSpecifications} canManageSpecifications={canManageSpecifications}
+        renderItemSettings={engineEnabled && (canManageConsumption || canManageVendorPrices) ? row => <>
+          {canManageConsumption && <ProcurementMaterialItemSettings item={row} mainLine={currentItem}
+            disabled={rowSettingsDisabled} onSaved={saveMaterialSettings} />}
+          {canManageVendorPrices && <ProcurementMaterialVendorPrices mainLineId={lineId} item={row} disabled={rowSettingsDisabled} />}
+        </> : undefined}
         onSavingChange={setSaving} onSaveErrorChange={setError} onAnnouncement={setAnnouncement} />
     </>
       : <p>No saved revision is available for this Main Line.</p>}

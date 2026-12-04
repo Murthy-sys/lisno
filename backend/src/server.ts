@@ -229,6 +229,9 @@ export async function startServer(
       designPlanMailer,
       clientPortalUrl,
       developmentDemoAuthorization: dependencies.developmentDemoAuthorization,
+      materialEngineEnabled: env.MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED === undefined
+        ? env.NODE_ENV === "development" && /^mongodb:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u.test(env.MONGODB_URI)
+        : env.MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED === "true",
       apiDocsEnabled: env.apiDocsEnabled
     });
     server = await listen(app, env.PORT, dependencies.bindHost);

@@ -1,3 +1,5 @@
+import type { MaterialVendorPrice } from "../services/material-vendor-pricing.service.js";
+import type { MaterialDemandProjection } from "./material-demand.js";
 import { createHash } from "node:crypto";
 import { procurementModeMatchesPolicy } from "./procurement-execution-policy.js";
 import type { ProjectPurchaseOrderPreparationDto, PurchaseOrderPreparationEstimateLine } from "./project-purchase-order-preparation.js";
@@ -8,6 +10,9 @@ import { projectInHouseComponentBreakdown, type ProcurementInHouseComponentBreak
 import { projectProcurementModeResolution } from "./procurement-in-house-visibility.js";
 
 export interface ProcurementBasketLineDto {
+  materialDemand?: MaterialDemandProjection;
+  materialVendorPrices?: readonly MaterialVendorPrice[];
+  materialVendorPriceIssue?: string;
   estimateMode?: ProcurementEstimateMode;
   sourceLineItemKey: string;
   roomId: string | null;

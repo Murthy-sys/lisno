@@ -1,3 +1,4 @@
+import { MaterialRequirements } from "./MaterialRequirements";
 import { ProcurementComponentBreakdown } from "./ProcurementComponentBreakdown";
 import { useQuery } from "@tanstack/react-query";
 
@@ -84,6 +85,15 @@ export function ProcurementBasketScopePanel({ projectId, projectName, basket, fr
                 {line.estimateMode?.issues.map((modeIssue) => <small className="procurement-basket__scope-issue" key={modeIssue.code}>{modeIssue.message}</small>)}
                 {issue ? <small className="procurement-basket__scope-issue">{issue}</small> : null}
                 {line.mode?.inHouseComponentVisibilityIssue ? <small className="procurement-basket__scope-issue" role="status">{line.mode.inHouseComponentVisibilityIssue.message}</small> : null}
+                <MaterialRequirements items={line.materialDemand?.snapshots} issues={line.materialDemand?.issues} />
+                {line.materialVendorPriceIssue ? <p>{line.materialVendorPriceIssue}</p> : null}
+                {line.materialVendorPrices?.length ? <details className="ui-expansion-panel">
+                  <summary className="ui-expansion-trigger">Current material vendor prices</summary>
+                  <ul>{line.materialVendorPrices.map(price => <li key={price.id}>
+                    {line.materialDemand?.snapshots.find(item => item.materialItemId === price.itemId)?.description} · {price.vendorName}
+                    {" · "}{formatPaise(price.pricePaise)} {price.packQuantity ? `per pack of ${price.packQuantity.quantity} ${price.priceUnit}` : `per ${price.priceUnit}`} before GST
+                  </li>)}</ul>
+                </details> : null}
                 {line.mode ? <ProcurementBasketModeEditor projectId={projectId} basketId={basket.id} source={basket.estimateSource} line={line} classification={basket.classification} frozen={editorFrozen || reconciledLineLocked} compact /> : null}
               </th>
               <td><span className="procurement-basket__scope-uom">{line.mode?.uom?.name || line.approvedUnit}</span></td>

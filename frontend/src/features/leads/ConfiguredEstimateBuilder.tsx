@@ -1,3 +1,5 @@
+import type { MaterialDemandProjection } from "../../../../shared/knowledge/materialConfigurationEngine";
+import { MaterialRequirements } from "../procurement/MaterialRequirements";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
 import { calculateEstimateSellingAmountPaise } from "../../../../shared/estimation/estimateProfit";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
@@ -52,7 +54,7 @@ export function ConfiguredEstimateBuilder({
   onRetryRecommendations = () => {}, onSelectRecommendedLine = () => false, onRemoveRecommendedLine = () => false, onAddLine, recommendationContextKey,
   navigation, viewState, onViewStateChange, onRemoveSubBasket, excludedReviewKeys, reviewContextKey = "current",
   itemPresentation = "selected", onUpdateAvailableLine, recommendationPopup, browseMainBasketIds, onBrowseRecommendationBasket, filterUnpricedItems = editable,
-  recommendationMode = "required", requiredBy, requiredRecommendationIssue, optionalContextByTarget, renderCustomCostingAction
+  recommendationMode = "required", requiredBy, requiredRecommendationIssue, optionalContextByTarget, renderCustomCostingAction, materialDemandByLine
 }: {
   rooms: readonly Room[];
   activeRoomId: string;
@@ -61,6 +63,7 @@ export function ConfiguredEstimateBuilder({
   selectedMainBasketIds: ReadonlySet<string>;
   mainBasketClassifications?: ReadonlyMap<string, EstimateClassification>;
   lines: readonly ConfiguredLineDraft[];
+  materialDemandByLine?: Readonly<Record<string, MaterialDemandProjection>>;
   onRemoveSubBasket?: (scope: { roomId: string; mainBasketId: string; subBasketId: string }) => void;
   onUpdateLine: (key: string, change: Partial<ConfiguredLineDraft>) => void;
   renderCustomCostingAction?: (line: ConfiguredLineDraft) => ReactNode;
@@ -390,11 +393,15 @@ export function ConfiguredEstimateBuilder({
     const rowEditable = editable && (!previewById.has(id) || Boolean(onUpdateAvailableLine)) &&
       (!browseCatalogue || line.included || !refreshingAvailableItems && availableItemsState === "ready");
     const selectionBlocked = suggestions.get(configuredTierGroupKey(line))?.selectionBlocked;
-    const row = <ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
+    const materials = line.included && line.persistedId ? materialDemandByLine?.[line.persistedId] : null;
+    const displayedMaterials = materials?.snapshots.filter(item =>
+      Number(item.approvedWorkQuantity) === Number(line.quantity) && item.workUomId === line.uomId);
+    const row = <><ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
       requiredBy={requiredBy?.get(line.key)}
       tierEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready" && !selectionBlocked}
       customizationEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready"}
-      onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />;
+      onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
+      <MaterialRequirements items={displayedMaterials} issues={materials?.issues} /></>;
     return browseCatalogue ? <div onFocusCapture={() => setFocusedInlineLine({ context: inlineEditContext, key: id })}
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedInlineLine(current => current?.key === id ? null : current);

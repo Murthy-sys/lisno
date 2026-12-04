@@ -1,3 +1,6 @@
+import { hasPermission } from "../domain/authorization.js";
+import { readCurrentMaterialVendorPrices } from "./material-vendor-pricing.service.js";
+import { readProjectMaterialDemand } from "./project-material-demand.service.js";
 import mongoose, { type ClientSession } from "mongoose";
 import { projectProcurementBaskets, projectProcurementBasketDetail, type ProcurementBasketDetailDto, type ProcurementBasketSummaryDto } from "../domain/procurement-basket-projection.js";
 import { projectProcurementBasketModeGroups, type ProcurementBasketModeGroup } from "../domain/procurement-basket-mode-groups.js";
@@ -20,7 +23,7 @@ export interface ProcurementBasketService {
 }
 
 /** Basket money is grouped from the approved preparation and approved PO revisions in one snapshot. */
-export function createProcurementBasketService(): ProcurementBasketService {
+export function createProcurementBasketService(materialEngineEnabled = false): ProcurementBasketService {
   return {
     list(actor, projectId) {
       return transaction(async session => {
@@ -42,6 +45,38 @@ export function createProcurementBasketService(): ProcurementBasketService {
         await assertProcurementProjectAccess(actor, projectId, session);
         const basket = (await preparedBaskets(projectId, session)).find(row => row.id === basketId);
         if (!basket) throw new ApiError(404, "PROCUREMENT_BASKET_NOT_FOUND", "This approved main basket is unavailable.");
+        if (materialEngineEnabled) {
+          const materials = await readProjectMaterialDemand(projectId, basket.estimateSource.estimateId,
+            basket.lines.filter(line => line.included).map(line => ({
+              sourceLineItemKey: line.sourceLineItemKey, mainLineId: line.mainLineId,
+              quantity: line.approvedQuantity, workUomId: line.mode?.uom?.id ?? null
+            })), session);
+          for (const line of basket.lines) {
+            const demand = materials.get(line.sourceLineItemKey);
+            if (demand) line.materialDemand = demand;
+          }
+          if (hasPermission(actor.role, "procurement.material_configuration.vendor_prices.manage")) {
+            const targets = basket.lines.flatMap(line => line.mainLineId
+              ? (line.materialDemand?.snapshots ?? []).map(item => ({
+                mainLineId: line.mainLineId!, itemId: item.materialItemId,
+                materialUnit: item.materialUnit, packQuantity: item.packQuantity
+              })) : []);
+            const distinct = [...new Map(targets.map(target => [JSON.stringify(target), target])).values()];
+            try {
+              const prices = await readCurrentMaterialVendorPrices(distinct, session, new Date());
+              for (const line of basket.lines) {
+                const applicable = prices.filter(price => price.mainLineId === line.mainLineId &&
+                  line.materialDemand?.snapshots.some(item => item.materialItemId === price.itemId &&
+                    item.materialUnit === price.priceUnit &&
+                    (price.basis === "per_unit" || item.packQuantity === price.packQuantity?.quantity)));
+                if (applicable.length) line.materialVendorPrices = applicable;
+              }
+            } catch (error) {
+              if (!(error instanceof ApiError) || error.code !== "MATERIAL_VENDOR_PRICE_COMPARISON_LIMIT") throw error;
+              for (const line of basket.lines) if (line.materialDemand?.snapshots.length) line.materialVendorPriceIssue = error.message;
+            }
+          }
+        }
         return projectProcurementBasketDetail(basket);
       });
     }

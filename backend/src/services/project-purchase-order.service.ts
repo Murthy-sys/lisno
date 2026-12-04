@@ -1,3 +1,4 @@
+import { vendorMaterialRequirements, type VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
@@ -89,7 +90,7 @@ export interface VendorPurchaseOrderDto {
   revision: number;
   approvedAt: string;
   terms: string | null;
-  lines: ApprovedPurchaseOrderLineDto[];
+  lines: Array<Omit<ApprovedPurchaseOrderLineDto, "materialRequirements"> & { materialRequirements?: readonly VendorMaterialRequirement[] }>;
   totals: { netPaise: number; gstPaise: number; totalPaise: number };
 }
 
@@ -491,9 +492,11 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
         return { id: orderId, orderNumber: String(order.orderNumber), projectId: String(order.projectId),
           vendor: { id: String(order.vendorId), code: String(revision.vendorCode), name: String(revision.vendorName) },
           revision: Number(revision.revision), approvedAt: new Date(order.approvedAt).toISOString(), terms: revision.terms ?? null,
-          lines: (revision.lines as Row[]).map(line => ({ ...line,
-            scopeType: line.scopeType ?? null, targetDate: line.targetDate ?? null,
-            deliveryLocation: line.deliveryLocation ?? null })) as ApprovedPurchaseOrderLineDto[],
+          lines: (revision.lines as ApprovedPurchaseOrderLineDto[]).map(({ materialRequirements: scope, ...line }) => ({
+            ...line, scopeType: line.scopeType ?? null, targetDate: line.targetDate ?? null,
+            deliveryLocation: line.deliveryLocation ?? null,
+            ...(scope?.length ? { materialRequirements: vendorMaterialRequirements(scope) } : {})
+          })),
           totals: { netPaise: Number(revision.netPaise), gstPaise: Number(revision.gstPaise), totalPaise: Number(revision.totalPaise) } };
       }, { readConcern: { level: "snapshot" }, readPreference: "primary" });
     }

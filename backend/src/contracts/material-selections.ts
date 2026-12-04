@@ -6,6 +6,7 @@ export type MaterialSelectionOptionMode = "catalogue" | "image_only" | "configur
 export type MaterialSelectionAction = "configure_materials" | "initialize_images" | "save_draft" | "upload_image" | "remove_image" | "publish" | "withdraw" | "revise" | "approve" | "request_changes";
 
 export interface MaterialSelectionConfiguredRow {
+  specificationFingerprint?: string;
   id: string;
   description: string | null;
   brandName: string | null;
@@ -17,6 +18,7 @@ export interface MaterialSelectionConfiguredRow {
 }
 
 export interface MaterialSelectionConfiguredSnapshot {
+  specificationFingerprint?: string;
   id: string;
   description: string;
   brandName: string;
@@ -26,6 +28,7 @@ export interface MaterialSelectionConfiguredSnapshot {
 }
 
 export interface MaterialSelectionMaterial {
+  specificationFingerprint?: string;
   id: string;
   description: string;
   brandName: string;

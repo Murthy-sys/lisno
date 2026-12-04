@@ -154,6 +154,7 @@ export interface KnowledgeMaterialConfigurationUpdate {
     readonly materialTypeId: string;
     readonly brandIds: readonly string[];
     readonly newItemDetails?: Omit<KnowledgeMaterialConfiguration, "brandId" | "materialTypeId">;
+    readonly editedItemDetails?: Omit<KnowledgeMaterialConfiguration, "brandId" | "materialTypeId">;
   };
 }
 

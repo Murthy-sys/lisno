@@ -7,6 +7,9 @@ const dateTime = { type: "string", format: "date-time" };
 const date = { type: "string", format: "date" };
 const ids = { type: "array", items: text };
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({ type: "object", additionalProperties: false, required, properties });
+const optionalMaterialRequirements = (schema: ReturnType<typeof object>) => ({
+  ...schema, properties: { ...schema.properties, materialRequirements: { type: "array", items: ref("VendorMaterialRequirement") } }
+});
 const json = (name: string) => ({ required: true, content: { "application/json": { schema: ref(name) } } });
 const page = (name: string, extra: Record<string, unknown> = {}, optional: Record<string, unknown> = {}) => {
   const required = { items: { type: "array", items: ref(name) }, total: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: integer, ...extra };
@@ -29,7 +32,7 @@ export const EXECUTION_SCHEMAS = {
   ExecutionProjectMetadata: object({ projectNumber: PROJECT_NUMBER_SCHEMA, id: text, name: text, status: { ...text, enum: ["planning", "active", "on_hold", "completed"] }, completionAuthority: { ...text, enum: ["legacy_staff", "vendor_client"] } }),
   ExecutionVendorReport: object({ updateType, eventId: text, executionRound: integer, reportedAt: dateTime, note: text, reason: nullableText, nextAction: nullableText, progress: { type: "integer", minimum: 0, maximum: 100 }, status: { ...text, enum: ["not_started", "in_progress", "blocked"] } }, ["eventId", "executionRound", "reportedAt", "note", "reason", "nextAction", "progress", "status"]),
   ExecutionDailyStatus: object({ localDate: date, dueAt: { ...dateTime, nullable: true }, state: { ...text, enum: ["not_due", "due", "on_time", "late", "missing", "exempt"] }, reportedAt: { ...dateTime, nullable: true } }),
-  ExecutionWork: object({ projectNumber: PROJECT_NUMBER_SCHEMA,
+  ExecutionWork: optionalMaterialRequirements(object({ projectNumber: PROJECT_NUMBER_SCHEMA,
     ...Object.fromEntries(["id", "projectId", "projectName", "vendorId", "vendorName", "orderId", "orderNumber", "lineId", "sourceLineItemKey", "itemName", "roomName", "description", "legacyStatus", "latestNote"].map(key => [key, text])),
     ...Object.fromEntries(["scopeType", "mainBasketId", "mainBasketName", "subBasketId", "subBasketName", "mainLineId", "uomCode"].map(key => [key, nullableText])),
     orderRevision: integer, sourceAvailable: { type: "boolean" }, quantityMilliUnits: { ...integer, nullable: true }, originalTargetDate: { ...date, nullable: true }, timezone: text,
@@ -45,7 +48,7 @@ export const EXECUTION_SCHEMAS = {
     verification: { ...object({ id: text, verifiedAt: dateTime, verifiedById: text, executionRound: integer }), nullable: true },
     evidenceExemption: { ...object({ reason: text, grantedById: text }), nullable: true, deprecated: true, description: "Always null. Photo exemptions are disabled; historical records remain available in audit history." }, imageIds: ids, daily: ref("ExecutionDailyStatus"), flags: ids,
     nextOwner: { ...text, enum: ["vendor", "site_manager", "program_manager", "client", "super_admin", "none"] }, allowedActions: { type: "array", items: { ...text, enum: actions } }, canSubmitToClient: { type: "boolean" }
-  }),
+  })),
   ExecutionPage: page("ExecutionWork", { project: { allOf: [ref("ExecutionProjectMetadata")], nullable: true }, projectCounts: { allOf: [ref("ExecutionCounts")], nullable: true }, counts: ref("ExecutionCounts"), policy: { allOf: [ref("ExecutionPolicy")], nullable: true }, canManagePolicy: { type: "boolean" } }, { unissuedPriorityDeadlines: { type: "array", items: object({ id: text, mainLineId: text, sourceLineItemKey: text, itemName: text, roomName: text, priorityDeadline }) } }),
   ExecutionProject: object({ projectNumber: PROJECT_NUMBER_SCHEMA, id: text, name: text, status: text, counts: ref("ExecutionCounts") }),
   ExecutionDeliveryHealth: object({ schedulerEnabled: { type: "boolean" }, accessDeliveryEnabled: { type: "boolean" }, lastSchedulerSuccessAt: { ...dateTime, nullable: true }, lastSchedulerFailureCode: nullableText, pendingEmails: integer, failedEmails: integer }),

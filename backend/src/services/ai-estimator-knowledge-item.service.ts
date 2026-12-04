@@ -15,8 +15,16 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import mongoose, { type ClientSession } from "mongoose";
-import { knowledgeMaterialUpdateSchema, materialCompleteness, normalizedMaterialItems, KNOWLEDGE_MATERIAL_MAX_ITEMS, type KnowledgeMaterialItem, type KnowledgeMaterialUpdate, type KnowledgeMaterialOption, type KnowledgeMaterialOptionKind } from "../domain/ai-estimator-knowledge-material.js";
-import { listMaterialOptions, createMaterialOption, ensureMaterialOption, validateMaterialReferences } from "./ai-estimator-knowledge-material.service.js";
+import {
+  knowledgeMaterialBatchUpdateSchema, knowledgeMaterialConsumptionUpdateSchema, knowledgeMaterialUpdateSchema,
+  materialCompleteness, normalizedMaterialItems, KNOWLEDGE_MATERIAL_MAX_ITEMS, type KnowledgeMaterialBatchUpdate,
+  type KnowledgeMaterialConsumptionUpdate, type KnowledgeMaterialItem, type KnowledgeMaterialUpdate,
+  type KnowledgeMaterialOption, type KnowledgeMaterialOptionKind, type KnowledgeMaterialTypeLabelUpdate,
+  type MaterialSpecificationCommand, type MaterialSpecificationList
+} from "../domain/ai-estimator-knowledge-material.js";
+import { listMaterialOptions, createMaterialOption, ensureMaterialOption,
+  updateMaterialTypeLabel, validateMaterialReferences } from "./ai-estimator-knowledge-material.service.js";
+import { listMaterialSpecifications, updateMaterialSpecifications, validateMaterialItemSpecification } from "./ai-estimator-knowledge-material-specification.service.js";
 
 import type {
   KnowledgeCompletenessSummary,
@@ -191,7 +199,15 @@ export interface AiEstimatorKnowledgeMainLineDeletionResult {
 }
 
 export interface AiEstimatorKnowledgeItemService {
-  updateMaterialConfiguration(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialUpdate, procurement?: boolean): Promise<AiEstimatorKnowledgeItemDetail>;
+  updateMaterialTypeLabel(actor: PublicUser, materialTypeId: string, input: KnowledgeMaterialTypeLabelUpdate): Promise<KnowledgeMaterialOption>;
+  listMaterialSpecifications(actor: PublicUser, materialTypeId: string): Promise<MaterialSpecificationList>;
+  updateMaterialSpecifications(actor: PublicUser, materialTypeId: string, input: MaterialSpecificationCommand): Promise<MaterialSpecificationList>;
+  validateMaterialConfigurationBatch(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialBatchUpdate): Promise<void>;
+  saveMaterialConfigurationBatchInSession(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialBatchUpdate, session: ClientSession): Promise<void>;
+  saveMaterialConsumption(actor: PublicUser, mainLineId: string, revisionId: string, itemId: string,
+    input: KnowledgeMaterialConsumptionUpdate): Promise<AiEstimatorKnowledgeItemDetail>;
+  updateMaterialConfiguration(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialUpdate,
+    procurement?: boolean, enableMaterialEngine?: boolean): Promise<AiEstimatorKnowledgeItemDetail>;
   listMaterialOptions(actor: PublicUser, kind: KnowledgeMaterialOptionKind, mainLineId?: string, procurement?: boolean): Promise<{ items: KnowledgeMaterialOption[] }>;
   createMaterialOption(actor: PublicUser, input: { kind: KnowledgeMaterialOptionKind; name: string }, procurement?: boolean): Promise<KnowledgeMaterialOption>;
   getMarginMatrix(actor: PublicUser, basketId: string, subBasketId: string, inHouseScope?: "sub_basket"): Promise<MarginMatrix>;
@@ -744,6 +760,224 @@ export function createAiEstimatorKnowledgeItemService(
     }, session);
   }
 
+  function parseMaterialBatch(input: KnowledgeMaterialBatchUpdate) {
+    const parsed = knowledgeMaterialBatchUpdateSchema.safeParse(input);
+    if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "The Material item batch is invalid.",
+      Object.fromEntries(parsed.error.issues.map(issue => {
+        const [key, index, branch, ...path] = issue.path;
+        const id = key === "itemChanges" && typeof index === "number" && Array.isArray(input?.itemChanges)
+          ? input.itemChanges[index]?.id : undefined;
+        const field = typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/u.test(id)
+          ? ["items", id, ...(branch === "value" ? path : issue.path.slice(2))].join(".")
+          : issue.path.join(".");
+        return [field, issue.message];
+      })));
+    return { ...parsed.data, category: "material" as const };
+  }
+
+  async function saveMaterialInSession(actor: PublicUser, mainLineId: string, requestedRevisionId: string,
+    command: KnowledgeMaterialUpdate & { itemChanges?: KnowledgeMaterialBatchUpdate["itemChanges"];
+      consumptionChange?: { itemId: string; consumption: KnowledgeMaterialConsumptionUpdate["consumption"] } },
+    session: ClientSession, procurement: boolean, preview = false, enableMaterialEngine = true): Promise<void> {
+    const guard = procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard;
+    const authorized = preview ? await guard.requireReadActor(actor, session) : await guard.requireMutationActor(actor, session);
+    const changes = command.itemChanges ?? (command.itemChange ? [command.itemChange] : []);
+    const selection = command.brandSelection;
+    const consumptionChange = command.consumptionChange;
+    if (procurement && (command.category !== "material" || !(changes.length || selection) ||
+      changes.some(change => change.operation !== "remove" && change.value.pricePaise !== undefined) ||
+      selection?.newItemDetails?.pricePaise !== undefined || selection?.editedItemDetails?.pricePaise !== undefined)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Provide a Material item change without pricing.");
+    }
+    let line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
+    if (!line) notFound();
+    let revisionId = requestedRevisionId;
+    let expectedVersion = command.expectedVersion;
+    const canOpenDraft = (procurement || consumptionChange) && !line.draftRevisionId &&
+      line.activeRevisionId === requestedRevisionId && line.status !== "archived";
+    if (canOpenDraft && !preview) {
+      revisionId = await createRevisionInSession(actor, mainLineId, { expectedVersion }, session, true);
+      expectedVersion += 1;
+      line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
+    }
+    const revision = asRow(await AiEstimatorKnowledgeRevisionModel.findOne({ _id: revisionId, mainLineId }).session(session).lean().exec());
+    if (!line || !revision) notFound();
+    if (line.status === "archived" || !(preview && canOpenDraft ||
+      line.draftRevisionId === revisionId && revision.status === "draft")) immutableHistory();
+    if (line.version !== expectedVersion) versionConflict();
+    const category = procurement || changes.length || selection || consumptionChange ? revision.category ?? "work" : command.category;
+    if (command.material !== undefined && revision.materialItems !== undefined) {
+      throw new ApiError(409, "MATERIAL_ITEMS_CLIENT_UPDATE_REQUIRED", "Refresh Configuration before saving Material items with this client.");
+    }
+    let material = command.material ?? revision.material ?? null;
+    let materialItems = revision.materialItems as KnowledgeMaterialItem[] | undefined;
+    const beforeItems = normalizedMaterialItems(revision.material as KnowledgeRevision["material"], materialItems);
+    const packLabels = new Set<string>();
+
+    function protectMappedItem(previous: KnowledgeMaterialItem | undefined, next?: KnowledgeMaterialItem) {
+      if (previous?.consumption && (!next || previous.brandId !== next.brandId || previous.materialTypeId !== next.materialTypeId)) {
+        throw new ApiError(409, "MATERIAL_CONSUMPTION_IN_USE", "Remove the Work consumption mapping before changing or removing this Material item.",
+          { [`items.${previous.id}.consumption`]: "A Super Admin must remove the Work consumption mapping first." });
+      }
+    }
+    function checkVariantBrand(rows: readonly KnowledgeMaterialItem[], variant: KnowledgeMaterialItem, parent?: KnowledgeMaterialItem) {
+      if (parent?.brandId === variant.brandId || rows.some(row => row.id !== variant.id &&
+        row.materialTypeId === variant.materialTypeId && row.materialGroupId === variant.materialGroupId && row.brandId === variant.brandId)) {
+        throw new ApiError(409, "MATERIAL_VARIANT_BRAND_ALREADY_EXISTS", "Choose a different brand for this Material variant.",
+          { [`items.${variant.id}.brandId`]: "This Material group already has that brand." });
+      }
+    }
+    async function validateRow(row: KnowledgeMaterialItem, previous?: KnowledgeMaterialItem, manageConsumption = false) {
+      if (!manageConsumption) protectMappedItem(previous, row);
+      try {
+        await validateMaterialReferences(row, mainLineId, session);
+        const withConsumption = !manageConsumption && previous?.consumption ? { ...row, consumption: previous.consumption } : row;
+        const normalized = await validateMaterialItemSpecification(withConsumption, previous, session);
+        if (normalized.consumption && normalized.packQuantity && normalized.consumption.materialUnit !== normalized.packQuantity.unit) {
+          throw new ApiError(422, "MATERIAL_CONSUMPTION_UNIT_MISMATCH", "Use the same material unit for pack quantity and Work consumption.",
+            { [manageConsumption ? "consumption.materialUnit" : "packQuantity.unit"]: "Use the saved material unit." });
+        }
+        if (normalized.packSize) packLabels.add(normalized.packSize);
+        return normalized;
+      } catch (error) {
+        if (error instanceof ApiError) throw new ApiError(error.status, error.code, error.message,
+          Object.fromEntries(Object.entries(error.fields ?? {}).map(([key, value]) => [`items.${row.id}.${key}`, value])));
+        throw error;
+      }
+    }
+    if (changes.length) {
+      materialItems = [...beforeItems];
+      for (const change of changes) {
+        const index = materialItems.findIndex(item => item.id === change.id);
+        if (change.operation === "add") {
+          if (index !== -1) throw new ApiError(409, "MATERIAL_ITEM_ALREADY_EXISTS", "This Material item was already added. Refresh saved items before continuing.",
+            { [`items.${change.id}.id`]: "This Material item already exists." });
+          if (materialItems.length >= KNOWLEDGE_MATERIAL_MAX_ITEMS) throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`,
+            { [`items.${change.id}.id`]: "The Main Line has reached the Material item limit." });
+          const variantOfId = "variantOfId" in change ? change.variantOfId : undefined;
+          if (variantOfId) {
+            if (!enableMaterialEngine) throw new ApiError(404, "NOT_FOUND", "Material variants are unavailable.");
+            const parentIndex = materialItems.findIndex(item => item.id === variantOfId);
+            const parent = materialItems[parentIndex];
+            if (!parent || parent.materialTypeId !== change.value.materialTypeId) {
+              throw new ApiError(422, "INVALID_MATERIAL_VARIANT_PARENT", "Choose a saved Material item of the same type on this Main Line.",
+                { [`items.${change.id}.variantOfId`]: "The selected parent is unavailable for this variant." });
+            }
+            const materialGroupId = parent.materialGroupId ?? uuid();
+            const variant = { ...change.value, id: change.id, materialGroupId };
+            checkVariantBrand(materialItems, variant, parent);
+            materialItems.push(await validateRow(variant));
+            if (!parent.materialGroupId) materialItems[parentIndex] = { ...parent, materialGroupId };
+          } else materialItems.push(await validateRow({ ...change.value, id: change.id }));
+        } else {
+          if (index === -1) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.",
+            { [`items.${change.id}.id`]: "This Material item no longer exists." });
+          const previous = materialItems[index]!;
+          if (change.operation === "remove") {
+            protectMappedItem(previous);
+            materialItems.splice(index, 1);
+          } else {
+            const next = {
+              ...change.value, id: change.id,
+              ...(previous.materialTypeId === change.value.materialTypeId &&
+                previous.materialGroupId ? { materialGroupId: previous.materialGroupId } : {}),
+              ...(procurement && previous.pricePaise !== undefined ? { pricePaise: previous.pricePaise } : {})
+            };
+            if (next.materialGroupId && next.brandId !== previous.brandId) checkVariantBrand(materialItems, next);
+            materialItems[index] = await validateRow(next, previous);
+          }
+        }
+      }
+      material = null;
+    }
+    if (selection) {
+      const selected = new Set(selection.brandIds);
+      const edited = selection.editedItemId ? beforeItems.find(row => row.id === selection.editedItemId) : undefined;
+      if (selection.editedItemId && !edited) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
+      const retainedEditBrand = edited?.brandId && selected.has(edited.brandId) ? edited.brandId : undefined;
+      const newDetails = selection.newItemDetails;
+      const editedDetails = selection.editedItemDetails ?? newDetails;
+      materialItems = beforeItems.filter(row => {
+        const retained = row.id === edited?.id ? Boolean(retainedEditBrand)
+          : row.materialTypeId !== selection.materialTypeId || !row.brandId || selected.has(row.brandId);
+        if (!retained) protectMappedItem(row);
+        return retained;
+      });
+      const savedBrands = new Set(materialItems.map(row => row.id === edited?.id && retainedEditBrand
+        ? retainedEditBrand : row.materialTypeId === selection.materialTypeId ? row.brandId : undefined));
+      const newBrands = selection.brandIds.filter(brandId => !savedBrands.has(brandId));
+      if (materialItems.length + newBrands.length > KNOWLEDGE_MATERIAL_MAX_ITEMS) {
+        throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`);
+      }
+      await validateMaterialReferences({ materialTypeId: selection.materialTypeId }, mainLineId, session);
+      const oldGroupId = edited?.materialTypeId === selection.materialTypeId ? edited?.materialGroupId : undefined;
+      const groupId = enableMaterialEngine
+        ? oldGroupId ?? (newBrands.length + Number(Boolean(retainedEditBrand)) > 1 ? uuid() : undefined)
+        : undefined;
+      const editedGroupId = groupId ?? oldGroupId;
+      if (retainedEditBrand && edited) {
+        if (!editedDetails) throw new ApiError(400, "VALIDATION_ERROR", "Enter details for the edited Material item.");
+        const index = materialItems.findIndex(row => row.id === edited.id);
+        materialItems[index] = await validateRow({ ...editedDetails, ...(editedGroupId ? { materialGroupId: editedGroupId } : {}),
+          id: edited.id, brandId: retainedEditBrand, materialTypeId: selection.materialTypeId,
+          ...(procurement && edited.pricePaise !== undefined ? { pricePaise: edited.pricePaise } : {}) }, edited);
+      }
+      for (const brandId of newBrands) {
+        if (!newDetails) throw new ApiError(400, "VALIDATION_ERROR", "Enter item details for the new brands.");
+        materialItems.push(await validateRow({ ...newDetails, ...(groupId ? { materialGroupId: groupId } : {}),
+          id: uuid(), brandId, materialTypeId: selection.materialTypeId }));
+      }
+      material = null;
+    }
+    if (command.material !== undefined) {
+      const { id: _legacyId, ...fields } = await validateRow({ ...command.material, id: "legacy-material" }, beforeItems[0]);
+      material = fields;
+    }
+    if (consumptionChange) {
+      const index = beforeItems.findIndex(item => item.id === consumptionChange.itemId);
+      if (index < 0) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
+      const previous = beforeItems[index]!;
+      const { consumption: _priorConsumption, ...item } = previous;
+      const { consumption } = consumptionChange;
+      if (consumption) {
+        const overview = asRow(await AiEstimatorKnowledgeSectionModel.findOne({ mainLineId, revisionId, sectionKey: "overview" })
+          .session(session).lean().exec());
+        if (payloadFor(overview ?? undefined).uomId !== consumption.workUomId ||
+          (await AiEstimatorKnowledgeUomModel.updateOne({ _id: consumption.workUomId, status: "active" },
+            { $inc: { dependencyEpoch: 1 } }, { session, timestamps: false })).modifiedCount !== 1) {
+          throw new ApiError(422, "INVALID_MATERIAL_WORK_UOM", "Use the Main Line's current active Work unit.",
+            { "consumption.workUomId": "Select the Main Line's current active Work unit." });
+        }
+      }
+      materialItems = [...beforeItems];
+      materialItems[index] = await validateRow(consumption ? { ...item, consumption } : item, previous, true);
+      material = null;
+    }
+    const afterItems = normalizedMaterialItems(material as KnowledgeRevision["material"], materialItems);
+    if (preview) return;
+    const occurredAt = now();
+    for (const label of packLabels) await ensureMaterialOption({ kind: "pack_size", name: label }, authorized.id, session, dependencies.audit, occurredAt);
+    const rows = (await AiEstimatorKnowledgeSectionModel.find({ mainLineId, revisionId }).session(session).lean().exec()).map(row => asRow(row)!);
+    const completeness = category === "material" ? materialCompleteness(material as KnowledgeRevision["material"], materialItems) : completenessForRows(mainLineId, rows);
+    const changed = await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: revisionId, mainLineId, status: "draft", version: revision.version }, {
+      $set: { category, material, ...(materialItems !== undefined ? { materialItems } : {}), completeness, updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
+    }, { session, runValidators: true });
+    if (changed.modifiedCount !== 1) versionConflict();
+    const aggregate = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: mainLineId, draftRevisionId: revisionId, version: expectedVersion }, {
+      $set: { updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
+    }, { session, runValidators: true });
+    if (aggregate.modifiedCount !== 1) versionConflict();
+    await advanceDirectSubBasketAggregateForLine({ line, actorId: authorized.id, occurredAt, session });
+    await dependencies.audit.appendInMongoTransaction({ actorId: authorized.id, action: "ai_estimator_knowledge_material_configuration_updated",
+      entityType: "ai_estimator_knowledge_revision", entityId: revisionId, occurredAt: occurredAt.toISOString(),
+      oldValues: { category: revision.category ?? "work", material: revision.material ?? null, materialItems: beforeItems, aggregateVersion: expectedVersion },
+      newValues: { mainLineId, category, material, materialItems: afterItems,
+        ...(changes.length === 1 ? { itemOperation: changes[0]!.operation, itemId: changes[0]!.id } : {}),
+        ...(command.itemChanges ? { itemOperations: changes.map(({ operation, id }) => ({ operation, itemId: id })) } : {}),
+        ...(consumptionChange ? { itemOperation: "save_consumption", itemId: consumptionChange.itemId } : {}),
+        ...(selection ? { itemOperation: "select_brands", ...(selection.editedItemId ? { itemId: selection.editedItemId } : {}), materialTypeId: selection.materialTypeId } : {}), aggregateVersion: expectedVersion + 1 } }, session);
+  }
+
   return {
     async getMarginMatrix(actor, basketId, subBasketId, inHouseScope) {
       return mongoose.connection.transaction(async session => {
@@ -758,122 +992,41 @@ export function createAiEstimatorKnowledgeItemService(
     async createMaterialOption(actor, input, procurement) {
       return createMaterialOption(actor, input, procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard, dependencies.audit, now);
     },
-    async updateMaterialConfiguration(actor, mainLineId, requestedRevisionId, input, procurement = false) {
+    async updateMaterialTypeLabel(actor, materialTypeId, input) {
+      return updateMaterialTypeLabel(actor, materialTypeId, input, actorGuard, dependencies.audit, now);
+    },
+    async listMaterialSpecifications(actor, materialTypeId) {
+      return listMaterialSpecifications(actor, materialTypeId);
+    },
+    async updateMaterialSpecifications(actor, materialTypeId, input) {
+      return updateMaterialSpecifications(actor, materialTypeId, input, actorGuard, dependencies.audit, now);
+    },
+    async validateMaterialConfigurationBatch(actor, mainLineId, revisionId, input) {
+      const command = parseMaterialBatch(input);
+      await mongoose.connection.transaction(session =>
+        saveMaterialInSession(actor, mainLineId, revisionId, command, session, true, true));
+    },
+    async saveMaterialConfigurationBatchInSession(actor, mainLineId, revisionId, input, session) {
+      if (!session.inTransaction()) throw new Error("Material batch writes require an existing Mongo transaction.");
+      await saveMaterialInSession(actor, mainLineId, revisionId, parseMaterialBatch(input), session, true);
+    },
+    async saveMaterialConsumption(actor, mainLineId, revisionId, itemId, input) {
+      const parsed = knowledgeMaterialConsumptionUpdateSchema.safeParse(input);
+      if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Enter valid Work consumption.",
+        Object.fromEntries(parsed.error.issues.map(issue => [issue.path.join("."), issue.message])));
+      await withItemCreationTransaction(session => saveMaterialInSession(actor, mainLineId, revisionId, {
+        category: "material", expectedVersion: parsed.data.expectedVersion,
+        consumptionChange: { itemId, consumption: parsed.data.consumption }
+      }, session, false));
+      return getItemAfterMutation(actor, mainLineId, actorGuard);
+    },
+    async updateMaterialConfiguration(actor, mainLineId, revisionId, input, procurement = false, enableMaterialEngine = true) {
       const parsed = knowledgeMaterialUpdateSchema.safeParse(input);
       if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Material configuration is invalid.");
       const command = parsed.data;
       const guard = procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard;
-      if (procurement && (command.category !== "material" || !(command.itemChange || command.brandSelection) ||
-        command.itemChange && command.itemChange.operation !== "remove" && command.itemChange.value.pricePaise !== undefined ||
-        command.brandSelection?.newItemDetails?.pricePaise !== undefined)) {
-        throw new ApiError(400, "VALIDATION_ERROR", "Provide a Material item change without pricing.");
-      }
-      const save = async (session: ClientSession) => {
-        const authorized = await guard.requireMutationActor(actor, session);
-        let line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
-        if (!line) notFound();
-        let revisionId = requestedRevisionId;
-        let expectedVersion = command.expectedVersion;
-        if (procurement && !line.draftRevisionId && line.activeRevisionId === requestedRevisionId && line.status !== "archived") {
-          revisionId = await createRevisionInSession(actor, mainLineId, { expectedVersion }, session, true);
-          expectedVersion += 1;
-          line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
-        }
-        const revision = asRow(await AiEstimatorKnowledgeRevisionModel.findOne({ _id: revisionId, mainLineId }).session(session).lean().exec());
-        if (!line || !revision) notFound();
-        if (line.status === "archived" || line.draftRevisionId !== revisionId || revision.status !== "draft") immutableHistory();
-        if (line.version !== expectedVersion) versionConflict();
-        const editsMaterialItems = Boolean(command.itemChange || command.brandSelection);
-        const category = procurement || editsMaterialItems ? revision.category ?? "work" : command.category;
-        if (command.material !== undefined && revision.materialItems !== undefined) {
-          throw new ApiError(409, "MATERIAL_ITEMS_CLIENT_UPDATE_REQUIRED", "Refresh Configuration before saving Material items with this client.");
-        }
-        let material = command.material ?? revision.material ?? null;
-        let materialItems = revision.materialItems as KnowledgeMaterialItem[] | undefined;
-        const beforeItems = normalizedMaterialItems(revision.material as KnowledgeRevision["material"], materialItems);
-        const change = command.itemChange;
-        if (change) {
-          materialItems = beforeItems.map(item => ({ ...item }));
-          const index = materialItems.findIndex(item => item.id === change.id);
-          if (change.operation === "add") {
-            if (index !== -1) throw new ApiError(409, "MATERIAL_ITEM_ALREADY_EXISTS", "This Material item was already added. Refresh saved items before continuing.");
-            if (materialItems.length >= KNOWLEDGE_MATERIAL_MAX_ITEMS) throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`);
-            materialItems.push({ ...change.value, id: change.id });
-          } else {
-            if (index === -1) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
-            if (change.operation === "remove") materialItems.splice(index, 1);
-            else {
-              const pricePaise = materialItems[index]?.pricePaise;
-              materialItems[index] = { ...change.value, id: change.id,
-                ...(procurement && pricePaise !== undefined ? { pricePaise } : {}) };
-            }
-          }
-          material = null;
-        }
-        const selection = command.brandSelection;
-        if (selection) {
-          const selected = new Set(selection.brandIds);
-          const edited = selection.editedItemId ? beforeItems.find(row => row.id === selection.editedItemId) : undefined;
-          if (selection.editedItemId && !edited) throw new ApiError(404, "MATERIAL_ITEM_NOT_FOUND", "The selected Material item no longer exists. Refresh saved items.");
-          const retainedEditBrand = edited?.brandId && selected.has(edited.brandId) ? edited.brandId : undefined;
-          const details = selection.newItemDetails;
-          materialItems = beforeItems.filter(row => {
-            if (row.id === edited?.id) return Boolean(retainedEditBrand);
-            return row.materialTypeId !== selection.materialTypeId || !row.brandId || selected.has(row.brandId);
-          }).map(row => {
-            if (row.id !== edited?.id) return row;
-            if (!details) throw new ApiError(400, "VALIDATION_ERROR", "Enter details for the edited Material item.");
-            return { ...details, id: row.id, brandId: row.brandId, materialTypeId: selection.materialTypeId,
-              ...(procurement && row.pricePaise !== undefined ? { pricePaise: row.pricePaise } : {}) };
-          });
-          const savedBrands = new Set(materialItems.filter(row => row.materialTypeId === selection.materialTypeId).map(row => row.brandId));
-          const newBrands = selection.brandIds.filter(brandId => !savedBrands.has(brandId));
-          if (materialItems.length + newBrands.length > KNOWLEDGE_MATERIAL_MAX_ITEMS) {
-            throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`);
-          }
-          await validateMaterialReferences({ materialTypeId: selection.materialTypeId }, mainLineId, session);
-          if (retainedEditBrand) await validateMaterialReferences({ brandId: retainedEditBrand }, mainLineId, session);
-          for (const brandId of newBrands) {
-            if (!details) throw new ApiError(400, "VALIDATION_ERROR", "Enter item details for the new brands.");
-            await validateMaterialReferences({ brandId }, mainLineId, session);
-            materialItems.push({ ...details, id: uuid(), brandId, materialTypeId: selection.materialTypeId });
-          }
-          if ((newBrands.length || retainedEditBrand) && details?.packSize) {
-            await ensureMaterialOption({ kind: "pack_size", name: details.packSize }, authorized.id, session, dependencies.audit, now());
-          }
-          material = null;
-        }
-        const afterItems = normalizedMaterialItems(material as KnowledgeRevision["material"], materialItems);
-        // A removal or category-only switch must not be blocked by an unrelated saved draft's stale reference.
-        const changedValue = change && change.operation !== "remove" ? change.value : command.material;
-        if (changedValue) {
-          try { await validateMaterialReferences(changedValue, mainLineId, session); }
-          catch (error) {
-            if (error instanceof ApiError && change) throw new ApiError(error.status, error.code, error.message,
-              Object.fromEntries(Object.entries(error.fields ?? {}).map(([key, value]) => [`items.${change.id}.${key}`, value])));
-            throw error;
-          }
-        }
-        const occurredAt = now();
-        if (changedValue?.packSize) await ensureMaterialOption({ kind: "pack_size", name: changedValue.packSize }, authorized.id, session, dependencies.audit, occurredAt);
-        const rows = (await AiEstimatorKnowledgeSectionModel.find({ mainLineId, revisionId }).session(session).lean().exec()).map(row => asRow(row)!);
-        const completeness = category === "material" ? materialCompleteness(material as KnowledgeRevision["material"], materialItems) : completenessForRows(mainLineId, rows);
-        const changed = await AiEstimatorKnowledgeRevisionModel.updateOne({ _id: revisionId, mainLineId, status: "draft", version: revision.version }, {
-          $set: { category, material, ...(materialItems !== undefined ? { materialItems } : {}), completeness, updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
-        }, { session, runValidators: true });
-        if (changed.modifiedCount !== 1) versionConflict();
-        const aggregate = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: mainLineId, draftRevisionId: revisionId, version: expectedVersion }, {
-          $set: { updatedById: authorized.id, updatedAt: occurredAt }, $inc: { version: 1 }
-        }, { session, runValidators: true });
-        if (aggregate.modifiedCount !== 1) versionConflict();
-        await advanceDirectSubBasketAggregateForLine({ line, actorId: authorized.id, occurredAt, session });
-        await dependencies.audit.appendInMongoTransaction({ actorId: authorized.id, action: "ai_estimator_knowledge_material_configuration_updated",
-          entityType: "ai_estimator_knowledge_revision", entityId: revisionId, occurredAt: occurredAt.toISOString(),
-          oldValues: { category: revision.category ?? "work", material: revision.material ?? null, materialItems: beforeItems, aggregateVersion: expectedVersion },
-          newValues: { mainLineId, category, material, materialItems: afterItems,
-            ...(change ? { itemOperation: change.operation, itemId: change.id } : {}),
-            ...(selection ? { itemOperation: "select_brands", ...(selection.editedItemId ? { itemId: selection.editedItemId } : {}), materialTypeId: selection.materialTypeId } : {}), aggregateVersion: expectedVersion + 1 } }, session);
-      };
+      const save = (session: ClientSession) =>
+        saveMaterialInSession(actor, mainLineId, revisionId, command, session, procurement, false, enableMaterialEngine);
       if (procurement) await withItemCreationTransaction(save);
       else await mongoose.connection.transaction(save);
       return getItemAfterMutation(actor, mainLineId, guard);
@@ -1660,6 +1813,7 @@ export async function activateKnowledgeRevisionInSession(options: {
   const materialItems = revision.materialItems as KnowledgeRevision["materialItems"];
   for (const item of normalizedMaterialItems(material, materialItems)) {
     await validateMaterialReferences(item, mainLineId, session);
+    await validateMaterialItemSpecification(item, item, session, true);
   }
   const hasWorkConfiguration = !isMaterial || expandKnowledgeModeTierRows(rows).some(row =>
     isKnowledgeModeSection(row.sectionKey) && row.applicability === "configured");

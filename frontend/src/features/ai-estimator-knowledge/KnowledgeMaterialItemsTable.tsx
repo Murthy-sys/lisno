@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
+import { SavedMaterialSpecifications, type MaterialSpecificationDataSource } from "./KnowledgeMaterialSpecifications";
 import type { KnowledgeMaterialItem, KnowledgeMaterialOption } from "./knowledgeTypes";
 
 interface Props {
@@ -9,6 +10,8 @@ interface Props {
   readonly showPrices: boolean;
   readonly editable: boolean;
   readonly busy: boolean;
+  readonly specifications?: MaterialSpecificationDataSource;
+  readonly renderItemSettings?: (item: KnowledgeMaterialItem) => ReactNode;
   readonly onAddVariant: (id: string) => void;
   readonly onEdit: (id: string) => void;
   readonly onRemove: (id: string) => void;
@@ -19,7 +22,7 @@ const yesNo = (value: boolean | undefined) => value === undefined ? "Not set" : 
 const price = (paise: number | undefined) => paise === undefined ? "Not set" : `₹${Math.floor(paise / 100).toLocaleString("en-IN")}.${String(paise % 100).padStart(2, "0")}`;
 const requiredFields = ["description", "brandId", "packSize", "minimumOrderQuantity", "materialTypeId", "leadTime", "verificationBeforeDelivery", "verificationAfterDelivery", "stockCheckRequired"] as const;
 
-export function KnowledgeMaterialItemsTable({ items, brands, types, showPrices, editable, busy, onAddVariant, onEdit, onRemove }: Props) {
+export function KnowledgeMaterialItemsTable({ items, brands, types, showPrices, editable, busy, specifications, renderItemSettings, onAddVariant, onEdit, onRemove }: Props) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const label = (options: readonly KnowledgeMaterialOption[], id: string | undefined, name: string) => id === undefined ? "Not set" : options.find(option => option.id === id)?.name ?? `${name} unavailable`;
   return <section className="knowledge-material-saved" aria-label="Saved material items">
@@ -50,7 +53,11 @@ export function KnowledgeMaterialItemsTable({ items, brands, types, showPrices, 
             <div><dt>Physical verification before delivery</dt><dd>{yesNo(item.verificationBeforeDelivery)}</dd></div>
             <div><dt>Physical verification after delivery</dt><dd>{yesNo(item.verificationAfterDelivery)}</dd></div>
             <div><dt>Check stock before ordering</dt><dd>{yesNo(item.stockCheckRequired)}</dd></div>
-          </dl></td></tr></tbody>;
+            {item.packQuantity && <div><dt>Pack quantity</dt><dd>{item.packQuantity.quantity} {item.packQuantity.unit}</dd></div>}
+            {open && specifications && (item.materialTypeId && item.specification
+              ? <SavedMaterialSpecifications source={specifications} typeId={item.materialTypeId} specification={item.specification} />
+              : <div><dt>Specification values</dt><dd>No specification values saved for this item.</dd></div>)}
+          </dl>{open && renderItemSettings?.(item)}</td></tr></tbody>;
         })}
       </table>
     </div>}

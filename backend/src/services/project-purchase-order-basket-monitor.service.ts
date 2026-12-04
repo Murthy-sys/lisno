@@ -1,3 +1,4 @@
+import { vendorMaterialRequirements, type VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { readOrderPayments } from "./procurement-payments.service.js";
@@ -26,7 +27,7 @@ export interface BasketPackageMonitorDto {
   order: { id: string; orderNumber: string; status: string; revision: number; terms: string | null; vendor: { name: string };
     lines: Array<{ id: string; description: string; quantityMilliUnits: number; uomCode: string;
       unitPricePaise: number; gstBasisPoints: number; netPaise: number; gstPaise: number; totalPaise: number;
-      targetDate: string | null; deliveryLocation: string | null }>;
+      targetDate: string | null; deliveryLocation: string | null; materialRequirements?: readonly VendorMaterialRequirement[] }>;
     totals: { netPaise: number; gstPaise: number; totalPaise: number } };
   boqLines: Array<{ id: string; description: string; roomName: string; quantityMilliUnits: number; uomCode: string }>;
   site: { status: string; progressPercent: number | null;
@@ -159,7 +160,8 @@ async function readMonitor(projectId: string, basketId: string, awardId: string,
         quantityMilliUnits: Number(line.quantityMilliUnits), uomCode: String(line.uomCode),
         unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints),
         netPaise: Number(line.netPaise), gstPaise: Number(line.gstPaise), totalPaise: Number(line.totalPaise),
-        targetDate: line.targetDate ?? null, deliveryLocation: line.deliveryLocation ?? null })),
+        targetDate: line.targetDate ?? null, deliveryLocation: line.deliveryLocation ?? null,
+        ...(line.materialRequirements?.length ? { materialRequirements: vendorMaterialRequirements(line.materialRequirements) } : {}) })),
       totals: { netPaise: Number(revision.netPaise), gstPaise: Number(revision.gstPaise), totalPaise: Number(revision.totalPaise) } },
     boqLines: (boq.lines as Row[]).map(line => ({ id: String(line.id), description: String(line.description),
       roomName: String(line.roomName), quantityMilliUnits: Number(line.quantityMilliUnits), uomCode: String(line.uomCode) })),
@@ -204,6 +206,16 @@ function renderWorkOrderPdf(monitor: BasketPackageMonitorDto): Promise<Buffer> {
       doc.moveDown(0.5).font("Helvetica-Bold").fontSize(10).text(line.description);
       doc.font("Helvetica").text(`${line.quantityMilliUnits / 1_000} ${line.uomCode}  x  Rs ${(line.unitPricePaise / 100).toFixed(2)}  =  Rs ${(line.totalPaise / 100).toFixed(2)} incl. quoted tax`);
       doc.text(`Target: ${line.targetDate ?? "Not specified"}  |  Delivery: ${line.deliveryLocation ?? "Not specified"}`);
+      for (const item of line.materialRequirements ?? []) {
+        doc.moveDown(0.25).text(`Material: ${[item.description, item.brandName, item.materialTypeName].filter(Boolean).join(" / ")}`);
+        doc.text(`Required: ${item.requiredQuantity} ${item.materialUnit}${item.orderPacks ? ` | Order packs: ${item.orderPacks}` : ""}`);
+        for (const field of item.specification ?? []) {
+          doc.text(`${field.label}: ${field.value}${field.unit ? ` ${field.unit}` : ""}`);
+        }
+        if (item.verificationBeforeDelivery) doc.text("Verify before delivery");
+        if (item.verificationAfterDelivery) doc.text("Verify after delivery");
+      }
+
     }
     doc.moveDown().font("Helvetica-Bold").text(`Contract net: Rs ${(monitor.order.totals.netPaise / 100).toFixed(2)}`)
       .text(`Quoted GST: Rs ${(monitor.order.totals.gstPaise / 100).toFixed(2)}`)

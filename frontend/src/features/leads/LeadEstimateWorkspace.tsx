@@ -2150,6 +2150,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       selectedMainBasketIds={selectedMainBasketIds}
       mainBasketClassifications={mainBasketClassifications}
       lines={configuredLines}
+      materialDemandByLine={saved.data?.materialDemandByLine}
       onUpdateLine={updateConfiguredLine}
       renderCustomCostingAction={renderCustomCostingAction}
       getTierComparison={getTierComparison}

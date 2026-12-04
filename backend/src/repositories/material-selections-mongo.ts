@@ -1,3 +1,4 @@
+import { materialSelectionSpecificationFingerprint } from "../domain/material-selections.js";
 import type { ClientSession } from "mongoose";
 import { approvedEstimateLineItemKey } from "../domain/estimate-line-item.js";
 import { currentEstimationApproval, isCollaborativeEstimate, isQuotationEstimate } from "../domain/estimation-lifecycle.js";
@@ -91,7 +92,8 @@ export async function mongoMaterialSelectionSource(projectId: string, session?: 
       const materialTypeName = text(options.find(row => String(row._id) === item.materialTypeId && row.kind === "material_type")?.name);
       const rowIssues = [!id || !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/u.test(id) || rawItems.filter(row => row && typeof row === "object" && (row as Row).id === id).length !== 1 ? "Material identity needs correction." : null,
         !description ? "Description is missing." : null, !brandName ? "Brand is missing or unavailable." : null, !materialTypeName ? "Material type is missing or unavailable." : null].filter((value): value is string => value !== null);
-      return { id, description, brandName, materialTypeName, packSize: text(item.packSize), minimumOrderQuantity: Number.isSafeInteger(item.minimumOrderQuantity) && item.minimumOrderQuantity > 0 ? item.minimumOrderQuantity : null, selectable: rowIssues.length === 0, issues: rowIssues };
+      const fingerprint = materialSelectionSpecificationFingerprint(item);
+      return { id, description, brandName, materialTypeName, ...(fingerprint ? { specificationFingerprint: fingerprint } : {}), packSize: text(item.packSize), minimumOrderQuantity: Number.isSafeInteger(item.minimumOrderQuantity) && item.minimumOrderQuantity > 0 ? item.minimumOrderQuantity : null, selectable: rowIssues.length === 0, issues: rowIssues };
     });
     const valid = revision.materialItems !== undefined ? knowledgeMaterialItemsSchema.safeParse(revision.materialItems).success : revision.material == null || knowledgeMaterialSchema.safeParse(revision.material).success;
     if (!valid) issues.push("Saved materials need correction in Configuration.");
@@ -100,7 +102,9 @@ export async function mongoMaterialSelectionSource(projectId: string, session?: 
         const brand = workBrands.find(row => row.id === item.brandId)?.name ?? options.find(row => String(row._id) === item.brandId && row.kind === "brand")?.name;
         const type = options.find(row => String(row._id) === item.materialTypeId && row.kind === "material_type")?.name;
         if (!item.description || !item.packSize || !brand || !type) { issues.push(`Saved material ${item.description || item.id} has incomplete or unavailable details.`); return []; }
-        return [{ id: item.id, description: item.description, brandName: String(brand), materialTypeName: String(type), packSize: item.packSize }];
+        const fingerprint = materialSelectionSpecificationFingerprint(item);
+        return [{ id: item.id, description: item.description, brandName: String(brand), materialTypeName: String(type), packSize: item.packSize,
+          ...(fingerprint ? { specificationFingerprint: fingerprint } : {}) }];
       });
     }
     if (materials.length < 2) issues.push("Save at least two usable materials against this Main Line before sending options.");

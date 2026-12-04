@@ -1,3 +1,4 @@
+import { createMaterialVendorPricingService } from "./services/material-vendor-pricing.service.js";
 import { createSalesDesignHandoffRouter } from "./routes/sales-design-handoff.js";
 import { createSalesDesignHandoffService } from "./services/sales-design-handoff.service.js";
 import { createMaterialSelectionsService } from "./services/material-selections.service.js";
@@ -142,6 +143,7 @@ import { createProjectInitiationDefaultsRouter } from "./routes/project-initiati
 import { createProjectInitiationDefaultsService } from "./services/project-initiation-defaults.service.js";
 import { createAdminProjectsRouter } from "./routes/admin-projects.js";
 import { createSuperAdminDashboardRouter } from "./routes/super-admin-dashboard.js";
+import { createMaterialConfigurationWorkbookService } from "./services/material-configuration-workbook.service.js";
 import { createAiEstimatorKnowledgeAdminRouter } from "./routes/ai-estimator-knowledge-admin.js";
 import { createAiEstimatorKnowledgeContextRouter } from "./routes/ai-estimator-knowledge-context.js";
 import { apiDocsRouter } from "./routes/api-docs.js";
@@ -315,6 +317,7 @@ export interface AppDependencies {
   clientPortalUrl?: string;
   developmentDemoAuthorization?: DevelopmentDemoAuthorization;
   apiDocsEnabled?: boolean;
+  materialEngineEnabled?: boolean;
 }
 
 export function createApp(dependencies: AppDependencies) {
@@ -564,11 +567,12 @@ export function createApp(dependencies: AppDependencies) {
     onIssuedCommitted: () => vendorOnboarding.wake(),
     now: clock
   });
-  const procurementBasketService = createProcurementBasketService();
+  const procurementBasketService = createProcurementBasketService(dependencies.materialEngineEnabled);
   const procurementBasketBaseRateService = createProcurementBasketBaseRateService({ audit: auditService, now: clock });
   const procurementBasketEnquiryService = createProcurementBasketEnquiryService({ audit: auditService,
     mailer: dependencies.procurementBasketBoqMailer ?? { deliveryKind: "disabled" },
     vendorBoqPublicUrl: new URL("/vendor-boq", dependencies.vendorPortalUrl ?? "http://localhost:5173/vendor").toString(),
+    materialEngineEnabled: dependencies.materialEngineEnabled,
     now: clock });
   const projectPurchaseOrderBasketIssueService = createProjectPurchaseOrderBasketIssueService({
     audit: auditService, onApproved: issuedVendorWork, onIssuedCommitted: () => vendorOnboarding.wake(), now: clock });
@@ -777,7 +781,12 @@ export function createApp(dependencies: AppDependencies) {
       item: aiEstimatorKnowledgeItemService,
       context: aiEstimatorKnowledgeContextService,
       qualityControlOptions: aiEstimatorKnowledgeQualityControlOptionService,
-      specificationItemNames: aiEstimatorKnowledgeSpecificationItemNameService
+      specificationItemNames: aiEstimatorKnowledgeSpecificationItemNameService,
+      materialEngineEnabled: dependencies.materialEngineEnabled ?? false,
+      materialVendorPricing: createMaterialVendorPricingService({ audit: auditService, now: clock }),
+      materialWorkbook: createMaterialConfigurationWorkbookService(
+        aiEstimatorKnowledgeItemService, dependencies.auth.jwtSecret, clock
+      )
     })
   );
   app.use(
@@ -891,7 +900,8 @@ export function createApp(dependencies: AppDependencies) {
       estimatePublicationService,
       estimateDecisionService,
       estimateClientReviewService,
-      createEstimateRevisionsService({ leads: leadService, storage: estimateClientReviewStorage, renditions: quotationRenditions })
+      createEstimateRevisionsService({ leads: leadService, storage: estimateClientReviewStorage, renditions: quotationRenditions }),
+      dependencies.materialEngineEnabled
     )
   );
   app.use("/api/v1", createEstimatorCatalogueRouter(authService));

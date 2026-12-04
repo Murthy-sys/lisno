@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnowledgeRevisionDigest } from "../src/domain/ai-estimator-knowledge-completeness.js";
@@ -13,7 +14,9 @@ import { AiEstimatorKnowledgeBasketModel } from "../src/models/AiEstimatorKnowle
 import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnowledgeMainLine.js";
 import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "../src/models/AiEstimatorKnowledgeSection.js";
+import { AiEstimatorKnowledgeUomModel } from "../src/models/AiEstimatorKnowledgeUom.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
+import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { UserModel } from "../src/models/User.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
@@ -33,7 +36,8 @@ const service = () => createAiEstimatorKnowledgeItemService({ audit: createAudit
 beforeAll(async () => {
   replica = await startMongoReplicaSet("knowledge-material");
   await Promise.all([AiEstimatorKnowledgeMaterialOptionModel.syncIndexes(), AiEstimatorKnowledgeRevisionModel.syncIndexes(),
-    AiEstimatorKnowledgeMainLineModel.syncIndexes(), AiEstimatorKnowledgeSectionModel.syncIndexes()]);
+    AiEstimatorKnowledgeMainLineModel.syncIndexes(), AiEstimatorKnowledgeSectionModel.syncIndexes(),
+    AiEstimatorKnowledgeMaterialSpecificationModel.syncIndexes()]);
 }, 120_000);
 beforeEach(async () => {
   await replica.clear();
@@ -128,10 +132,247 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     })).rejects.toMatchObject({ code: "MATERIAL_ITEM_NOT_FOUND" });
     line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, command);
     expect(line.version).toBe(command.expectedVersion + 1);
+    const groupId = line.draftRevision?.materialItems?.[0]?.materialGroupId;
+    expect(groupId).toEqual(expect.any(String));
     expect(line.draftRevision?.materialItems).toEqual([
-      { ...value, id: "editing", packSize: "edited pack" }, { ...value, id: "sibling" },
-      { ...value, id: expect.any(String), packSize: "edited pack", brandId: extra }
+      { ...value, id: "editing", packSize: "edited pack", materialGroupId: groupId }, { ...value, id: "sibling" },
+      { ...value, id: expect.any(String), packSize: "edited pack", brandId: extra, materialGroupId: groupId }
     ]);
+  });
+
+  it("links explicit variants to their saved parent and rejects duplicate brands and caller-provided groups", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Explicit variant links" });
+    const value = await completeMaterial(api);
+    const brandB = await api.createMaterialOption(admin, { kind: "brand", name: "Brand B" });
+    const brandC = await api.createMaterialOption(admin, { kind: "brand", name: "Brand C" });
+    const typeB = await api.createMaterialOption(admin, { kind: "material_type", name: "Another type" });
+    const update = (input: Omit<Parameters<typeof api.updateMaterialConfiguration>[3], "expectedVersion" | "category">, enabled = true) =>
+      api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material", ...input }, false, enabled);
+    line = await update({ material: value });
+    const variant = { operation: "add" as const, id: "second", variantOfId: "legacy-material", value: { ...value, brandId: brandB.id } };
+    await expect(update({ itemChange: variant }, false)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(update({ itemChange: { ...variant, value: { ...variant.value, materialGroupId: "from-caller" } as typeof variant.value } }))
+      .rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(update({ itemChange: { ...variant, variantOfId: "other-line-parent" } }))
+      .rejects.toMatchObject({ code: "INVALID_MATERIAL_VARIANT_PARENT" });
+    await expect(update({ itemChange: { ...variant, value: { ...variant.value, materialTypeId: typeB.id } } }))
+      .rejects.toMatchObject({ code: "INVALID_MATERIAL_VARIANT_PARENT" });
+    await expect(update({ itemChange: { ...variant, value } })).rejects.toMatchObject({ code: "MATERIAL_VARIANT_BRAND_ALREADY_EXISTS" });
+    line = await update({ itemChange: variant });
+    const groupId = line.draftRevision?.materialItems?.[0]?.materialGroupId;
+    expect(groupId).toEqual(expect.any(String));
+    expect(line.draftRevision?.materialItems).toEqual([
+      { ...value, id: "legacy-material", materialGroupId: groupId },
+      { ...variant.value, id: "second", materialGroupId: groupId }
+    ]);
+    await expect(update({ itemChange: { ...variant, id: "third" } })).rejects.toMatchObject({ code: "MATERIAL_VARIANT_BRAND_ALREADY_EXISTS" });
+    await expect(update({ itemChange: { operation: "update", id: "second", value } }))
+      .rejects.toMatchObject({ code: "MATERIAL_VARIANT_BRAND_ALREADY_EXISTS" });
+    line = await update({ itemChange: { operation: "update", id: "second", value: { ...value, brandId: brandC.id } } });
+    expect(line.draftRevision?.materialItems?.[1]).toMatchObject({ materialGroupId: groupId, brandId: brandC.id });
+    const { brandId: _brand, materialTypeId: _type, ...newItemDetails } = value;
+    const brandD = await api.createMaterialOption(admin, { kind: "brand", name: "Brand D" });
+    line = await update({ brandSelection: { materialTypeId: typeB.id, brandIds: [brandB.id, brandD.id], newItemDetails } }, false);
+    expect(line.draftRevision?.materialItems?.filter(row => row.materialTypeId === typeB.id)
+      .map(row => row.materialGroupId)).toEqual([undefined, undefined]);
+  });
+
+  it("fences concurrent specification drafts, restricts authority, and audits immutable history", async () => {
+    const api = service();
+    const materialTypeId = (await api.createMaterialOption(admin, { kind: "material_type", name: "Composite" })).id;
+    const fields = [{ id: "thickness", label: "Thickness", kind: "decimal" as const, required: true, unit: "mm", minimum: "0.10" }];
+    const create = { action: "save_draft" as const, expectedVersion: 0, fields };
+    await expect(api.updateMaterialSpecifications(procurement, materialTypeId, create)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(api.listMaterialSpecifications(estimator, materialTypeId)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const concurrent = await Promise.allSettled([api.updateMaterialSpecifications(admin, materialTypeId, create),
+      api.updateMaterialSpecifications(admin, materialTypeId, create)]);
+    expect(concurrent.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(concurrent.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "MATERIAL_SPECIFICATION_VERSION_CONFLICT" } });
+    expect(await api.listMaterialSpecifications(procurement, materialTypeId)).toEqual({ items: [] });
+    const draft = (await api.listMaterialSpecifications(admin, materialTypeId)).items[0]!;
+    const activated = (await api.updateMaterialSpecifications(admin, materialTypeId, { action: "activate", definitionId: draft.id,
+      expectedVersion: draft.version })).items[0]!;
+    expect(activated).toMatchObject({ status: "active", revisionNumber: 1, fields: [{ minimum: "0.1" }] });
+    const nextFields = [{ id: "grade", label: "Grade", kind: "choice" as const, required: true, choices: [{ id: "a", label: "A" }] }];
+    const next = (await api.updateMaterialSpecifications(admin, materialTypeId, { ...create, fields: nextFields })).items[0]!;
+    await api.updateMaterialSpecifications(admin, materialTypeId, { action: "activate", definitionId: next.id, expectedVersion: next.version });
+    await expect(api.updateMaterialSpecifications(admin, materialTypeId, { action: "retire", definitionId: draft.id,
+      expectedVersion: activated.version })).rejects.toMatchObject({ code: "MATERIAL_SPECIFICATION_VERSION_CONFLICT" });
+    const history = (await api.listMaterialSpecifications(procurement, materialTypeId)).items;
+    expect(history).toMatchObject([{ id: next.id, status: "active", revisionNumber: 2, fields: nextFields },
+      { id: draft.id, status: "retired", revisionNumber: 1, fields: activated.fields }]);
+    await api.updateMaterialSpecifications(admin, materialTypeId, { action: "retire", definitionId: next.id, expectedVersion: history[0]!.version });
+    expect((await api.listMaterialSpecifications(procurement, materialTypeId)).items.map(item => item.status)).toEqual(["retired", "retired"]);
+    expect(await AuditEventModel.countDocuments({ entityType: "ai_estimator_knowledge_material_specification", actorId: admin.id })).toBe(6);
+  });
+
+  it("renames only Material types by stable ID, fences competing labels, and leaves saved references intact", async () => {
+    const api = service();
+    const line = await api.createMainLine(admin, "material-basket", { name: "Type label references" });
+    const value = await completeMaterial(api);
+    const materialTypeId = value.materialTypeId!;
+    const existing = await api.createMaterialOption(admin, { kind: "material_type", name: "Dry products" });
+    await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { category: "material", expectedVersion: line.version,
+      itemChange: { operation: "add", id: "dry-product", value } });
+    const savedRevision = await AiEstimatorKnowledgeRevisionModel.findById(line.draftRevisionId).lean();
+    const draft = (await api.updateMaterialSpecifications(admin, materialTypeId, {
+      action: "save_draft", expectedVersion: 0, fields: [{ id: "bagged", label: "Bagged", kind: "boolean", required: false }]
+    })).items[0]!;
+    const command = { expectedName: "Cement", newName: "Concrete products" };
+    await expect(api.updateMaterialTypeLabel(procurement, materialTypeId, command)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(api.updateMaterialTypeLabel(admin, value.brandId!, { ...command, expectedName: "Acme" })).rejects.toMatchObject({ code: "MATERIAL_TYPE_NOT_FOUND" });
+    await expect(api.updateMaterialTypeLabel(admin, materialTypeId, { ...command, newName: "dry  PRODUCTS" })).rejects
+      .toMatchObject({ code: "MATERIAL_OPTION_NAME_IN_USE" });
+    const attempts = await Promise.allSettled([api.updateMaterialTypeLabel(admin, materialTypeId, command),
+      api.updateMaterialTypeLabel(admin, materialTypeId, { ...command, newName: "Cementitious products" })]);
+    const winner = attempts.find(result => result.status === "fulfilled")?.value;
+    expect(winner).toMatchObject({ id: materialTypeId, kind: "material_type" });
+    expect(attempts.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "MATERIAL_TYPE_LABEL_CONFLICT" } });
+    expect((await api.listMaterialOptions(procurement, "material_type", undefined, true)).items).toEqual(expect.arrayContaining([winner, existing]));
+    expect(await AiEstimatorKnowledgeRevisionModel.findById(line.draftRevisionId).lean()).toEqual(savedRevision);
+    expect((await api.listMaterialSpecifications(admin, materialTypeId)).items).toEqual([draft]);
+    expect(await AuditEventModel.countDocuments({ entityType: "ai_estimator_knowledge_material_option", entityId: materialTypeId,
+      action: "ai_estimator_knowledge_material_configuration_updated" })).toBe(1);
+  });
+
+  it("validates typed rows against their own pin, preserves legacy rows, and requires complete values at activation", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Typed and legacy" });
+    const value = await completeMaterial(api);
+    const materialTypeId = value.materialTypeId!;
+    const save = (operation: "add" | "update", id: string, details: typeof value) =>
+      api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+        category: "material", expectedVersion: line.version, itemChange: { operation, id, value: details }
+      });
+    line = await save("add", "legacy-row", value);
+    const draft = (await api.updateMaterialSpecifications(admin, materialTypeId, { action: "save_draft", expectedVersion: 0,
+      fields: [{ id: "width", label: "Width", kind: "decimal", required: true, minimum: "1", maximum: "12.5", unit: "cm" }] })).items[0]!;
+    await api.updateMaterialSpecifications(admin, materialTypeId, { action: "activate", definitionId: draft.id, expectedVersion: draft.version });
+    await expect(save("add", "typed-row", value)).rejects.toMatchObject({ code: "INVALID_MATERIAL_SPECIFICATION",
+      fields: { "items.typed-row.specification.definitionId": expect.any(String) } });
+    await expect(save("add", "typed-row", { ...value, specification: { definitionId: draft.id, values: { width: "12.6" } } }))
+      .rejects.toMatchObject({ fields: { "items.typed-row.specification.values.width": expect.any(String) } });
+    line = await save("add", "typed-row", { ...value, specification: { definitionId: draft.id, values: {} } });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { category: "material", expectedVersion: line.version });
+    await expect(api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version })).rejects
+      .toMatchObject({ code: "INVALID_MATERIAL_SPECIFICATION", fields: { "specification.values.width": expect.any(String) } });
+    const revised = (await api.updateMaterialSpecifications(admin, materialTypeId, { action: "save_draft", expectedVersion: 0,
+      fields: [{ id: "width", label: "Size confirmed", kind: "boolean", required: true }] })).items[0]!;
+    await api.updateMaterialSpecifications(admin, materialTypeId, { action: "activate", definitionId: revised.id, expectedVersion: revised.version });
+    const typed = { ...value, specification: { definitionId: draft.id, values: { width: "5.50" } },
+      packQuantity: { quantity: "2.500", unit: "kg" } };
+    await expect(save("add", "new-old-pin", typed)).rejects.toMatchObject({ code: "INVALID_MATERIAL_SPECIFICATION" });
+    line = await save("update", "typed-row", typed);
+    line = await save("update", "legacy-row", { ...value, description: "Edited legacy" });
+    const active = await api.activate(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version });
+    expect(active.activeRevision?.materialItems).toEqual([
+      { ...value, id: "legacy-row", description: "Edited legacy" },
+      { ...typed, id: "typed-row", specification: { definitionId: draft.id, values: { width: "5.5" } },
+        packQuantity: { quantity: "2.5", unit: "kg" } }
+    ]);
+    const secondBrand = await api.createMaterialOption(admin, { kind: "brand", name: "Second typed brand" });
+    const { brandId, materialTypeId: _type, pricePaise: _price, ...editedItemDetails } = typed;
+    const grouped = await api.updateMaterialConfiguration(procurement, active.mainLineId, active.activeRevisionId!, {
+      category: "material", expectedVersion: active.version, brandSelection: { materialTypeId, editedItemId: "typed-row",
+        brandIds: [brandId!, secondBrand.id], editedItemDetails,
+        newItemDetails: { ...editedItemDetails, specification: { definitionId: revised.id, values: { width: false } } } }
+    }, true);
+    expect(grouped.activeRevision?.materialItems).toEqual(active.activeRevision?.materialItems);
+    const edited = grouped.draftRevision?.materialItems?.find(row => row.id === "typed-row");
+    const added = grouped.draftRevision?.materialItems?.find(row => row.brandId === secondBrand.id);
+    expect(edited).toMatchObject({ specification: { definitionId: draft.id, values: { width: "5.5" } },
+      materialGroupId: expect.any(String), pricePaise: value.pricePaise });
+    expect(added).toMatchObject({ specification: { definitionId: revised.id, values: { width: false } }, materialGroupId: edited?.materialGroupId });
+  });
+
+  it("applies workbook rows within the caller's transaction and leaves preview and failed batches side-effect free", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Workbook catalogue edits" });
+    const value = await completeMaterial(api);
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      category: "material", expectedVersion: line.version, itemChange: { operation: "add", id: "existing", value }
+    });
+    const { pricePaise, ...withoutPrice } = value;
+    const input = { expectedVersion: line.version, itemChanges: [
+      { operation: "update" as const, id: "existing", value: { ...withoutPrice, description: "Revised" } },
+      { operation: "add" as const, id: "new-row", value: { ...withoutPrice, packSize: "New pack" } }
+    ] };
+    await api.validateMaterialConfigurationBatch(procurement, line.mainLineId, line.draftRevisionId!, input);
+    expect(await AiEstimatorKnowledgeMaterialOptionModel.countDocuments({ name: "New pack" })).toBe(0);
+    const apply = (command = input, abort = false) => mongoose.connection.transaction(async session => {
+      await api.saveMaterialConfigurationBatchInSession(procurement, line.mainLineId, line.draftRevisionId!, command, session);
+      if (abort) throw new Error("Receipt write failed");
+    });
+    const invalid = { ...input, itemChanges: [input.itemChanges[0]!, {
+      ...input.itemChanges[1]!, value: { ...input.itemChanges[1]!.value, brandId: "missing" }
+    }] };
+    await expect(apply(invalid)).rejects.toMatchObject({ fields: { "items.new-row.brandId": "Option is unavailable." } });
+    await expect(apply(input, true)).rejects.toThrow("Receipt write failed");
+    expect(await api.getItem(admin, line.mainLineId)).toEqual(line);
+    expect(await AiEstimatorKnowledgeMaterialOptionModel.countDocuments({ name: "New pack" })).toBe(0);
+    await apply();
+    const saved = await api.getItem(admin, line.mainLineId);
+    expect(saved.version).toBe(line.version + 1);
+    expect(saved.draftRevision?.materialItems).toEqual([
+      { ...value, id: "existing", description: "Revised", pricePaise },
+      { ...withoutPrice, id: "new-row", packSize: "New pack" }
+    ]);
+    await expect(apply()).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+  });
+
+  it("saves Work consumption through administrator authority and preserves it across regular material edits", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Material consumption" });
+    const value = await completeMaterial(api);
+    const workUomId = "uom-area";
+    await AiEstimatorKnowledgeUomModel.create({ _id: workUomId, code: "SQFT", name: "Square feet", decimalScale: 3,
+      displayOrder: 0, status: "active", createdById: admin.id, updatedById: admin.id });
+    const overview = await api.getSection(admin, line.mainLineId, line.draftRevisionId!, "overview");
+    const updated = await api.updateSection(admin, line.mainLineId, line.draftRevisionId!, "overview", {
+      expectedVersion: overview.version, expectedAggregateVersion: line.version, payload: { uomId: workUomId }
+    });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      category: "material", expectedVersion: updated.aggregateVersion, itemChange: { operation: "add", id: "mapped",
+        value: { ...value, packQuantity: { quantity: "12.5", unit: "kg" } } }
+    });
+    const consumption = { workUomId, materialUnit: "kg", unitsPerWorkUnit: "0.3750" };
+    const save = (actor: PublicUser, next: typeof consumption | null, expectedVersion = line.version) =>
+      api.saveMaterialConsumption(actor, line.mainLineId, line.draftRevisionId!, "mapped", { expectedVersion, consumption: next });
+    await expect(save(procurement, consumption)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(save(admin, { ...consumption, workUomId: "uom-unrelated" })).rejects.toMatchObject({ code: "INVALID_MATERIAL_WORK_UOM" });
+    await expect(save(admin, { ...consumption, materialUnit: "lb" })).rejects.toMatchObject({ code: "MATERIAL_CONSUMPTION_UNIT_MISMATCH" });
+    const originalVersion = line.version;
+    line = await save(admin, consumption);
+    expect(line.draftRevision).toMatchObject({ category: "work", materialItems: [ {
+      id: "mapped", pricePaise: 50123, consumption: { ...consumption, unitsPerWorkUnit: "0.375" }
+    }] });
+    await expect(save(admin, null, originalVersion)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    const { pricePaise: _price, ...details } = value;
+    const common = { category: "material" as const, expectedVersion: line.version };
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      ...common, itemChange: { operation: "update", id: "mapped", value: { ...details, consumption } as typeof details }
+    })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    line = await api.updateMaterialConfiguration(procurement, line.mainLineId, line.draftRevisionId!, {
+      ...common, itemChange: { operation: "update", id: "mapped", value: { ...details, description: "Edited material" } }
+    }, true);
+    expect(line.draftRevision?.materialItems?.[0]).toMatchObject({ description: "Edited material", pricePaise: 50123,
+      consumption: { ...consumption, unitsPerWorkUnit: "0.375" } });
+    const otherBrand = await api.createMaterialOption(admin, { kind: "brand", name: "Other material brand" });
+    for (const actor of [admin, procurement]) {
+      await expect(api.updateMaterialConfiguration(actor, line.mainLineId, line.draftRevisionId!, {
+        category: "material", expectedVersion: line.version, itemChange: { operation: "update", id: "mapped",
+          value: { ...details, brandId: otherBrand.id } }
+      }, actor.role === "procurement")).rejects.toMatchObject({ code: "MATERIAL_CONSUMPTION_IN_USE" });
+      await expect(api.updateMaterialConfiguration(actor, line.mainLineId, line.draftRevisionId!, {
+        category: "material", expectedVersion: line.version, itemChange: { operation: "remove", id: "mapped" }
+      }, actor.role === "procurement")).rejects.toMatchObject({ code: "MATERIAL_CONSUMPTION_IN_USE" });
+    }
+    await expect(api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      category: "material", expectedVersion: line.version, brandSelection: { materialTypeId: value.materialTypeId!, brandIds: [] }
+    })).rejects.toMatchObject({ code: "MATERIAL_CONSUMPTION_IN_USE" });
+    line = await save(admin, null);
+    expect(line.draftRevision?.materialItems?.[0]?.consumption).toBeUndefined();
   });
 
   it("normalizes legacy rows without writes and never resurrects a removed legacy item", async () => {

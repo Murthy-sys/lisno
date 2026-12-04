@@ -214,6 +214,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
             uomId: String(uom._id), uomCode: String(uom.code), uomName: String(uom.name),
             quantityMilliUnits: boqLine.quantityMilliUnits, unitPricePaise: quote.unitPricePaise,
             gstBasisPoints: quote.gstBasisPoints, description: boqLine.description,
+            ...(boqLine.materialRequirements?.length ? { materialRequirements: boqLine.materialRequirements } : {}),
             ...(lineTerms?.scopeType ? { scopeType: lineTerms.scopeType } : {}),
             ...(lineTerms?.targetDate ? { targetDate: lineTerms.targetDate } : {}),
             ...(lineTerms?.deliveryLocation ? { deliveryLocation: lineTerms.deliveryLocation } : {}), ...amount });

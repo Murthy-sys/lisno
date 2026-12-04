@@ -1,3 +1,4 @@
+import { vendorMaterialRequirements } from "../domain/material-demand.js";
 import { readExecutionPriorityDeadline } from "./execution-priority-deadlines.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
@@ -94,6 +95,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   const order = await executionCached(cache, `order:${assignment.orderId}:${assignment.projectId}:${assignment.vendorId}`, async () => ProjectPurchaseOrderModel.findOne({ _id: assignment.orderId, projectId: assignment.projectId, vendorId: assignment.vendorId }).session(session).lean()) as ExecutionRow | null;
   const revision = await executionCached(cache, `revision:${assignment.orderId}:${assignment.orderRevision}:${assignment.projectId}:${assignment.vendorId}`, async () => ProjectPurchaseOrderRevisionModel.findOne({ orderId: assignment.orderId, revision: assignment.orderRevision, projectId: assignment.projectId, vendorId: assignment.vendorId }).session(session).lean()) as ExecutionRow | null;
   const issuedLine = revision?.lines?.find((line: ExecutionRow) => line.id === assignment.lineId && line.procurementItemId === assignment.procurementItemId && line.sourceLineItemKey === assignment.sourceLineItemKey);
+  const materialRequirements = vendorMaterialRequirements(issuedLine?.materialRequirements);
   let estimateLines: ExecutionRow[] = [];
   if (assignment.estimateReviewRoundId) {
     const round = await executionCached(cache, `estimate-round:${assignment.estimateReviewRoundId}:${assignment.estimateId}:${assignment.estimateVersion}`, async () => EstimateClientReviewRoundModel.findOne({ _id: assignment.estimateReviewRoundId, estimateId: assignment.estimateId, estimateVersion: assignment.estimateVersion }).session(session).lean()) as ExecutionRow | null;
@@ -159,6 +161,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule) || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
   if (!siteManager && nextOwner === "site_manager") nextOwner = "super_admin";
   return {
+    ...(materialRequirements?.length ? { materialRequirements } : {}),
     id: String(assignment._id), projectId: assignment.projectId, projectName: project?.name ?? assignment.projectId, ...(includeProjectNumber ? { projectNumber } : {}), vendorId: assignment.vendorId, vendorName: vendor?.name ?? order?.vendorName ?? assignment.vendorId,
     orderId: assignment.orderId, orderNumber: revision?.orderNumber ?? order?.orderNumber ?? assignment.orderId, orderRevision: assignment.orderRevision, lineId: assignment.lineId, sourceLineItemKey: assignment.sourceLineItemKey,
     itemName: assignment.itemName, roomName: assignment.roomName, description: assignment.description, scopeType: assignment.scopeType ?? null,

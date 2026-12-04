@@ -1,3 +1,4 @@
+import { readProjectMaterialDemand } from "../services/project-material-demand.service.js";
 import { quotationSnapshotDigest } from "../services/quotation-digest.js";
 import { currentFurnitureVisitQuote } from "../services/furniture-visit-quotation.service.js";
 import { projectFurnitureVisitFee } from "../domain/furniture-visit-fee.js";
@@ -330,7 +331,8 @@ export function createEstimatesRouter(
   publication: EstimatePublicationService,
   decisions: EstimateDecisionService,
   reviews: EstimateClientReviewService,
-  revisions: EstimateRevisionsService
+  revisions: EstimateRevisionsService,
+  materialEngineEnabled = false
 ): Router {
   const router = Router(); const protectedRoute = authenticate(auth);
   router.get("/estimates/:estimateId/revisions", protectedRoute, requireOperation("GET /estimates/:estimateId/revisions"), async (req, res, next) => {
@@ -469,7 +471,16 @@ export function createEstimatesRouter(
     const canChangePricingMode = canChangeEstimatePricingMode(actor, estimate, project);
     const feeQuote = await currentFurnitureVisitQuote(estimate, quotationApproval);
     const displayedEstimate = feeQuote ? projectFurnitureVisitFee(estimate) : estimate;
+    const materialDemand = materialEngineEnabled && includeDesignerRemovalEligibility &&
+      isEditableEstimateStatus(estimate.status) && Array.isArray(value?.lineItems)
+      ? await readProjectMaterialDemand(typeof estimate.projectId === "string" ? estimate.projectId : null, String(estimate.id),
+        value.lineItems.flatMap((line: Record<string, unknown>) => line.included === true && typeof line.id === "string" &&
+          typeof line.mainLineId === "string" && (typeof line.quantity === "number" || typeof line.quantity === "string")
+          ? [{ sourceLineItemKey: line.id, mainLineId: line.mainLineId, quantity: String(line.quantity),
+              workUomId: typeof line.uomId === "string" ? line.uomId : null }] : []))
+      : null;
     return presentEstimateInHouseResponse({ ...displayedEstimate,
+      ...(materialDemand?.size ? { materialDemandByLine: Object.fromEntries(materialDemand) } : {}),
       ...(feeQuote ? { currentFurnitureVisitQuote: { sourceReviewRoundId: feeQuote.sourceReviewRoundId, estimateVersion: feeQuote.estimateVersion, snapshot: feeQuote.snapshot } } : {}),
       ...(designerRemovableLineIds === undefined ? {} : { designerRemovableLineIds }),
       ...(salesRequest && (salesRequest.salesId === actor.id || salesRequest.designerId === actor.id)

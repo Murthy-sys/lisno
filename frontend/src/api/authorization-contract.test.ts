@@ -88,9 +88,20 @@ const projectFinancePermissions = [
   "finance.entry.create"
 ] as const;
 
-const procurementPermissions = [
+const materialConfigurationPermissions = [
   "procurement.material_configuration.read",
   "procurement.material_configuration.manage",
+  "procurement.material_configuration.specifications.read",
+  "procurement.material_configuration.specifications.manage",
+  "procurement.material_configuration.consumption.manage",
+  "procurement.material_configuration.vendor_prices.manage",
+  "procurement.material_configuration.workbook.export",
+  "procurement.material_configuration.workbook.preview",
+  "procurement.material_configuration.workbook.apply"
+] as const;
+const procurementPermissions = [
+  ...materialConfigurationPermissions,
+  "procurement.dashboard.read",
   "procurement.workspace.read",
   "procurement.expense.create",
   "procurement.document.read"
@@ -125,9 +136,9 @@ describe("frontend authorization contract", () => {
     );
   });
 
-  it("publishes all 255 unique permissions in canonical order", () => {
-    expect(PERMISSION_CODES).toHaveLength(255);
-    expect(new Set(PERMISSION_CODES)).toHaveLength(255);
+  it("publishes all 269 unique permissions in canonical order", () => {
+    expect(PERMISSION_CODES).toHaveLength(269);
+    expect(new Set(PERMISSION_CODES)).toHaveLength(269);
     expect(PERMISSION_CODES.slice(0, 4)).toEqual([
       "estimation.custom_costing.read", "estimation.custom_costing.manage",
       "design.custom_costing.read", "design.custom_costing.decide"
@@ -156,7 +167,7 @@ describe("frontend authorization contract", () => {
       ...invitationPermissions,
       "access_request.create"
     ]);
-    expect(historicalPermissionCodes.slice(-67)).toEqual([
+    const canonicalSuffix = [
       "access_request.review.read",
       "access_request.review.decide",
       "project_access_grant.revoke",
@@ -200,7 +211,8 @@ describe("frontend authorization contract", () => {
       "procurement.vendor_induction.manage",
       "procurement.vendor_induction.request",
       "procurement.vendor_induction.review"
-    ]);
+    ];
+    expect(historicalPermissionCodes.slice(-canonicalSuffix.length)).toEqual(canonicalSuffix);
     expect(PERMISSION_CODES.at(-1)).toBe(
       "procurement.vendor_induction.review"
     );
@@ -224,6 +236,11 @@ describe("frontend authorization contract", () => {
         projectFinancePermissions.includes(permission as never)
       )
     ).toEqual(projectFinancePermissions);
+  });
+
+  it("includes the scoped material specification, consumption, pricing and workbook operations", () => {
+    expect(PERMISSION_CODES.filter(permission => permission.startsWith("procurement.material_configuration.")))
+      .toEqual(materialConfigurationPermissions);
   });
 
   it("keeps the protected frontend registry at exactly 56 routes", () => {

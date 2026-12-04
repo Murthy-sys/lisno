@@ -241,6 +241,18 @@ describe("Material saved items", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(server.draftRevision?.materialItems).toEqual([rowB]); expect(screen.getByText("1 item")).toBeInTheDocument();
   });
+
+  it("shows the consumption guard when a mapped item cannot be removed", async () => {
+    const user = userEvent.setup();
+    setup(itemFor({}, [{ ...rowA, consumption: { workUomId: "sq-ft", unitsPerWorkUnit: "1", materialUnit: "kg" } }]));
+    const message = "Remove the Work consumption mapping before changing or removing this Material item.";
+    vi.mocked(api.updateKnowledgeMaterialConfiguration).mockRejectedValueOnce(new ApiError(409, "MATERIAL_CONSUMPTION_IN_USE", message));
+    await user.click(screen.getByRole("button", { name: "Remove Laminate ABC (1)" }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    await user.click(dialog.getByRole("button", { name: "Remove item" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+    expect(within(savedTable()).getByRole("row", { name: /Laminate ABC/ })).toBeInTheDocument();
+  });
   it("renders legacy single items readonly; explicit empty list never resurrects legacy data", async () => {
     const user = userEvent.setup(); const panel = setup(itemFor(rowA), false); await screen.findByText("Brand ABC");
     expect(screen.getByText("1 item")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();

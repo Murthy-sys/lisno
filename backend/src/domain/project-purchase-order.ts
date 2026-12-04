@@ -1,3 +1,4 @@
+import type { MaterialDemandSnapshot } from "./material-demand.js";
 import { z } from "zod";
 import { MAX_FINANCE_AMOUNT_PAISE } from "./project-finance.js";
 
@@ -78,6 +79,7 @@ export type PurchaseOrderQuery = z.infer<typeof purchaseOrderQuerySchema>;
 export type PurchaseOrderStatus = "draft" | "pending_approval" | "changes_requested" | "rejected" | "ready_to_issue" | "approved" | "cancelled";
 
 export interface ApprovedPurchaseOrderLine extends Omit<PurchaseOrderLineInput, "scopeType" | "targetDate" | "deliveryLocation"> {
+  materialRequirements?: readonly MaterialDemandSnapshot[];
   scopeType?: PurchaseOrderLineInput["scopeType"];
   targetDate?: string;
   deliveryLocation?: string;

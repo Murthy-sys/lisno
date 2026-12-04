@@ -1,3 +1,6 @@
+import { createKnowledgeContentDigest } from "../domain/ai-estimator-knowledge.js";
+import { vendorMaterialRequirements } from "../domain/material-demand.js";
+import { readProjectMaterialDemand } from "./project-material-demand.service.js";
 import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { reconcileProcurementBasketSource, type ProcurementBasketReconciliationInput } from "./procurement-basket-reconciliation.service.js";
 import type { EstimationPreparationSource } from "../domain/estimation-lifecycle.js";
@@ -90,7 +93,8 @@ export interface ProcurementBasketPublicBoqDto {
   projectName: string; basketName: string; expiresAt: string;
   lines: Array<{ id: string; description: string; quantityMilliUnits: number; uomCode: string;
     approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null;
-    scopeType?: string; targetDate?: string; deliveryLocation?: string }>;
+    scopeType?: string; targetDate?: string; deliveryLocation?: string;
+    materialRequirements?: ReturnType<typeof vendorMaterialRequirements> }>;
 }
 
 export interface ProcurementBasketBoqHistoryPageDto {
@@ -264,9 +268,28 @@ export async function fenceBasketConfiguration(projectId: string, basketId: stri
 }
 
 export function createProcurementBasketEnquiryService({ audit, mailer,
-  vendorBoqPublicUrl = "http://localhost:5173/vendor-boq", now = () => new Date() }: {
-  audit: AuditService; mailer: ProcurementBasketBoqMailer; vendorBoqPublicUrl?: string; now?: () => Date
+  vendorBoqPublicUrl = "http://localhost:5173/vendor-boq", materialEngineEnabled = false, now = () => new Date() }: {
+  audit: AuditService; mailer: ProcurementBasketBoqMailer; vendorBoqPublicUrl?: string; materialEngineEnabled?: boolean; now?: () => Date
 }): ProcurementBasketEnquiryService {
+  async function withMaterialRequirements(projectId: string, estimateId: string, lines: ProcurementBasketBoqLine[],
+    session: ClientSession, requireActive = false) {
+    if (!materialEngineEnabled) return lines;
+    const match = await readProjectMaterialDemand(projectId, estimateId, lines.map(line => ({
+      sourceLineItemKey: line.sourceLineItemKey, mainLineId: line.mainLineId,
+      quantity: line.approvedQuantity, workUomId: line.uomId
+    })), session, { requireActive });
+    const projected = lines.map(line => {
+      const material = match.get(line.sourceLineItemKey);
+      if (requireActive && material?.issues.length) {
+        tenderConflict("PROCUREMENT_BASKET_MATERIAL_SCOPE_UNREADY", `${line.description}: ${material.issues[0]}`);
+      }
+      return material?.snapshots.length ? { ...line, materialRequirements: material.snapshots } : line;
+    });
+    if (Buffer.byteLength(JSON.stringify(projected), "utf8") > 8 * 1024 * 1024) {
+      tenderConflict("PROCUREMENT_BASKET_MATERIAL_SCOPE_LIMIT", "The BOQ material specifications exceed the supported size.");
+    }
+    return projected;
+  }
   const get = (actor: PublicUser, projectId: string, basketId: string, enquiryId: string) => tenderTransaction(async session => {
     await requireBasketBuyer(actor, projectId, session);
     return enquiryDto(await getBasketEnquiry(projectId, basketId, enquiryId, session), session, now());
@@ -397,7 +420,8 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
         if (active) throw new ApiError(409, "PROCUREMENT_BASKET_ACTIVE_ENQUIRY_EXISTS",
           "Continue the existing enquiry for this basket.", { enquiryId: String(active._id) });
         const basket = await currentBasket(projectId, basketId, session, input.expectedPreparationDigest);
-        const lines = buildBasketBoqLines(basket, input.lines);
+        const lines = await withMaterialRequirements(projectId, basket.estimateSource.estimateId,
+          buildBasketBoqLines(basket, input.lines), session);
         const enquiryId = tenderId("basket-enquiry");
         await ProcurementBasketEnquiryModel.create([{ _id: enquiryId, projectId, mainBasketId: basketId, version: 1,
           status: "draft", estimateSource: basket.estimateSource, ...(basket.preparationSource ? { preparationSource: basket.preparationSource } : {}), preparationDigest: basket.preparationDigest,
@@ -425,7 +449,8 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
         if (!["draft", "sent"].includes(enquiry.status) || enquiry.version !== input.expectedVersion)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed. Reload before editing it.");
         const basket = await currentBasket(projectId, basketId, session, input.expectedPreparationDigest);
-        const lines = buildBasketBoqLines(basket, input.lines, enquiry.draftLines as ProcurementBasketBoqLine[]);
+        const lines = await withMaterialRequirements(projectId, basket.estimateSource.estimateId,
+          buildBasketBoqLines(basket, input.lines, enquiry.draftLines as ProcurementBasketBoqLine[]), session);
         if (enquiry.currentBoqRevisionId) {
           await ProcurementBasketInvitationModel.updateMany({ enquiryId, status: { $in: ["pending", "sent"] } },
             { $set: { status: "superseded" } }, { session });
@@ -467,7 +492,14 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
         const basket = await currentBasket(projectId, basketId, session, input.expectedPreparationDigest);
         if (basket.preparationDigest !== enquiry.preparationDigest)
           tenderConflict("PROCUREMENT_BASKET_SOURCE_CHANGED", "The source changed after this BOQ draft was saved. Review it again.");
-        const lines = buildBasketBoqLines(basket, enquiry.draftLines as ProcurementBasketBoqLine[], enquiry.draftLines as ProcurementBasketBoqLine[]);
+        const draftLines = enquiry.draftLines as ProcurementBasketBoqLine[];
+        const lines = await withMaterialRequirements(projectId, basket.estimateSource.estimateId,
+          buildBasketBoqLines(basket, draftLines, draftLines), session, true);
+        const demandByLine = (scope: ProcurementBasketBoqLine[]) => Object.fromEntries(
+          scope.flatMap(line => line.materialRequirements?.length ? [[line.sourceLineItemKey, line.materialRequirements]] : []));
+        if (createKnowledgeContentDigest(demandByLine(lines)) !== createKnowledgeContentDigest(demandByLine(draftLines))) {
+          tenderConflict("PROCUREMENT_BASKET_MATERIAL_SCOPE_CHANGED", "Material requirements changed. Review and save the BOQ again.");
+        }
         await assertBasketSourceUnreserved(projectId, lines.map(line => line.sourceLineItemKey), session, enquiryId);
         const candidates = [];
         for (const candidate of await selectedBasketVendors(input.selection ?? { kind: "vendors", vendorIds: input.vendorIds ?? [] },
@@ -805,6 +837,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
             quantityMilliUnits: line.quantityMilliUnits, uomCode: line.uomCode,
             approvedQuantity: line.approvedQuantity, approvedUnit: line.approvedUnit ?? null,
             approvedQuoteAmountPaise: line.approvedQuoteAmountPaise ?? null,
+            ...(line.materialRequirements?.length ? { materialRequirements: vendorMaterialRequirements(line.materialRequirements) } : {}),
             ...(line.scopeType ? { scopeType: line.scopeType } : {}),
             ...(line.targetDate ? { targetDate: line.targetDate } : {}),
             ...(line.deliveryLocation ? { deliveryLocation: line.deliveryLocation } : {}) })) };
