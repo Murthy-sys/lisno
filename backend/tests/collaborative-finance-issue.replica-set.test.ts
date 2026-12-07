@@ -10,6 +10,7 @@ import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
 import { ProjectFinanceBucketModel } from "../src/models/ProjectFinanceBucket.js";
 import { ProjectFinanceBaselineRevisionModel } from "../src/models/ProjectFinanceBaselineRevision.js";
+import { ClientSignoffPaymentReceiptModel } from "../src/models/ClientSignoffPaymentReceipt.js";
 import { QuotationDesignHandoffModel } from "../src/models/QuotationDesignHandoff.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
 import { ProjectPurchaseOrderModel } from "../src/models/ProjectPurchaseOrder.js";
@@ -23,10 +24,19 @@ import { assertProjectWorkOrderIssueEligible, projectWorkOrderIssueReadiness } f
 import { mongoSuperAdminDashboardOverview, mongoSuperAdminDashboardProjects } from "../src/repositories/super-admin-dashboard.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
+import { createSignoffPaymentsService } from "../src/services/signoff-payments.service.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 
 const at = new Date("2026-10-13T10:00:00Z");
 const actor = { id: "collab-finance-super", name: "Synthetic Admin", role: "super_admin", email: "finance-super@example.test" } as const;
+const client = { id: "synthetic-client", role: "client" } as const;
+const noReceiptFileAccess = async () => { throw new Error("Reading payment balances does not access receipt files."); };
+function paymentsService() {
+  return createSignoffPaymentsService({
+    save: noReceiptFileAccess, saveGenerated: noReceiptFileAccess, read: noReceiptFileAccess,
+    delete: noReceiptFileAccess, open: noReceiptFileAccess
+  }, createAuditService(createMongoRepository()));
+}
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 beforeAll(async () => {
   replica = await startMongoReplicaSet("collaborative-finance-issue");
@@ -169,6 +179,17 @@ describe("final finance source and work-order gate", () => {
   it("binds v3 quotation and later drawings separately, preserving two unequal project baselines on repricing", async () => {
     await fixture("quote-alpha", 1000, 1500, false, at, 3);
     await fixture("quote-beta", 2300, 3100, false, at, 3);
+    await UserModel.collection.insertOne({ _id: client.id, name: "Synthetic Client", role: client.role, active: true, deletedAt: null } as never);
+    const payments = paymentsService();
+    for (const [projectId, amountPaise] of [["quote-alpha", 42_000], ["quote-beta", 91_000]] as const) {
+      await ClientSignoffPaymentReceiptModel.create({
+        _id: `${projectId}-receipt`, projectId, signerId: client.id, sourceDigest: `${projectId}-payment-source`,
+        amountPaise, method: "upi", paidOn: "2026-10-13", reference: projectId, referenceKey: projectId,
+        fileName: "synthetic.png", mimeType: "image/png", fileHash: projectId, storageReference: `${projectId}-file`,
+        status: "verified", submittedAt: at, decidedAt: at, decidedById: actor.id
+      });
+    }
+    const receipts = await ClientSignoffPaymentReceiptModel.find().sort({ _id: 1 }).lean();
     const finance = createProjectFinanceService({ now: () => at });
     const page = await finance.listProjects(actor, { limit: 20, offset: 0 });
     expect(page.summary).toMatchObject({ projectCount: 2, approvedSubtotalPaise: 460000, approvedContractTotalPaise: 460000 });
@@ -183,19 +204,52 @@ describe("final finance source and work-order gate", () => {
     }
     expect(await QuotationDesignHandoffModel.countDocuments()).toBe(2);
     const id = "quote-alpha";
+    const recordCost = {
+      type: "overhead" as const, category: "Site overhead", amountPaise: 6500, incurredAt: at.toISOString(),
+      description: "Existing project expense", idempotencyKey: "quote-alpha-cost"
+    };
+    await finance.postEntry(actor, id, recordCost);
+    const ledgerBefore = await finance.listEntries(actor, id, { limit: 10, offset: 0 });
+    const baselineBefore = await ProjectFinanceBucketModel.findOne({ projectId: id }).lean();
+    const expectOriginalMoney = async () => {
+      expect(await payments.read(client, id)).toMatchObject({ totalPaise: 150_000, paidPaise: 42_000, outstandingPaise: 108_000, canSubmit: false });
+      expect(await payments.read(client, "quote-beta")).toMatchObject({ totalPaise: 310_000, paidPaise: 91_000, outstandingPaise: 219_000 });
+      expect(await finance.getBucket(actor, id)).toMatchObject({ approvedContractTotalPaise: 150_000, quotationReplacementPending: true, overheadPaise: 6500 });
+      expect((await finance.listProjects(actor, { limit: 20, offset: 0 })).summary).toMatchObject({ projectCount: 2, approvedContractTotalPaise: 460_000 });
+      expect(await finance.listEntries(actor, id, { limit: 10, offset: 0 })).toEqual(ledgerBefore);
+      expect(await ProjectFinanceBucketModel.findOne({ projectId: id }).lean()).toEqual(baselineBefore);
+    };
     await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { "estimation.editClosedAt": null, "estimation.status": "draft", "estimation.pricedRevision": 3,
       subtotal: 1800, total: 1800, subtotalPaise: 180000, totalPaise: 180000 } });
     expect(await projectWorkOrderIssueReadiness(id)).toMatchObject({ required: true, canIssue: false });
     expect(await ProjectFinanceBucketModel.findOne({ projectId: id }).lean()).toMatchObject({ effectiveBaseline: { approvedSubtotalPaise: 150000 } });
+    await expectOriginalMoney();
+    await expect(finance.postEntry(actor, id, { ...recordCost, idempotencyKey: "blocked-during-revision" })).rejects.toMatchObject({ status: 404 });
     const revisedSnapshot = { propertyType: "2BHK", rooms: [], scopes: [], subtotal: 1800, gst: 0, total: 1800,
       subtotalPaise: 180000, gstPaise: 0, totalPaise: 180000, lineItems: [] };
+    const workingEstimate = (await EstimateModel.findById(`${id}-estimate`).lean())!;
+    await EstimateClientReviewRoundModel.collection.insertOne({ _id: `${id}-pending`, estimateId: `${id}-estimate`, projectId: id,
+      leadId: `${id}-lead`, phase: "post", estimateVersion: 26, status: "pending", decision: null,
+      workflowVersion: 3, requirementsVersion: 0, pricedRevision: 3, designScopeRevision: 1, submittedById: workingEstimate.designPlanDesignerId,
+      sourceDigest: quotationSnapshotDigest(revisedSnapshot), estimateSnapshot: revisedSnapshot } as never);
+    await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { version: 26, "estimation.status": "sent_to_client",
+      "estimation.pendingReviewRoundId": `${id}-pending` } });
+    await expectOriginalMoney();
+    await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { status: "sent_to_client" } });
+    await expectOriginalMoney();
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${id}-pending` as never },
+      { $set: { status: "changes_requested", decision: "request_changes", decisionSource: "client_portal",
+        decidedById: client.id, decidedAt: at } });
+    await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { version: 27, status: "client_approved", "estimation.status": "client_changes_requested",
+      "estimation.pendingReviewRoundId": null } });
+    await expectOriginalMoney();
     await EstimateClientReviewRoundModel.collection.insertOne({ _id: `${id}-revised`, estimateId: `${id}-estimate`, projectId: id,
-      leadId: `${id}-lead`, phase: "post", estimateVersion: 26, status: "approved", decision: "approve", decidedById: "synthetic-client",
+      leadId: `${id}-lead`, phase: "post", estimateVersion: 28, status: "approved", decision: "approve", decidedById: "synthetic-client",
       workflowVersion: 3, requirementsVersion: 0, pricedRevision: 3, designScopeRevision: 1, submittedById: "designer",
       designReviewRoundId: null, designPlanVersion: null, sourceDigest: quotationSnapshotDigest(revisedSnapshot),
       decisionSource: "client_portal", decidedAt: at, estimateSnapshot: revisedSnapshot } as never);
-    await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { version: 27, "estimation.status": "client_approved", "estimation.editClosedAt": at.toISOString(),
-      "estimation.finalApproval.reviewRoundId": `${id}-revised`, "estimation.finalApproval.estimateVersion": 26 } });
+    await EstimateModel.updateOne({ _id: `${id}-estimate` }, { $set: { version: 29, "estimation.status": "client_approved", "estimation.editClosedAt": at.toISOString(),
+      "estimation.finalApproval.reviewRoundId": `${id}-revised`, "estimation.finalApproval.estimateVersion": 28 } });
     await mongoose.connection.transaction(async session => {
       await syncCollaborativeFinanceBaseline(`${id}-estimate`, session);
       const estimate = (await EstimateModel.findById(`${id}-estimate`).session(session).lean())!;
@@ -207,7 +261,32 @@ describe("final finance source and work-order gate", () => {
     expect(await QuotationDesignHandoffModel.countDocuments({ projectId: id })).toBe(2);
     expect(await projectWorkOrderIssueReadiness(id)).toMatchObject({ canIssue: true });
     expect((await finance.listProjects(actor, { limit: 20, offset: 0 })).summary).toMatchObject({ approvedSubtotalPaise: 490000 });
+    expect(await finance.getBucket(actor, id)).toMatchObject({ originalApprovedContractTotalPaise: 100_000,
+      approvedContractTotalPaise: 180_000, overheadPaise: 6500 });
+    expect((await finance.getBucket(actor, id)).quotationReplacementPending).toBeUndefined();
+    expect(await payments.read(client, id)).toMatchObject({ totalPaise: 180_000, paidPaise: 42_000, outstandingPaise: 138_000 });
+    expect(await payments.read(client, "quote-beta")).toMatchObject({ totalPaise: 310_000, paidPaise: 91_000, outstandingPaise: 219_000 });
+    expect(await ClientSignoffPaymentReceiptModel.find().sort({ _id: 1 }).lean()).toEqual(receipts);
+    expect(await finance.listEntries(actor, id, { limit: 10, offset: 0 })).toEqual(ledgerBefore);
   });
+
+  it("uses an initial Client approval for payable while its first replacement is pending", async () => {
+    const id = "initial-approved-payable";
+    await fixture(id, 1000, 1500, true, at, 3);
+    await UserModel.collection.insertOne({ _id: client.id, name: "Synthetic Client", role: client.role, active: true, deletedAt: null } as never);
+    const finance = createProjectFinanceService({ now: () => at });
+    const payments = paymentsService();
+    expect(await finance.getBucket(actor, id)).toMatchObject({
+      approvedContractTotalPaise: 100_000, estimateReviewRoundId: `${id}-pre`,
+      quotationReplacementPending: true, baselinePhase: "pre"
+    });
+    expect(await payments.read(client, id)).toMatchObject({ totalPaise: 100_000, outstandingPaise: 100_000, canSubmit: false });
+
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${id}-pre` as never }, { $set: { leadId: "different-lead" } });
+    await expect(finance.getBucket(actor, id)).rejects.toMatchObject({ code: "FINANCE_APPROVAL_SOURCE_CONFLICT" });
+    expect(await payments.read(client, id)).toMatchObject({ totalPaise: null, outstandingPaise: null, canSubmit: false });
+  });
+
   it("does not treat a v3 quotation approval as drawing approval or unrestricted legacy issuance", async () => {
     await fixture("quote-only", 1000, 1500, false, at, 3);
     await EstimateModel.updateOne({ _id: "quote-only-estimate" }, { $set: { designPlanStatus: "assigned", "estimation.designApproval": null,

@@ -12,6 +12,7 @@ import { Button } from "../../components/ui/Button";
 import { DownloadButton } from "../../components/ui/DownloadButton";
 import { Field, Input } from "../../components/ui/Field";
 import { LeadQuickReview } from "./LeadQuickReview";
+import { EstimateRevisionApprovals } from "./EstimateRevisionApprovals";
 import { AdminProjectInitiationDialog } from "../admin/AdminProjectInitiationDialog";
 import "../../styles/estimator-dashboard.css";
 import "./lead-workspace.css";
@@ -90,6 +91,7 @@ export function LeadDashboard() {
       <Button onClick={() => setInitiationOpen(true)}>Initiate project</Button>
     ) : undefined} />
 
+    <EstimateRevisionApprovals />
     <section className="estimator-dashboard__overview lead-workspace__overview" aria-label="Pipeline overview">
       <dl>
         <div className="lead-workspace__metric lead-workspace__metric--leads">

@@ -54,37 +54,6 @@
   font-weight: 700;
 }
 
-.client-design-flow .client-designer-card__blockers {
-  gap: 0;
-  padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-}
-
-.client-design-flow .client-designer-card__blockers h4 {
-  padding: var(--space-3);
-  background: #edf2eb;
-  color: #294f2b;
-}
-
-.client-design-flow .client-designer-card__blocker-details {
-  padding: var(--space-3);
-  font-size: var(--text-sm);
-}
-
-.client-design-flow .client-designer-card__blockers li::before {
-  inset-block-start: .3em;
-  inline-size: .85em;
-  block-size: .85em;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-}
-
-.client-design-flow .client-designer-card__note {
-  padding-inline-start: calc(16px + var(--space-2));
-  margin-block-start: var(--space-1);
-}
-
 .client-design-flow .execution-choice {
   gap: var(--space-3);
   padding-block: var(--space-3) 0;
@@ -221,15 +190,6 @@
     grid-column: 3;
     padding-inline-start: var(--space-4);
     border-inline-start: 1px solid var(--color-border);
-  }
-
-  .client-design-flow .client-designer-card__blockers {
-    grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
-  }
-
-  .client-design-flow .client-designer-card__blockers h4 {
-    display: grid;
-    align-items: center;
   }
 
   .client-design-flow .execution-choice__options {

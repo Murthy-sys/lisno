@@ -309,6 +309,7 @@ describe("DesignerDesignPlanTasksPage", () => {
       quotationApprovalSource: "initial_unchanged", currentQuotationApproval: { kind: "initial_unchanged", reviewRoundId: "pre-round", estimateVersion: 4, approvedAt: "2026-10-30T09:00:00Z" }, canEditQuotation: primary };
     const workflow = uploadWorkflow(); workflow.initialPayment = { ...workflow.initialPayment!, workflowVersion: 3, designStartedAt: "2026-10-30T10:00:00Z" };
     server.use(
+      http.get("/api/v1/leads/lead-v3/estimate/designer-draft", () => HttpResponse.json({ data: null })),
       http.get("/api/v1/designer/design-plan-tasks", () => HttpResponse.json({ data: [task] })),
       http.get("/api/v1/projects/project-1/design-workflow", () => HttpResponse.json({ data: workflow })),
       http.get("/api/v1/projects/project-1/design-team", () => HttpResponse.json({ data: { projectId: "project-1", version: 1, primary: { id: "designer-1", name: "Primary Designer" }, secondaries: [{ id: "designer-2", name: "Assistant Designer" }], candidates: [], canManage: primary, requiresReason: false } })),
@@ -327,10 +328,10 @@ describe("DesignerDesignPlanTasksPage", () => {
       await user.keyboard("{Enter}");
       const drawer = await screen.findByRole("dialog", { name: "Add / edit estimate items" });
       expect(within(drawer).getByRole("radio", { name: "Add new item" })).toBeChecked();
-      expect(within(drawer).getByRole("button", { name: "Continue" })).toBeDisabled();
+      await waitFor(() => expect(within(drawer).getByRole("button", { name: "Continue" })).toBeEnabled());
       await user.click(within(drawer).getByRole("radio", { name: "Edit existing item" }));
       expect(within(drawer).getByRole("radio", { name: "Edit existing item" })).toBeChecked();
-      await user.type(within(drawer).getByRole("textbox", { name: "Reason for the change" }), "Update the requested finish");
+      expect(within(drawer).queryByRole("textbox", { name: /reason/i })).not.toBeInTheDocument();
       expect(within(drawer).getByRole("button", { name: "Continue" })).toBeEnabled();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(drawer).not.toBeInTheDocument());
@@ -1144,7 +1145,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     renderPage();
     expect(await screen.findByRole("heading", { name: "Create and submit renders" })).toBeVisible();
     expect(screen.queryByText(/Client design approval recorded/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Designer signoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Designer sign-off" })).not.toBeInTheDocument();
     const start = screen.getByRole("button", { name: "Start render upload" });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.setup().click(start);

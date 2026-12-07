@@ -12,7 +12,7 @@ import { averageProcurementBasketBidNetPaise, compareProcurementBasketBids, proc
   type ProcurementBasketAwardDecisionInput,
   type ProcurementBasketBoqLine, type ProcurementBasketComparisonBid, type ProcurementBasketComparisonRow,
   type ProcurementBasketPaymentMilestone } from "../domain/procurement-basket-tender.js";
-import { calculateProcurementBasketBid } from "../domain/procurement-basket-tender.js";
+import { basketBidMatchesMaterialSignoff, calculateProcurementBasketBid } from "../domain/procurement-basket-tender.js";
 import { ApiError } from "../middleware/errors.js";
 import { AiEstimatorKnowledgeVendorModel } from "../models/AiEstimatorKnowledgeVendor.js";
 import { ProcurementBasketAwardApprovalModel, ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel,
@@ -579,13 +579,16 @@ async function readComparison(enquiry: TenderRow, session: ClientSession,
     try {
       const recomputed = calculateProcurementBasketBid(revision.lines as ProcurementBasketBoqLine[],
         (bid.lines as TenderRow[]).map(line => ({ boqLineId: String(line.boqLineId),
-          unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints) })));
+          unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints),
+          materialQuotes: line.materialQuotes })));
       complete = procurementBasketDigest({ boqDigest: revision.digest, vendorId: bid.vendorId,
         lines: recomputed.lines, totals: recomputed.totals }) === bid.bidDigest &&
         recomputed.totals.netPaise === Number(bid.totals.netPaise) &&
         recomputed.totals.gstPaise === Number(bid.totals.gstPaise) &&
         recomputed.totals.totalPaise === Number(bid.totals.totalPaise);
     } catch { complete = false; }
+    if (complete && !basketBidMatchesMaterialSignoff(revision.lines as ProcurementBasketBoqLine[], bid.lines, String(bid.vendorId)))
+      blockers.push("material_signoff_quote_mismatch");
     if (!complete) blockers.push("bid_scope_incomplete");
     else completeBidNetAmounts.push(Number(bid.totals.netPaise));
     lineByBid.set(String(bid._id), bidLines(bid));

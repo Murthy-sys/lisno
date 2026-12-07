@@ -22,8 +22,11 @@ import { createMongoRepository } from "../repositories/mongo.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { assertEstimateEditable, fenceCollaborativeEstimate, requireEstimateStaffActor } from "./estimate-collaboration-policy.service.js";
+import { assertNoDirectApprovedEstimateChanges } from "./estimate-existing-item-revision.service.js";
+import { hasUnreleasedDesignerDraft } from "./estimate-designer-draft-visibility.js";
 import { resolveEstimatorCatalogueLines } from "./estimator-catalogue.service.js";
 import { approvedCustomCostSelling, calculateCustomCostSelling, customCostEstimateTotals, customCostPricingContext, customCostCurrentFields, type CustomCostSource } from "./estimate-custom-costing-pricing.js";
+import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
 import { readWorkflowTimelineConfiguration } from "./workflow-timelines.service.js";
 import { readCustomCostingHistory } from "./estimate-custom-costing-history.js";
 
@@ -55,8 +58,8 @@ async function actorActive(actor: PublicUser, session?: ClientSession, personal 
   if (!await UserModel.exists({ _id: actor.id, role: actor.role, active: true, deletedAt: null }).session(session ?? null)) throw forbidden();
 }
 async function context(estimateId: string, session?: ClientSession): Promise<Context> {
-  const estimate = await EstimateModel.findById(estimateId).select("+lineItems.pmcMarginSnapshot").session(session ?? null).lean();
-  if (!estimate) throw missing();
+  const estimate = await EstimateModel.findById(estimateId).select("+lineItems.pmcMarginSnapshot +designerDraftContext").session(session ?? null).lean();
+  if (!estimate || hasUnreleasedDesignerDraft(estimate)) throw missing();
   const [lead, project, state] = await Promise.all([
     LeadModel.findOne({ _id: estimate.leadId, ownerId: estimate.ownerId }).session(session ?? null).lean(),
     estimate.projectId ? ProjectModel.findById(estimate.projectId).session(session ?? null).lean() : null,
@@ -148,9 +151,15 @@ async function currentLineReview(current: Context, line: Row, source: CustomCost
   let components: CustomCostingLine["components"] = [], blockers: string[] = [], selling: Row | null = null;
   try {
     if (!source) throw conflict("Current Main Line Configuration is unavailable.");
-    const pricing = await customCostPricingContext(estimateId, line, source, session);
-    fingerprint = pricing.fingerprint; components = pricing.components;
-    selling = await approvedCustomCostSelling(estimateId, line, pricing, session);
+    if (revisionCustomApprovalId(line)) {
+      selling = await approvedRevisionCustomSelling(estimateId, line, source, session);
+      if (selling) fingerprint = line.customCostApproval.sourceFingerprint;
+      else blockers.push("The reviewed Custom price no longer matches this item and its Configuration.");
+    } else {
+      const pricing = await customCostPricingContext(estimateId, line, source, session);
+      fingerprint = pricing.fingerprint; components = pricing.components;
+      selling = await approvedCustomCostSelling(estimateId, line, pricing, session);
+    }
   } catch (error) { if (!(error instanceof ApiError)) throw error; blockers.push(error.message); }
   const closed = customCostRoundClosed({ hasCurrentApproval: !!selling, sourceFingerprint: fingerprint,
     assignmentVersion: current.state?.assignmentVersion ?? 0, workingDecisionId: working?.decisionId ?? null,
@@ -334,6 +343,9 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         pricingMode: line.pricingMode, modeTier: pricing.modeTier, components: pricing.components.map(row => ({ id: row.id, name: row.name })),
         itemNameProvenance: "recorded", roomNameProvenance: line.roomName ? "recorded" : "unavailable"
       };
+      const lineItems = current.estimate.lineItems.map((item: Row) => item.id !== lineId ? item : { ...clearCustomCostSelling(pricedLine), ...customCostCurrentFields(source),
+        ...(selling ? { ...selling, rateSource: "designer_approved", customCostApproval: { decisionId, sourceFingerprint: pricing.fingerprint } } : {}) });
+      await assertNoDirectApprovedEstimateChanges(current.estimate, { lineItems }, session);
       await EstimateCustomCostDecisionModel.create([{ _id: decisionId, estimateId, lineId, roomId: line.roomId, mainLineId: line.mainLineId,
         assignmentVersion: current.state.assignmentVersion, lineVersion: command.expectedLineVersion + 1,
         designerId: actor.id, designerName: actor.name, action, sourceFingerprint: pricing.fingerprint, costs, selling, context: decisionContext, note,
@@ -342,8 +354,6 @@ export function createEstimateCustomCostingService(input: { audit: AuditService;
         decisionId, updatedById: actor.id, updatedAt: at };
       const nextLines = [...(current.state.lines ?? []).filter((item: Row) => item.lineId !== lineId), nextWorking];
       await EstimateCustomCostingModel.updateOne({ _id: estimateId, assignmentVersion: current.state.assignmentVersion, designerId: actor.id }, { $set: { lines: nextLines } }, { session, runValidators: true });
-      const lineItems = current.estimate.lineItems.map((item: Row) => item.id !== lineId ? item : { ...clearCustomCostSelling(pricedLine), ...customCostCurrentFields(source),
-        ...(selling ? { ...selling, rateSource: "designer_approved", customCostApproval: { decisionId, sourceFingerprint: pricing.fingerprint } } : {}) });
       const fields = customCostEstimateTotals(lineItems);
       if (quantityChanged && isCollaborativeEstimate(current.estimate)) {
         fields["estimation.designScopeRevision"] = current.estimate.estimation.designScopeRevision + 1;

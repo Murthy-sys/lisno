@@ -8,7 +8,7 @@ import { ProgressBar } from "../../components/ui/ProgressBar";
 import { DocumentPdfAction } from "../estimates/QuotationPdfViewer";
 import { useRefreshDesignWorkflow } from "../workflow/useRefreshDesignWorkflow";
 import { startDesignRenders, uploadEstimateDesign } from "./estimateDesignApi";
-import { downloadDesignerRenderPdf, sendRenderPdf } from "./renderPdfApi";
+import { downloadDesignerRenderPdf, downloadDesignerReviewedRenderPdf, sendRenderPdf } from "./renderPdfApi";
 
 type Props = {
   estimateId: string;
@@ -67,7 +67,7 @@ export function DesignerRenderPdfUpload({
 
   return <section className="estimate-design-uploads estimate-design-uploads--designer" aria-labelledby={headingId} aria-busy={refreshing || undefined}>
     <header className="estimate-design-uploads__header">
-      <h2 id={headingId}>Upload renders</h2>
+      <h2 id={headingId}>{readOnly && review && review.status !== "resend_required" ? "Submitted render" : "Upload renders"}</h2>
     </header>
     {refreshFailed ? <div role="alert"><p>The render draft could not be checked.</p>
       <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>Refresh renders</Button></div> : null}
@@ -80,10 +80,12 @@ export function DesignerRenderPdfUpload({
     </div> : review ? <div className="estimate-design-uploads__readiness">
       <p><strong>{review.filename}</strong> · {review.status === "pending" ? "Awaiting Client render review" : review.status === "approved" ? "Render review complete" : "Changes requested"}</p>
       {review.decisionNote ? <p>{review.decisionNote}</p> : null}
+      <DocumentPdfAction documentKey={review.roundId} title={review.filename} label="View render PDF" documentLabel="Submitted render PDF" fallbackFilename="render.pdf"
+        getFile={(signal) => downloadDesignerReviewedRenderPdf(review.roundId, signal)} />
     </div> : null}
     {draftReady ? <div className="estimate-design-uploads__readiness">
       <p><strong>{draft.originalFilename}</strong></p>
-      <DocumentPdfAction documentKey={draft.id} title={draft.originalFilename} label="View render PDF" documentLabel="Render PDF" fallbackFilename="render.pdf"
+      <DocumentPdfAction documentKey={draft.id} title={draft.originalFilename} label={review && review.status !== "resend_required" ? "View draft render PDF" : "View render PDF"} documentLabel="Render PDF" fallbackFilename="render.pdf"
         getFile={(signal) => downloadDesignerRenderPdf(draft.id, signal)} />
     </div> : null}
     {!readOnly ? <>

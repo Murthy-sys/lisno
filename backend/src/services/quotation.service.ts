@@ -1,3 +1,4 @@
+import { assertNoDirectApprovedEstimateChanges } from "./estimate-existing-item-revision.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals } from "./estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments } from "../domain/estimate-pmc-payment-split.js";
@@ -576,6 +577,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
             : buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
           catch { return unavailable(); }
           lineItems = pmcPayments.lineItems;
+          if (actor.role === "designer") await assertNoDirectApprovedEstimateChanges(estimate, { lineItems }, session);
           if (isDeepStrictEqual(lineItems, estimate.lineItems) &&
             isDeepStrictEqual(pmcPayments.pmcPaymentSummary, estimate.pmcPaymentSummary) &&
             Object.entries(membershipChanges).every(([key, value]) => isDeepStrictEqual(value, estimate[key]))) {

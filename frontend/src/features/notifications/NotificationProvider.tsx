@@ -9,6 +9,7 @@ import { runNotificationStream, type NotificationConnection } from "./notificati
 
 import { BasketNotificationProvider } from "./BasketNotifications";
 import { ExecutionNotificationProvider } from "./ExecutionNotifications";
+import { estimateRevisionApprovalKey } from "../leads/leadsApi";
 
 const foreground = () => document.visibilityState === "visible" && navigator.onLine;
 const alertKey = (item: ProjectNotification) => JSON.stringify(item.routing ? [item.id, item.routing.messageVersion] : [item.id]);
@@ -35,7 +36,7 @@ interface NotificationsContextValue {
   banners: ProjectNotification[];
   dismiss: (id: string) => void;
   retry: () => void;
-  read: (item: ProjectNotification) => Promise<boolean>;
+  read: (item: ProjectNotification) => Promise<ProjectNotification | false>;
   readError: string | null;
   reading: ReadonlySet<string>;
 }
@@ -91,6 +92,9 @@ function NotificationSession({ children, enabled, sessionToken }: { children: Re
     if (seen.current.size > 2000) seen.current = new Set([...seen.current].slice(-1000));
     initialized.current = true;
     queryClient.setQueryData(notificationKeys.page(scope), page);
+    if (additions.some(item => item.type === "estimate.change.requested" && item.estimateChange?.actionable)) {
+      void queryClient.invalidateQueries({ queryKey: estimateRevisionApprovalKey });
+    }
     const unread = new Map(page.items.filter(item => !item.readAt).map(item => [item.id, item]));
     const addedIds = new Set(additions.map(item => item.id));
     setBanners(existing => [...additions, ...existing.flatMap(item => {
@@ -159,7 +163,7 @@ function NotificationSession({ children, enabled, sessionToken }: { children: Re
 
   const read = useCallback(async (item: ProjectNotification) => {
     if (!current() || denied || !enabled || requests.current.has(item.id)) return false;
-    if (item.readAt) { dismissAlert(item); return true; }
+    if (item.readAt && item.type !== "estimate.change.requested") { dismissAlert(item); return item; }
     const controller = new AbortController();
     requests.current.set(item.id, controller);
     setReading(new Set(requests.current.keys())); setReadError(null);
@@ -186,7 +190,7 @@ function NotificationSession({ children, enabled, sessionToken }: { children: Re
           setError(true);
         }
       }
-      return true;
+      return updated;
     } catch (failure) {
       if (current() && !controller.signal.aborted) {
         if (notificationDenied(failure)) revoke();

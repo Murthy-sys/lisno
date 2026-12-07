@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
+import type { WorkflowEstimateRoomContext } from "../src/domain/workflow-estimate-items.js";
 import { sha256Hex } from "../src/domain/estimate-client-review.js";
 import { emptyDesignWorkflowState, type DesignWorkflowState } from "../src/domain/design-workflow-state.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
@@ -74,14 +75,14 @@ function readyState(): DesignWorkflowState {
   };
 }
 
-function setup(options: { legacy?: boolean; state?: DesignWorkflowState; missingQuotationStages?: "absent" | "empty" } = {}) {
+function setup(options: { legacy?: boolean; state?: DesignWorkflowState; quotationWorkflow?: boolean; missingQuotationStages?: "absent" | "empty" } = {}) {
   const seed = structuredClone(demoSeedData);
   const project = seed.projects.find((item) => item.id === PROJECT_ID)!;
   if (!options.legacy) project.designWorkflowStages = createProjectDesignWorkflow(project.id);
-  if (options.missingQuotationStages) {
+  if (options.quotationWorkflow || options.missingQuotationStages) {
     project.estimationWorkflowVersion = 3;
     if (options.missingQuotationStages === "empty") project.designWorkflowStages = [];
-    else delete project.designWorkflowStages;
+    if (options.missingQuotationStages === "absent") delete project.designWorkflowStages;
   }
   seed.designWorkflowStates = options.state ? [options.state] : [];
   seed.estimateSummaries = [{
@@ -118,6 +119,52 @@ function setup(options: { legacy?: boolean; state?: DesignWorkflowState; missing
     versions: createDesignVersionService(repository, audit, storage, () => new Date(NOW)),
     sections: createDesignSectionService(repository, audit, storage, () => new Date(NOW))
   };
+}
+
+function revisedNoFurnitureScope() {
+  const state = readyState();
+  const stageId = createProjectDesignWorkflow(PROJECT_ID).find(stage => stage.type === "existing_furniture_dimensions")!.id;
+  const source: WorkflowEstimateRoomContext = {
+    estimateId: "gate-approved-estimate", estimateVersion: 4,
+    rooms: [
+      { id: "room-living", name: "Living room", estimateDimensions: { lengthFt: 15, widthFt: 12 }, estimateItems: [] },
+      { id: "room-bedroom", name: "Bedroom", estimateDimensions: { lengthFt: 10, widthFt: 8 }, estimateItems: [] }
+    ]
+  };
+  state.stages.existing_furniture_dimensions = {
+    acceptedAt: NOW, completedAt: NOW, noExistingFurniture: true,
+    scopeEstimateId: source.estimateId, scopeEstimateVersion: 3,
+    scopeRoomFingerprints: Object.fromEntries(source.rooms.map(room => [
+      room.id, sha256Hex(JSON.stringify({ name: room.name, dimensions: room.estimateDimensions }))
+    ])),
+    rooms: source.rooms.map(room => ({ id: room.id, name: room.name, required: false, uploadedAt: null, proceed: false })),
+    clientFurnitureRequest: {
+      hasFurniture: false, needsAssistance: null, respondedAt: NOW, respondedById: "gate-client",
+      responseEventId: "gate-furniture-confirmation", roomIds: [], assistanceFeePaise: null
+    }
+  };
+  state.history.push({
+    id: "gate-furniture-confirmation", idempotencyKey: "gate-furniture-confirmation", requestHash: "gate-confirmation-hash",
+    action: "furniture_choice", stageId, actorId: "gate-client", actorName: "Client", actorRole: "client",
+    onBehalfOfClient: false, at: NOW, note: "", proof: null,
+    data: { hasFurniture: false, roomIds: [] }
+  });
+  return { state, source };
+}
+
+function setupRevisedFurnitureSubmission(state: DesignWorkflowState, source: WorkflowEstimateRoomContext, approved = true) {
+  const { repository } = setup({ state, quotationWorkflow: true });
+  vi.spyOn(repository, "findDesignWorkflowRoomContext").mockResolvedValue(source);
+  vi.spyOn(repository, "findProjectEstimationContext").mockResolvedValue({
+    estimateId: source.estimateId, workflowVersion: 3, preApprovedAt: NOW, quotationApprovedAt: approved ? NOW : null,
+    designStartedAt: NOW, designApproval: null, quotationLocked: approved, designScopeRevision: source.estimateVersion,
+    approvedDesignScopeRevision: null, finalApproval: null, currentQuotationApproved: approved,
+    currentQuotationApproval: approved ? {
+      kind: "designer_revision", reviewRoundId: "gate-revised-approval", estimateVersion: 5,
+      approvedAt: NOW, requirementsVersion: 0, pricedRevision: 2, designScopeRevision: source.estimateVersion
+    } : null
+  });
+  return repository;
 }
 
 describe("Design workflow upload and submission gates", () => {
@@ -282,6 +329,52 @@ describe("Design workflow upload and submission gates", () => {
     await expect(assertDesignWorkflowSubmissionAllowed(repository, PROJECT_ID, { phase: "upload" })).resolves.toBeUndefined();
     expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(before);
     expect(await repository.listAuditEvents({})).toEqual(auditBefore);
+  });
+
+  it("retains verified no-furniture confirmation after a Client-approved item edit with unchanged room geometry", async () => {
+    const { state, source } = revisedNoFurnitureScope();
+    source.rooms.reverse(); // Ordering changes do not change which rooms were confirmed.
+    const repository = setupRevisedFurnitureSubmission(state, source);
+    const before = await repository.findDesignWorkflowState(PROJECT_ID);
+    await expect(assertDesignWorkflowSubmissionAllowed(repository, PROJECT_ID)).resolves.toBeUndefined();
+    expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(before);
+  });
+
+  it.each([
+    "added room", "removed room", "changed dimensions", "removed dimensions", "newly recorded dimensions", "different estimate",
+    "duplicate room", "duplicate saved room", "missing fingerprint", "invalid Client evidence",
+    "unapproved quotation", "earlier quotation", "existing furniture"
+  ] as const)("requires reconciliation for %s after an estimate revision", async condition => {
+    const { state, source } = revisedNoFurnitureScope();
+    const furniture = state.stages.existing_furniture_dimensions!;
+    if (condition === "added room") source.rooms.push({ ...source.rooms[0]!, id: "room-office", name: "Office" });
+    if (condition === "removed room") source.rooms.pop();
+    if (condition === "changed dimensions") source.rooms[0]!.estimateDimensions!.lengthFt += 1;
+    if (condition === "removed dimensions") delete source.rooms[0]!.estimateDimensions;
+    if (condition === "newly recorded dimensions") {
+      const room = source.rooms[0]!;
+      furniture.scopeRoomFingerprints![room.id] = sha256Hex(JSON.stringify({ name: room.name, dimensions: null }));
+    }
+    if (condition === "different estimate") source.estimateId = "replacement-estimate";
+    if (condition === "duplicate room") source.rooms[1]!.id = source.rooms[0]!.id;
+    if (condition === "duplicate saved room") furniture.rooms![1]!.id = furniture.rooms![0]!.id;
+    if (condition === "missing fingerprint") delete furniture.scopeRoomFingerprints!["room-living"];
+    if (condition === "invalid Client evidence") state.history[0]!.onBehalfOfClient = true;
+    if (condition === "earlier quotation") source.estimateVersion = 2;
+    if (condition === "existing furniture") {
+      furniture.noExistingFurniture = false;
+      furniture.clientFurnitureRequest = { ...furniture.clientFurnitureRequest!, hasFurniture: true,
+        needsAssistance: false, roomIds: ["room-living"] };
+      furniture.rooms![0]!.required = true;
+      state.history[0]!.data = { hasFurniture: true, needsAssistance: false, roomIds: ["room-living"] };
+    }
+    const repository = setupRevisedFurnitureSubmission(state, source, condition !== "unapproved quotation");
+    const sourceIssue = ["different estimate", "duplicate room", "unapproved quotation", "earlier quotation"].includes(condition);
+    await expect(assertDesignWorkflowSubmissionAllowed(repository, PROJECT_ID, { lock: true })).rejects.toMatchObject({
+      code: "DESIGN_WORKFLOW_BLOCKED", message: expect.stringContaining(sourceIssue
+        ? "The approved estimate no longer matches this furniture confirmation." : "Awaiting Client furniture confirmation.")
+    });
+    expect((await repository.findDesignWorkflowState(PROJECT_ID))?.version).toBe(state.version);
   });
 });
 

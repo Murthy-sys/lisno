@@ -46,6 +46,35 @@ describe("public vendor BOQ", () => {
     expect(screen.getByText(/₹283.2/u)).toBeVisible();
   });
 
+  it("requires a unit rate for each material listed in a bundled quotation", async () => {
+    const submissions: unknown[] = [];
+    window.history.replaceState(null, "", `/vendor-boq#token=${token}`);
+    captureVendorBoqTokenBeforeRouterMount();
+    server.use(
+      http.post("/api/v1/vendor-boq/inspect", () => HttpResponse.json({ data: {
+        projectName: "Aurora Villa", basketName: "Painting", expiresAt: "2099-01-01T00:00:00Z",
+        lines: [{ id: "work-line", description: "Primer coat", quantityMilliUnits: 2_000, approvedQuantity: "2", uomCode: "sq-ft",
+          materialRequirements: [{ quoteKey: "primer", description: "Water-based primer", materialUnit: "litre", requiredQuantity: "1" }] }]
+      } })),
+      http.post("/api/v1/vendor-boq/submit", async ({ request }) => {
+        submissions.push(await request.json());
+        return HttpResponse.json({ data: { totals: { netPaise: 24_000, gstPaise: 0, totalPaise: 24_000 } } });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<VendorBoqPublicPage />);
+    await user.type(await screen.findByLabelText("Unit rate · ₹"), "120");
+    await user.type(screen.getByLabelText("GST · %"), "0");
+    await user.click(screen.getByRole("button", { name: "Submit quotation" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid rate for Water-based primer.");
+    expect(submissions).toEqual([]);
+    await user.type(screen.getByLabelText("Rate for Water-based primer · ₹ / litre"), "50.25");
+    await user.click(screen.getByRole("button", { name: "Submit quotation" }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]).toMatchObject({ lines: [{ boqLineId: "work-line", unitPricePaise: 12_000, gstBasisPoints: 0,
+      materialQuotes: [{ key: "primer", unitPricePaise: 5_025 }] }] });
+  });
+
   it("shows an unavailable state when the invitation has expired", async () => {
     window.history.replaceState(null, "", `/vendor-boq#token=${token}`);
     captureVendorBoqTokenBeforeRouterMount();

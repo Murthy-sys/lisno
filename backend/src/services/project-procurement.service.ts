@@ -1,3 +1,4 @@
+import { assertSignedDirectMaterials } from "./material-signoff-order.service.js";
 import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession, type Model } from "mongoose";
@@ -118,6 +119,9 @@ export function createProjectProcurementService(input: { audit: AuditService; no
         const source = sourceForInput(snapshot, fields, true);
         const uom = await activeReference(AiEstimatorKnowledgeUomModel, fields.uomId, "uomId", session);
         validatePlannedQuantity(fields.plannedOrderQuantityMilliUnits, uom.decimalScale, fields.pricePaise);
+        await assertSignedDirectMaterials(projectId, [{ ...fields, sourceLineItemKey: source.sourceLineItemKey,
+          uomCode: String(uom.code), uomName: String(uom.name), quantityMilliUnits: fields.plannedOrderQuantityMilliUnits,
+          unitPricePaise: fields.pricePaise }], session);
         const allocation = await prepareProcurementAllocation(fields, session);
         const vendor = allocation.vendor;
         const timestamp = now();
@@ -177,6 +181,10 @@ export function createProjectProcurementService(input: { audit: AuditService; no
         const decimalScale = uom ? Number(uom.decimalScale) : current.uomDecimalScale ?? selectedUom?.decimalScale ?? null;
         const plannedQuantity = fields.plannedOrderQuantityMilliUnits ?? current.plannedOrderQuantityMilliUnits ?? null;
         if (plannedQuantity !== null) validatePlannedQuantity(plannedQuantity, decimalScale, fields.pricePaise);
+        const materialSignoffItemKey = fields.materialSignoffItemKey ?? current.materialSignoffItemKey;
+        if (source) await assertSignedDirectMaterials(projectId, [{ ...fields, materialSignoffItemKey,
+          sourceLineItemKey: source.sourceLineItemKey, uomCode: String(uom?.code ?? current.uomCode),
+          uomName: String(uom?.name ?? current.uomName), quantityMilliUnits: plannedQuantity, unitPricePaise: fields.pricePaise }], session);
         const vendorChanged = fields.vendorId !== current.vendorId;
         const allocation = await prepareProcurementAllocation({ current, ...fields }, session);
         const vendor = allocation.vendor;
@@ -306,10 +314,11 @@ function searchFilter(query: string, fields: string[]): Record<string, unknown> 
   const literal = procurementItemIdentity(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return literal ? { $or: fields.map((key) => ({ [key]: { $regex: literal } })) } : {};
 }
-function storedFields(fields: Pick<ProjectProcurementItemInput, "itemName" | "brand" | "uomId" | "vendorId" | "pricePaise"> & { plannedOrderQuantityMilliUnits?: number }) {
+function storedFields(fields: Pick<ProjectProcurementItemInput, "itemName" | "brand" | "uomId" | "vendorId" | "pricePaise" | "materialSignoffItemKey"> & { plannedOrderQuantityMilliUnits?: number }) {
   return {
     itemName: fields.itemName, brand: fields.brand, uomId: fields.uomId, vendorId: fields.vendorId, pricePaise: fields.pricePaise,
     ...(fields.plannedOrderQuantityMilliUnits === undefined ? {} : { plannedOrderQuantityMilliUnits: fields.plannedOrderQuantityMilliUnits }),
+    ...(fields.materialSignoffItemKey ? { materialSignoffItemKey: fields.materialSignoffItemKey } : {}),
     itemNameNormalized: procurementItemIdentity(fields.itemName), brandNormalized: procurementItemIdentity(fields.brand)
   };
 }
@@ -400,7 +409,8 @@ function dto(row: Row, referenceStatus: ReferenceStatuses): ProjectProcurementIt
     catch { /* A historical malformed amount remains visible as incomplete. */ }
   }
   return {
-    id: String(row._id), projectId: row.projectId, estimateSource: itemSource(row), ...(row.preparationSource ? { preparationSource: row.preparationSource } : {}), itemName: row.itemName, brand: row.brand,
+    id: String(row._id), projectId: row.projectId, estimateSource: itemSource(row),
+    ...(row.materialSignoffItemKey ? { materialSignoffItemKey: String(row.materialSignoffItemKey) } : {}), ...(row.preparationSource ? { preparationSource: row.preparationSource } : {}), itemName: row.itemName, brand: row.brand,
     uom: { id: row.uomId, code: row.uomCode, name: row.uomName, decimalScale, status: referenceStatus.uoms.get(row.uomId) ?? "unavailable" },
     vendor: row.vendorId ? { id: row.vendorId, code: row.vendorCode, name: row.vendorName, status: referenceStatus.vendors.get(row.vendorId) ?? "unavailable" } : null,
     pricePaise: row.pricePaise, plannedOrderQuantityMilliUnits: quantity, plannedLineNetPaise,

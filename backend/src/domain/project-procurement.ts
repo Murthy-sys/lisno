@@ -31,7 +31,8 @@ const itemFields = z.object({
   uomId: z.string().trim().min(1).max(200),
   vendorId: z.string().trim().min(1).max(200).nullable().default(null),
   pricePaise: z.number().int().positive().max(MAX_FINANCE_AMOUNT_PAISE),
-  allocatedWorkPaise: z.number().int().positive().max(MAX_FINANCE_AMOUNT_PAISE).nullable().optional()
+  allocatedWorkPaise: z.number().int().positive().max(MAX_FINANCE_AMOUNT_PAISE).nullable().optional(),
+  materialSignoffItemKey: z.string().regex(/^[a-f0-9]{64}$/u).optional()
 }).strict();
 export const projectProcurementItemSchema = itemFields.extend({ ...sourceFields,
   plannedOrderQuantityMilliUnits: plannedOrderQuantitySchema
@@ -119,6 +120,7 @@ export interface ProjectProcurementItemDto {
   id: string;
   projectId: string;
   estimateSource: ProcurementEstimateSource | null;
+  materialSignoffItemKey?: string;
   preparationSource?: EstimationPreparationSource;
   itemName: string;
   brand: string;

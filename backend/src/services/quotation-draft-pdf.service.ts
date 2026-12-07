@@ -7,6 +7,7 @@ import { ApiError } from "../middleware/errors.js";
 import { EstimateModel } from "../models/Estimate.js";
 import { requireEstimateStaffActor } from "./estimate-collaboration-policy.service.js";
 import { estimateStaffReadFilter } from "./estimate-staff-read-scope.js";
+import { readSharedEstimateWithoutDesignerDraft } from "./estimate-designer-draft-visibility.js";
 import { LeadModel } from "../models/Lead.js";
 import type { PublicUser } from "./auth.service.js";
 import { createClientQuotationProjectionService } from "./client-quotation-projection.service.js";
@@ -26,10 +27,11 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
         context.estimate._id !== estimateId) throw new ApiError(404, "QUOTATION_NOT_FOUND", "Quotation unavailable.");
       estimate = context.estimate as PublicationEstimate;
     } else {
-      const staffEstimate = await EstimateModel.findOne({ _id: estimateId, ...estimateStaffReadFilter(actor) }).lean();
+      const staffEstimate = await EstimateModel.findOne({ _id: estimateId, ...estimateStaffReadFilter(actor) })
+        .select("+designerDraftContext").lean();
       if (!staffEstimate) throw new ApiError(404, "ESTIMATE_NOT_FOUND", "Estimate unavailable.");
       await requireEstimateStaffActor(actor.id, staffEstimate, undefined, actor.role);
-      estimate = staffEstimate as unknown as PublicationEstimate;
+      estimate = await readSharedEstimateWithoutDesignerDraft(staffEstimate) as unknown as PublicationEstimate;
     }
     const stageMatches = stage === "draft" ? estimateWorkingCopyEditable(estimate) : projectId === null &&
       estimate.estimation?.workflowVersion !== 3 && ["pending_manager_assignment", "pending_designer_approval", "ready_for_client"].includes(effectiveCommercialStatus(estimate));

@@ -94,7 +94,7 @@ const requiredMaterialFields = Object.keys(materialRequirementFields);
 const materialSnapshotList = { type: "array", items: ref("MaterialDemandSnapshot") };
 
 export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
-  VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails }, requiredMaterialFields),
+  VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails, quoteKey: digest }, requiredMaterialFields),
   MaterialDemandSnapshot: object({ ...materialRequirementFields, ...materialRequirementDetails, materialItemId: id, revisionId: id,
     specificationDefinitionId: { ...id, nullable: true }, approvedWorkQuantity: { type: "string" },
     workUomId: id, unitsPerWorkUnit: { type: "string" }, packQuantity: { type: "string", nullable: true } },
@@ -224,7 +224,8 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       "approvedQuantity", "approvedUnit", "approvedQuoteAmountPaise"]) } }),
   ProcurementBasketPublicSubmitInput: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
     idempotencyKey: key, lines: { type: "array", minItems: 1, maxItems: 100,
-      items: object({ boqLineId: id, unitPricePaise: { ...paise, minimum: 1 }, gstBasisPoints: bps }) } }),
+      items: object({ boqLineId: id, unitPricePaise: { ...paise, minimum: 1 }, gstBasisPoints: bps,
+        materialQuotes: { type: "array", maxItems: 100, items: object({ key: digest, unitPricePaise: paise }) } }, ["boqLineId", "unitPricePaise", "gstBasisPoints"]) } }),
   ProcurementBasketBidReceipt: object({ bidId: id, submittedAt: { type: "string", format: "date-time" }, totals }),
   ProcurementBasketComparison: { type: "object", additionalProperties: true,
     required: ["enquiryId", "boqRevisionId", "boqDigest", "comparisonDigest", "rows", "averageBidNetPaise",

@@ -1,9 +1,23 @@
 import { readEstimateAggregatePricing, type EstimateAggregatePricing } from "../../../../shared/estimation/estimateAggregatePricing";
+import { ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
 
 interface AggregatePolicy {
   aggregatePricing?: EstimateAggregatePricing;
   inHouseUsage?: "estimator" | "execution" | null;
   inHousePricingState?: "ready" | "incomplete" | "invalid";
+}
+
+export function hasRecordedCustomUnitRate(line: {
+  customizationType?: string;
+  rateSource?: string;
+  ratePaise?: number | null;
+  pricingBasis?: string;
+  customCostApproval?: { decisionId: string; sourceFingerprint: string };
+}): boolean {
+  return line.customizationType === "custom" && line.rateSource === "designer_approved" &&
+    Boolean(line.customCostApproval?.decisionId && line.customCostApproval.sourceFingerprint) &&
+    typeof line.ratePaise === "number" && Number.isSafeInteger(line.ratePaise) && line.ratePaise > 0 &&
+    line.pricingBasis !== ESTIMATE_COMPONENT_PRICING_BASIS;
 }
 
 export const hasGovernedInHousePrice = (value: AggregatePolicy | undefined): boolean => Boolean(value &&

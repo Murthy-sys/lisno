@@ -1,3 +1,4 @@
+import { multiplyMoneyByQuantity } from "./ai-estimator-knowledge-calculation.js";
 import type { MaterialDemandSnapshot } from "./material-demand.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -63,7 +64,9 @@ export const procurementBasketPublicInspectSchema = z.object({ token: z.string()
 export const procurementBasketPublicSubmitSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/u), idempotencyKey: key,
   lines: z.array(z.object({ boqLineId: id, unitPricePaise: z.number().int().positive().max(MAX_FINANCE_AMOUNT_PAISE),
-    gstBasisPoints: z.number().int().min(0).max(10_000) }).strict()).min(1).max(100)
+    gstBasisPoints: z.number().int().min(0).max(10_000),
+    materialQuotes: z.array(z.object({ key: digest, unitPricePaise: z.number().int().nonnegative().max(MAX_FINANCE_AMOUNT_PAISE) }).strict()).max(100).optional()
+  }).strict()).min(1).max(100)
     .refine(lines => new Set(lines.map(line => line.boqLineId)).size === lines.length, "Quote each line once.")
 }).strict();
 export const procurementBasketCounterofferSchema = z.object({
@@ -161,6 +164,7 @@ export interface ProcurementBasketBoqLine extends ProcurementBasketBoqLineInput 
 
 export interface ProcurementBasketBidLine {
   boqLineId: string;
+  materialQuotes?: Array<{ key: string; unitPricePaise: number }>;
   unitPricePaise: number;
   gstBasisPoints: number;
   netPaise: number;
@@ -180,7 +184,20 @@ export function calculateProcurementBasketBid(boqLines: readonly ProcurementBask
     if (!quote) throw new RangeError("Quote every BOQ line exactly once.");
     const amount = calculatePurchaseOrderLine({ quantityMilliUnits: boq.quantityMilliUnits,
       unitPricePaise: quote.unitPricePaise, gstBasisPoints: quote.gstBasisPoints });
-    return { boqLineId: boq.id, unitPricePaise: quote.unitPricePaise, gstBasisPoints: quote.gstBasisPoints, ...amount };
+    const scoped = (boq.materialRequirements ?? []).filter(material => material.materialSignoffItemKey);
+    const materialQuotes = [...(quote.materialQuotes ?? [])].sort((left, right) => left.key.localeCompare(right.key));
+    const keys = new Set(materialQuotes.map(material => material.key));
+    if (materialQuotes.length !== scoped.length || keys.size !== scoped.length ||
+      scoped.some(material => !keys.has(material.materialSignoffItemKey!))) {
+      throw new RangeError("Quote each listed material exactly once.");
+    }
+    const materialSubtotal = scoped.reduce((sum, material) => {
+      const unitPricePaise = materialQuotes.find(row => row.key === material.materialSignoffItemKey)!.unitPricePaise;
+      return sum + BigInt(multiplyMoneyByQuantity(unitPricePaise, material.requiredQuantity, 3));
+    }, 0n);
+    if (materialSubtotal > BigInt(amount.netPaise)) throw new RangeError("The pre-tax line total must cover its material prices.");
+    return { boqLineId: boq.id, unitPricePaise: quote.unitPricePaise, gstBasisPoints: quote.gstBasisPoints,
+      ...(scoped.length ? { materialQuotes } : {}), ...amount };
   });
   return { lines, totals: calculatePurchaseOrderTotals(lines) };
 }
@@ -277,4 +294,15 @@ export function procurementBasketPaymentSchedule(grossPaise: number, advanceBasi
 
 export function procurementBasketDigest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+
+/** Material rates and vendor identity are compared with the approved component, not the bundled work rate. */
+export function basketBidMatchesMaterialSignoff(boq: readonly ProcurementBasketBoqLine[],
+  bids: readonly ProcurementBasketBidLine[], vendorId: string): boolean {
+  const quotedByLine = new Map(bids.map(line => [line.boqLineId, line.materialQuotes ?? []]));
+  return boq.every(line => (line.materialRequirements ?? []).every(material => !material.materialSignoffItemKey ||
+    (material.approvedMaterialVendorId === vendorId && material.approvedMaterialUnitPricePaise !== undefined &&
+      quotedByLine.get(line.id)?.some(quote => quote.key === material.materialSignoffItemKey
+        && quote.unitPricePaise === material.approvedMaterialUnitPricePaise))));
 }

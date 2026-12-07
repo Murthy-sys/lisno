@@ -21,6 +21,7 @@ export const MAX_PROCUREMENT_ITEM_PRICE_PAISE = 9_000_000_000_000;
 export const MAX_PROCUREMENT_ORDER_QUANTITY_MILLIUNITS = 1_000_000_000;
 
 export interface ProjectProcurementItemInput {
+  materialSignoffItemKey?: string;
   itemName: string;
   brand: string;
   uomId: string;

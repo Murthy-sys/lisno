@@ -1,3 +1,4 @@
+import { assertSignedOrderItems } from "./material-signoff-order.service.js";
 import { vendorMaterialRequirements, type VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
@@ -160,6 +161,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
     const vendor = await requireActiveVendor(order.vendorId, session);
     assertRevisionSource(revision, source);
     await assertDesignRequirementsPoAllowed(projectId, revision.lines.map((line: Row) => String(line.sourceLineItemKey)), session);
+    await assertSignedOrderItems(projectId, revision.lines, session, String(order.vendorId), { excludeOrderId: orderId });
     // Every approval for this project writes the same document before reading
     // commitments. Concurrent snapshots cannot approve disjoint orders using
     // the same remaining budget, even when their vendors differ.
@@ -600,6 +602,7 @@ async function draftLines(projectId: string, vendorId: string, inputLines: reado
     rows.push({ ...line, id: previous.find(old => old.procurementItemId === line.procurementItemId)?.id ?? `purchase-order-line-${randomUUID()}`, procurementItemVersion: item.version });
   }
   await assertDesignRequirementsPoAllowed(projectId, sourceKeys, session);
+  await assertSignedOrderItems(projectId, inputLines, session, vendorId);
   return rows;
 }
 async function submittedLines(order: Row, source: Source, session: ClientSession): Promise<ApprovedPurchaseOrderLine[]> {
@@ -618,7 +621,11 @@ async function submittedLines(order: Row, source: Source, session: ClientSession
       ...calculatePurchaseOrderLine(draft as PurchaseOrderLineInput) });
   }
   await assertDesignRequirementsPoAllowed(String(order.projectId), submitted.map(line => line.sourceLineItemKey), session);
-  return submitted;
+  const signedMaterials = await assertSignedOrderItems(String(order.projectId), submitted, session, String(order.vendorId));
+  return submitted.map(line => {
+    const signed = signedMaterials.get(line.procurementItemId);
+    return signed ? { ...line, targetDate: signed.approvedMaterialDeliveryDate, materialRequirements: [signed] } : line;
+  });
 }
 function assertRevisionSource(revision: Row, source: Source): void {
   const lines = new Map(source.lineItems.map(line => [line.key, line]));

@@ -14,6 +14,9 @@ import { useNotifications } from "./NotificationProvider";
 import { notificationApi, notificationKeys, notificationPath, notificationTitle, type ProjectNotification } from "./notificationApi";
 
 const timestamp = (value: string) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+const notificationAction = (item: ProjectNotification) => item.type === "estimate.change.requested"
+  ? item.estimateChange?.actionable ? "Open approval task" : item.readAt ? "Read" : "Mark as read"
+  : item.type === "material.signoff.updated" ? "Open handover checklist" : "Open message";
 
 export function NotificationBell() {
   const notifications = useNotifications();
@@ -46,10 +49,11 @@ export function NotificationBell() {
   const sources = [procurementAvailable ? "procurement" : null, basketsAvailable ? "baskets" : null, executionAvailable ? "execution" : null, available ? "chat" : null].filter((value): value is "baskets" | "execution" | "chat" | "procurement" => value !== null);
   const selectedSource = source && sources.includes(source) ? source : sources[0];
   const select = async (item: ProjectNotification) => {
-    if (await notifications.read(item)) {
-      setOpen(false);
-      navigate(notificationPath(item));
-    }
+    const read = await notifications.read(item);
+    const path = read && notificationPath(read);
+    if (!path) return;
+    setOpen(false);
+    navigate(path);
   };
 
   return <>
@@ -64,7 +68,7 @@ export function NotificationBell() {
         {procurementAvailable ? <button type="button" aria-pressed={selectedSource === "procurement"} onClick={() => { setSource("procurement"); procurement?.refresh(); }}>Procurement{procurement?.unread ? ` (${procurement.unread})` : ""}</button> : null}
         {basketsAvailable ? <button type="button" aria-pressed={selectedSource === "baskets"} onClick={() => { setSource("baskets"); baskets?.refresh(); }}>Basket requests{baskets?.unread ? ` (${baskets.unread})` : ""}</button> : null}
         {executionAvailable ? <button type="button" aria-pressed={selectedSource === "execution"} onClick={() => setSource("execution")}>Execution{execution?.unread ? ` (${execution.unread})` : ""}</button> : null}
-        {available ? <button type="button" aria-pressed={selectedSource === "chat"} onClick={() => setSource("chat")}>Project messages{notifications.page?.unreadCount ? ` (${notifications.page.unreadCount})` : ""}</button> : null}
+        {available ? <button type="button" aria-pressed={selectedSource === "chat"} onClick={() => setSource("chat")}>{notifications.page?.items.some(item => item.type === "estimate.change.requested") ? "Project updates" : "Project messages"}{notifications.page?.unreadCount ? ` (${notifications.page.unreadCount})` : ""}</button> : null}
       </div> : null}
       {selectedSource === "procurement" && procurementAvailable ? <ProcurementNotificationInbox onNavigate={path => { setOpen(false); navigate(path); }} /> : selectedSource === "baskets" && basketsAvailable ? <BasketNotificationInbox onNavigate={path => { setOpen(false); navigate(path); }} /> : selectedSource === "execution" && executionAvailable ? <ExecutionInbox onNavigate={path => { setOpen(false); navigate(path); }} /> : !available ? <p role="status" className="notification-state">Notifications are unavailable for your current access.</p> : <>
         {pending ? <p role="status" className="notification-state">Loading notifications…</p> : null}
@@ -73,14 +77,14 @@ export function NotificationBell() {
         {error ? <div role="alert" className="notification-state notification-state--error">{page ? "Notifications may be out of date. " : "Notifications could not be loaded. "}
           <button type="button" onClick={() => offset ? void older.refetch() : notifications.retry()}>Try again</button></div> : null}
         {notifications.readError ? <p role="alert" className="notification-state notification-state--error">{notifications.readError}</p> : null}
-        {page && !page.items.length ? <div className="notification-empty"><Bell size={30} aria-hidden="true" /><p>{offset ? "No older notifications" : "You’re all caught up"}</p><span>{offset ? "Go back to see your recent notifications." : "When someone mentions you in a project chat, it will appear here."}</span></div> : null}
+        {page && !page.items.length ? <div className="notification-empty"><Bell size={30} aria-hidden="true" /><p>{offset ? "No older notifications" : "You’re all caught up"}</p><span>{offset ? "Go back to see your recent notifications." : "Project mentions and estimate updates appear here."}</span></div> : null}
         <ul className="notification-list">
           {page?.items.map(item => <li key={item.id}>
             <button type="button" className={`notification-item${item.readAt ? "" : " notification-item--unread"}`}
-              aria-label={`${notificationTitle(item)}${item.readAt ? "" : ", unread"}. Open message`}
-              disabled={notifications.reading.has(item.id)} aria-busy={notifications.reading.has(item.id) || undefined}
+              aria-label={`${notificationTitle(item)}${item.readAt ? "" : ", unread"}. ${notificationAction(item)}`}
+              disabled={notifications.reading.has(item.id) || Boolean(item.readAt && !notificationPath(item))} aria-busy={notifications.reading.has(item.id) || undefined}
               onClick={() => void select(item)}>
-              <span className="notification-item__indicator" aria-hidden="true">{item.readAt ? <Check size={15} /> : "@"}</span>
+              <span className="notification-item__indicator" aria-hidden="true">{item.readAt ? <Check size={15} /> : item.type === "estimate.change.requested" ? <Bell size={15} /> : "@"}</span>
               <span className="notification-item__body"><strong>{notificationTitle(item)}</strong><span className="notification-item__excerpt">{item.excerpt}</span><time dateTime={item.routing?.lastAlertAt ?? item.createdAt}>{timestamp(item.routing?.lastAlertAt ?? item.createdAt)}</time></span>
             </button>
           </li>)}
@@ -103,13 +107,17 @@ export function NotificationBanners() {
   if (!notifications || (!notifications.banners.length && !error)) return null;
   const select = async (item: ProjectNotification) => {
     setAttempted(true);
-    if (await notifications.read(item)) { setAttempted(false); navigate(notificationPath(item)); }
+    const read = await notifications.read(item);
+    if (!read) return;
+    setAttempted(false);
+    const path = notificationPath(read);
+    if (path) navigate(path);
   };
   return <section className="notification-banners" aria-label="New notifications" aria-live="polite" aria-relevant="additions">
     {notifications.banners.map(item => <div className="notification-banner" key={item.id}>
       <button type="button" className="notification-banner__open" disabled={notifications.reading.has(item.id)} onClick={() => void select(item)}>
-        <span className="notification-banner__icon" aria-hidden="true">@</span>
-        <span><strong>{notificationTitle(item)}</strong><span>{item.excerpt}</span><small>Open message</small></span>
+        <span className="notification-banner__icon" aria-hidden="true">{item.type === "estimate.change.requested" ? <Bell size={15} /> : "@"}</span>
+        <span><strong>{notificationTitle(item)}</strong><span>{item.excerpt}</span><small>{notificationAction(item)}</small></span>
       </button>
       <IconButton label={`Dismiss notification from ${item.actor.name}`} variant="quiet" icon={<X size={18} aria-hidden="true" />} onClick={() => notifications.dismiss(item.id)} />
     </div>)}

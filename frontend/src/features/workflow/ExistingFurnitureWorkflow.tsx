@@ -1,18 +1,19 @@
 import { FURNITURE_VISIT_FEE_PAISE } from "../../../../shared/projects/furnitureVisitFee";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
 import { Checkbox, Field, FileInput, Input, Radio, Select, Textarea } from "../../components/ui/Field";
 import { furnitureLinearUnits, isFurnitureLinearUnit, savedFurnitureLinearUnit } from "./furnitureLinearUnits";
 import { FurnitureRequirementsReview } from "./FurnitureRequirementsReview";
-import { getFurnitureUoms, performDesignWorkflowAction, projectWorkflowKeys, type DesignWorkflowAction, type DesignWorkflowStage, type DesignWorkflowView } from "./projectWorkflowApi";
+import { getFurnitureUoms, performDesignWorkflowAction, projectWorkflowKeys, type DesignStageOperational, type DesignWorkflowAction, type DesignWorkflowStage, type DesignWorkflowView } from "./projectWorkflowApi";
 import { useRefreshDesignWorkflow } from "./useRefreshDesignWorkflow";
 import "./existingFurnitureWorkflow.css";
 
 const formatVisitFee = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 0 }).format(paise / 100);
 const assistanceConfirmationLabel = "Acknowledge and request";
 const supported = new Set(["furniture_upload", "furniture_dimensions_approve", "furniture_dimensions_return"]);
+type FurnitureScopeReview = NonNullable<DesignStageOperational["furnitureReview"]>;
 interface PersonalItem {
   id: string; name: string; uomId: string; dimensionUnit: string; measurementType: "dimensions" | "count";
   length: string; width: string; height: string; quantity: string;
@@ -28,14 +29,21 @@ export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = fals
   const operational = stage.operational;
   if (!operational) return null;
   const request = operational.clientFurnitureRequest;
-  const choice = operational.availableActions.find(action => action.id === "furniture_choice" && action.actor === "client");
+  const review = operational.furnitureReview;
+  const choice = presentation !== "designer" && (!review || review.status !== "source_issue" && review.approvedScopeRevision !== undefined)
+    ? operational.availableActions.find(action => action.actor === "client" && action.id === (review ? "furniture_scope_review" : "furniture_choice"))
+    : undefined;
   const feeConfirmation = operational.availableActions.find(action => action.id === "furniture_fee_confirm" && action.actor === "client");
   const actions = operational.availableActions.filter(action => supported.has(action.id));
   const names = request?.roomIds.map(id => operational.rooms?.find(room => room.id === id)?.name ?? workflow.furnitureRooms?.find(room => room.id === id)?.name).filter(Boolean);
+  const choiceForm = choice ? <FurnitureChoiceForm key={`${workflow.projectId}:${stage.id}:${request?.responseEventId ?? request?.requestEventId ?? ""}:${choiceRevision}`}
+    workflow={workflow} stage={stage} action={choice} review={review} onReset={() => resetChoice(value => value + 1)}
+    onSaved={review ? () => setNotice("Existing furniture review saved.") : undefined}
+    blocked={refreshing || refreshError} clientLayout={presentation === "client"} /> : null;
   return <section className="existing-furniture" aria-label="Existing furniture collection">
     {notice ? <p role="status">{notice}</p> : null}
-    {choice ? <FurnitureChoiceForm key={`${workflow.projectId}:${stage.id}:${request?.responseEventId ?? request?.requestEventId ?? ""}:${choiceRevision}`} workflow={workflow} stage={stage} action={choice} onReset={() => resetChoice(value => value + 1)}
-      blocked={refreshing || refreshError} clientLayout={presentation === "client"} /> : request?.hasFurniture == null ? <p>Awaiting the Client’s furniture confirmation.</p> : null}
+    {review && presentation !== "designer" ? <FurnitureReviewSummary review={review} workflow={workflow} operational={operational} /> : null}
+    {!review && (choiceForm ?? (request?.hasFurniture == null ? <p>Awaiting the Client’s furniture confirmation.</p> : null))}
     {request?.hasFurniture === false ? <p>The Client confirmed there is no existing furniture.</p> : request?.hasFurniture === true ? <div>
       <p>Rooms: {names?.join(", ") || "Room details unavailable"}</p>
       <p>{request.needsAssistance ? !feeConfirmation && request.assistanceFeePaise != null
@@ -46,11 +54,26 @@ export function ExistingFurnitureWorkflow({ workflow, stage, refreshError = fals
       projectId={workflow.projectId} stageId={stage.id} version={operational.version}
       blocked={refreshing || refreshError} action={feeConfirmation} /> : null}
     {operational.rooms?.some(room => room.dimensions) ? <FurnitureRequirementsReview key={`${workflow.projectId}:${stage.id}:${operational.version}`} projectId={workflow.projectId} operational={operational} /> : null}
+    {review ? choiceForm : null}
     <div className="existing-furniture__actions">{actions.map(action => <div key={action.id}><Button variant="secondary" disabled={Boolean(action.disabledReason) || refreshError || refreshing} onClick={() => { setNotice(""); setSelected(action); }}>{action.label}</Button>{action.disabledReason ? <p>{action.disabledReason}</p> : null}</div>)}</div>
     {refreshError ? <p role="alert">Refresh the project workflow before changing furniture details.</p> : null}
     {selected ? <FurnitureActionForm key={selected.id} action={selected} workflow={workflow} stage={stage} blocked={refreshError || refreshing}
       onClose={() => setSelected(null)} onSaved={() => { setSelected(null); setNotice(selected.id === "furniture_upload" && selected.actor === "client" ? "Furniture dimensions saved and confirmed." : selected.id === "furniture_upload" ? "Dimensions submitted for Client approval." : "Furniture review saved."); }} /> : null}
   </section>;
+}
+
+function FurnitureReviewSummary({ review, workflow, operational }: {
+  review: FurnitureScopeReview; workflow: DesignWorkflowView; operational: DesignStageOperational;
+}) {
+  const currentRooms = review.currentRooms ?? workflow.furnitureRooms ?? [];
+  const roomNames = review.affectedRoomIds.map(id => currentRooms.find(room => room.id === id)?.name
+    ?? operational.rooms?.find(room => room.id === id)?.name).filter(Boolean);
+  return <div>
+    <p><strong>Review existing furniture</strong></p>
+    {review.status === "source_issue" ? <p role="status">{review.reason ?? "The approved estimate source must be resolved before reviewing existing furniture."}</p>
+      : review.status === "confirm_saved" ? <p>The rooms still match the saved furniture details. Confirm the details or make any corrections.</p>
+      : <p>{roomNames.length ? `Rooms to review: ${roomNames.join(", ")}.` : "Review your furniture details against the current approved rooms."}</p>}
+  </div>;
 }
 
 function FurnitureFeeConfirmation({ projectId, stageId, version, blocked, action }: {
@@ -81,32 +104,43 @@ function FurnitureFeeConfirmation({ projectId, stageId, version, blocked, action
   </div>;
 }
 
-function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset, clientLayout }: {
-  workflow: DesignWorkflowView; stage: DesignWorkflowStage; action: DesignWorkflowAction; blocked: boolean; onReset: () => void; clientLayout: boolean;
+function FurnitureChoiceForm({ workflow, stage, action, review, blocked, onReset, onSaved, clientLayout }: {
+  workflow: DesignWorkflowView; stage: DesignWorkflowStage; action: DesignWorkflowAction; review?: FurnitureScopeReview;
+  blocked: boolean; onReset: () => void; onSaved?: () => void; clientLayout: boolean;
 }) {
   const id = useId();
   const refresh = useRefreshDesignWorkflow({ includeEstimatePricing: true });
   const operational = stage.operational!;
   const request = operational.clientFurnitureRequest;
-  const rooms = workflow.furnitureRooms ?? [];
+  const rooms = review?.currentRooms ?? workflow.furnitureRooms ?? [];
+  const [reviewRevision] = useState(review?.approvedScopeRevision);
+  const [editing, setEditing] = useState(false);
+  const confirmingSaved = review?.status === "confirm_saved" && !editing;
   const [hasFurniture, setHasFurniture] = useState(request?.hasFurniture == null ? "" : String(request.hasFurniture));
   const [assistance, setAssistance] = useState(request?.needsAssistance == null ? "" : String(request.needsAssistance));
   const [roomIds, setRoomIds] = useState(() => rooms.filter(room => request?.roomIds.includes(room.id)).map(room => room.id));
+  const [measurementRoomIds, setMeasurementRoomIds] = useState<string[]>([]);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
-  const stale = draftVersion !== null && draftVersion !== operational.version;
+  const stale = (draftVersion !== null && draftVersion !== operational.version) || reviewRevision !== review?.approvedScopeRevision;
   const command = useRef<{ signature: string; key: string } | null>(null);
   const [error, setError] = useState("");
   const submitting = useRef(false);
   const mutation = useMutation({
     mutationFn: ({ data, idempotencyKey }: { data: Record<string, unknown>; idempotencyKey: string }) => performDesignWorkflowAction({ projectId: workflow.projectId,
-      stageId: stage.id, expectedVersion: draftVersion ?? operational.version, action: "furniture_choice", data, idempotencyKey, note: "" }),
-    onSuccess: refresh,
+      stageId: stage.id, expectedVersion: draftVersion ?? operational.version, action: action.id, data, idempotencyKey, note: "" }),
+    onSuccess: async () => { await refresh(); onSaved?.(); },
     onError: refresh,
     onSettled: () => { submitting.current = false; }
   });
   const disabled = blocked || stale || Boolean(action.disabledReason) || mutation.isPending || mutation.isSuccess;
   const [roomsOpen, setRoomsOpen] = useState(false);
   const roomTrigger = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (editing) form.current?.querySelector<HTMLElement>("input[type=radio], select")?.focus();
+  }, [editing]);
+  const previouslySelectedRooms = rooms.filter(room => roomIds.includes(room.id) && request?.roomIds.includes(room.id) &&
+    operational.rooms?.some(saved => saved.id === room.id && saved.dimensions) && !review?.affectedRoomIds.includes(room.id));
   const updateChoice = (setter: (value: string) => void, value: string) => {
     setDraftVersion(operational.version);
     setter(value);
@@ -115,22 +149,29 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset, client
   const toggleRoom = (roomId: string, checked: boolean) => {
     setDraftVersion(operational.version);
     setRoomIds(previous => checked ? [...previous, roomId] : previous.filter(value => value !== roomId));
+    if (!checked) setMeasurementRoomIds(previous => previous.filter(value => value !== roomId));
     setError("");
   };
-  return <form className={clientLayout ? "existing-furniture__form existing-furniture__form--client" : "existing-furniture__form"} aria-label={action.label} noValidate onSubmit={event => {
+  return <form ref={form} className={clientLayout ? "existing-furniture__form existing-furniture__form--client" : "existing-furniture__form"} aria-label={action.label} noValidate onSubmit={event => {
     event.preventDefault();
     if (disabled || submitting.current) return;
-    if (!hasFurniture) { setError("Choose Yes or No."); return; }
-    if (hasFurniture === "true" && !roomIds.length) { setError("Select at least one room."); return; }
-    if (hasFurniture === "true" && !assistance) { setError("Choose whether you need assistance."); return; }
+    if (!confirmingSaved && !hasFurniture) { setError("Choose Yes or No."); return; }
+    if (!confirmingSaved && hasFurniture === "true" && !roomIds.length) { setError("Select at least one room."); return; }
+    if (!confirmingSaved && hasFurniture === "true" && !assistance) { setError("Choose whether you need assistance."); return; }
     setError(""); submitting.current = true;
-    const data = hasFurniture === "true" ? { hasFurniture: true, roomIds, needsAssistance: assistance === "true" } : { hasFurniture: false };
+    const choiceData = hasFurniture === "true" ? { hasFurniture: true, roomIds, needsAssistance: assistance === "true" } : { hasFurniture: false };
+    const remeasure = previouslySelectedRooms.filter(room => measurementRoomIds.includes(room.id)).map(room => room.id);
+    const data = review
+      ? confirmingSaved ? { expectedScopeRevision: reviewRevision, mode: "confirm_saved" }
+        : { expectedScopeRevision: reviewRevision, mode: "update_details", ...choiceData,
+          ...(hasFurniture === "true" && remeasure.length ? { measurementRoomIds: remeasure } : {}) }
+      : choiceData;
     const signature = JSON.stringify(data);
     if (command.current?.signature !== signature) command.current = { signature, key: crypto.randomUUID() };
     mutation.mutate({ data, idempotencyKey: command.current.key });
   }}>
     <fieldset disabled={disabled}>
-      {clientLayout ? <>
+      {confirmingSaved ? null : clientLayout ? <>
         <FurnitureAnswer label="Do you have existing furniture?" name={`${id}-furniture`} value={hasFurniture}
           onChange={value => { updateChoice(setHasFurniture, value); if (value === "false") setRoomsOpen(false); }} />
         {hasFurniture === "true" ? <>
@@ -161,7 +202,7 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset, client
             </div> : <p>No approved project rooms are available.</p>}
           </div>
           <FurnitureAnswer label="Need Lisno assistance?" name={`${id}-assistance`} value={assistance} onChange={value => updateChoice(setAssistance, value)} />
-          {assistance === "true" ? <p className="existing-furniture__fee">Additional fee <strong>{formatVisitFee(FURNITURE_VISIT_FEE_PAISE)}</strong> per visit before GST. Confirming adds one visit to your current estimate.</p> : null}
+          {assistance === "true" && !review ? <p className="existing-furniture__fee">Additional fee <strong>{formatVisitFee(FURNITURE_VISIT_FEE_PAISE)}</strong> per visit before GST. Confirming adds one visit to your current estimate.</p> : null}
         </> : null}
       </> : <>
       <Field id={`${id}-furniture`} label="Do you have existing furniture?" required>{props => <Select {...props} value={hasFurniture} onChange={event => { setDraftVersion(operational.version); setHasFurniture(event.target.value); setError(""); }}>
@@ -169,18 +210,28 @@ function FurnitureChoiceForm({ workflow, stage, action, blocked, onReset, client
       </Select>}</Field>
       {hasFurniture === "true" ? <>
         <fieldset><legend>Rooms with existing furniture</legend>{rooms.map(room => <label key={room.id}>
-          <Checkbox checked={roomIds.includes(room.id)} onChange={event => {
-            setDraftVersion(operational.version);
-            const checked = event.currentTarget.checked;
-            setRoomIds(previous => checked ? [...previous, room.id] : previous.filter(id => id !== room.id)); setError("");
-          }} />{room.name}</label>)}{!rooms.length ? <p>No approved project rooms are available.</p> : null}</fieldset>
+          <Checkbox checked={roomIds.includes(room.id)} onChange={event => toggleRoom(room.id, event.currentTarget.checked)} />{room.name}</label>)}{!rooms.length ? <p>No approved project rooms are available.</p> : null}</fieldset>
         <Field id={`${id}-assistance`} label="Need Lisno assistance?" required>{props => <Select {...props} value={assistance} onChange={event => { setDraftVersion(operational.version); setAssistance(event.target.value); setError(""); }}>
           <option value="">Select</option><option value="true">Yes</option><option value="false">No, I will provide the dimensions</option>
         </Select>}</Field>
-        {assistance === "true" ? <p>Additional fee <strong>{formatVisitFee(FURNITURE_VISIT_FEE_PAISE)}</strong> per visit before GST. Confirming adds one visit to your current estimate.</p> : null}
+        {assistance === "true" && !review ? <p>Additional fee <strong>{formatVisitFee(FURNITURE_VISIT_FEE_PAISE)}</strong> per visit before GST. Confirming adds one visit to your current estimate.</p> : null}
       </> : null}
       </>}
-      <div><Button type="submit" busy={mutation.isPending} disabled={disabled}>{hasFurniture === "true" && assistance === "true" ? assistanceConfirmationLabel : action.label}</Button></div>
+      {review && !confirmingSaved && hasFurniture === "true" && previouslySelectedRooms.length ? <fieldset>
+        <legend>Additional rooms needing updated measurements</legend>
+        {previouslySelectedRooms.map(room => <label key={room.id}><Checkbox checked={measurementRoomIds.includes(room.id)} onChange={event => {
+          const checked = event.currentTarget.checked;
+          setDraftVersion(operational.version);
+          setMeasurementRoomIds(previous => checked ? [...previous, room.id] : previous.filter(id => id !== room.id));
+        }} />{room.name}</label>)}
+      </fieldset> : null}
+      <div className="existing-furniture__actions">
+        <Button type="submit" busy={mutation.isPending} disabled={disabled}>{review ? confirmingSaved ? "Confirm saved details" : "Save furniture details"
+          : hasFurniture === "true" && assistance === "true" ? assistanceConfirmationLabel : action.label}</Button>
+        {confirmingSaved ? <Button type="button" variant="secondary" onClick={() => {
+          setDraftVersion(operational.version); setEditing(true);
+        }}>Update furniture details</Button> : null}
+      </div>
     </fieldset>
     {stale ? <p role="alert">The project workflow changed. <Button variant="quiet" onClick={onReset}>Review current furniture details</Button></p> : null}
     {action.disabledReason ? <p>{action.disabledReason}</p> : null}

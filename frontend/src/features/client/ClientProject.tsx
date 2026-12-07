@@ -111,7 +111,7 @@ function ProjectContent() {
           : signedOff ? "Awaiting release for execution."
           : "Work progress will appear here once the project is released for execution."}</p>}
       </section>
-      {signedOff || handoff?.executionAvailable ? <SignoffPaymentHistory projectId={projectId} /> : null}
+      {sharedEstimation || signedOff || handoff?.executionAvailable ? <SignoffPaymentHistory projectId={projectId} /> : null}
       </> : null}
     </ClientProjectPhasePanel>
   </section>;

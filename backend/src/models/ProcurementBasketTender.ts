@@ -120,6 +120,7 @@ whatsAppAccessSchema.index({ invitationId: 1, requestedAt: -1 });
 export const ProcurementBasketWhatsAppAccessModel = models.ProcurementBasketWhatsAppAccess ?? model("ProcurementBasketWhatsAppAccess", whatsAppAccessSchema);
 
 const bidLineSchema = new Schema({ boqLineId: requiredId, unitPricePaise: positivePaise, gstBasisPoints: basisPoints,
+  materialQuotes: { type: [{ _id: false, key: requiredId, unitPricePaise: nonnegativePaise }], default: undefined },
   netPaise: positivePaise, gstPaise: nonnegativePaise, totalPaise: positivePaise }, { _id: false, strict: "throw" });
 const totalSchema = new Schema({ netPaise: positivePaise, gstPaise: nonnegativePaise, totalPaise: positivePaise }, { _id: false, strict: "throw" });
 const bidSchema = new Schema({

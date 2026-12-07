@@ -121,7 +121,9 @@ export function DesignerDesignPlanTasksPage() {
     refetchInterval: query => query.state.data?.some(task => task.designSignoff?.state === "awaiting_client_signoff") ? 30_000 : false
   });
   const requestedEstimateId = searchParams.get("estimate");
-  const task = tasks.data?.find((item) => item.estimateId === requestedEstimateId);
+  const requestedProjectId = searchParams.get("projectId");
+  const requestedTask = requestedEstimateId ?? requestedProjectId;
+  const task = requestedTask ? tasks.data?.find((item) => requestedEstimateId ? item.estimateId === requestedEstimateId : item.projectId === requestedProjectId) : undefined;
   const workspaceKey = task ? `${user?.id}:${reviewSession?.id ?? ""}:${task.projectId}:${task.estimateId}` : undefined;
   // This observer shares the panel's query; its polling updates upload eligibility and next action together.
   const { query: workflow, data: savedWorkflow } = useDesignWorkflowQuery(task?.projectId ?? "");
@@ -199,7 +201,7 @@ export function DesignerDesignPlanTasksPage() {
           : "Refresh the quotation approval status";
 
   const nextAction = task?.status === "approved" && !awaitingRenders && task.designSignoff?.state !== "signed_off"
-    ? task.designSignoff?.canSignOff ? "Complete designer signoff" : task.designSignoff?.blockers[0]?.message ?? (task.designSignoff ? "Await designer signoff" : "Refresh designer signoff status")
+    ? task.designSignoff?.canSignOff ? "Review Designer sign-off" : task.designSignoff?.blockers[0]?.message ?? (task.designSignoff ? "Await designer signoff" : "Refresh designer signoff status")
     : commercialNextAction;
 
   return (
@@ -221,8 +223,8 @@ export function DesignerDesignPlanTasksPage() {
 
       {!task ? (
         <PageState
-          state={requestedEstimateId !== null ? "error" : "empty"}
-          message={requestedEstimateId !== null
+          state={requestedTask !== null ? "error" : "empty"}
+          message={requestedTask !== null
             ? "This project is unavailable. Return to your dashboard to choose an assigned project."
             : tasks.data.length
               ? "Select a project from your dashboard"
@@ -296,7 +298,8 @@ export function DesignerDesignPlanTasksPage() {
 
             <ProjectWorkflowPanel showAppointmentTimer={false} key={`workflow-${task.projectId}`} projectId={task.projectId} timelineContainer={timelineContainer} presentation="designer" />
 
-            {(task.status === "approved" && !awaitingRenders) || task.designSignoff?.signoff ? <><DesignSignoffSection actorId={user?.id ?? ""} projectId={task.projectId} view={task.designSignoff} disabled={tasks.isFetching || tasks.isError} onRefresh={() => tasks.refetch({ throwOnError: true })} />
+            {(task.status === "approved" && !awaitingRenders) || task.designSignoff?.signoff ? <><DesignSignoffSection actorId={user?.id ?? ""} projectId={task.projectId} view={task.designSignoff} onRefresh={() => tasks.refetch({ throwOnError: true })}
+              materialReview={task.estimationWorkflowVersion === 3} />
               <StaffSignoffAgreements projectId={task.projectId} />
               <DesignerSignoffReceiptStatus projectId={task.projectId} />
             </> : null}

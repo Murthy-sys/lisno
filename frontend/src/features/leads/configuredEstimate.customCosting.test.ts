@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { configuredLineFixtures } from "./configuredEstimate.test-fixture";
-import { buildConfiguredLines, configuredLineAmountPaise, restoreConfiguredLine, updateConfiguredLinePricing, type ConfiguredLineDraft } from "./configuredEstimate";
+import { configuredLineFixtures, pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { buildConfiguredLines, configuredLineAmountPaise, proposedCustomLinePricing, restoreConfiguredLine, updateConfiguredLinePricing, type ConfiguredLineDraft } from "./configuredEstimate";
 import { estimateInHousePreviewInput } from "./useEstimateInHousePricing";
 import type { ConfiguredEstimateLine } from "./leadsApi";
 import type { EstimationCatalogue } from "./estimationCatalogueApi";
@@ -18,6 +18,18 @@ function approvedLines() {
 }
 
 describe("Custom estimate pricing authority", () => {
+  it("prices a proposed revision per unit and uses a vendor rate for PMC", () => {
+    const line = { ...approvedLines()[0]!, customCostApproval: undefined, rateSource: "configuration" as const,
+      quantity: 2.5, rateInput: "30.25" };
+    expect(proposedCustomLinePricing(line)).toEqual({ unitRatePaise: 3025, amountPaise: 7563, issue: null });
+    expect(proposedCustomLinePricing({ ...line, pricingMode: "in_house" }).amountPaise).toBe(7563);
+    expect(proposedCustomLinePricing({ ...line, pricingMode: "pmc", pmcPricing: pmcPricingFixture(4000) }))
+      .toEqual({ unitRatePaise: 3025, amountPaise: 1513, issue: null });
+    expect(proposedCustomLinePricing({ ...line, quantity: 2.555 }).amountPaise).toBeNull();
+    expect(proposedCustomLinePricing({ ...line, rateInput: "0" }).unitRatePaise).toBeNull();
+    expect(configuredLineAmountPaise(line)).toBeNull();
+  });
+
   it("retains distinct Designer selling snapshots across catalogue refresh and PMC/In-house modes", () => {
     for (const mode of ["sub_vendor", "pmc", "in_house"] as const) {
       const lines = approvedLines().map(line => ({ ...line, pricingMode: mode, ...(mode === "pmc" ? { pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: line.savedCustomAmountPaise!, vendorAmountPaise: line.savedCustomAmountPaise! * 5 } } : {}) }));

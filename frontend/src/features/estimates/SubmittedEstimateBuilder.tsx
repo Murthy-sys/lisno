@@ -9,7 +9,7 @@ import { EstimateComponentBreakdown } from "../leads/EstimateComponentBreakdown"
 import { estimateBuilderSections } from "../leads/estimateBuilderCatalogue";
 import { createConfiguredEstimateViewState } from "../leads/useConfiguredEstimateViewState";
 import { EstimateBuilderShell, type EstimateShellBasket } from "./EstimateBuilderShell";
-import { hasGovernedInHousePrice, lineAggregatePrice } from "./estimateAggregatePresentation";
+import { hasGovernedInHousePrice, hasRecordedCustomUnitRate, lineAggregatePrice } from "./estimateAggregatePresentation";
 import "./submittedEstimateBuilder.css";
 
 type SnapshotLine = EstimateClientReviewSnapshot["lineItems"][number];
@@ -101,13 +101,13 @@ export function SubmittedEstimateBuilder({ snapshot, workspace = false, onRefres
     if (!row) return null;
     const { line, name } = row;
     const aggregate = lineAggregatePrice(line, line);
-    const governed = hasGovernedInHousePrice(line);
+    const governed = hasGovernedInHousePrice(line) && !hasRecordedCustomUnitRate(line);
     const evidence = readEstimateComponentPricing(line.componentPricing);
     const components = !governed && line.pricingBasis === ESTIMATE_COMPONENT_PRICING_BASIS && line.pricingMode === "in_house" &&
       (line.rateSource === "configuration" || line.rateSource === "designer_approved" && line.customCostApproval) && evidence?.totalPaise === line.amountPaise ? evidence : null;
     return <article className="submitted-estimate-line" aria-label={`${name} in ${line.roomName}`}>
       <div className="submitted-estimate-line__heading"><h4>{name}</h4><strong>{money(submittedLineAmount(line, allocated))}</strong></div>
-      <p className="submitted-estimate-line__context">{line.roomName}{line.itemType === "temporary" ? " · Temporary item" : ""}</p>
+      <p className="submitted-estimate-line__context">{line.roomName}{line.itemType === "temporary" ? " · Temporary item" : line.customizationType === "custom" ? " · Custom item" : ""}</p>
       <dl className="submitted-estimate-line__values">
         <div><dt>Quantity</dt><dd>{line.quantity} {line.uomName ?? line.unit}</dd></div>
         <div><dt>{governed ? "Price including margin" : line.taxInclusiveRatePaise !== undefined ? line.pmcPaymentSplit?.version === 2 ? "Lisno fee rate incl. GST" : "Rate incl. GST" : line.pmcPaymentSplit?.version === 2 ? "Lisno fee rate before GST" : line.pmcPaymentSplit !== undefined ? "Vendor rate before GST" : "Rate"}</dt><dd>{governed ? money(aggregate?.totalPaise ?? null) : components ? "Calculated from saved components" : money(line.taxInclusiveRatePaise === undefined ? paise(line.ratePaise, line.rate) : line.taxInclusiveRatePaise)}</dd></div>

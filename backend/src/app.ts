@@ -92,6 +92,12 @@ import { createNotificationEmailDispatcher } from "./services/notification-email
 import { createNotificationsRouter } from "./routes/notifications.js";
 import { createDesignRequirementsService } from "./services/design-requirements.service.js";
 import { createDesignRequirementsRouter } from "./routes/design-requirements.js";
+import { createMaterialSignoffRouter } from "./routes/material-signoff.js";
+import { createMaterialSignoffService } from "./services/material-signoff.service.js";
+import { createMaterialSignoffAttachments, validateMaterialSignoffUploads } from "./services/material-signoff-attachments.service.js";
+import { fenceMaterialSignoffConfiguration } from "./services/material-signoff-order.service.js";
+import { readMaterialSignoffSource } from "./services/material-signoff-source.service.js";
+import { notifyMaterialSignoff } from "./services/material-signoff-notifications.service.js";
 import { createDesignWorkflowStateService } from "./services/design-workflow-state.service.js";
 import { createWorkflowEvidenceStorage } from "./services/workflow-evidence-storage.js";
 import { createDesignWorkflowStateRouter } from "./routes/design-workflow-state.js";
@@ -797,6 +803,11 @@ export function createApp(dependencies: AppDependencies) {
     )
   );
   app.use("/api/v1", createDesignRequirementsRouter(authService, designRequirementsService));
+  app.use("/api/v1", createMaterialSignoffRouter(authService,
+    createMaterialSignoffService({ readSource: readMaterialSignoffSource, fenceSource: fenceMaterialSignoffConfiguration,
+      validateUpload: validateMaterialSignoffUploads,
+      audit: auditService, now: clock, notify: notifyMaterialSignoff }),
+    createMaterialSignoffAttachments(storage), auditService, maxUploadBytes));
   app.use("/api/v1", createDesignerAssignmentRouter(authService, designerAssignmentService));
   app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));

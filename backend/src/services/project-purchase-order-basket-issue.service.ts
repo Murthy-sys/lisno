@@ -1,3 +1,5 @@
+import { basketBidMatchesMaterialSignoff } from "../domain/procurement-basket-tender.js";
+import { assertSignedBasketMaterials } from "./material-signoff-order.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
 import { assertProjectWorkOrderIssueEligible } from "./project-work-order-eligibility.service.js";
@@ -102,6 +104,10 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           basket.estimateSource.estimateReviewRoundId !== source.estimateReviewRoundId)
           conflict("The basket does not match the current approved estimate source.");
         await assertBasketActionReady(basket, boq, session);
+        await assertSignedBasketMaterials(projectId, boq.lines as ProcurementBasketBoqLine[], String(award.vendorId), session);
+        if (!basketBidMatchesMaterialSignoff(boq.lines as ProcurementBasketBoqLine[], bid.lines, String(award.vendorId))) {
+          conflict("The vendor quote does not match the material rates approved in material sign-off.");
+        }
         const basketLines = preparation.estimateLines.filter(line => line.mainBasketId === basketId && line.included && line.amountPaise !== null && line.amountPaise > 0);
         const bySourceKey = new Map(basketLines.map(line => [line.key, line]));
         if (!boq.lines.length || new Set(boq.lines.map((line: Row) => String(line.sourceLineItemKey))).size !== boq.lines.length ||
@@ -192,6 +198,11 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           if (!vendor) conflict("The selected vendor is unavailable.");
           const itemId = `procurement-item-${randomUUID()}`;
           const itemName = String(boqLine.description).slice(0, 200);
+          const materialDeliveryDate = (boqLine.materialRequirements as ProcurementBasketBoqLine["materialRequirements"] ?? [])
+            .flatMap(material => material.approvedMaterialDeliveryDate ? [material.approvedMaterialDeliveryDate] : []).sort().at(-1);
+          if (materialDeliveryDate && lineTerms?.targetDate && lineTerms.targetDate !== materialDeliveryDate) {
+            conflict("Use the delivery date approved in material sign-off before issuing the order.");
+          }
           const brand = "Awarded BOQ";
           await ProjectProcurementItemModel.create([{ _id: itemId, projectId,
             estimateId: source.estimateId, estimateVersion: source.estimateVersion,
@@ -216,7 +227,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
             gstBasisPoints: quote.gstBasisPoints, description: boqLine.description,
             ...(boqLine.materialRequirements?.length ? { materialRequirements: boqLine.materialRequirements } : {}),
             ...(lineTerms?.scopeType ? { scopeType: lineTerms.scopeType } : {}),
-            ...(lineTerms?.targetDate ? { targetDate: lineTerms.targetDate } : {}),
+            ...(materialDeliveryDate ? { targetDate: materialDeliveryDate } : lineTerms?.targetDate ? { targetDate: lineTerms.targetDate } : {}),
             ...(lineTerms?.deliveryLocation ? { deliveryLocation: lineTerms.deliveryLocation } : {}), ...amount });
         }
         const totals = calculatePurchaseOrderTotals(approvedLines);

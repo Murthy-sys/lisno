@@ -1,0 +1,9 @@
+# Designer submission after a revised estimate
+
+Approved [specification](../specs/2026-12-05-designer-furniture-confirmation-scope-design.md).
+
+1. **Check whether the confirmation still applies.** The workflow owner implements one backend check in `design-workflow-state.service.ts`, using the existing verified Client furniture response and room geometry fingerprints. Preserve the exact-match path. For a newer scope, require a verified current Client-approved quotation, the same estimate ID, a valid Client response confirming no existing furniture, and exact matching room IDs and geometry. Keep the original confirmation and history. A changed room, missing evidence, or ambiguous approval stays blocked.
+2. **Use the same result in the project view.** The project-view owner updates the stale furniture notice in `project.service.ts` to use the shared check. Preserve the notice where reconciliation is required and keep the existing submission and approval controls. This can run in parallel after the owners agree on the helper inputs.
+3. **Verify the flow.** Add focused submission-gate tests for unchanged geometry and for added, removed, or resized rooms, different estimate IDs, unapproved revisions, and invalid or missing Client evidence. Exercise **Edit existing item → internal approval → Client approval → Submit Design** with a replica-set fixture, including a first design submission. Verify the project view agrees with the submission result. Run the affected backend tests, build, typecheck, and `git diff --check`. Report any known baseline failures separately.
+
+The workflow owner owns the gate and its tests. The project-view owner owns the project read and its test. The primary integrates the shared check, then runs integrity review and final verification in Mode A. Existing project records are evaluated in place.

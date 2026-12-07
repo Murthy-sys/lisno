@@ -66,7 +66,8 @@ describe("DesignerHandoff", () => {
     const user = userEvent.setup(); const view = renderWithQuery(<DesignerHandoff workflow={initial} presentation="client" />);
     expect(screen.getByRole("heading", { level: 3, name: "Ananya" })).toBeVisible();
     expect(screen.getByText("Action needed")).toBeVisible();
-    expect(screen.getByText("Complete Internal Kickoff.")).toBeVisible(); expect(screen.getByText("Complete Client Kickoff.")).toBeVisible();
+    expect(screen.queryByText("Complete Internal Kickoff.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Complete Client Kickoff.")).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm 48-hour window" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ projectId: "project-one", stageId: "key-stage", action: "key_collection_schedule", expectedVersion: 7, idempotencyKey: expect.any(String), data: { mode: "within_48_hours", expectedAssignmentRevision: "accepted-v2" } }));
@@ -128,8 +129,6 @@ describe("DesignerHandoff", () => {
     act(() => { vi.advanceTimersByTime(1000); }); expect(timer).toHaveTextContent("47:59:59 remaining");
     act(() => { vi.advanceTimersByTime(1000); }); expect(timer).toHaveTextContent("47:59:58 remaining");
     act(() => { vi.advanceTimersByTime(59_000); }); expect(timer).toHaveTextContent("47:58:59 remaining");
-    expect(screen.getByText("Complete Internal Kickoff.")).toBeVisible();
-    expect(screen.getByText("Complete Client Kickoff.")).toBeVisible();
   });
 
   it("reanchors refreshed workflow time without resetting the saved deadline and cleans up its interval", () => {
@@ -250,13 +249,14 @@ describe("DesignerHandoff client card", () => {
     expectNoProgressTracker();
     const form = within(card).getByRole("form", { name: "Schedule key collection" });
     expect(within(form).getByRole("button", { name: "Confirm 48-hour window" })).toBeEnabled();
-    expect(within(card).getByRole("heading", { level: 4, name: "Before key collection" })).toBeVisible();
-    for (const blocker of initial.designerHandoff!.blockers) expect(within(card).getByText(blocker).closest("li")).toBeVisible();
+    expect(within(card).queryByRole("heading", { name: "Before key collection" })).not.toBeInTheDocument();
+    expect(initial.designerHandoff!.blockers.length).toBeGreaterThan(0);
+    for (const blocker of initial.designerHandoff!.blockers) expect(within(card).queryByText(blocker)).not.toBeInTheDocument();
     expect(screen.queryByText("The deadline keeps running while these are open.")).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
   });
 
-  it("shows the scheduled due line, current step and open blockers with the running-deadline note", () => {
+  it("shows the scheduled due date and current step while hiding staff blockers and the deadline note", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date(initial.serverNow));
     const workflow = withHandoff({ ...scheduledWorkflow(), receivedAt: Date.now() }, {}, { timing: greenTiming });
     const appointment = workflow.designerHandoff!.appointment!;
@@ -272,9 +272,10 @@ describe("DesignerHandoff client card", () => {
     expect(line).toHaveTextContent(/Keys due by .+IST/);
     expect(within(card).getByText("Awaiting key collection")).toBeVisible();
     expectNoProgressTracker();
-    expect(within(card).getByRole("heading", { level: 4, name: "Before key collection" })).toBeVisible();
-    for (const blocker of workflow.designerHandoff!.blockers) expect(within(card).getByText(blocker).closest("li")).toBeVisible();
-    expect(within(card).getByText("The deadline keeps running while these are open.")).toBeVisible();
+    expect(within(card).queryByRole("heading", { name: "Before key collection" })).not.toBeInTheDocument();
+    expect(workflow.designerHandoff!.blockers.length).toBeGreaterThan(0);
+    for (const blocker of workflow.designerHandoff!.blockers) expect(within(card).queryByText(blocker)).not.toBeInTheDocument();
+    expect(within(card).queryByText("The deadline keeps running while these are open.")).not.toBeInTheDocument();
     expect(screen.queryByText(/deadline continues/)).not.toBeInTheDocument();
     expect(screen.queryByRole("timer")).not.toBeInTheDocument();
     expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();

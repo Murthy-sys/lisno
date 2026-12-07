@@ -30,6 +30,84 @@ function projectedEstimate(showLine: boolean): EstimateQueueItem {
   };
 }
 
+function estimateWithRequestedChange(kind: "add" | "edit"): EstimateQueueItem {
+  const estimate = projectedEstimate(true);
+  const review = estimate.publishedReview!;
+  const earlierItem = review.snapshot.lineItems[0]!;
+  const requestedItem = { ...earlierItem, id: "requested-line", roomName: "Bedroom" };
+  estimate.preApprovedReview = {
+    reviewRoundId: "approved-pre-round", estimateVersion: 1,
+    snapshot: { ...review.snapshot, lineItems: [{ ...earlierItem, quantity: 2 }] }
+  };
+  estimate.changesFromPre = {
+    addedLineIds: ["requested-line"], removedLineIds: [], changedLineIds: ["visible-line"],
+    scopeChanged: false, noChanges: false, beforeTotal: 413, afterTotal: 413
+  };
+  Object.assign(review, {
+    workflowVersion: 3, phase: "post", requirementsVersion: 1, requestedItemChange: { lineId: "requested-line", kind },
+    snapshot: { ...review.snapshot, lineItems: [earlierItem, requestedItem] }
+  });
+  return {
+    ...estimate, quotationApprovalState: "revision_pending_client", currentQuotationApproved: false,
+    requiresClientReapproval: true, quotationApprovalSource: null, currentQuotationApproval: null,
+    changeRequest: { recipientRole: "designer", status: "available", note: null },
+    estimation: {
+      workflowVersion: 3, phase: "post", status: "sent_to_client", requirementsVersion: 1, editClosedAt: null,
+      preApproval: null, finalApproval: null, designScopeRevision: 1, approvedDesignScopeRevision: null,
+      pendingReviewRoundId: review.id, preparationSnapshotId: null
+    }
+  };
+}
+
+describe("Client Add/Edit review highlight", () => {
+  it.each([
+    { kind: "add", summaryLayout: true, label: "Added for approval" },
+    { kind: "edit", summaryLayout: false, label: "Edited for approval" }
+  ] as const)("marks only the requested $kind row when summary layout is $summaryLayout", ({ kind, summaryLayout, label }) => {
+    const { container } = renderWithQuery(<ClientPublishedEstimate estimate={estimateWithRequestedChange(kind)} summaryLayout={summaryLayout} />);
+    const callout = screen.getByRole("note", { name: "Item awaiting your approval" });
+    expect(callout).toHaveTextContent(label);
+    expect(callout).toHaveTextContent("Wall painting · Bedroom");
+
+    const submitted = within(container.querySelector<HTMLElement>(".client-commercial-review > .client-commercial-details")!);
+    const requestedRow = submitted.getByText(label).closest(".client-commercial-line");
+    const earlierRow = submitted.getByText("Wall finishes · Living room").closest(".client-commercial-line");
+    expect(requestedRow).toHaveClass("client-commercial-line--requested");
+    expect(requestedRow).toHaveTextContent("Wall finishes · Bedroom");
+    expect(earlierRow).not.toHaveClass("client-commercial-line--requested");
+    expect(earlierRow).toBeVisible();
+    expect(screen.getByText(/Updated: Wall painting · Living room/)).toBeVisible();
+    expect(submitted.getByText("Total including GST").nextElementSibling).toHaveTextContent("₹413");
+    expect(screen.getByRole("button", { name: "Approve designer-revised quotation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Request changes" })).toBeEnabled();
+  });
+
+  it("keeps the identified item visible while a refresh temporarily blocks decisions", () => {
+    renderWithQuery(<ClientPublishedEstimate estimate={estimateWithRequestedChange("edit")} decisionBlocked />);
+    expect(screen.getByRole("note", { name: "Item awaiting your approval" })).toHaveTextContent("Wall painting · Bedroom");
+    expect(screen.queryByRole("button", { name: "Approve designer-revised quotation" })).not.toBeInTheDocument();
+  });
+
+  it.each(["hidden", "excluded", "unknown", "duplicate", "ordinary", "completed", "stale"] as const)(
+    "omits the callout and row badge when the request target is %s", condition => {
+      const estimate = estimateWithRequestedChange("edit");
+      const review = estimate.publishedReview!;
+      const target = review.snapshot.lineItems[1]!;
+      if (condition === "hidden") target.clientVisible = false;
+      if (condition === "excluded") target.included = false;
+      if (condition === "unknown") review.requestedItemChange = { lineId: "missing-line", kind: "edit" };
+      if (condition === "duplicate") review.snapshot.lineItems[0]!.id = target.id;
+      if (condition === "ordinary") delete review.requestedItemChange;
+      if (condition === "completed") review.status = "approved";
+      if (condition === "stale") estimate.estimation!.pendingReviewRoundId = "another-round";
+
+      const { container } = renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+      expect(screen.queryByRole("note", { name: "Item awaiting your approval" })).not.toBeInTheDocument();
+      expect(container.querySelector(".client-commercial-line--requested")).not.toBeInTheDocument();
+      if (condition === "hidden" || condition === "excluded") expect(screen.queryByText("Wall finishes · Bedroom")).not.toBeInTheDocument();
+    });
+});
+
 describe("client screen visibility projection", () => {
   it("shows the recorded furniture measurement visit under Services", () => {
     const estimate = projectedEstimate(false);

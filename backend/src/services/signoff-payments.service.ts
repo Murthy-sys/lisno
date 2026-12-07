@@ -18,7 +18,7 @@ import type { PublicUser } from "./auth.service.js";
 import { readDesignSignoff } from "./design-signoff.service.js";
 import { currentFurnitureVisitQuote } from "./furniture-visit-quotation.service.js";
 import { effectiveProjectFinanceBucket, financeApprovalLineage, requireFinanceProjectAccess } from "./project-finance.service.js";
-import { resolveCurrentQuotationApproval } from "./quotation-approval-state.service.js";
+import { approvedMoneyEstimateFilter, resolveCurrentQuotationApproval, resolveQuotationPaymentApproval } from "./quotation-approval-state.service.js";
 import { readCurrentSignoffAgreementAcceptance, requireCurrentSignoffAgreementAcceptance } from "./signoff-agreement.service.js";
 
 type Receipt = {
@@ -94,7 +94,7 @@ export async function readEligibleSignoffReceipt(
   const verified = await ClientSignoffPaymentReceiptModel.find({ projectId, signerId, status: "verified" })
     .select("_id amountPaise status").sort({ decidedAt: -1, _id: -1 }).session(session ?? null).lean();
   if (!verified.length) return null;
-  const total = await currentPaymentTotal(projectId, estimateId, session);
+  const { totalPaise: total } = await signoffPaymentTotal(projectId, estimateId, session);
   return total !== null && total > 0 && paymentBalance(total, verified).outstandingPaise === 0
     ? String(verified[0]!._id) : null;
 }
@@ -106,39 +106,50 @@ export function paymentBalance(totalPaise: number | null, receipts: readonly Pic
   return { totalPaise, paidPaise, pendingPaise, outstandingPaise: totalPaise === null ? null : Math.max(0, totalPaise - paidPaise) };
 }
 
-async function currentPaymentTotal(projectId: string, estimateId: string | null, session?: ClientSession): Promise<number | null> {
-  if (!estimateId) return null;
-  const estimate = await EstimateModel.findOne({ _id: estimateId, projectId, status: "client_approved" }).session(session ?? null).lean();
-  if (!estimate) return null;
-  const approval = estimate.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate, session) : null;
-  if (approval && !approval.currentQuotationApproved) return null;
+async function signoffPaymentTotal(projectId: string, estimateId: string | null, session?: ClientSession,
+  display?: { hasSignoffSource: boolean }): Promise<{ totalPaise: number | null; current: boolean }> {
+  const unavailable = { totalPaise: null, current: false };
+  if (!estimateId) return unavailable;
+  const estimate = await EstimateModel.findOne({
+    _id: estimateId, projectId, ...(display ? approvedMoneyEstimateFilter : { status: "client_approved" })
+  }).session(session ?? null).lean();
+  if (!estimate) return unavailable;
+  const quotation = estimate.estimation?.workflowVersion === 3;
+  if (!quotation && display && !display.hasSignoffSource) return unavailable;
+  const paymentApproval = !quotation ? null : display ? await resolveQuotationPaymentApproval(estimate, session)
+    : await resolveCurrentQuotationApproval(estimate, session).then(resolution => ({
+      resolution, approval: resolution.currentQuotationApproval
+    }));
+  if (paymentApproval && !paymentApproval.approval) return unavailable;
+  const current = estimate.status === "client_approved" && (!paymentApproval || paymentApproval.resolution.currentQuotationApproved);
 
-  const bucket = await ProjectFinanceBucketModel.findOne({ projectId, estimateId }).session(session ?? null).lean();
+  const bucket = quotation ? null : await ProjectFinanceBucketModel.findOne({ projectId, estimateId }).session(session ?? null).lean();
   const baseline = bucket ? effectiveProjectFinanceBucket(bucket) : null;
-  const approvedReference = approval?.currentQuotationApproval?.reviewRoundId;
+  const approvedReference = paymentApproval?.approval?.reviewRoundId;
   let base = baseline?.approvedContractTotalPaise;
   let sourceId = baseline?.estimateReviewRoundId;
-  if (!baseline || (approvedReference && sourceId !== approvedReference)) {
+  if (!baseline) {
     // A project may reach Client signoff before someone opens its Finance workspace.
     // Use the same immutable commercial source that Finance would use to open the ledger.
     const rounds = await EstimateClientReviewRoundModel.find({
       estimateId, projectId, status: "approved", decision: "approve",
       ...(approvedReference ? { _id: approvedReference } : {})
     }).session(session ?? null).lean();
-    if (!rounds.length) return null;
-    const lineage = financeApprovalLineage(estimate, rounds, { currentApproval: approval?.currentQuotationApproval ?? undefined });
+    if (!rounds.length) return unavailable;
+    const lineage = financeApprovalLineage(estimate, rounds, { currentApproval: paymentApproval?.approval ?? undefined });
     base = lineage.baseline.approvedContractTotalPaise;
     sourceId = lineage.estimateReviewRoundId;
   }
-  if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0 || base > MAX_FINANCE_AMOUNT_PAISE) return null;
-  if (!estimate.clientFurnitureVisitFee) return base;
+  if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0 || base > MAX_FINANCE_AMOUNT_PAISE) return unavailable;
+  if (!estimate.clientFurnitureVisitFee) return { totalPaise: base, current };
 
   // Apply the already-contracted addendum only when its approved source matches the finance baseline.
-  const adjusted = await currentFurnitureVisitQuote(estimate, approval, session);
-  if (!adjusted || adjusted.sourceReviewRoundId !== sourceId) return null;
+  const adjusted = await currentFurnitureVisitQuote(estimate, paymentApproval?.resolution, session);
+  if (!adjusted || adjusted.sourceReviewRoundId !== sourceId) return unavailable;
   const adjustedTotal = adjusted.snapshot.totalPaise;
   return typeof adjustedTotal === "number" && Number.isSafeInteger(adjustedTotal) &&
-    adjustedTotal >= base && adjustedTotal <= MAX_FINANCE_AMOUNT_PAISE ? adjustedTotal : null;
+    adjustedTotal >= base && adjustedTotal <= MAX_FINANCE_AMOUNT_PAISE
+    ? { totalPaise: adjustedTotal, current } : unavailable;
 }
 
 function receiptDto(row: Receipt) {
@@ -193,10 +204,10 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
         return { receiptSubmitted };
       }
       const receipts = await projectReceipts(projectId);
-      const total = await currentPaymentTotal(projectId, sourceDigest ? signoff.estimateId : null);
-      const balance = paymentBalance(total, receipts);
+      const quote = await signoffPaymentTotal(projectId, signoff.estimateId, undefined, { hasSignoffSource: sourceDigest !== null });
+      const balance = paymentBalance(quote.totalPaise, receipts);
       const items = actor.role === "client" ? receipts.filter(item => item.signerId === actor.id) : receipts;
-      const canPay = actor.role === "client" && project.status !== "completed" && sourceDigest !== null &&
+      const canPay = quote.current && actor.role === "client" && project.status !== "completed" && sourceDigest !== null &&
         balance.outstandingPaise !== null && balance.outstandingPaise > balance.pendingPaise;
       const needsAgreement = canPay && !await hasPaymentEvidence(projectId, actor.id, sourceDigest);
       await readPaymentProject(actor, projectId);
@@ -241,7 +252,8 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
           if (receipts.some(item => item.status !== "rejected" && (item.referenceKey === key || item.fileHash === fileHash))) {
             throw new ApiError(409, "DUPLICATE_PAYMENT_RECEIPT", "This transaction is already recorded for the project.");
           }
-          const balance = paymentBalance(await currentPaymentTotal(projectId, signoff.estimateId, session), receipts);
+          const quote = await signoffPaymentTotal(projectId, signoff.estimateId, session);
+          const balance = paymentBalance(quote.totalPaise, receipts);
           if (balance.outstandingPaise === null) throw blocked();
           if (command.amountPaise > balance.outstandingPaise - balance.pendingPaise) {
             throw new ApiError(409, "PAYMENT_EXCEEDS_OUTSTANDING", "The payment exceeds the amount available after recorded and pending payments.");
@@ -300,7 +312,8 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
           }).session(session);
           if (duplicateCredit) throw new ApiError(409, "DUPLICATE_PAYMENT_CREDIT", "This transaction cannot be credited again.");
           const signoff = await readDesignSignoff(projectId, session);
-          const balance = paymentBalance(await currentPaymentTotal(projectId, signoff.estimateId, session), await projectReceipts(projectId, session));
+          const quote = await signoffPaymentTotal(projectId, signoff.estimateId, session);
+          const balance = paymentBalance(quote.totalPaise, await projectReceipts(projectId, session));
           if (balance.outstandingPaise === null || receipt.amountPaise > balance.outstandingPaise) throw blocked();
         }
         const decidedAt = new Date();

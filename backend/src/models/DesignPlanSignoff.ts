@@ -19,6 +19,8 @@ const schema = new Schema({
   idempotencyKey: text,
   commandDigest: { ...text, match: /^[a-f0-9]{64}$/u },
   estimateReviewRoundId: { type: String, default: null, immutable: true },
+  materialSignoffCoverage: { type: [{ _id: false, key: String, sourceLineItemKey: String }], default: undefined, immutable: true },
+  materialSignoffDigest: { type: String, immutable: true, match: /^[a-f0-9]{64}$/u },
   result: { type: Schema.Types.Mixed, required: true, immutable: true }
 }, { versionKey: false, strict: "throw" });
 schema.index({ projectId: 1, sourceDigest: 1 }, { unique: true, name: "design_signoff_source_unique" });

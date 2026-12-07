@@ -18,6 +18,9 @@ export const downloadClientRenderPdf = (roundId: string, signal: AbortSignal) =>
 export const downloadDesignerRenderPdf = (uploadId: string, signal: AbortSignal) =>
   apiClient.getBlob(`/estimate-design-uploads/${encodeURIComponent(uploadId)}/render-pdf`, { signal, showGlobalLoader: false });
 
+export const downloadDesignerReviewedRenderPdf = (roundId: string, signal: AbortSignal) =>
+  apiClient.getBlob(`/design-render-rounds/${encodeURIComponent(roundId)}/pdf`, { signal, showGlobalLoader: false });
+
 export const sendRenderPdf = (estimateId: string, uploadId: string, expectedDesignPlanVersion: number) =>
   apiClient.post<{ roundId: string; designPlanVersion: number; deliveryStatus: "queued" | "sending" | "sent" | "failed" | "disabled" }>(
     `/estimates/${encodeURIComponent(estimateId)}/design-renders/send`, { uploadId, expectedDesignPlanVersion },

@@ -28,7 +28,8 @@ export function validClientFurnitureChoice(state: DesignWorkflowState, stageId: 
   } else if (request.requestedAt !== undefined || request.requestedById !== undefined) return false;
 
   if (request.hasFurniture === null) return !request.responseEventId && !stage.acceptedAt;
-  const decisions = state.history.filter(event => event.id === request.responseEventId && event.action === "furniture_choice" &&
+  const decisions = state.history.filter(event => event.id === request.responseEventId &&
+    (event.action === "furniture_choice" || event.action === "furniture_scope_review" && event.data?.mode === "update_details") &&
     event.stageId === stageId && event.actorRole === "client" && event.actorId === request.respondedById &&
     event.at === request.respondedAt && !event.onBehalfOfClient);
   if (decisions.length !== 1 || !request.respondedAt || !stage.rooms || stage.acceptedAt !== request.respondedAt ||
@@ -60,7 +61,15 @@ export function currentClientFurnitureSubmission(state: DesignWorkflowState, sta
   if (!request || !event || event.action !== "furniture_upload" || event.stageId !== stageId || event.at !== dimensions.submittedAt ||
     event.actorId !== dimensions.submittedById || event.onBehalfOfClient || !validClientFurnitureChoice(state, stageId)) return undefined;
   const parsed = personalFurnitureStoredSubmissionSchema.safeParse(event.data);
-  if (!parsed.success || parsed.data.requestEventId !== request.requestEventId || parsed.data.responseEventId !== request.responseEventId || parsed.data.provenance !== dimensions.provenance) return undefined;
+  if (!parsed.success || parsed.data.requestEventId !== request.requestEventId || parsed.data.provenance !== dimensions.provenance) return undefined;
+  if (parsed.data.responseEventId !== request.responseEventId) {
+    const review = state.history.find(candidate => candidate.id === request.responseEventId && candidate.action === "furniture_scope_review" &&
+      candidate.stageId === stageId && candidate.actorRole === "client" && candidate.actorId === request.respondedById &&
+      !candidate.onBehalfOfClient && candidate.data?.mode === "update_details");
+    const retained = review?.data?.retainedMeasurements;
+    if (!Array.isArray(retained) || !retained.some(entry => entry?.roomId === room.id &&
+      entry.submissionEventId === event.id && entry.responseEventId === parsed.data.responseEventId)) return undefined;
+  }
   if (parsed.data.provenance === "client_self" ? event.actorRole !== "client" || parsed.data.confirmed !== true || request.needsAssistance !== false
     : event.actorRole !== "designer" || !event.proof || request.needsAssistance !== true) return undefined;
   const items = z.array(furnitureStoredItemSchema).safeParse(dimensions.items);

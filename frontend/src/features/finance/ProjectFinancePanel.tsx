@@ -103,7 +103,7 @@ export function ProjectFinancePanel({
       )
     : null;
   const canRecordCost = Boolean(canCreate && trustedBucket?.status === "open" && trustedBucket.projectStatus === "active" &&
-    !projectCompleted && entries.data && !ledgerIntegrityError);
+    !projectCompleted && !trustedBucket.quotationReplacementPending && entries.data && !ledgerIntegrityError);
   const canCloseProject = Boolean(canDecideCompletion && trustedBucket?.projectStatus === "active" && !projectCompleted);
   const heading = expectedSource
     ? `${expectedSource.projectName} finance`
@@ -160,6 +160,7 @@ export function ProjectFinancePanel({
         />
       ) : trustedBucket ? (
         <>
+          {trustedBucket.quotationReplacementPending ? <p role="status">Showing the last Client-approved amounts until the Client approves a revised quotation.</p> : null}
           {isBudgetPresentation ? <>
             <nav className="project-budget-sections" aria-label="Project budget sections">
               {(["Overview", "Transactions", "Cost Breakdown", "Overheads"] as const).map((section) => <button key={section} type="button" aria-pressed={budgetSection === section} onClick={() => setBudgetSection(section)}>{section}</button>)}

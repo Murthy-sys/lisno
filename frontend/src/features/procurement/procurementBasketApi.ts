@@ -761,7 +761,7 @@ export function createBasketShareIntent(projectId: string, basketId: string, awa
 export function inspectPublicVendorBoq(token: string) {
   return apiClient.postPublic<VendorBoqInspection>("/vendor-boq/inspect", { token }, { cache: "no-store", referrerPolicy: "no-referrer", showGlobalLoader: false });
 }
-export function submitPublicVendorBoq(input: { token: string; idempotencyKey: string; lines: Array<{ boqLineId: string; unitPricePaise: number; gstBasisPoints: number }> }) {
+export function submitPublicVendorBoq(input: { token: string; idempotencyKey: string; lines: Array<{ boqLineId: string; unitPricePaise: number; gstBasisPoints: number; materialQuotes?: Array<{ key: string; unitPricePaise: number }> }> }) {
   return apiClient.postPublic<VendorBoqReceipt>("/vendor-boq/submit", input, { cache: "no-store", referrerPolicy: "no-referrer", showGlobalLoader: false });
 }
 

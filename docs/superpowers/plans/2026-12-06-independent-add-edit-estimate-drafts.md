@@ -1,0 +1,10 @@
+# Independent Add and Edit estimate drafts
+
+Approved specification [Independent Add and Edit estimate drafts](../specs/2026-12-06-independent-add-edit-estimate-drafts-design.md).
+
+1. **Set the draft contract.** The primary agent defines how reads, writes, discards, release receipts, and the frontend cache identify a mode. Existing private drafts retain their recorded mode. Preserve in-place compatibility for pre-existing records and pending receipts without a bulk migration.
+2. **Separate draft storage.** The backend owner implements mode-specific reads and writes, optimistic versions, discard and release. Check current assignment, estimate identity, and stored mode before exposing or submitting a draft. Preserve exact submitted values and idempotency. Add replica-set coverage for opposite-mode isolation, coexistence, legacy lookup, cross-mode command rejection, and role denial.
+3. **Separate the drawer modes.** The frontend owner scopes lookup, resume, discard, and editor state to the selected mode. Open Edit from approved lines and keep its picker enabled when the editor has no user changes. Normalize the initial loaded estimate consistently with change detection. Keep real unsaved-change prompts and show any actual quote lock or unavailable state. Add focused tests for opening Edit after trying Add, retaining both saved drafts, and restoring the matching item reason.
+4. **Verify the integrated result.** The primary agent checks both modes through their normal drawer entry point, including opening Edit after saving an Add draft and previewing an approved line. Run the draft and quotation replica tests, the Designer and estimate workspace tests, frontend and backend typecheck, and `git diff --check`. Verify the initial picker and mode switches in a local browser fixture. Report the baseline frontend typecheck issue separately if it persists.
+
+Backend and frontend work can proceed in parallel after the mode contract is agreed. Shared contract changes and integrated verification belong to the primary agent. No deployment or live data migration is part of this plan.

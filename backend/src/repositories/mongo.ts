@@ -21,6 +21,7 @@ import { mongoDesignRequirementsSource, mongoDesignRequirementsState, mongoSaveD
 import { activateCollaborativeProjectWorkflow, ensureQuotationDesignTask } from "../services/project-workflow.service.js";
 import { currentEstimationApproval, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { resolveCurrentQuotationApproval, resolveQuotationApprovalFromRounds } from "../services/quotation-approval-state.service.js";
+import { hasUnreleasedDesignerDraft, readSharedEstimateWithoutDesignerDraft } from "../services/estimate-designer-draft-visibility.js";
 import type { ProjectClientInvitationRecord } from "../domain/project-client-invitations.js";
 import { readProcurementVendorInvitationSource } from "../services/procurement-vendor-invitation-authority.js";
 import { readVendorWorkInvitationSource } from "../services/vendor-work-invitation-authority.js";
@@ -366,6 +367,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         sourceDigest: 1,
         submittedById: 1,
         salesRevisionRequest: 1,
+        existingItemRevisionEvidence: 1,
         salesApproval: 1,
         estimateSnapshot: 1
       })
@@ -710,12 +712,20 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const bucketQuery = ProjectFinanceBucketModel.findOne({ projectId }).select({ estimateId: 1, estimateVersion: 1, estimateReviewRoundId: 1 });
       if (session) bucketQuery.session(session);
       const bucket = await bucketQuery.lean();
-      const query = EstimateModel.find({ projectId, status: "client_approved", ...(bucket ? { _id: bucket.estimateId } : {}) }).limit(2).select({ rooms: 1, version: 1, estimation: 1, ...(includeEstimateItems ? { lineItems: 1 } : {}) });
+      const query = EstimateModel.find({ projectId, status: "client_approved", ...(bucket ? { _id: bucket.estimateId } : {}) }).limit(2)
+        .select({ projectId: 1, leadId: 1, rooms: 1, version: 1, estimation: 1, ...(includeEstimateItems ? { lineItems: 1 } : {}) })
+        .select("+designerDraftContext");
       if (session) query.session(session);
       const estimates = await query.lean();
       if (estimates.length > 1 || bucket && estimates.length !== 1) throw new RepositoryConflictError("The project's approved estimate source is ambiguous or unavailable.");
-      const estimate = estimates[0];
-      if (!estimate) return null;
+      const workingEstimate = estimates[0];
+      if (!workingEstimate) return null;
+      const estimate = hasUnreleasedDesignerDraft(workingEstimate)
+        ? await readSharedEstimateWithoutDesignerDraft(workingEstimate, session).catch((error: unknown) => {
+          if (!(error instanceof ApiError) || error.code !== "DESIGNER_DRAFT_RECOVERY_REQUIRED") throw error;
+          throw new RepositoryConflictError("The project's approved estimate source is unavailable.");
+        })
+        : workingEstimate;
       if ([2, 3].includes(estimate.estimation?.workflowVersion ?? 0)) {
         const revision = Number(estimate.estimation.designScopeRevision);
         return { estimateId: String(estimate._id), estimateVersion: revision,

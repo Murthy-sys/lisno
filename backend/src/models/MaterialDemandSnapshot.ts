@@ -7,6 +7,10 @@ const specificationEntry = new Schema({ label: required, value: required, unit: 
 
 export const materialDemandSnapshotSchema = new Schema({
   materialItemId: required,
+  materialSignoffItemKey: { type: String, match: /^[a-f0-9]{64}$/u },
+  approvedMaterialVendorId: String,
+  approvedMaterialDeliveryDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/u },
+  approvedMaterialUnitPricePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
   revisionId: required,
   specificationDefinitionId: optional,
   description: required,

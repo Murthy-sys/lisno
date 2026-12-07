@@ -1,4 +1,5 @@
 import { validSalesRevisionSubmitter } from "./sales-estimate-revision.service.js";
+import { validExistingRevisionSubmitter } from "./estimate-existing-item-revision.service.js";
 import { estimateChangeRecipient, recordedEstimateRequest } from "./estimate-change-request.js";
 import { quotationSnapshotDigest } from "./quotation-digest.js";
 import { effectiveCommercialStatus, estimateCommercialStatusFilter, estimateCommercialStatusFields, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
@@ -192,7 +193,8 @@ export function createEstimateDecisionService(input: {
               if (!proof || proof.actorId !== estimate.ownerId || proof.pricedRevision !== estimate.estimation.pricedRevision ||
                 proof.estimateVersion !== reviewRound.estimateVersion || proof.sourceDigest !== digest ||
                 estimate.estimation.salesApproval?.sourceDigest !== digest) estimateNotReviewable();
-            } else if (!estimate.estimation.preApproval || (reviewRound.salesRevisionRequest
+            } else if (!estimate.estimation.preApproval || (reviewRound.existingItemRevisionEvidence
+              ? !validExistingRevisionSubmitter(reviewRound, estimate, collaborationProject) : reviewRound.salesRevisionRequest
               ? !validSalesRevisionSubmitter(reviewRound, estimate, collaborationProject)
               : reviewRound.submittedById !== collaborationProject?.primaryDesignerId ||
                 reviewRound.submittedById !== estimate.designPlanDesignerId)) estimateNotReviewable();
@@ -730,6 +732,7 @@ async function approveFinal(input: Parameters<typeof approve>[0]): Promise<Row> 
   const review = { actorId: context.actor.id, action: "final_estimate_approved", note, occurredAt };
   const updated = await EstimateModel.updateOne(estimateCasFilter(estimate), {
     $set: { estimation, status: "client_approved", clientDecisionAt: occurredAt },
+    $unset: { pendingDesignerAddition: "" },
     $inc: { version: 1 }, $push: { reviews: review }
   }, { session, runValidators: true });
   requireMatched(updated);

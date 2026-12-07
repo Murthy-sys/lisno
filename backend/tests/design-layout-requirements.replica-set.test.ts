@@ -222,6 +222,7 @@ describe("layout classification and review transactions", () => {
         renderUploadIds: [uploadId], layoutReviewPending: true
       });
       expect((await service.clientRenderPdf(client, legacyRoundId)).bytes).toEqual(bytes);
+      expect(await service.designerSubmittedRenderPdf(designer, legacyRoundId)).toEqual({ filename: "original-render.pdf", bytes });
       await expect(service.decideRender(client, legacyRoundId, "approve", "")).rejects.toMatchObject({ code: "DESIGN_PLAN_REVISION_CONFLICT" });
       await service.decideDrawing(client, "layout-revision-0", approve);
       expect(await service.readClientRender(client, "layout-estimate")).toMatchObject({ status: "pending", layoutReviewPending: false });
@@ -232,6 +233,7 @@ describe("layout classification and review transactions", () => {
       expect(await service.readClientRender(client, "layout-estimate")).toMatchObject({
         status: "resend_required", renderUploadIds: [uploadId], renderRevisionIds: [revisionId], layoutReviewPending: false
       });
+      await expect(service.designerSubmittedRenderPdf(designer, legacyRoundId)).rejects.toMatchObject({ status: 404 });
       await expect(service.decideRender(client, legacyRoundId, "approve", "")).rejects.toMatchObject({ status: 404 });
       expect(await service.listEstimator(designer, "layout-estimate")).toMatchObject({ originalRenderReview: { canStartRenderRecovery: true } });
       await service.startRenders(designer, "layout-estimate", 2);
@@ -277,13 +279,22 @@ describe("layout classification and review transactions", () => {
     expect(storage.saveGenerated.mock.calls.length).toBe(generated);
     expect(await DesignPlanReviewRoundModel.collection.findOne({ _id: preliminary.reviewRoundId! })).toEqual(previous);
     expect((await service.clientRenderPdf(client, round.roundId)).bytes).toEqual(data);
+    expect(await service.designerSubmittedRenderPdf(designer, round.roundId)).toEqual({ filename: "render.pdf", bytes: data });
+    await expect(service.designerSubmittedRenderPdf({ ...designer, id: "other-designer" }, round.roundId)).rejects.toMatchObject({ status: 404 });
+    await expect(service.designerSubmittedRenderPdf(client, round.roundId)).rejects.toMatchObject({ status: 404 });
     await expect(service.clientRenderPdf({ ...client, id: "foreign-client" }, round.roundId)).rejects.toMatchObject({ status: 404 });
     await expect(service.decideRender(client, round.roundId, "request_changes", "Revise the finish.")).resolves.toMatchObject({
       status: "changes_requested", decisionNote: "Revise the finish."
     });
     expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({ state: "awaiting_client_approval" });
 
-    const replacement = await service.upload(designer, "layout-estimate", { ...file, originalFilename: "revised.pdf" }, "renders");
+    const revisedRender = await PDFDocument.create();
+    revisedRender.addPage([260, 280]);
+    const revisedBytes = Buffer.from(await revisedRender.save());
+    const replacement = await service.upload(designer, "layout-estimate", {
+      ...file, data: revisedBytes, sizeBytes: revisedBytes.length, originalFilename: "revised.pdf"
+    }, "renders");
+    expect(await service.designerSubmittedRenderPdf(designer, round.roundId)).toEqual({ filename: "render.pdf", bytes: data });
     const second = await service.sendRender(designer, "layout-estimate", replacement.id, 2);
     await expect(service.decideRender(client, round.roundId, "approve", "")).rejects.toMatchObject({ status: 409 });
     const legacyRender = layoutLineageFixture(["layout_3d", "renders"]).uploads.at(-1)!;
@@ -297,6 +308,19 @@ describe("layout classification and review transactions", () => {
     });
     expect(await readDesignSignoff("layout-project", undefined, designer)).toMatchObject({
       state: "awaiting_client_signoff", clientApproval: null, source: { reviewRoundId: second.roundId }
+    });
+    expect(await service.designerSubmittedRenderPdf(designer, second.roundId)).toEqual({ filename: "revised.pdf", bytes: revisedBytes });
+    const approvedRound = await DesignPlanReviewRoundModel.collection.findOne({ _id: second.roundId });
+    await ProjectModel.collection.insertOne({ _id: "other-project", estimationWorkflowVersion: 3, primaryDesignerId: designer.id } as never);
+    await DesignPlanReviewRoundModel.collection.insertOne({ ...approvedRound!, _id: "mismatched-round", projectId: "other-project",
+      designPlanVersion: 4 } as never);
+    await expect(service.designerSubmittedRenderPdf(designer, "mismatched-round")).rejects.toMatchObject({ status: 404 });
+    await ProjectModel.updateOne({ _id: "layout-project" }, { $set: { estimationWorkflowVersion: 3, primaryDesignerId: "other-designer" } });
+    await expect(service.designerSubmittedRenderPdf(designer, second.roundId)).rejects.toMatchObject({ status: 404 });
+    await ProjectModel.updateOne({ _id: "layout-project" }, { $set: { primaryDesignerId: designer.id } });
+    storage.read.mockRejectedValueOnce(new Error("missing test object"));
+    await expect(service.designerSubmittedRenderPdf(designer, second.roundId)).rejects.toMatchObject({
+      status: 409, code: "DESIGN_PLAN_ATTACHMENT_CONFLICT"
     });
   });
 

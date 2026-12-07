@@ -45,6 +45,24 @@ beforeEach(() => {
 });
 
 describe("project notification inbox", () => {
+  it.each([true, false])("acknowledges estimate notices and only opens an actionable approval, actionable=%s", async actionable => {
+    const change = item("estimate-change", {
+      type: "estimate.change.requested", messageId: "revision-1", excerpt: "Sales is responsible for the review.",
+      estimateChange: { requestId: "revision-1", changeKind: "add", approverRole: "estimator_sales", actionable }
+    });
+    vi.mocked(notificationApi.list).mockResolvedValueOnce(page([change]));
+    const read = { ...change, readAt: "2026-09-17T10:00:00Z" };
+    vi.mocked(notificationApi.read).mockResolvedValueOnce(read);
+    setup();
+    await connected();
+    vi.mocked(notificationApi.list).mockResolvedValueOnce(page([read]));
+    await userEvent.click(screen.getByRole("button", { name: "Notifications, 1 unread" }));
+    await userEvent.click(screen.getByRole("button", { name: actionable ? /Open approval task/ : /Mark as read/ }));
+    await waitFor(() => expect(screen.getByLabelText("Current path")).toHaveTextContent(actionable ? "/estimator-sales?estimateRevision=revision-1" : /^\/$/));
+    expect(notificationApi.read).toHaveBeenCalledExactlyOnceWith("estimate-change", undefined, expect.any(AbortSignal));
+    if (!actionable) expect(screen.getByRole("dialog", { name: "Notifications" })).toBeVisible();
+  });
+
   it("sends the clicked alert version and keeps a later Critical escalation unread after a stale acknowledgement", async () => {
     const important = item("routed", { type: "chat.mention", routing: { priority: "important", messageVersion: 1, lastAlertAt: "2026-09-17T09:01:00Z" } });
     setup(); await connected();

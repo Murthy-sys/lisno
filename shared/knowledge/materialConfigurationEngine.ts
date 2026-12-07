@@ -47,6 +47,7 @@ export interface MaterialConsumptionRule {
 }
 
 export interface VendorMaterialRequirement {
+  quoteKey?: string;
   readonly description: string;
   readonly brandName?: string;
   readonly materialTypeName?: string;

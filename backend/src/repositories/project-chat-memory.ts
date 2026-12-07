@@ -5,9 +5,11 @@ import type { ChatActionTypeRecord, ChatExclusion, ChatAttachmentRecord, ChatEst
 import { createChatAttachmentOperations } from "./project-chat-attachment-operations.js";
 import type { AppRepository, ProjectRecord, UserRecord } from "./types.js";
 import type { ProjectModule } from "../domain/authorization.js";
+import { canActOnEstimateRevisionTask } from "../services/estimate-existing-item-revision.service.js";
 /** Supplemental current sources that AppRepository intentionally does not store in memory. Arrays remain live so reassignment tests exercise fresh snapshots. */
 export interface MemoryChatSources {
     estimates?: ChatEstimateSource[];
+    estimateChangeRequests?: Array<{ _id: string; projectId: string; estimateId: string } & Record<string, unknown>>;
     workflowTasks?: ChatWorkflowSource[];
     projectIds?: string[];
 }
@@ -99,10 +101,30 @@ function memoryTransaction(app: AppRepository, state: MemoryChatState, supplemen
             if (resurface) { prior.readAt = null; prior.email = copy(record.email); }
         },
         async notification(id, recipientId) { return copy(state.notifications.find(row => row.id === id && row.recipientId === recipientId) ?? null); },
-        async notificationProjectIds(recipientId) { return [...new Set(state.notifications.filter(row => row.recipientId === recipientId).map(row => row.projectId))]; },
-        async notificationPage(recipientId, projectIds, limit, offset) {
-            const rows = state.notifications.filter(row => row.recipientId === recipientId && projectIds.includes(row.projectId)).sort((a,b) => (b.routing?.lastAlertAt ?? b.createdAt).localeCompare(a.routing?.lastAlertAt ?? a.createdAt) || b.id.localeCompare(a.id));
+        async notificationProjectIds(recipientId, estimateRecipientRole, material) {
+            return [...new Set(state.notifications.filter(row => row.recipientId === recipientId && (material ? row.type === "material.signoff.updated" : estimateRecipientRole
+                ? row.type === "estimate.change.requested" && row.estimateChangeRecipientRole === estimateRecipientRole
+                : row.type !== "estimate.change.requested" && row.type !== "material.signoff.updated")).map(row => row.projectId))];
+        },
+        async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds) {
+            const rows = state.notifications.filter(row => row.recipientId === recipientId && (row.type === "estimate.change.requested"
+                ? estimateChanges && row.estimateChangeRecipientRole === estimateChanges.recipientRole &&
+                    typeof row.estimateChange?.requestId === "string" && estimateChanges.projectIds.includes(row.projectId)
+                : row.type === "material.signoff.updated" ? materialProjectIds?.includes(row.projectId) : projectIds.includes(row.projectId))).sort((a,b) => (b.routing?.lastAlertAt ?? b.createdAt).localeCompare(a.routing?.lastAlertAt ?? a.createdAt) || b.id.localeCompare(a.id));
             return copy({items: rows.slice(offset, offset + limit), total: rows.length, unreadCount: rows.filter(row => row.readAt === null).length});
+        },
+        async actionableEstimateChangeNotifications(recipientId, role, records) {
+            const ids = new Set<string>();
+            for (const row of records) {
+                if (row.type !== "estimate.change.requested" || row.recipientId !== recipientId ||
+                    row.estimateChangeRecipientRole !== role || row.estimateChange?.approverRole !== role) continue;
+                const request = supplemental.estimateChangeRequests?.find(item => item._id === row.estimateChange!.requestId && item.projectId === row.projectId);
+                const estimate = request && supplemental.estimates?.find(item => item.id === request.estimateId && item.projectId === row.projectId);
+                if (!request || !estimate) continue;
+                const project = await app.findProjectById(row.projectId);
+                if (project && canActOnEstimateRevisionTask(request, estimate, project, { id: recipientId, role })) ids.add(row.id);
+            }
+            return ids;
         },
         async readNotification(id, recipientId, now) { const row = state.notifications.find(row => row.id === id && row.recipientId === recipientId); if (row && !row.readAt) row.readAt = now; },
         async claimNotificationEmail(now, leaseExpiresAt, token) {

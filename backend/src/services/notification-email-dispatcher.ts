@@ -37,6 +37,8 @@ export function createNotificationEmailDispatcher(options: {
           failureCode
         }));
       };
+      const notificationType = row.type;
+      if (notificationType === "estimate.change.requested" || notificationType === "material.signoff.updated") { await finish("disabled"); continue; }
       if (row.email.attempts > maxAttempts) { await finish("failed", "DELIVERY_ATTEMPTS_EXHAUSTED"); continue; }
       if (options.mailer.deliveryKind === "disabled") { await finish("disabled", "EMAIL_DISABLED"); continue; }
       const mailer = options.mailer;
@@ -62,7 +64,7 @@ export function createNotificationEmailDispatcher(options: {
         if (mailer.deliveryKind === "external" && !options.allowDemoAccountExternalEmail && (isReservedDevelopmentDemoIdentity(user) || (actor && isReservedDevelopmentDemoIdentity(actor)))) {
           suppression = "DEMO_EXTERNAL_DELIVERY_BLOCKED"; return;
         }
-        input = {notificationId: current.routing ? `${row.id}:routing:${current.routing.messageVersion}` : row.id, recipient: {name: user.name, email: user.email}, actorName: row.actor.name, projectName: row.projectName, projectId: row.projectId, messageId: row.messageId, excerpt: row.excerpt, kind: current.routing ? "chat.assistant.route" : row.type};
+        input = {notificationId: current.routing ? `${row.id}:routing:${current.routing.messageVersion}` : row.id, recipient: {name: user.name, email: user.email}, actorName: row.actor.name, projectName: row.projectName, projectId: row.projectId, messageId: row.messageId, excerpt: row.excerpt, kind: current.routing ? "chat.assistant.route" : notificationType};
       });
       if (!input) { await finish("suppressed", suppression); continue; }
       let failure: string | null = null;

@@ -94,4 +94,54 @@ describe("quotation recommendation public contract", () => {
       expect(schemas[name].required ?? []).not.toContain("capabilities");
     }
   });
+
+  it("documents the priced preview and versioned internal revision decision", () => {
+    const schemas = openApiDocument.components.schemas as Record<string, any>;
+    expect(schemas.EstimateInput.properties.existingItemRevision).toMatchObject({
+      required: ["action", "lineId", "reason"],
+      properties: { action: { enum: ["preview", "submit"] }, proposalDigest: { pattern: "^[a-f0-9]{64}$" },
+        proposedCustomUnitRatePaise: { type: "integer", minimum: 1 } }
+    });
+    for (const name of ["NumberedEstimateRecord", "NullableNumberedEstimateRecord"]) {
+      expect(schemas[name].properties.existingItemRevision).toMatchObject({ $ref: "#/components/schemas/EstimateExistingItemRevision" });
+    }
+    expect(HUMAN_JWT_OPERATIONS["GET /estimate-revision-approvals"]).toMatchObject({
+      operationClass: "read", superAdminBehavior: "global_read"
+    });
+    expect(HUMAN_JWT_OPERATIONS["POST /estimate-revision-approvals/:requestId/decision"]).toMatchObject({
+      operationClass: "admin", superAdminBehavior: "admin_override"
+    });
+    expect(schemas.EstimateExistingItemRevisionDecision).toMatchObject({
+      required: ["expectedVersion", "decision", "note"],
+      properties: { decision: { enum: ["approve", "return"] }, note: { minLength: 1, maxLength: 2000 } }
+    });
+  });
+
+  it("documents the private Designer draft contract separately from shared estimate responses", () => {
+    const schemas = openApiDocument.components.schemas as Record<string, any>;
+    expect(openApiDocument.paths["/leads/{leadId}/estimate/designer-draft"].get!.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "mode", in: "query", required: false, schema: { type: "string", enum: ["add", "edit"] } })
+    ]));
+    expect(schemas.PrivateDesignerEstimateDraftDiscard.properties.mode).toMatchObject({ type: "string", enum: ["add", "edit"] });
+    expect(schemas.PrivateDesignerEstimateDraftSave).toMatchObject({
+      additionalProperties: false,
+      required: ["expectedDraftVersion", "sourceVersion", "mode", "reason", "input"],
+      properties: {
+        expectedDraftVersion: { type: "integer", minimum: 1, nullable: true },
+        input: { $ref: "#/components/schemas/PrivateDesignerEstimateDraftInput" }
+      }
+    });
+    expect(schemas.PrivateDesignerEstimateDraftInput.not).toEqual({
+      anyOf: [{ required: ["existingItemRevision"] }, { required: ["designerDraftSubmission"] },
+        { required: ["designerAdditionPreview"] }, { required: ["designerAdditionProposalDigest"] }]
+    });
+    expect(schemas.PrivateDesignerEstimateDraftView).toMatchObject({
+      nullable: true, additionalProperties: false,
+      properties: { stale: { type: "boolean" }, legacyRecoveryRequired: { type: "boolean" } }
+    });
+    expect(schemas.EstimateInput.properties.designerDraftSubmission.required).toEqual(["id", "expectedDraftVersion", "requestId"]);
+    for (const name of ["NumberedEstimateRecord", "NullableNumberedEstimateRecord"]) {
+      expect(schemas[name].properties).not.toHaveProperty("privateDesignerEstimateDraft");
+    }
+  });
 });

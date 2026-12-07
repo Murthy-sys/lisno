@@ -22,6 +22,7 @@ const schema = new Schema({
   preparationSource: { type: estimationPreparationSourceSchema, default: undefined },
   sourceSectionId: { type: String, default: null, maxlength: 500 },
   sourceLineItemKey: { type: String, default: null, maxlength: 500 },
+  materialSignoffItemKey: { type: String, match: /^[a-f0-9]{64}$/u },
   tenderAwardId: { type: String, default: null, immutable: true },
   tenderBoqLineId: { type: String, default: null, immutable: true },
   itemName: { type: String, required: true, maxlength: 200 },

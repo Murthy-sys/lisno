@@ -41,6 +41,7 @@
   outline-offset: 3px;
 }
 .design-signoff h2, .design-signoff h3, .design-signoff p { margin: 0; }
+.design-signoff > .material-signoff { margin-block: 0; }
 .design-signoff__form { display: grid; gap: .75rem; }
 .design-signoff__confirmation { display: flex; align-items: flex-start; gap: .65rem; line-height: 1.6; }
 .design-signoff__confirmation input { margin-top: .35rem; flex: 0 0 auto; }

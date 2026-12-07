@@ -63,7 +63,9 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
 
   const kickoffStage = user?.role === "client" || user?.role === "designer"
     ? data?.projectStages?.find(stage => stage.type === "client_kickoff") : undefined;
-  const furnitureStage = kickoffStage && data?.projectStages?.find(stage => stage.type === "existing_furniture_dimensions");
+  const projectFurnitureStage = data?.projectStages?.find(stage => stage.type === "existing_furniture_dimensions");
+  const furnitureStage = kickoffStage ? projectFurnitureStage : undefined;
+  const furnitureReview = projectFurnitureStage?.operational?.furnitureReview;
   const spacePlanning = presentation === "client"
     ? data?.projectStages?.find(stage => stage.type === "space_planning_tentative_look_feel")?.operational?.spacePlanning
     : undefined;
@@ -90,7 +92,7 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
     const hasEvidence = (document && !sharedKickoffDocument) || hasFurnitureReview ||
       (presentation !== "client" && operational?.history.some(event => event.proofAvailable || event.mediaFiles?.length));
     const hasSubmittedDesign = presentation === "client" && Boolean(operational?.spacePlanning?.reviewRoundId);
-    const showOwnContent = hasAction || hasEvidence || hasSubmittedDesign || linkedKeys || Boolean(operational?.clientKickoffChecklist);
+    const showOwnContent = hasAction || hasEvidence || hasSubmittedDesign || linkedKeys || Boolean(operational?.clientKickoffChecklist || operational?.furnitureReview);
     if (!showOwnContent && !kickoffFurniture?.operational) return null;
     const title = floor ? `${floor.name} · ${stage.name}` : stage.name;
     return <section key={JSON.stringify([user?.id, projectId, floor?.id, stage.id])} aria-label={title}
@@ -99,7 +101,8 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
       <h4>{title}</h4>
       {linkedKeys && !hasAction && operational?.blockingReasons[0] ? <p>{operational.blockingReasons[0]}</p> : null}
       {showOwnContent ? renderStageActions(stage) : null}
-      {kickoffFurniture?.operational ? <ExistingFurnitureDisclosure clientLayout={presentation === "client"}>
+      {kickoffFurniture?.operational ? <ExistingFurnitureDisclosure clientLayout={presentation === "client"}
+        needsReview={kickoffFurniture.operational.availableActions.some(action => action.id === "furniture_scope_review")}>
         {renderStageActions(kickoffFurniture)}
       </ExistingFurnitureDisclosure> : null}
     </section>;
@@ -135,6 +138,9 @@ function WorkflowPanelContent({ projectId, onOpenTask, timelineContainer, presen
           {presentation === "full" && data?.projectStages?.some((stage) => stage.operational?.reminders?.length) ? <section className="workflow-live-notices" aria-label="Stage SLA reminders"><h3>Stage SLA reminders</h3><ul>{data.projectStages.flatMap((stage) => stage.operational?.reminders?.map((reminder) => <li key={reminder.id}><strong>{stage.name}</strong><span>{reminder.label}</span><time dateTime={reminder.dueAt}>{new Date(reminder.dueAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</time></li>) ?? [])}</ul><p>Due reminders refresh while this project is open.</p></section> : null}
           {showProjectProgress && data?.estimateApprovalStatus === "source_issue" ? <p role="status">The estimate source needs attention. Project progress is available; workflow actions are unavailable.</p> : null}
           {showProjectProgress && data?.estimateApprovalStatus === "awaiting_approval" ? <p role="status">Estimate approval is pending. Project progress is available for review.</p> : null}
+          {furnitureReview && (showProjectProgress || user?.role === "client" && !showStageActions && furnitureReview.status === "source_issue") ? <p role="status">{furnitureReview.status === "source_issue"
+            ? furnitureReview.reason ?? "The approved estimate source must be resolved before reviewing existing furniture."
+            : "Awaiting Client furniture confirmation"}</p> : null}
           {showProjectProgress ? <ProjectWorkflowProgress key={`workflow-${user?.id}-${projectId}-${keyCollectionFocusKey ?? "default"}`} workflow={data!} onOpenTask={showStageActions ? onOpenTask : undefined} timelineContainer={timelineContainer}
             initialStageId={initialStageId} presentation={presentation}
             renderStageActions={showStageActions ? renderStageActions : undefined} /> : null}

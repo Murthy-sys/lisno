@@ -66,6 +66,7 @@ import { approvePlanTargetsForDrawingRevision } from "./estimate-plan-review.ser
 import { openProjectFinanceBucket, type OpenFinanceBucketInput } from "./project-finance.service.js";
 import { assertDesignWorkflowSubmissionAllowed, reconcileWorkflowRoomScope } from "./design-workflow-state.service.js";
 import { quotationApprovalPublicFields, resolveCurrentQuotationApproval, type QuotationApprovalResolution } from "./quotation-approval-state.service.js";
+import { readSharedEstimateWithoutDesignerDraft } from "./estimate-designer-draft-visibility.js";
 
 type Row = Record<string, any>;
 type AssignableExecutionRole = WorkerRole | "procurement" | "site_manager";
@@ -397,7 +398,7 @@ export function createProjectWorkflowService(input: {
         designPlanStatus: {
           $in: ["assigned", "in_progress", "ready_for_client", "changes_requested", "approved"]
         }
-      }).sort({ designPlanAssignedAt: -1, _id: 1 }).lean();
+      }).sort({ designPlanAssignedAt: -1, _id: 1 }).select("+designerDraftContext").lean();
       const leads = await LeadModel.find({
         _id: { $in: estimates.map((estimate) => estimate.leadId) }
       }).lean();
@@ -411,7 +412,11 @@ export function createProjectWorkflowService(input: {
         const lead = leadById.get(String(estimate.leadId));
         const project = projectById.get(String(estimate.projectId));
         if (!lead || !project) return null;
-        const approval = estimate.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(estimate) : undefined;
+        const sharedEstimate = await readSharedEstimateWithoutDesignerDraft(estimate).catch((error: unknown) => {
+          if (!(error instanceof ApiError) || error.code !== "DESIGNER_DRAFT_RECOVERY_REQUIRED") throw error;
+          return { ...estimate, rooms: [], scopes: [], selectedMainBasketIds: [], lineItems: [] };
+        });
+        const approval = sharedEstimate.estimation?.workflowVersion === 3 ? await resolveCurrentQuotationApproval(sharedEstimate) : undefined;
         const request = estimate.designPlanDesignerId === actor.id &&
           (estimate.estimation?.workflowVersion !== 3 || project.primaryDesignerId === actor.id)
           ? [...(estimate.reviews ?? [])].reverse().find((review: { recipientRole?: string }) => review.recipientRole === "designer") : null;
@@ -419,7 +424,7 @@ export function createProjectWorkflowService(input: {
           .sort({ sendGeneration: -1, _id: 1 }).select({ _id: 1, projectId: 1, leadId: 1 }).lean() : null;
         const requestForCurrentRound = latestRound && latestRound._id === request.reviewRoundId &&
           latestRound.leadId === estimate.leadId && (!latestRound.projectId || latestRound.projectId === estimate.projectId);
-        return { ...taskDto(estimate, project, lead, actor.id, approval),
+        return { ...taskDto(sharedEstimate, project, lead, actor.id, approval),
           ...(requestForCurrentRound ? { estimateChangeRequestNote: String(request.note) } : {}), designSignoff: await readDesignSignoff(String(project._id), undefined, actor), projectNumber: numbers.get(String(project._id)) ?? null };
       }));
       return tasks.filter((task): task is NonNullable<typeof task> => task !== null);

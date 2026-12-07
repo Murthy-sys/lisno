@@ -289,6 +289,7 @@ export interface EstimateDesignService {
   readClientRender(user: AuthenticatedUser, estimateId: string): Promise<OriginalRenderReview | null>;
   clientRenderPdf(user: AuthenticatedUser, roundId: string): Promise<RenderFile>;
   designerRenderPdf(user: AuthenticatedUser, uploadId: string): Promise<RenderFile>;
+  designerSubmittedRenderPdf(user: AuthenticatedUser, roundId: string): Promise<RenderFile>;
   decideRender(user: AuthenticatedUser, roundId: string, decision: "approve" | "request_changes", note: string): Promise<OriginalRenderReview | null>;
   startRenders(user: AuthenticatedUser, estimateId: string, expectedDesignPlanVersion: number): Promise<{ designPlanVersion: number }>;
   upload(user: AuthenticatedUser, estimateId: string, file: ValidatedUpload, layoutType?: DesignLayoutType): Promise<EstimateDesignUploadDto>;
@@ -567,6 +568,19 @@ export function createEstimateDesignService(input: CreateEstimateDesignServiceIn
       const estimate = await requireOwnedEstimate(user, upload.estimateId);
       if (estimate.designPlanDesignerId !== user.id) throw estimateNotFound();
       return { filename: upload.originalFilename, bytes: await readRenderBytes(upload.storedFileReference, upload.sizeBytes, upload.renderPdfSha256!) };
+    },
+    async designerSubmittedRenderPdf(user, roundId) {
+      if (user.role !== "designer") throw estimateNotFound();
+      const round = await DesignPlanReviewRoundModel.findOne({ _id: roundId,
+        status: { $in: ["pending", "approved", "changes_requested"] } }).select("+attachments.storageReference").lean();
+      if (!round) throw estimateNotFound();
+      const estimate = await requireOwnedEstimate(user, String(round.estimateId));
+      if (round.projectId !== estimate.projectId || round.leadId !== estimate.leadId) throw estimateNotFound();
+      const project = await ProjectModel.findById(round.projectId).select({ estimationWorkflowVersion: 1, primaryDesignerId: 1 }).lean();
+      if (!project || (project.estimationWorkflowVersion === 3 && project.primaryDesignerId !== user.id)) throw estimateNotFound();
+      const file = await readRoundRender(round);
+      if (!file) throw estimateNotFound();
+      return file;
     },
     async decideRender(user, roundId, decision, note) {
       if (user.role !== "client") forbidden();

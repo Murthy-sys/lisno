@@ -371,6 +371,7 @@ export interface ClientPublishedEstimateReview {
   status: EstimateClientReviewSummary["status"];
   submittedAt: string;
   snapshot: EstimateClientReviewSnapshot;
+  requestedItemChange?: { lineId: string; kind: "add" | "edit" };
   decisionNote: string | null;
   decidedAt: string | null;
   canDecide: boolean;
@@ -685,6 +686,7 @@ export interface PortfolioFinanceCommitmentBudget extends FinanceCommitmentAmoun
 
 export interface ProjectFinanceBucket {
   commitmentBudget?: ProjectFinanceCommitmentBudget;
+  quotationReplacementPending?: boolean;
   readonly projectNumber?: string | null;
 
   baselinePhase?: "pre" | "post";
@@ -880,6 +882,7 @@ export interface ProcurementEstimateSource {
 
 export interface ProjectProcurementItem {
   id: string;
+  materialSignoffItemKey?: string;
   projectId: string;
   itemName: string;
   brand: string;

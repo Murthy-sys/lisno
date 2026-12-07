@@ -1,3 +1,4 @@
+import { projectSignedBasketMaterials } from "./material-signoff-order.service.js";
 import { createKnowledgeContentDigest } from "../domain/ai-estimator-knowledge.js";
 import { vendorMaterialRequirements } from "../domain/material-demand.js";
 import { readProjectMaterialDemand } from "./project-material-demand.service.js";
@@ -273,7 +274,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
 }): ProcurementBasketEnquiryService {
   async function withMaterialRequirements(projectId: string, estimateId: string, lines: ProcurementBasketBoqLine[],
     session: ClientSession, requireActive = false) {
-    if (!materialEngineEnabled) return lines;
+    if (!materialEngineEnabled) return projectSignedBasketMaterials(projectId, lines, session);
     const match = await readProjectMaterialDemand(projectId, estimateId, lines.map(line => ({
       sourceLineItemKey: line.sourceLineItemKey, mainLineId: line.mainLineId,
       quantity: line.approvedQuantity, workUomId: line.uomId
@@ -285,10 +286,11 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
       }
       return material?.snapshots.length ? { ...line, materialRequirements: material.snapshots } : line;
     });
-    if (Buffer.byteLength(JSON.stringify(projected), "utf8") > 8 * 1024 * 1024) {
+    const signed = await projectSignedBasketMaterials(projectId, projected, session);
+    if (Buffer.byteLength(JSON.stringify(signed), "utf8") > 8 * 1024 * 1024) {
       tenderConflict("PROCUREMENT_BASKET_MATERIAL_SCOPE_LIMIT", "The BOQ material specifications exceed the supported size.");
     }
-    return projected;
+    return signed;
   }
   const get = (actor: PublicUser, projectId: string, basketId: string, enquiryId: string) => tenderTransaction(async session => {
     await requireBasketBuyer(actor, projectId, session);
@@ -866,7 +868,7 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
         await assertDesignSignoffForProcurement(String(live.enquiry.projectId), session);
         let calculated: ReturnType<typeof calculateProcurementBasketBid>;
         try { calculated = calculateProcurementBasketBid(live.revision.lines as ProcurementBasketBoqLine[], input.lines); }
-        catch { throw new ApiError(400, "PROCUREMENT_BASKET_BID_INVALID", "Quote every BOQ line with a valid positive unit rate and GST rate."); }
+        catch { throw new ApiError(400, "PROCUREMENT_BASKET_BID_INVALID", "Quote each BOQ line and its listed materials. The line total must cover its material rates."); }
         const { lines, totals } = calculated;
         const prior = await ProcurementBasketBidModel.findOne({ enquiryId: live.enquiry._id,
           boqRevisionId: live.revision._id, vendorId: invitation.vendorId }).sort({ revision: -1 })

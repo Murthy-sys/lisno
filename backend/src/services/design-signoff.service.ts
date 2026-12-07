@@ -13,6 +13,7 @@ import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
+import { assertMaterialsForDesignerSignoff } from "./material-signoff-order.service.js";
 
 type Row = Record<string, any>;
 const conflict = (code: string, message: string): never => { throw new ApiError(409, code, message); };
@@ -159,6 +160,7 @@ export async function signOffDesign(input: { actor: PublicUser; projectId: strin
       source.designLifecycleVersion !== command.expectedDesignLifecycleVersion || source.sourceDigest !== command.expectedSourceDigest || source.assignmentDigest !== command.expectedAssignmentDigest)
       conflict("DESIGN_SIGNOFF_SOURCE_CHANGED", "The approved design or responsible assignment changed. Refresh before signing.");
     await fenceSource(view, session);
+    const materialSignoff = await assertMaterialsForDesignerSignoff(input.projectId, view, session);
     const at = (input.now ?? (() => new Date()))();
     const row = { _id: `design-signoff-${designSignoffDigest({ projectId: input.projectId, sourceDigest: source.sourceDigest })}`,
       projectId: input.projectId, estimateId: String(estimate._id), reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion,
@@ -167,7 +169,7 @@ export async function signOffDesign(input: { actor: PublicUser; projectId: strin
       note: command.note || null, idempotencyKey: command.idempotencyKey, commandDigest,
       estimateReviewRoundId: estimate.estimation?.designApproval?.estimateReviewRoundId ?? estimate.estimation?.finalApproval?.reviewRoundId ?? null };
     const result: DesignSignoffView = { ...view, state: "signed_off", canSignOff: false, procurementAllowed: true, blockers: [], signoff: summary(row) };
-    await DesignPlanSignoffModel.create([{ ...row, result }], { session });
+    await DesignPlanSignoffModel.create([{ ...row, result, ...materialSignoff }], { session });
     await input.audit.appendInMongoTransaction({ actorId: input.actor.id, action: "design_plan_signed_off", entityType: "estimate", entityId: String(estimate._id),
       occurredAt: at.toISOString(), newValues: { projectId: input.projectId, signoffId: row._id, reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion } }, session);
     await input.release(estimate, at, session);

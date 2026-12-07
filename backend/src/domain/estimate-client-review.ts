@@ -148,6 +148,7 @@ export interface ClientPublishedEstimateReview {
   decisionNote: string | null;
   decidedAt: string | null;
   canDecide: boolean;
+  requestedItemChange?: { lineId: string; kind: "add" | "edit" };
 }
 
 export interface EstimateClientFeedback {

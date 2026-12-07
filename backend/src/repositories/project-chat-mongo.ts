@@ -11,6 +11,7 @@ import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
 import { LeadModel } from "../models/Lead.js";
 import { EstimateModel } from "../models/Estimate.js";
+import { EstimateExistingItemRevisionModel } from "../models/EstimateExistingItemRevision.js";
 import { TaskModel } from "../models/Task.js";
 import { ProjectWorkflowTaskModel } from "../models/ProjectWorkflowTask.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
@@ -22,6 +23,7 @@ import { createMongoRepository } from "./mongo.js";
 import type { AppRepository, ProjectRecord, UserRecord } from "./types.js";
 import type { ChatExclusion, ChatAttachmentRecord, ChatMessageScan, ChatSources, ChatStoredMessage, ChatTransaction, ChatTypingRecord, ChatTypingRateRecord, ProjectChatRepository } from "./project-chat.js";
 import { ApiError } from "../middleware/errors.js";
+import { canActOnEstimateRevisionTask } from "../services/estimate-existing-item-revision.service.js";
 export function createMongoProjectChatRepository(_repository?: AppRepository): ProjectChatRepository {
     const run = async <T>(write: boolean, operation: (tx: ChatTransaction) => Promise<T>): Promise<T> => {
         for (let attempt = 0; attempt < 4; attempt++) {
@@ -91,9 +93,20 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
             await ChatNotificationModel.updateOne({_id: prior._id}, {$set: {routing: row.routing, ...(resurface ? {readAt: null, email: row.email} : {})}}, {session, runValidators: true});
         },
         async notification(id, recipientId) { return record(await ChatNotificationModel.findOne({_id: id, recipientId}).session(session).lean()); },
-        async notificationProjectIds(recipientId) { return ChatNotificationModel.distinct("projectId", {recipientId}).session(session).exec(); },
-        async notificationPage(recipientId, projectIds, limit, offset) {
-            const filter = {recipientId, projectId: {$in: projectIds}};
+        async notificationProjectIds(recipientId, estimateRecipientRole, material) {
+            const filter = material ? {recipientId, type: "material.signoff.updated"} : estimateRecipientRole
+                ? {recipientId, type: "estimate.change.requested", estimateChangeRecipientRole: estimateRecipientRole}
+                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated"]}};
+            return ChatNotificationModel.distinct("projectId", filter).session(session).exec();
+        },
+        async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds) {
+            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated"]}, projectId: {$in: projectIds}}];
+            const filter = {recipientId, $or: [
+                ...audiences,
+                ...(estimateChanges ? [{type: "estimate.change.requested", projectId: {$in: estimateChanges.projectIds},
+                    estimateChangeRecipientRole: estimateChanges.recipientRole, "estimateChange.requestId": {$type: "string"}}] : []),
+                ...(materialProjectIds?.length ? [{type: "material.signoff.updated", projectId: {$in: materialProjectIds}}] : [])
+            ]};
             const total = await ChatNotificationModel.countDocuments(filter).session(session);
             const unreadCount = await ChatNotificationModel.countDocuments({...filter, readAt: null}).session(session);
             const rows = await ChatNotificationModel.aggregate([
@@ -102,6 +115,30 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
             ]).session(session);
             const items = rows.map(row => record<NotificationRecord>(row));
             return {items, total, unreadCount};
+        },
+        async actionableEstimateChangeNotifications(recipientId, role, records) {
+            const candidates = records.filter(row => row.type === "estimate.change.requested" &&
+                row.recipientId === recipientId && row.estimateChangeRecipientRole === role && row.estimateChange?.approverRole === role);
+            if (!candidates.length) return new Set();
+            const requests = await EstimateExistingItemRevisionModel.find({ _id: { $in: candidates.map(row => row.estimateChange!.requestId) },
+                approverRole: role, status: { $in: ["pending", "approved"] } }).session(session).lean();
+            if (!requests.length) return new Set();
+            const estimates = await EstimateModel.find({ _id: { $in: requests.map(row => row.estimateId) } })
+                .select({ projectId: 1, ownerId: 1, version: 1, estimation: 1, designPlanDesignerId: 1, status: 1 })
+                .session(session).lean();
+            const projects = await ProjectModel.find({ _id: { $in: requests.map(row => row.projectId) } })
+                .select({ assignedEstimatorId: 1, primaryDesignerId: 1, estimationWorkflowVersion: 1 }).session(session).lean();
+            const byRequest = new Map(requests.map(row => [String(row._id), row]));
+            const byEstimate = new Map(estimates.map(row => [String(row._id), row]));
+            const byProject = new Map(projects.map(row => [String(row._id), row]));
+            return new Set(candidates.flatMap(row => {
+                const request = byRequest.get(row.estimateChange!.requestId);
+                if (!request || request.projectId !== row.projectId) return [];
+                const estimate = byEstimate.get(request.estimateId);
+                const project = byProject.get(row.projectId);
+                return estimate?.projectId === row.projectId && project &&
+                    canActOnEstimateRevisionTask(request, estimate, project, { id: recipientId, role }) ? [row.id] : [];
+            }));
         },
         async readNotification(id, recipientId, now) { await ChatNotificationModel.updateOne({_id: id, recipientId, readAt: null}, {$set: {readAt: now}}, {session}); },
         async claimNotificationEmail(now, leaseExpiresAt, token) {

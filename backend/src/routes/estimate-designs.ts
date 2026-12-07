@@ -110,6 +110,8 @@ export function createEstimateDesignsRouter(
     });
   router.get("/estimate-design-uploads/:uploadId/render-pdf", protectedRoute, requireOperation("GET /estimate-design-uploads/:uploadId/render-pdf"),
     renderPdf((user, request) => estimateDesigns.designerRenderPdf(user, String(request.params.uploadId))));
+  router.get("/design-render-rounds/:roundId/pdf", protectedRoute, requireOperation("GET /design-render-rounds/:roundId/pdf"),
+    renderPdf((user, request) => estimateDesigns.designerSubmittedRenderPdf(user, String(request.params.roundId))));
   router.get("/client/estimates/:estimateId/design-render", protectedRoute, requireOperation("GET /client/estimates/:estimateId/design-render"),
     async (request, response, next) => {
       try { response.json({ data: await estimateDesigns.readClientRender(request.authenticatedUser!, String(request.params.estimateId)) }); }

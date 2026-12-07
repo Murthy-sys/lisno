@@ -79,7 +79,7 @@ describe("Procurement project lifecycle", () => {
     install();
     workspace();
     const user = userEvent.setup();
-    const bidding = screen.getByText("Bidding & awards", { selector: "summary" });
+    const bidding = screen.getByText("Bidding & awards").closest("summary")!;
     const parent = bidding.closest("details")!;
     const scope = within(parent);
     await scope.findByText("Work updates", { selector: "summary" });
@@ -101,7 +101,7 @@ describe("Procurement project lifecycle", () => {
   it("reveals bidding, inspections, and work updates from a legacy progress link", async () => {
     install();
     workspace("?tab=progress&basket=basket-a");
-    const bidding = screen.getByText("Bidding & awards", { selector: "summary" });
+    const bidding = screen.getByText("Bidding & awards").closest("summary")!;
     const parent = bidding.closest("details")!;
     expect(screen.getByRole("tab", { name: /Bids & Vendor Appointment/ })).toHaveAttribute("aria-selected", "true");
     expect(await within(parent).findByRole("heading", { name: "Priority work reviews" })).toBeVisible();

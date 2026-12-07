@@ -13,6 +13,10 @@ export type MaterialDemandQuantity =
   | { readonly state: "unavailable"; readonly message: string };
 
 export interface MaterialDemandSnapshot {
+  readonly materialSignoffItemKey?: string;
+  readonly approvedMaterialDeliveryDate?: string;
+  readonly approvedMaterialVendorId?: string;
+  readonly approvedMaterialUnitPricePaise?: number;
   readonly materialItemId: string;
   readonly revisionId: string;
   readonly specificationDefinitionId: string | null;
@@ -73,10 +77,11 @@ export function calculateMaterialDemand(input: MaterialDemandInput): MaterialDem
 }
 
 export type VendorMaterialRequirement = Pick<MaterialDemandSnapshot,
-  "description" | "brandName" | "materialTypeName" | "specification" | "requiredQuantity" | "materialUnit" | "packSize" | "orderPacks" | "verificationBeforeDelivery" | "verificationAfterDelivery">;
+  "description" | "brandName" | "materialTypeName" | "specification" | "requiredQuantity" | "materialUnit" | "packSize" | "orderPacks" | "verificationBeforeDelivery" | "verificationAfterDelivery"> & { quoteKey?: string };
 
 export function vendorMaterialRequirements(snapshots: readonly MaterialDemandSnapshot[] | undefined): VendorMaterialRequirement[] | undefined {
   return snapshots?.map(snapshot => ({
+    ...(snapshot.materialSignoffItemKey ? { quoteKey: snapshot.materialSignoffItemKey } : {}),
     description: snapshot.description,
     ...(snapshot.brandName ? { brandName: snapshot.brandName } : {}),
     ...(snapshot.materialTypeName ? { materialTypeName: snapshot.materialTypeName } : {}),

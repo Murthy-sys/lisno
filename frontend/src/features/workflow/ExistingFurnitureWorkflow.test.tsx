@@ -31,7 +31,72 @@ function assistanceRadio(name: "Yes" | "No") {
 function roomsButton() {
   return screen.getByRole("button", { name: /Select rooms/ });
 }
+
+function scopeReviewFixture(status: "confirm_saved" | "update_details" = "confirm_saved") {
+  const data = fixture({ id: "furniture_scope_review", label: "Review existing furniture", actor: "client", requiresProof: false });
+  const operational = data.stage.operational!;
+  Object.assign(operational.clientFurnitureRequest!, { hasFurniture: true, needsAssistance: false, responseEventId: "client-response" });
+  operational.rooms![0]!.dimensions = { submissionEventId: "original-measurements", revision: 1, status: "approved", provenance: "client_self",
+    submittedAt: data.workflow.serverNow, items: [{ id: "sofa", name: "Sofa", unit: "ft", length: 6, width: 3 }] };
+  operational.furnitureReview = {
+    status, approvedScopeRevision: 4, affectedRoomIds: status === "update_details" ? ["bedroom"] : [],
+    currentRooms: [{ id: "living", name: "Living room" }, { id: "bedroom", name: "Bedroom" }]
+  };
+  return data;
+}
+
 describe("Client-owned existing furniture", () => {
+  it("lets the Client confirm saved details against the current approved scope and refreshes design tasks", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 });
+    const { client } = setup(scopeReviewFixture());
+    const invalidations = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    expect(screen.getByRole("region", { name: "Living room submitted dimensions" })).toHaveTextContent("Sofa");
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    const confirm = screen.getByRole("button", { name: "Confirm saved details" });
+    confirm.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({
+      expectedVersion: 8, action: "furniture_scope_review", data: { mode: "confirm_saved", expectedScopeRevision: 4 }
+    }), { showGlobalLoader: false }));
+    await waitFor(() => expect(invalidations).toHaveBeenCalledWith({ queryKey: ["designer"] }));
+    expect(await screen.findByText("Existing furniture review saved.")).toBeVisible();
+  });
+
+  it("can request fresh measurements for an unchanged room with changed furniture", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 });
+    setup(scopeReviewFixture());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Update furniture details" }));
+    expect(furnitureRadio("Yes")).toHaveFocus();
+    await user.click(within(screen.getByRole("group", { name: "Additional rooms needing updated measurements" })).getByRole("checkbox", { name: "Living room" }));
+    await user.click(screen.getByRole("button", { name: "Save furniture details" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/projects/project-a/design-workflow/actions", expect.objectContaining({
+      expectedVersion: 8, action: "furniture_scope_review", data: { mode: "update_details", expectedScopeRevision: 4,
+        hasFurniture: true, needsAssistance: false, roomIds: ["living"], measurementRoomIds: ["living"] }
+    }), { showGlobalLoader: false }));
+  });
+
+  it("uses the current approved room choices and blocks correction when the approved scope changes again", async () => {
+    const data = scopeReviewFixture("update_details");
+    const operational = data.stage.operational!;
+    operational.furnitureReview!.currentRooms = [{ id: "bedroom", name: "Bedroom" }];
+    const post = vi.spyOn(apiClient, "post");
+    const { rerender } = setup(data);
+    const user = userEvent.setup();
+    expect(screen.getByText("Rooms to review: Bedroom.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm saved details" })).not.toBeInTheDocument();
+    await user.click(roomsButton());
+    expect(screen.queryByRole("checkbox", { name: "Living room" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Bedroom" }));
+    rerender(<WorkflowStageActions {...data} stage={{ ...data.stage, operational: {
+      ...operational, furnitureReview: { ...operational.furnitureReview!, approvedScopeRevision: 5 }
+    } }} presentation="client" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("workflow changed");
+    expect(screen.getByRole("button", { name: "Save furniture details" })).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("records explicit existing furniture choice without a manufactured charge: %s", async hasFurniture => {
     const data = fixture(); delete data.stage.operational!.clientFurnitureRequest;
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ version: 9 }); const { client } = setup(data); const invalidations = vi.spyOn(client, "invalidateQueries"); const user = userEvent.setup();

@@ -415,7 +415,9 @@ export function ProcurementBasketComparison({ projectId, basketId, enquiry, froz
             <td>{row.priorityRank === null ? "Unranked" : `#${row.priorityRank}`}
               {top ? <strong className="procurement-basket__top-priority"><span aria-hidden="true">★</span> Top priority</strong> : null}</td>
             <th scope="row"><strong>{row.vendorName}</strong>
-              {!row.eligible && row.blockers.length ? <small>{row.blockers.join(" · ")}</small> : null}</th>
+              {!row.eligible && row.blockers.length ? <small>{row.blockers.map((blocker) => blocker === "material_signoff_quote_mismatch"
+                ? "The quoted material rates or vendor differ from the approved material sign-off."
+                : blocker).join(" · ")}</small> : null}</th>
             <td><ul className="procurement-basket__rate-list">{row.lines.map((line) => <li key={line.boqLineId}>
               {line.description}: <strong>{formatPaise(line.unitPricePaise)}</strong> / {line.uomCode}</li>)}</ul></td>
             <td>{formatPaise(row.quoteNetPaise)}</td><td>{score(row.officialKpiScoreBps)}</td>

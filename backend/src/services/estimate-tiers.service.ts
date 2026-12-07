@@ -1,3 +1,6 @@
+import { assertNoDirectApprovedEstimateChanges } from "./estimate-existing-item-revision.service.js";
+import { designerDraftRecoveryRequired, hasUnreleasedDesignerDraft, readSharedEstimateWithoutDesignerDraft } from "./estimate-designer-draft-visibility.js";
+import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals, customCostCurrentFields, customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments, estimatePmcPaymentsAreValid, readEstimatePmcPaymentSplit, readEstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
@@ -76,7 +79,7 @@ const validMoney = (value: unknown): value is number => typeof value === "number
 export async function estimateTierScope(actor: PublicUser, projectId: string, session?: ClientSession) {
   const userQuery = UserModel.findOne({ _id: actor.id, active: true, deletedAt: null, role: actor.role });
   const projectQuery = ProjectModel.findById(projectId);
-  const estimateQuery = EstimateModel.findOne({ projectId });
+  const estimateQuery = EstimateModel.findOne({ projectId }).select("+designerDraftContext");
   if (session) {
     userQuery.session(session);
     projectQuery.session(session);
@@ -99,7 +102,11 @@ export async function estimateTierScope(actor: PublicUser, projectId: string, se
     if (session) query.session(session);
     if (!await query.select({ _id: 1 }).lean()) return notFound();
   }
-  return { project, estimate, actor, client, secondary: Boolean(secondary), canUpdate: client || sales && !(estimate?.estimation?.workflowVersion === 3 && estimate.estimation.preApproval) || designer };
+  const recoveringDraft = estimate != null && hasUnreleasedDesignerDraft(estimate);
+  if (estimate && recoveringDraft && session) throw designerDraftRecoveryRequired();
+  const sharedEstimate = estimate && recoveringDraft ? await readSharedEstimateWithoutDesignerDraft(estimate) : estimate;
+  return { project, estimate: sharedEstimate, actor, client, secondary: Boolean(secondary),
+    canUpdate: !recoveringDraft && (client || sales && !(estimate?.estimation?.workflowVersion === 3 && estimate.estimation.preApproval) || designer) };
 }
 
 function editing(context: Awaited<ReturnType<typeof estimateTierScope>>) {
@@ -135,8 +142,11 @@ export async function estimateTierChoices(line: Row, source?: Source, session?: 
       const pricing = source ? estimatorCatalogueTierPricing(source.line, modeTier) : null;
       let approved = false;
       if (source && line._customCostEstimateId && modeTier === tierOf(line)) {
-        try { const context = await customCostPricingContext(line._customCostEstimateId, line, source, session);
-          approved = !!await approvedCustomCostSelling(line._customCostEstimateId, line, context, session);
+        try {
+          const estimateId = line._customCostEstimateId;
+          approved = Boolean(revisionCustomApprovalId(line)
+            ? await approvedRevisionCustomSelling(estimateId, line, source, session)
+            : await approvedCustomCostSelling(estimateId, line, await customCostPricingContext(estimateId, line, source, session), session));
         } catch (error) { if (!(error instanceof ApiError)) throw error; }
       }
       choices.push({ modeTier, available: !!pricing && !!mode, unavailableReason: approved ? null : "Designer costing and approval are required for this Custom selection.",
@@ -460,6 +470,7 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
           : buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
         catch { return unavailable(); }
         lineItems = pmcPayments.lineItems;
+        if (actor.role === "designer") await assertNoDirectApprovedEstimateChanges(estimate, { lineItems }, session);
         const values: Row = { ...(pmcPayments.pmcPaymentSummary ? { pmcPaymentSummary: pmcPayments.pmcPaymentSummary } : {}), lineItems, subtotalPaise, gstPaise, totalPaise, roundOffPaise,
           subtotal: subtotalPaise / 100, gst: gstPaise / 100, total: totalPaise / 100,
           isIncomplete: lineItems.some((entry: Row) => entry.included && entry.source === "configuration" &&

@@ -43,6 +43,40 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("execution-choice layout uploads", () => {
+  it.each(["approved", "pending", "changes_requested"] as const)("opens the %s submitted render in the read-only workspace", async (status) => {
+    vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue({
+      ...workspace(), originalRenderReview: { roundId: "submitted-round", designPlanVersion: 2,
+        filename: "submitted-render.pdf", decisionNote: null, status }
+    });
+    vi.mocked(apiClient.getBlob).mockResolvedValue({ blob: new Blob(["%PDF-synthetic"], { type: "application/pdf" }), filename: "submitted-render.pdf" });
+    const user = userEvent.setup();
+    renderWithQuery(<EstimateDesignUploads {...props} designPlanVersion={2} readOnly />);
+    const preview = await screen.findByRole("button", { name: "View render PDF" });
+    expect(screen.queryByRole("button", { name: "Upload render PDF" })).not.toBeInTheDocument();
+    preview.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "submitted-render.pdf" });
+    expect(await within(dialog).findByTitle("submitted-render.pdf")).toBeVisible();
+    expect(apiClient.getBlob).toHaveBeenCalledWith("/design-render-rounds/submitted-round/pdf", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(within(dialog).getByRole("link", { name: "Download PDF" })).toHaveAttribute("download", "submitted-render.pdf");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(preview).toHaveFocus());
+  });
+
+  it("shows a retry when the submitted render is unavailable", async () => {
+    vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue({
+      ...workspace(), originalRenderReview: { roundId: "submitted-round", designPlanVersion: 2,
+        filename: "submitted-render.pdf", decisionNote: null, status: "approved" }
+    });
+    vi.mocked(apiClient.getBlob).mockRejectedValue(new ApiError(409, "DESIGN_PLAN_ATTACHMENT_CONFLICT", "The submitted render PDF is unavailable."));
+    const user = userEvent.setup();
+    renderWithQuery(<EstimateDesignUploads {...props} designPlanVersion={2} readOnly />);
+    await user.click(await screen.findByRole("button", { name: "View render PDF" }));
+    const dialog = await screen.findByRole("dialog", { name: "submitted-render.pdf" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The submitted render PDF is unavailable.");
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
   it("opens the original PDF resend flow from a pending legacy review", async () => {
     vi.spyOn(api, "getEstimateDesignWorkspace").mockResolvedValue({
       ...workspace(), originalRenderReview: { roundId: "legacy-round", designPlanVersion: 2,
