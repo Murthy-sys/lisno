@@ -21,9 +21,29 @@ export interface HandoffEstimate {
 
 export const HANDOFF_REQUIRED = "Sales and the assigned Designer must acknowledge the Sales to Design handoff before completing Internal Kick off.";
 
-export function handoffAcknowledged(estimate: HandoffEstimate | null) {
+export function handoffAcknowledged(estimate: Pick<HandoffEstimate, "handoff"> | null) {
   const handoff = estimate?.handoff;
   return Boolean(handoff?.salesAcknowledgement && handoff.designerAcknowledgement &&
     handoff.salesAcknowledgement.version === handoff.designerAcknowledgement.version &&
     handoff.version === handoff.salesAcknowledgement.version + 1);
+}
+
+export interface SalesDesignHandoffTask {
+  estimateId: string;
+  leadId: string;
+  projectId: string | null;
+  projectName: string;
+  clientName: string;
+  version: number;
+  status: "not_started" | "draft" | "awaiting_designer" | "acknowledged";
+  readOnly: boolean;
+}
+
+export function handoffTaskState(handoff: SalesDesignHandoff | null, completed: boolean): Pick<SalesDesignHandoffTask, "version" | "status" | "readOnly"> {
+  return {
+    version: handoff?.version ?? 0,
+    status: handoffAcknowledged({ handoff })
+      ? "acknowledged" : handoff?.salesAcknowledgement ? "awaiting_designer" : handoff ? "draft" : "not_started",
+    readOnly: completed || Boolean(handoff?.salesAcknowledgement)
+  };
 }

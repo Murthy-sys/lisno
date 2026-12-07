@@ -1,5 +1,4 @@
 import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
-import { SalesDesignHandoff } from "../workflow/SalesDesignHandoff";
 import type { EstimateTierComparisonInput } from "../estimates/estimateTierComparisonApi";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { invalidateProjectIdentityQueries } from "../../api/projectNameSync";
@@ -2588,9 +2587,6 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     {!historical && publicationBlocked ? <p className="estimate-notice" role="status">{quotationWorkflow ? "Resolve client requests before submitting this quotation." : "Submission is unavailable until client requests are resolved and the current design scope is approved for post-estimation."}</p> : null}
     {!historical && revisionError && lead.data?.projectId ? <p role="alert">Quotation updates could not be checked. Your edits are preserved. <button type="button" className="button button--secondary" onClick={() => void revision.refetch()}>Retry updates</button></p> : null}
     {!historical && saved.isRefetchError ? <p role="alert">The saved estimate could not be refreshed. Your local edits are preserved; refresh before continuing.</p> : null}
-    {!historical && !saved.isError && auth.user?.role === "estimator_sales" && leadItem.ownerId === actorId && estimateId
-      ? <SalesDesignHandoff audience="sales" estimateId={estimateId} leadId={leadId} projectId={saved.data?.projectId ?? leadItem.projectId ?? null} />
-      : null}
     {!historical && salesRevision ? <section className="estimate-panel" aria-label="Designer change request">
       <h2>Designer change request</h2>
       <p>{salesRevision.reason}</p>

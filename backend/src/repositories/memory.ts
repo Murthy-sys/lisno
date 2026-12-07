@@ -1,3 +1,4 @@
+import { handoffTaskState } from "../domain/sales-design-handoff.js";
 import { FURNITURE_VISIT_FEE_PAISE, isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { availableSuperAdminSeat, requireRemainingSuperAdmin, SUPER_ADMIN_SEATS } from "../domain/super-admin-seats.js";
 import { materialSelectionSaveIsValid } from "../domain/material-selections.js";
@@ -472,6 +473,24 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
     },
     async findDesignWorkflowRoomOptions(projectId) {
       return (await implementation.findDesignWorkflowRoomContext(projectId, true))?.rooms ?? [];
+    },
+    async pageSalesDesignHandoffs(ownerId, pagination) {
+      const leads = new Map(state.leads.map(row => [row.id, row]));
+      const projects = new Map(state.projects.map(row => [row.id, row]));
+      const workflows = new Map((state.designWorkflowStates ?? []).map(row => [row.projectId, row]));
+      const items = (state.estimateSummaries ?? []).flatMap(row => {
+        const lead = leads.get(row.leadId);
+        const resolvedOwner = row.ownerId ?? lead?.ownerId ?? null;
+        const projectId = row.projectId ?? lead?.projectId ?? null;
+        const project = projectId ? projects.get(projectId) : undefined;
+        if (!lead || resolvedOwner !== ownerId || lead.ownerId !== resolvedOwner ||
+          (lead.projectId && lead.projectId !== projectId) ||
+          (project?.assignedEstimatorId && project.assignedEstimatorId !== ownerId)) return [];
+        return [{ estimateId: row.id, leadId: lead.id, projectId: project?.id ?? null,
+          projectName: project?.name ?? lead.projectName, clientName: project?.clientName ?? lead.clientName,
+          ...handoffTaskState(row.salesDesignHandoff ?? null, Boolean(project && workflows.get(project.id)?.stages.internal_kickoff?.completedAt)) }];
+      }).sort((a, b) => a.estimateId < b.estimateId ? -1 : a.estimateId > b.estimateId ? 1 : 0);
+      return paginate(items, pagination);
     },
     async findHandoffEstimate(scope) {
       const projectOf = (row: NonNullable<typeof state.estimateSummaries>[number]) =>

@@ -430,6 +430,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "DELETE /leads/:leadId/estimate/sales-revision-request": "NumberedEstimateRecord",
   "GET /estimate-revision-approvals": "EstimateExistingItemRevisionList",
   "POST /estimate-revision-approvals/:requestId/decision": "EstimateExistingItemRevision",
+  "GET /sales-design-handoffs": "SalesDesignHandoffTaskPage",
   "GET /estimates/:estimateId/sales-design-handoff": "GenericJsonObject",
   "PUT /estimates/:estimateId/sales-design-handoff": "GenericJsonObject",
   "GET /projects/:projectId/sales-design-handoff": "GenericJsonObject",
@@ -795,6 +796,8 @@ const queryParametersByOperation: Readonly<
   ...ESTIMATE_REVISION_QUERIES,
   ...CUSTOM_COSTING_QUERIES,
   ...DESIGNER_ASSIGNMENT_QUERIES,
+  "GET /sales-design-handoffs": paginationParameters.map(parameter => parameter.name === "limit"
+    ? { ...parameter, schema: { type: "integer", minimum: 1, maximum: 100, default: 25 } } : parameter),
   ...CHAT_QUERY_PARAMETERS,
   ...EXECUTION_QUERIES,
   ...PM_ESTIMATE_QUERIES,
@@ -2231,6 +2234,15 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
           } }
       }
     },
+    SalesDesignHandoffTaskPage: { type: "object", required: ["items", "total", "limit", "offset"], properties: {
+      total: { type: "integer" }, limit: { type: "integer" }, offset: { type: "integer" },
+      items: { type: "array", items: { type: "object", additionalProperties: false,
+        required: ["estimateId", "leadId", "projectId", "projectName", "clientName", "version", "status", "readOnly"], properties: {
+          estimateId: { type: "string" }, leadId: { type: "string" }, projectId: { type: "string", nullable: true },
+          projectName: { type: "string" }, clientName: { type: "string" }, version: { type: "integer" },
+          status: { type: "string", enum: ["not_started", "draft", "awaiting_designer", "acknowledged"] }, readOnly: { type: "boolean" }
+        } } }
+    } },
     GenericJsonObject: {
       type: "object",
       additionalProperties: true,

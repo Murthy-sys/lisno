@@ -116,6 +116,11 @@ export function createSalesDesignHandoffService(repository: AppRepository, audit
   }
 
   return {
+    async list(actor: PublicUser, pagination: { limit: number; offset: number }) {
+      await requireActor(repository, actor);
+      if (actor.role !== "estimator_sales") missing();
+      return { ...await repository.pageSalesDesignHandoffs(actor.id, pagination), ...pagination };
+    },
     async read(actor: PublicUser, input: { estimateId: string } | { projectId: string }) {
       return handoffView(repository, await handoffScope(repository, actor, input));
     },

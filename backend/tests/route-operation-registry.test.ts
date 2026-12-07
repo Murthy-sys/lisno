@@ -83,6 +83,7 @@ const EXPECTED_SALES_REVISION_REQUEST_OPERATIONS = [
 const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
   ...EXPECTED_MATERIAL_SIGNOFF_OPERATIONS,
   ...EXPECTED_SALES_REVISION_REQUEST_OPERATIONS,
+  { key: "GET /sales-design-handoffs", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /estimates/:estimateId/sales-design-handoff", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "PUT /estimates/:estimateId/sales-design-handoff", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /projects/:projectId/sales-design-handoff", permission: "projects.design_workflow.read", scope: { kind: "project", module: "projects" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
