@@ -1,3 +1,4 @@
+import { listScheduledInspectionTasks } from "./procurement-inspection-tasks.service.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
 import { snapshotExecutionPriorityDeadlines } from "./execution-priority-deadlines.js";
 import type { ClientDesignSignoffCommand, ClientDesignSignoffView, DesignSignoffCommand, DesignSignoffView } from "../contracts/design-signoff.js";
@@ -132,6 +133,7 @@ export interface DesignPlanReviewTaskDto {
 }
 
 export interface ProjectWorkflowTaskDto {
+  inspection?: { dueDate: string; originalDueDate: string };
   id: string;
   projectId: string;
   projectName: string;
@@ -1502,9 +1504,10 @@ export function createProjectWorkflowService(input: {
         projects.map((project) => [String(project._id), String(project.name)])
       );
       const projectAuthorities = new Map(projects.map(project => [String(project._id), project.completionAuthority]));
-      return (await hydrateOperationalTaskDtos(visibleTasks, projectNames)).map(task => ({
+      const operational = (await hydrateOperationalTaskDtos(visibleTasks, projectNames)).map(task => ({
         ...task, completionAuthority: projectAuthorities.get(task.projectId) ?? "legacy_staff"
       }));
+      return [...operational, ...await listScheduledInspectionTasks(actor)];
     },
 
     async updateOperationalTask(actor, taskId, expectedVersion, progress) {

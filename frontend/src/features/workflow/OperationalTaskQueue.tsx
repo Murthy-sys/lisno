@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { projectStatusKeys } from "../project-status/projectStatusApi";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectChatLink } from "../messages";
@@ -92,6 +93,8 @@ export function OperationalTaskQueue({ role, selectedProjectId, onDirty, onBusy 
     ? allTasks.filter((task) => task.kind === "site_execution")
     : allTasks;
   const legacySiteTasks = siteManagerView ? coordinationTasks.filter(task => task.completionAuthority !== "vendor_client") : [];
+  const inspectionTasks = siteManagerView ? allTasks.filter(task => task.kind === "scheduled_inspection") : [];
+  const cardTasks = siteManagerView ? [...legacySiteTasks, ...inspectionTasks] : coordinationTasks;
   const vendorSiteTasks = siteManagerView ? coordinationTasks.filter(task => task.completionAuthority === "vendor_client") : [];
   const tradeTasks = siteManagerView
     ? allTasks.filter((task) => task.kind === "trade_execution")
@@ -141,10 +144,10 @@ export function OperationalTaskQueue({ role, selectedProjectId, onDirty, onBusy 
         </p>
       ) : null}
 
-      {(siteManagerView ? legacySiteTasks.length : coordinationTasks.length) ? (
+      {cardTasks.length ? (
         <TaskSection
           title={siteManagerView ? "Your coordination tasks" : undefined}
-          tasks={siteManagerView ? legacySiteTasks : coordinationTasks}
+          tasks={cardTasks}
           canUpdate={canUpdateOwnTasks}
           showProjectActions={!selectedProjectId}
           onUpdate={(task) => {
@@ -247,7 +250,7 @@ function WorkflowTaskCard({
         />
       </div>
       <p>{task.description}</p>
-      <div className="workflow-task-card__progress">
+      {task.kind !== "scheduled_inspection" ? <div className="workflow-task-card__progress">
         <div>
           <strong>{task.progress}% complete</strong>
           <span>Version {task.version}</span>
@@ -257,6 +260,7 @@ function WorkflowTaskCard({
           label={`${task.title}: ${task.progress}% complete`}
         />
       </div>
+      : null}
       <dl>
         <div><dt>Queue</dt><dd>{ROLE_LABELS[task.assigneeRole]}</dd></div>
         {task.kind === "trade_execution" ? (
@@ -273,7 +277,7 @@ function WorkflowTaskCard({
         <div><dt>Opened</dt><dd>{dateTime.format(new Date(task.openedAt))}</dd></div>
         <div><dt>Updated</dt><dd>{dateTime.format(new Date(task.updatedAt))}</dd></div>
       </dl>
-      {canUpdate ? (
+      {task.kind === "scheduled_inspection" ? <><p>Next inspection: {task.inspection?.dueDate ?? "Date unavailable"}</p><Link to={`/projects/${encodeURIComponent(task.projectId)}/execution?tab=quality&inspectionTask=${encodeURIComponent(task.id)}`}>Record inspection</Link></> : canUpdate ? (
         <Button
           variant="secondary"
           size="compact"

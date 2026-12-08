@@ -119,3 +119,129 @@
 .lc-inspection-schedule dl { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
 .lc-inspection-schedule dd { margin-inline-start: 0; }
 .lc-inspection-schedule__form .ui-field__label { display: flex; align-items: baseline; gap: .25rem; }
+
+.lc-inspections--compact { margin-top: 0; border-top: 0; padding-top: 0; }
+.lc-inspection-schedule__form { margin-top: 0; padding: 14px; }
+.lc-inspection-schedule__form fieldset, .lc-inspection-schedule__form .lc-fields { gap: 12px; }
+.lc-inspection-schedule__form textarea { min-height: 64px; }
+
+/* Procurement schedule presentation; the shared PM recorder keeps its existing layout. */
+.lc-inspections--compact .lc-inspection-schedule__heading { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.lc-inspections--compact .lc-inspection-schedule__heading h3 { margin: 0 0 4px; }
+.lc-inspections--compact .lc-inspection-schedule__heading p { margin: 0; color: var(--lc-muted); font-size: 13px; }
+.lc-inspections--compact .lc-inspection-schedule__icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; color: var(--lc-forest); background: var(--lc-raised); }
+.lc-inspections--compact .lc-inspection-schedule__icon svg { width: 24px; height: 24px; }
+.lc-inspections--compact .lc-inspection-schedule__controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: end; }
+.lc-inspections--compact .lc-inspection-schedule__status { display: flex; gap: 16px; padding: 12px; background: var(--lc-surface); border: 1px solid var(--lc-border); min-width: 0; }
+.lc-inspections--compact .lc-inspection-schedule__status > div { flex: 1; min-width: 0; display: grid; gap: 6px; font-size: 13px; }
+.lc-inspections--compact .lc-inspection-schedule__status > div + div { padding-left: 16px; border-left: 1px solid var(--lc-border); }
+.lc-inspections--compact .lc-inspection-schedule__status strong { color: var(--lc-forest); overflow-wrap: anywhere; }
+.lc-inspections--compact .lc-inspection-schedule__badge[data-state="overdue"], .lc-inspections--compact .lc-inspection-schedule__badge[data-state="reassignment_required"] { color: var(--lc-danger); }
+.lc-inspections--compact .lc-inspection-schedule__actions { display: flex; justify-content: flex-end; gap: 10px; }
+.lc-inspections--compact .lc-inspection-schedule__summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 16px 0; border: 1px solid var(--lc-border); background: var(--lc-surface); }
+.lc-inspections--compact .lc-inspection-schedule__summary > div { padding: 12px 16px; min-width: 0; }
+.lc-inspections--compact .lc-inspection-schedule__summary > div + div { border-left: 1px solid var(--lc-border); }
+.lc-inspections--compact .lc-inspection-schedule__summary dt { font-size: 12px; color: var(--lc-muted); margin-bottom: 5px; }
+.lc-inspections--compact .lc-inspection-schedule__summary dd { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.lc-inspections--compact .lc-inspection-disclosure { margin-top: 12px; border: 1px solid var(--lc-border); background: var(--lc-surface); }
+.lc-inspections--compact .lc-inspection-disclosure > summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; font-size: 14px; font-weight: 650; color: var(--lc-ink); }
+.lc-inspections--compact .lc-inspection-disclosure[open] > summary { background: var(--lc-raised); border-bottom: 1px solid var(--lc-border); }
+.lc-inspections--compact .lc-inspection-disclosure__meta { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--lc-muted); text-align: right; }
+.lc-inspections--compact .lc-inspection-disclosure__body, .lc-inspections--compact .lc-inspection-disclosure > .lc-history { padding: 0 16px; }
+.lc-inspections--compact .lc-inspection-disclosure .lc-history { margin-block: 0; }
+.lc-inspections--compact .lc-inspection-disclosure .lc-history > li:first-child, .lc-inspections--compact .lc-inspection-disclosure .lc-record:first-child { border-top: 0; }
+@media (max-width: 1000px) {
+  .lc-inspections--compact .lc-inspection-schedule__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lc-inspections--compact .lc-inspection-schedule__controls > .lc-inspection-schedule__status { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .lc-inspections--compact .lc-inspection-schedule__controls { grid-template-columns: minmax(0, 1fr); }
+  .lc-inspections--compact .lc-inspection-schedule__summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lc-inspections--compact .lc-inspection-schedule__summary > div:nth-child(3) { border-left: 0; }
+  .lc-inspections--compact .lc-inspection-schedule__summary > div:nth-child(n+3) { border-top: 1px solid var(--lc-border); }
+  .lc-inspections--compact .lc-inspection-disclosure > summary { flex-wrap: wrap; gap: 8px; }
+  .lc-inspections--compact .lc-inspection-disclosure__meta { margin-left: 0; text-align: left; }
+}
+
+
+/* Opt-in presentation for the Project Manager's scheduled inspection recorder. */
+.lc-form.lc-pm-inspection-form {
+  --lc-ink: var(--pm-ink, #222a20);
+  --lc-muted: var(--pm-muted, #60685c);
+  --lc-border: var(--pm-border, #d8dbce);
+  --lc-forest: var(--pm-accent, #404d32);
+  --lc-surface: #fafbf7;
+  --lc-raised: #eef2e8;
+  margin-block: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lc-ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.lc-form.lc-pm-inspection-form > fieldset { gap: 18px; }
+.lc-pm-inspection-form .lc-pm-inspection-heading { display: flex; align-items: center; gap: 14px; padding-block: 4px 8px; }
+.lc-pm-inspection-form .lc-pm-inspection-heading h3 { margin: 0 0 6px; font-size: 24px; line-height: 1.25; }
+.lc-pm-inspection-form .lc-pm-inspection-heading p { margin: 0; color: var(--lc-muted); font-size: 14px; line-height: 1.5; }
+.lc-pm-inspection-form .lc-pm-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; flex: 0 0 38px; color: var(--lc-forest); background: var(--lc-raised); border-radius: 4px; }
+.lc-pm-inspection-form .lc-pm-icon svg { width: 23px; height: 23px; }
+.lc-pm-inspection-form .lc-pm-inspection-heading > .lc-pm-icon { width: 56px; height: 56px; flex-basis: 56px; }
+.lc-pm-inspection-form .lc-pm-inspection-heading > .lc-pm-icon svg { width: 34px; height: 34px; }
+.lc-pm-inspection-form .lc-pm-inspection-context { display: flex; align-items: center; gap: 10px; margin-left: auto; padding: 10px 14px; border: 1px solid var(--lc-border); background: var(--lc-raised); min-width: 180px; }
+.lc-pm-inspection-form .lc-pm-inspection-context small { display: block; margin-top: 4px; color: var(--lc-muted); }
+.lc-form.lc-pm-inspection-form :is(input:not([type="checkbox"]), select, textarea) { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--lc-border); border-radius: 4px; background: var(--lc-surface); color: var(--lc-ink); font: inherit; font-size: 16px; font-weight: 400; line-height: 1.5; }
+.lc-form.lc-pm-inspection-form textarea { resize: vertical; }
+.lc-pm-inspection-form .lc-pm-time-band { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--lc-border); background: var(--lc-raised); }
+.lc-form.lc-pm-inspection-form .lc-pm-time-band label { display: flex; align-items: center; width: min(100%, 660px); gap: 20px; }
+.lc-pm-inspection-form .lc-pm-time-band label > span { flex-shrink: 0; }
+.lc-pm-inspection-form .lc-pm-inspection-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.lc-form.lc-pm-inspection-form .lc-item-selection, .lc-pm-inspection-form .lc-pm-notes, .lc-pm-inspection-form .lc-pm-delay-section, .lc-pm-inspection-form .lc-pm-evidence-section { min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--lc-border); background: var(--lc-surface); border-radius: 4px; }
+.lc-form.lc-pm-inspection-form .lc-item-selection { display: block; }
+.lc-pm-inspection-form .lc-item-selection legend { float: left; display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 0 12px; margin: 0 0 12px; border-bottom: 1px solid var(--lc-border); }
+.lc-pm-inspection-form .lc-item-selection > label { clear: both; padding-block: 8px; }
+.lc-pm-inspection-form .lc-item-selection input { accent-color: var(--lc-forest); width: 19px; height: 19px; }
+.lc-pm-inspection-form .lc-pm-notes { gap: 12px; align-content: start; grid-template-rows: auto 1fr; }
+.lc-pm-inspection-form .lc-pm-notes > span { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 650; }
+.lc-form.lc-pm-inspection-form .lc-pm-notes textarea { min-height: 150px; height: 150px; }
+.lc-pm-inspection-form .lc-pm-delay-toggle { display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 650; }
+.lc-form.lc-pm-inspection-form .lc-pm-delay-toggle input { appearance: none; position: relative; order: 2; width: 42px; height: 24px; min-height: 24px; flex: 0 0 42px; border: 1px solid var(--lc-muted); border-radius: 20px; background: var(--lc-border); cursor: pointer; }
+.lc-pm-inspection-form .lc-pm-delay-toggle input::after { content: ""; position: absolute; width: 18px; height: 18px; left: 2px; top: 2px; border-radius: 50%; background: var(--lc-surface); }
+.lc-form.lc-pm-inspection-form .lc-pm-delay-toggle input:checked { background: var(--lc-forest); border-color: var(--lc-forest); }
+.lc-pm-inspection-form .lc-pm-delay-toggle input:checked::after { left: 20px; }
+.lc-pm-inspection-form .lc-delay-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--lc-border); }
+.lc-pm-inspection-form .lc-delay-fields > label { align-content: start; }
+.lc-pm-inspection-form .lc-delay-fields textarea { min-height: 70px; }
+.lc-form.lc-pm-inspection-form .lc-pm-section-title { display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 650; padding-bottom: 14px; border-bottom: 1px solid var(--lc-border); margin-bottom: 14px; }
+.lc-pm-inspection-form .lc-pm-evidence-layout { display: grid; grid-template-columns: minmax(0, 1fr) 265px; gap: 18px; }
+.lc-pm-inspection-form .lc-pm-evidence-drop { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; align-items: center; gap: 6px; min-height: 165px; padding: 20px; border: 1px dashed var(--lc-forest); background: var(--lc-raised); text-align: center; }
+.lc-pm-inspection-form .lc-pm-evidence-drop { flex-direction: column; gap: 12px; }
+.lc-pm-inspection-form .lc-pm-upload-icon { width: 48px; height: 48px; color: var(--lc-forest); }
+.lc-form.lc-pm-inspection-form .lc-pm-evidence-drop button { display: inline-flex; padding: 0; min-height: 0; text-decoration: underline; font-size: 16px; }
+.lc-pm-inspection-form .lc-pm-evidence-help { padding: 16px; background: var(--lc-raised); font-size: 14px; }
+.lc-pm-inspection-form .lc-pm-evidence-help ul { padding-left: 18px; margin: 8px 0 0; line-height: 1.7; }
+.lc-pm-inspection-form .lc-evidence .lc-muted { margin: 10px 0 0; font-size: 12px; text-align: center; }
+.lc-pm-inspection-form .lc-pm-inspection-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+.lc-pm-inspection-form .lc-pm-inspection-footer .lc-actions { margin: 0; }
+.lc-form.lc-pm-inspection-form label { font-size: 15px; line-height: 1.5; }
+.lc-form.lc-pm-inspection-form :is(.lc-item-selection legend, .lc-pm-notes > span, .lc-pm-delay-toggle, .lc-pm-section-title) { font-size: 18px; font-weight: 650; }
+.lc-form.lc-pm-inspection-form .lc-item-selection small { font-size: 14px; line-height: 1.5; }
+.lc-form.lc-pm-inspection-form .lc-pm-inspection-footer .ui-button { min-height: 46px; padding: 10px 20px; font-size: 16px; line-height: 1.5; }
+.lc-pm-inspection-form .lc-pm-inspection-footer .ui-button svg { width: 22px; height: 22px; }
+.lc-pm-inspection-form :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--lc-forest); outline-offset: 3px; }
+.lc-pm-inspection-form :is(button, input, select, textarea):disabled { cursor: not-allowed; }
+@media (max-width: 1000px) {
+  .lc-pm-inspection-form .lc-delay-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lc-pm-inspection-form .lc-pm-inspection-heading { flex-wrap: wrap; }
+  .lc-pm-inspection-form .lc-pm-inspection-context { margin-left: 70px; }
+}
+@media (max-width: 650px) {
+  .lc-pm-inspection-form .lc-pm-inspection-columns, .lc-pm-inspection-form .lc-delay-fields, .lc-pm-inspection-form .lc-pm-evidence-layout { grid-template-columns: minmax(0, 1fr); }
+  .lc-pm-inspection-form .lc-pm-inspection-heading > div:not(.lc-pm-inspection-context) { flex: 1; min-width: 0; }
+  .lc-pm-inspection-form .lc-pm-inspection-heading h3 { font-size: 21px; }
+  .lc-pm-inspection-form .lc-pm-inspection-context { margin-left: 0; width: 100%; }
+  .lc-pm-inspection-form .lc-pm-time-band { align-items: flex-start; }
+  .lc-form.lc-pm-inspection-form .lc-pm-time-band label { display: grid; gap: 8px; }
+  .lc-pm-inspection-form .lc-pm-inspection-footer { align-items: stretch; }
+  .lc-pm-inspection-form .lc-pm-inspection-footer .lc-actions { margin-left: auto; }
+}

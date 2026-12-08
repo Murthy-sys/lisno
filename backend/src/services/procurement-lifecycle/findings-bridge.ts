@@ -20,7 +20,7 @@ export function createLifecycleFindingBridge(deps:LifecycleDependencies){
   return async(input:FindingInput,session:ClientSession):Promise<{snagId:string}>=>{
     const {actor,projectId}=input;
     const materialVerification = input.origin.kind === "material_verification";
-    const project=await requireLifecycleProject(actor,projectId,session,true,materialVerification ? MATERIAL_VERIFICATION_ROLES : ["procurement"]);
+    const project=await requireLifecycleProject(actor,projectId,session,true,materialVerification ? MATERIAL_VERIFICATION_ROLES : input.origin.kind === "inspection" ? ["procurement", "site_manager"] : ["procurement"]);
     if (materialVerification) await assertMaterialVerificationEvidenceScope(actor, projectId, input.origin.entityId, session, true);
     const owner=await requireProjectSnagOwner(project,input.ownerId,session);
     const source=await readLifecycleSource(projectId,session,true);

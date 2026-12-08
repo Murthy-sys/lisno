@@ -1,3 +1,4 @@
+import { ProcurementInspectionScheduleModel } from "../../models/ProcurementInspectionSchedule.js";
 import type { ClientSession } from "mongoose";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -36,6 +37,12 @@ export function createLifecycleEvidenceService(storage:FileStorage){
       return;
     }
     if (checkId) lcMissing();
+    if (actor.role === "site_manager") {
+      if (purpose !== "inspection") lcMissing();
+      await requireLifecycleProject(actor, projectId, session, mutation, ["site_manager"]);
+      if (mutation && !await ProcurementInspectionScheduleModel.exists({ _id: projectId, ownerId: actor.id, nextTask: { $ne: null } }).session(session)) lcMissing();
+      return;
+    }
     await requireLifecycleProject(actor,projectId,session,mutation,purpose==="payment"?["procurement","finance_head","super_admin"]:mutation?["procurement"]:["procurement","super_admin","site_manager"],purpose==="payment");
   }
   return {

@@ -1,3 +1,5 @@
+import { ProcurementInspectionScheduleModel } from "../src/models/ProcurementInspectionSchedule.js";
+import { ProjectModel } from "../src/models/Project.js";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
@@ -17,13 +19,42 @@ let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 beforeAll(async () => { replica = await startMongoReplicaSet("lifecycle-evidence"); await ProcurementLifecycleEvidenceModel.syncIndexes(); }, 120000);
 beforeEach(async () => replica.clear()); afterAll(async () => replica?.stop());
 const proof = { data: Buffer.from("%PDF-1.7\nSynthetic evidence"), extension: ".pdf" as const, originalFilename: "receipt.pdf", mimeType: "application/pdf" as const, sizeBytes: 27 };
-function memoryFiles(onSave?: () => Promise<void>) {
+function memoryFiles(onSave?: () => Promise<void>, prefix = "opaque") {
   const files = new Map<string, Buffer>(); let sequence = 0;
-  const save = async (input: SaveFileInput) => { const reference = `opaque-${++sequence}`; files.set(reference, input.data); await onSave?.(); return { reference }; };
+  const save = async (input: SaveFileInput) => { const reference = `${prefix}-${++sequence}`; files.set(reference, input.data); await onSave?.(); return { reference }; };
   const storage: FileStorage = { save, saveGenerated: save, read: async id => files.get(id)!, open: async id => Readable.from(files.get(id)!), delete: async id => { files.delete(id); } };
   return { storage, files };
 }
 describe("private lifecycle evidence", () => {
+  it("allows only inspection evidence for the current scheduled PM and compensates reassignment races", async () => {
+    const f = await seedLifecycleFixture(), other = await seedLifecycleFixture("other-pm");
+    await ProcurementInspectionScheduleModel.create({ _id: f.projectId, version: 1, intervalDays: 2, ownerId: f.manager.id,
+      timezone: "Asia/Kolkata", startedAt: new Date("2026-11-27T06:00:00Z"),
+      nextTask: { id: "inspection-task-a", dueDate: "2026-11-29", originalDueDate: "2026-11-29" }, changes: [] });
+    const { storage, files } = memoryFiles(); const service = createLifecycleEvidenceService(storage);
+    const input = { entityId: "pm-visit", purpose: "inspection" };
+    for (const purpose of ["payment", "handover", "material_verification"]) {
+      await expect(service.upload(f.manager, f.projectId, { ...input, purpose }, [], proof)).rejects.toMatchObject({ status: 404 });
+    }
+    await expect(service.upload(other.manager, f.projectId, input, [], proof)).rejects.toMatchObject({ status: 404 });
+    expect(files.size).toBe(0);
+    const saved = await service.upload(f.manager, f.projectId, input, [], proof);
+    expect(await service.upload(f.manager, f.projectId, input, [], proof)).toEqual(saved);
+    const download = await service.read(f.manager, f.projectId, saved.items[0]!.id); download.stream.destroy();
+    await expect(service.read(other.manager, f.projectId, saved.items[0]!.id)).rejects.toMatchObject({ status: 404 });
+    const payment = await service.upload(f.buyer, f.projectId, { entityId: "payment-proof", purpose: "payment" }, [], proof);
+    await expect(service.read(f.manager, f.projectId, payment.items[0]!.id)).rejects.toMatchObject({ status: 404 });
+    const handover = await service.upload(f.buyer, f.projectId, { entityId: "handover-proof", purpose: "handover" }, [], proof);
+    await expect(service.read(f.manager, f.projectId, handover.items[0]!.id)).rejects.toMatchObject({ status: 404 });
+    const racing = memoryFiles(async () => {
+      await ProjectModel.collection.updateOne({ _id: f.projectId }, { $set: { programManagerId: other.manager.id } });
+      await ProjectWorkflowTaskModel.collection.updateOne({ _id: `${f.projectId}-site_execution` }, { $set: { assigneeUserId: other.manager.id } });
+    }, "racing-opaque");
+    await expect(createLifecycleEvidenceService(racing.storage).upload(f.manager, f.projectId, { ...input, entityId: "racing-visit" }, [], proof)).rejects.toMatchObject({ status: 404 });
+    expect(racing.files.size).toBe(0);
+    await expect(service.read(f.manager, f.projectId, saved.items[0]!.id)).rejects.toMatchObject({ status: 404 });
+    await expect(service.upload(other.manager, f.projectId, input, [], proof)).rejects.toMatchObject({ status: 404 });
+  });
   it("blocks unsigned uploads before storage while retaining exact uploads and downloads", async () => {
     const f = await seedLifecycleFixture("unsigned-evidence", { unsigned: true });
     const { storage, files } = memoryFiles(); const service = createLifecycleEvidenceService(storage);

@@ -1,3 +1,4 @@
+import { PMScheduledInspection } from "./PMScheduledInspection";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button } from "../../components/ui/Button";
@@ -13,7 +14,7 @@ export function PMQualityPanel({ projectId }: { projectId: string }) {
   useEffect(() => { if (pmDenied(query.error)) setSelected(null); }, [query.error]);
   useEffect(() => { if (!target || openedTarget.current === target || query.isError) return; const item = query.data?.items.find(item => item.id === target); if (item) { openedTarget.current = target; setSelected(item); } }, [target, query.data, query.isError]);
   const disabled = query.isError || query.isFetching;
-  return <section aria-label="Quality guide"><PMPanelHeader title="Quality guide" description="Weekly checks for each issued vendor package. Failed findings remain visible after signing." />
+  return <section aria-label="Quality guide"><PMScheduledInspection projectId={projectId} /><PMPanelHeader title="Quality guide" description="Weekly checks for each issued vendor package. Failed findings remain visible after signing." />
     <PMQueryState query={query}>{panel => <><PMPanelRecords panel={panel} render={item => <PMItemCard key={item.id} item={item} actions={<Button size="compact" variant="secondary" disabled={disabled} onClick={() => setSelected(item)}>{item.actions.some(action => action.id === "save_audit") ? "Open checklist" : "View checklist"}</Button>}>
       <p>{item.checks?.length ?? 0} checks</p>
     </PMItemCard>} /><div className="pm-pagination"><span>{panel.total ? `${offset + 1}–${Math.min(offset + panel.items.length, panel.total)} of ${panel.total}` : "0 records"}</span><div className="pm-actions"><Button size="compact" variant="secondary" disabled={!offset || disabled} onClick={() => setOffset(old => Math.max(0, old - 25))}>Previous</Button><Button size="compact" variant="secondary" disabled={offset + panel.items.length >= panel.total || disabled} onClick={() => setOffset(old => old + 25)}>Next</Button></div></div></>}</PMQueryState>

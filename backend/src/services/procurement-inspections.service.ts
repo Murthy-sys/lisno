@@ -4,6 +4,7 @@ import type { LifecycleItem, LifecycleReadiness, LifecycleSource } from "../cont
 import type { ProcurementInspectionFinding, ProcurementInspectionPage, ProcurementInspectionPlan, ProcurementInspectionVisit } from "../contracts/procurement-inspections.js";
 import { chooseInspectionInstant, procurementInspectionCorrectionSchema, procurementInspectionPlanSchema, procurementInspectionRecordSchema, procurementInspectionScheduleSchema, type ProcurementInspectionRecordInput, type ProcurementInspectionCorrectionInput } from "../domain/procurement-inspections.js";
 import { lcConflict, lcDigest, lcLocalDate, lcMissing, lcPage, lcParse } from "../domain/procurement-lifecycle.js";
+import { ProcurementInspectionScheduleModel } from "../models/ProcurementInspectionSchedule.js";
 import { ProcurementInspectionPlanModel } from "../models/ProcurementInspectionPlan.js";
 import { ProcurementInspectionVisitModel } from "../models/ProcurementInspectionVisit.js";
 import { ProcurementLifecycleStateModel } from "../models/ProcurementLifecycleState.js";
@@ -17,7 +18,7 @@ import { lcHistory, lcRunCommand, lcTransaction, type LifecycleDependencies } fr
 import { recordLifecycleFindingInSession, type CreateLifecycleFinding } from "./procurement-findings.service.js";
 
 interface InspectionDependencies extends LifecycleDependencies { random?: () => number; createFindingInSession?: CreateLifecycleFinding; }
-const readers = ["procurement", "super_admin"] as const;
+const readers = ["procurement", "super_admin", "site_manager"] as const;
 const iso = (value: unknown): string => new Date(value as string | Date).toISOString();
 
 function visitDto(row: LifecycleRow): ProcurementInspectionVisit {
@@ -76,14 +77,18 @@ export function createProcurementInspectionsService(deps: InspectionDependencies
     const allowedActions: string[] = [];
     if (actor.role === "procurement" && !completed) {
       if (ownerChoices.length) allowedActions.push("configure_schedule");
-      if (state && currentSource.available && currentSource.items.length) {
-        const mayRecordPlanned = plan?.sourceDigest === currentSource.digest;
+      if (currentSource.available && currentSource.items.length) {
+        const mayRecordPlanned = Boolean(state) && plan?.sourceDigest === currentSource.digest;
         const mayRecordScheduled = schedule?.state === "scheduled" || schedule?.state === "overdue";
-        allowedActions.push("plan");
+        if (state) allowedActions.push("plan");
         if (mayRecordPlanned) allowedActions.push("record");
         if (mayRecordScheduled) allowedActions.push("record_scheduled");
         if (mayRecordPlanned || mayRecordScheduled) allowedActions.push("correct");
       }
+    }
+    if (actor.role === "site_manager" && !completed && currentSource.available && currentSource.items.length &&
+        schedule?.ownerId === actor.id && (schedule.state === "scheduled" || schedule.state === "overdue")) {
+      allowedActions.push("record_scheduled");
     }
     return { projectId, serverNow: at.toISOString(), sourceDigest: currentSource.digest, plan, visits: rows.map(visitDto), total, ...page,
       completedCount: plan?.slots.filter(slot => Boolean(slot.visitId)).length ?? 0, requiredCount: plan?.count ?? state?.policy.inspectionCount ?? 2,
@@ -106,13 +111,19 @@ export function createProcurementInspectionsService(deps: InspectionDependencies
     }
     return result;
   }
-  async function validateVisit(projectId: string, input: ProcurementInspectionRecordInput | ProcurementInspectionCorrectionInput, evidenceEntityId: string, source: LifecycleSource, at: Date, session: ClientSession): Promise<LifecycleItem[]> {
+  async function validateVisit(projectId: string, input: ProcurementInspectionRecordInput | ProcurementInspectionCorrectionInput, evidenceEntityId: string, source: LifecycleSource, at: Date, session: ClientSession, scheduled = false): Promise<LifecycleItem[]> {
     if (new Date(input.inspectedAt) > at) lcConflict("The inspection time cannot be in the future.");
-    const state = await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();
-    if (!state || new Date(input.inspectedAt) < new Date(state.activatedAt)) lcConflict("A project inspection must occur after lifecycle activation.");
+    // Recurring visits start from issued work; legacy planned visits still require lifecycle activation.
+    const schedule = scheduled ? await ProcurementInspectionScheduleModel.findById(projectId).session(session).lean() : null;
+    const state = scheduled ? null : await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();
+    const startedAt = scheduled ? schedule?.startedAt : state?.activatedAt;
+    const timezone = scheduled ? schedule?.timezone : state?.policy.timezone;
+    if (!startedAt || !timezone || new Date(input.inspectedAt) < new Date(startedAt)) {
+      lcConflict(scheduled ? "A scheduled inspection must occur after the inspection schedule starts." : "A project inspection must occur after lifecycle activation.");
+    }
     const items = input.itemIds.map(id => source.items.find(item => item.id === id));
     if (items.some(item => !item)) lcConflict("Choose inspected items from the project's current appointments.");
-    if (input.recoveryDate && input.recoveryDate < lcLocalDate(new Date(input.inspectedAt), state.policy.timezone)) lcConflict("Recovery cannot precede the inspection.");
+    if (input.recoveryDate && input.recoveryDate < lcLocalDate(new Date(input.inspectedAt), timezone)) lcConflict("Recovery cannot precede the inspection.");
     await assertLifecycleEvidence(projectId, evidenceEntityId, input.evidenceIds, session, "inspection");
     return items as LifecycleItem[];
   }
@@ -174,7 +185,12 @@ export function createProcurementInspectionsService(deps: InspectionDependencies
     },
     async record(actor: PublicUser, projectId: string, value: unknown): Promise<ProcurementInspectionVisit> {
       const input = lcParse(procurementInspectionRecordSchema, value);
-      return lcRunCommand(deps, actor, projectId, input, "inspection.record", ["procurement"], async session => {
+      return lcRunCommand(deps, actor, projectId, input, "inspection.record", ["procurement", "site_manager"], async session => {
+        if (actor.role === "site_manager") {
+          if (!input.taskId || input.scheduleVersion === undefined || input.slotId !== null) lcConflict("Record the current scheduled inspection task.");
+          const schedule = await ProcurementInspectionScheduleModel.findById(projectId).session(session).lean();
+          if (!schedule || schedule.ownerId !== actor.id) lcConflict("The inspection schedule requires reassignment to the current Project Manager.");
+        }
         const at = now(); const source = await readLifecycleSource(projectId, session, true); assertLifecycleSource(source, input.sourceDigest);
         const plan = await ProcurementInspectionPlanModel.findOne({ projectId }).session(session).lean() as LifecycleRow | null;
         if ((plan?.version ?? 0) !== input.expectedVersion || ((!input.taskId || input.slotId) && plan?.sourceDigest !== source.digest)) {
@@ -184,7 +200,7 @@ export function createProcurementInspectionsService(deps: InspectionDependencies
         if (input.slotId && !slot) lcMissing();
         if (await ProcurementInspectionVisitModel.exists({ $or: [{ _id: input.visitId }, { projectId, inspectedAt: new Date(input.inspectedAt), isOriginal: true }, ...(input.slotId ? [{ projectId, slotId: input.slotId, isOriginal: true }] : [])] }).session(session)) lcConflict("This visit or planned inspection has already been recorded.");
         if (slot && new Date(input.inspectedAt) < new Date(slot.startsAt)) lcConflict("A planned visit cannot occur before its inspection window. Record an additional corrective visit instead.");
-        const items = await validateVisit(projectId, input, input.visitId, source, at, session);
+        const items = await validateVisit(projectId, input, input.visitId, source, at, session, Boolean(input.taskId) && !input.slotId);
         const inspectedAt = new Date(input.inspectedAt);
         const inspectionTask = input.taskId && input.scheduleVersion !== undefined
           ? await completeInspectionScheduleTask(projectId, input.taskId, input.scheduleVersion, input.visitId, inspectedAt, session)
@@ -210,7 +226,7 @@ export function createProcurementInspectionsService(deps: InspectionDependencies
         if (!latest || latest._id !== visitId || latest.revision !== input.expectedVersion) lcConflict("Correct the latest revision of this inspection.");
         if (iso(original.inspectedAt) !== iso(input.inspectedAt)) lcConflict("The time of a recorded physical visit is immutable. Record a new visit for a different occurrence.");
         if (await ProcurementInspectionVisitModel.exists({ _id: input.correctionId }).session(session)) lcConflict("This correction identity is already used.");
-        const items = await validateVisit(projectId, input, input.correctionId, source, at, session);
+        const items = await validateVisit(projectId, input, input.correctionId, source, at, session, Boolean(original.inspectionTask) && !original.slotId);
         const linkedFindings = await findings(actor, projectId, input.correctionId, input, source, session);
         const [row] = await ProcurementInspectionVisitModel.create([{ _id: input.correctionId, projectId, planId: original.planId, planVersion: original.planVersion,
           rootVisitId: original.rootVisitId, slotId: original.slotId, revision: original.revision + 1, correctionOf: visitId, correctionReason: input.reason, isOriginal: false,

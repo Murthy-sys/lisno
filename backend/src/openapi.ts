@@ -1559,6 +1559,12 @@ function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, O
     return { "201": dataResponse("MaterialVerificationEvidence", "Verification evidence uploaded."), ...standardProtectedErrors };
   if (key === "GET /projects/:projectId/material-selections/:selectionId/images/:imageId") return binaryResponses(["image/jpeg", "image/png", "image/webp"], "Authorized immutable material option image. Private, no-store and nosniff; Client drafts are inaccessible.");
   if (key === "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image" || key === "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image") return { "201": dataResponse("MaterialSelectionDetail", "Option image saved."), ...standardProtectedErrors, "413": { $ref: "#/components/responses/PayloadTooLarge" }, "415": { $ref: "#/components/responses/UnsupportedMediaType" } };
+  if (key === "GET /pm/projects/:projectId/procurement-lifecycle/evidence/:evidenceId") {
+    return binaryResponses(["application/octet-stream", "application/pdf", "image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime", "video/webm"], "Inspection evidence for the current assigned Project Manager. Private, no-store and attachment disposition.");
+  }
+  if (key === "POST /pm/projects/:projectId/procurement-lifecycle/evidence") {
+    return { "201": dataResponse("ProcurementLifecycleView", "Inspection evidence saved with opaque record-bound IDs."), ...standardProtectedErrors };
+  }
   if (key === "GET /projects/:projectId/pm/evidence/:evidenceId" || key === "GET /projects/:projectId/pm/snags/:snagId/procurement-evidence/:evidenceId") {
     return binaryResponses(["application/octet-stream", "application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/tiff", "video/mp4", "video/quicktime", "video/webm"], "Validated project-record evidence with its original media type. Current authorized project/record access is required; opaque references only, private no-store, nosniff and attachment disposition.");
   }

@@ -6,7 +6,7 @@ import { errorHandler } from "../src/middleware/errors.js";
 import { lifecycleActor } from "./fixtures/procurement-lifecycle.js";
 const command = vi.fn(async () => ({ recorded: true }));
 const configureSchedule = vi.fn(async () => ({ projectId: "p", schedule: { intervalDays: 2 } }));
-const services = { payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) }, inspections: { configureSchedule } } as any;
+const services = { payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) }, inspections: { configureSchedule, list: command, record: command } } as any;
 const auth = { authenticate: async (role: any) => lifecycleActor(`actor-${role}`, role) } as any;
 const app = express(); app.use(express.json()); app.use(createProcurementLifecycleRouter(auth, services, 1024)); app.use(errorHandler);
 beforeEach(() => vi.clearAllMocks());
@@ -37,4 +37,18 @@ describe("Procurement lifecycle namespace and action authorization", () => {
       .expect(200).expect("Cache-Control", "private, no-store");
     expect(configureSchedule).toHaveBeenCalledWith(expect.objectContaining({ role: "procurement" }), "p", input);
   });
+  it("allows PM inspections but denies other roles and broader lifecycle actions", async () => {
+    const path = "/pm/projects/p/procurement-lifecycle/inspections";
+    for (const role of ["procurement", "super_admin", "designer", "client", "finance_head"]) {
+      await request(app).get(path).set("Authorization", `Bearer ${role}`).expect(403);
+      await request(app).post(path).set("Authorization", `Bearer ${role}`).send({}).expect(403);
+    }
+    expect(command).not.toHaveBeenCalled();
+    await request(app).get(path).set("Authorization", "Bearer site_manager").expect(200);
+    await request(app).post(path).set("Authorization", "Bearer site_manager").send({ taskId: "current" }).expect(200);
+    await request(app).post("/procurement/projects/p/lifecycle/inspection-schedule").set("Authorization", "Bearer site_manager").send({}).expect(403);
+    await request(app).get("/procurement/projects/p/lifecycle").set("Authorization", "Bearer site_manager").expect(403);
+    await request(app).get("/pm/projects/p/procurement-lifecycle/payments").set("Authorization", "Bearer site_manager").expect(404);
+  });
+
 });

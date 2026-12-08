@@ -32,6 +32,17 @@ export function createProcurementLifecycleService(deps:LifecycleDependencies){
     return {projectId,designSignoff,...(materialVerificationAccess ? {materialVerificationAccess} : {}),projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:designSignoff.procurementAllowed&&actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
   }
   return {
+    inspectionSummary:(actor:PublicUser,projectId:string)=>lcTransaction(async (session: ClientSession):Promise<LifecycleSummary>=>{
+      const project=await requireLifecycleProject(actor,projectId,session,false,["site_manager"]);
+      const state=await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();
+      const source=await readLifecycleSource(projectId,session);
+      return {projectId,projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),
+        version:state?.version??0,sourceDigest:source.digest,
+        availability:!source.available?"source_unavailable":state?"available":"setup_required",
+        state:state?lifecycleStateDto(state):null,source:{...source,orders:[]},blockers:source.blockers,allowedActions:[],
+        findingOwners:await readProjectSnagOwners(project,session),
+        attention:{overduePayments:null,progressActions:null,handoverActions:null,signoffBlockers:null}};
+    }),
     get:(actor:PublicUser,projectId:string)=>lcTransaction(session=>summary(actor,projectId,session)),
     async setup(actor:PublicUser,projectId:string,value:unknown){const input=lcParse(lcSetupSchema,value);return lcRunCommand(deps,actor,projectId,input,"setup",["procurement"],async(session,project)=>{
       if(input.expectedVersion!==0||await ProcurementLifecycleStateModel.exists({_id:projectId}).session(session))lcConflict("This project's lifecycle is already set up.");

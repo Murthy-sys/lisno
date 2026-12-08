@@ -32,7 +32,6 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { PageState } from "../../components/ui/PageState";
 import { Surface } from "../../components/ui/Surface";
 import { useVendorBasketRequestCount } from "../procurement/useVendorBasketRequestCount";
-import { MaterialTemplateEditorButton } from "../material-signoff/MaterialTemplateEditor";
 import {
   createKnowledgeBasket,
   getKnowledgeBasketDeletionImpact,
@@ -445,7 +444,6 @@ export function KnowledgeBaseIndexPage() {
         description="Maintain structured cost, time, scope, quality, and recommendation rules for future AI estimation."
         actions={
           <>
-            <MaterialTemplateEditorButton />
             <Button
               variant="secondary"
               leadingIcon={<Settings2 />}
