@@ -5,7 +5,7 @@ import { useAuth } from "../../auth/AuthProvider";
 import { authorizationFor } from "../../test/authFixtures";
 import { renderWithQuery } from "../../test/render";
 import { decideSignoffReceipt, getReceiptFile, getSignoffAgreement, getSignoffPayments, submitSignoffReceipt, type SignoffPayments } from "./designSignoffEvidenceApi";
-import { DesignerSignoffReceiptStatus, SignoffPaymentHistory } from "./SignoffPaymentPanel";
+import { DesignerSignoffReceiptStatus, PmcEstimatedVendorAmount, SignoffPaymentHistory } from "./SignoffPaymentPanel";
 
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: vi.fn() }));
 vi.mock("./designSignoffEvidenceApi", async importOriginal => ({
@@ -167,5 +167,76 @@ describe("signoff receipt visibility and review", () => {
     const panel = within(await screen.findByRole("region", { name: "Payment details" }));
     expect(await panel.findByRole("checkbox", { name: /review and accept the terms/i })).toBeEnabled();
     expect(panel.queryByRole("button", { name: "Submit payment receipt" })).not.toBeInTheDocument();
+  });
+});
+
+const breakdown = {
+  available: true, hasPmc: true, pmcLisnoPayablePaise: 23001, pmcVendorPayablePaise: 172003,
+  nonPmcLisnoPayablePaise: 126999, roundOffPaise: 0, additionalLisnoPayablePaise: 0,
+  lisnoTotalPayablePaise: 150000, estimateReviewRoundId: "approved-round"
+};
+
+describe("approved PMC / Non-PMC client payment breakdown", () => {
+  it("shows the approved estimate vendor amount once beside the separate Lisno collection", async () => {
+    asRole("client");
+    vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, paymentBreakdown: breakdown });
+    renderWithQuery(<><PmcEstimatedVendorAmount projectId="mixed-project" /><SignoffPaymentHistory projectId="mixed-project" lisnoCollection /></>);
+    const pmc = within(await screen.findByRole("region", { name: "PMC estimated vendor amount" }));
+    expect(pmc.getByText("Estimated direct vendor amount").nextElementSibling).toHaveTextContent("₹1,720.03");
+    expect(screen.getAllByText("₹1,720.03")).toHaveLength(1);
+    expect(screen.getByText("Total payable to Lisno").nextElementSibling).toHaveTextContent("₹1,500.00");
+    expect(pmc.getByText(/Actual payments follow/)).toBeVisible();
+  });
+
+  it("separates approved PMC vendor and Lisno amounts from Non-PMC without changing the collected total", async () => {
+    asRole("client");
+    vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, paymentBreakdown: breakdown });
+    renderWithQuery(<SignoffPaymentHistory projectId="mixed-project" />);
+    const pmc = within(await screen.findByRole("region", { name: "PMC payment breakdown" }));
+    expect(pmc.getByText("Payable to Lisno").nextElementSibling).toHaveTextContent("₹230.01");
+    expect(pmc.getByText("Payable directly to vendor").nextElementSibling).toHaveTextContent("₹1,720.03");
+    const nonPmc = within(screen.getByRole("region", { name: "Non-PMC payment breakdown" }));
+    expect(nonPmc.getByText("Payable to Lisno").nextElementSibling).toHaveTextContent("₹1,269.99");
+    expect(screen.getByText("Total payable to Lisno").nextElementSibling).toHaveTextContent("₹1,500.00");
+    expect(screen.getByText("Paid to Lisno and verified").nextElementSibling).toHaveTextContent("₹0.00");
+    expect(screen.getByText("Outstanding to Lisno").nextElementSibling).toHaveTextContent("₹1,500.00");
+    expect(screen.getByRole("heading", { name: "Payments to Lisno · Transaction history" })).toBeVisible();
+    expect(screen.queryByText("Approved round-off")).not.toBeInTheDocument();
+    expect(screen.getByText(/Based on your approved estimation/)).toHaveTextContent("vendor order amounts");
+  });
+
+  it("shows Non-PMC without an empty PMC block", async () => {
+    asRole("client");
+    vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, paymentBreakdown: {
+      ...breakdown, hasPmc: false, pmcLisnoPayablePaise: 0, pmcVendorPayablePaise: 0, nonPmcLisnoPayablePaise: 150000
+    } });
+    renderWithQuery(<SignoffPaymentHistory projectId="non-pmc-project" />);
+    expect(await screen.findByRole("region", { name: "Non-PMC payment breakdown" })).toHaveTextContent("₹1,500.00");
+    expect(screen.queryByRole("region", { name: "PMC payment breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Payable directly to vendor")).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, { ...breakdown, available: false, hasPmc: null, pmcLisnoPayablePaise: null,
+    pmcVendorPayablePaise: null, nonPmcLisnoPayablePaise: null, lisnoTotalPayablePaise: null }])(
+    "does not invent categories when the breakdown is unavailable", async paymentBreakdown => {
+      asRole("client");
+      vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, paymentBreakdown });
+      renderWithQuery(<SignoffPaymentHistory projectId="unavailable-project" />);
+      expect(await screen.findByText("PMC / Non-PMC breakdown unavailable.")).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("region", { name: "PMC payment breakdown" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Non-PMC payment breakdown" })).not.toBeInTheDocument();
+      expect(screen.getByText("Total payable").nextElementSibling).toHaveTextContent("₹1,500.00");
+    }
+  );
+
+  it("shows backend-approved rounding and addenda without deriving an allocation", async () => {
+    asRole("client");
+    vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, totalPaise: 151998, paymentBreakdown: {
+      ...breakdown, roundOffPaise: -2, additionalLisnoPayablePaise: 2000, lisnoTotalPayablePaise: 151998
+    } });
+    renderWithQuery(<SignoffPaymentHistory projectId="adjusted-project" />);
+    expect((await screen.findByText("Approved round-off")).nextElementSibling).toHaveTextContent("-₹0.02");
+    expect(screen.getByText("Approved additional amount payable to Lisno").nextElementSibling).toHaveTextContent("₹20.00");
+    expect(screen.getByText("Total payable to Lisno").nextElementSibling).toHaveTextContent("₹1,519.98");
   });
 });

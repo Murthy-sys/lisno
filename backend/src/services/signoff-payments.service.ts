@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { sha256Hex } from "../domain/estimate-client-review.js";
+import { signoffPaymentBreakdown, unavailablePaymentBreakdown, type SignoffPaymentBreakdown } from "../domain/signoff-payment-breakdown.js";
 import { MAX_FINANCE_AMOUNT_PAISE } from "../domain/project-finance.js";
 import { ApiError } from "../middleware/errors.js";
 import type { ValidatedUpload } from "../middleware/upload.js";
@@ -107,8 +108,8 @@ export function paymentBalance(totalPaise: number | null, receipts: readonly Pic
 }
 
 async function signoffPaymentTotal(projectId: string, estimateId: string | null, session?: ClientSession,
-  display?: { hasSignoffSource: boolean }): Promise<{ totalPaise: number | null; current: boolean }> {
-  const unavailable = { totalPaise: null, current: false };
+  display?: { hasSignoffSource: boolean }): Promise<{ totalPaise: number | null; current: boolean; paymentBreakdown: SignoffPaymentBreakdown }> {
+  const unavailable = { totalPaise: null, current: false, paymentBreakdown: unavailablePaymentBreakdown() };
   if (!estimateId) return unavailable;
   const estimate = await EstimateModel.findOne({
     _id: estimateId, projectId, ...(display ? approvedMoneyEstimateFilter : { status: "client_approved" })
@@ -128,6 +129,7 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
   const approvedReference = paymentApproval?.approval?.reviewRoundId;
   let base = baseline?.approvedContractTotalPaise;
   let sourceId = baseline?.estimateReviewRoundId;
+  let snapshot: Record<string, any> | null = null;
   if (!baseline) {
     // A project may reach Client signoff before someone opens its Finance workspace.
     // Use the same immutable commercial source that Finance would use to open the ledger.
@@ -139,9 +141,23 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
     const lineage = financeApprovalLineage(estimate, rounds, { currentApproval: paymentApproval?.approval ?? undefined });
     base = lineage.baseline.approvedContractTotalPaise;
     sourceId = lineage.estimateReviewRoundId;
+    snapshot = lineage.snapshot;
   }
   if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0 || base > MAX_FINANCE_AMOUNT_PAISE) return unavailable;
-  if (!estimate.clientFurnitureVisitFee) return { totalPaise: base, current };
+  if (baseline && sourceId) {
+    const round = await EstimateClientReviewRoundModel.findOne({ _id: sourceId, estimateId, projectId,
+      estimateVersion: baseline.estimateVersion, status: "approved", decision: "approve" }).session(session ?? null).lean();
+    snapshot = round?.estimateSnapshot ?? null;
+  }
+  const result = (totalPaise: number, source: Record<string, any> | null) => {
+    const paymentBreakdown = signoffPaymentBreakdown(source, totalPaise, sourceId ?? null);
+    // Historical unclassified snapshots retain existing payment compatibility.
+    // Known payment evidence must reconcile before accepting further Lisno money.
+    return paymentBreakdown.hasPmc !== null && !paymentBreakdown.available
+      ? { totalPaise: null, current: false, paymentBreakdown }
+      : { totalPaise, current, paymentBreakdown };
+  };
+  if (!estimate.clientFurnitureVisitFee) return result(base, snapshot);
 
   // Apply the already-contracted addendum only when its approved source matches the finance baseline.
   const adjusted = await currentFurnitureVisitQuote(estimate, paymentApproval?.resolution, session);
@@ -149,7 +165,7 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
   const adjustedTotal = adjusted.snapshot.totalPaise;
   return typeof adjustedTotal === "number" && Number.isSafeInteger(adjustedTotal) &&
     adjustedTotal >= base && adjustedTotal <= MAX_FINANCE_AMOUNT_PAISE
-    ? { totalPaise: adjustedTotal, current } : unavailable;
+    ? result(adjustedTotal, adjusted.snapshot) : unavailable;
 }
 
 function receiptDto(row: Receipt) {
@@ -212,7 +228,7 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
       const needsAgreement = canPay && !await hasPaymentEvidence(projectId, actor.id, sourceDigest);
       await readPaymentProject(actor, projectId);
       return {
-        ...balance,
+        ...balance, paymentBreakdown: quote.paymentBreakdown,
         sourceDigest, receiptSubmitted, methods: actor.role === "client" ? methods : [],
         canSubmit: canPay && !needsAgreement, needsAgreement,
         canReview: actor.role === "finance_head" || actor.role === "super_admin",

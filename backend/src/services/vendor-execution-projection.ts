@@ -1,3 +1,5 @@
+import { executionPaymentReportingStarts } from "./execution-obligations.js";
+import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import { vendorMaterialRequirements } from "../domain/material-demand.js";
 import { readExecutionPriorityDeadline } from "./execution-priority-deadlines.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
@@ -79,6 +81,9 @@ export async function defaultExecutionDaily(assignment: ExecutionRow, state: Exe
   const localDate = executionLocalDate(at, policy.timezone);
   if (!state?.reportingStartsOn || state.reportingStartsOn > localDate || !editableExecutionStates.includes(state.status) || assignment.status === "superseded") return { localDate, dueAt: null, state: "not_due", reportedAt: null };
   if (state.hold) return { localDate, dueAt: null, state: "exempt", reportedAt: null };
+  const payment = await readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey);
+  const paymentStarts = executionPaymentReportingStarts(payment, policy);
+  if (!payment.ready || paymentStarts && paymentStarts > localDate) return { localDate, dueAt: null, state: "not_due", reportedAt: null };
   const due = executionCutoff(localDate, policy.deadlineTime, policy.timezone);
   const report = await VendorExecutionEventModel.findOne({ assignmentId: assignment._id, action: "report", localDate }).sort({ occurredAt: 1, _id: 1 }).session(session).lean() as ExecutionRow | null;
   return { localDate, dueAt: due.toISOString(), state: report ? new Date(report.occurredAt) <= due ? "on_time" : "late" : at >= due ? "missing" : "due", reportedAt: iso(report?.occurredAt) };
@@ -119,10 +124,12 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     const accounts = await UserModel.find({ vendorId: assignment.vendorId }).select({ role: 1, active: 1 }).limit(2).session(session).lean();
     return Boolean(accounts.length === 1 && accounts[0]?.role === "vendor" && accounts[0].active && vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active");
   });
+  const paymentReadiness = await executionCached(cache, `payment:${assignment.orderId}:${assignment.sourceLineItemKey}`, () => readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey));
   let daily = await readDaily(assignment, state, policy, at, session);
-  if (!["missing", "late", "on_time"].includes(daily.state) && (!accessActive || project?.status !== "active" || frozen || assignment.status === "submitted_for_client" || !currentOrder || accepted)) daily = { ...daily, state: "not_due", dueAt: null };
+  if (!["missing", "late", "on_time"].includes(daily.state) && (!paymentReadiness.ready || !accessActive || project?.status !== "active" || frozen || assignment.status === "submitted_for_client" || !currentOrder || accepted)) daily = { ...daily, state: "not_due", dueAt: null };
   const localDate = executionLocalDate(at, policy.timezone);
   const flags: string[] = [];
+  if (!paymentReadiness.ready && currentOrder && !accepted) flags.push("awaiting_client_payment");
   if (!sourceAvailable && currentOrder) flags.push("source_unavailable");
   if (!accessActive && currentOrder && !accepted) flags.push("access_blocked");
   if (!state && !legacyReview && currentOrder) flags.push("setup_required");
@@ -133,7 +140,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   if (daily.state === "late") flags.push("late_update");
   if (state?.hold && state.hold.reviewDate <= localDate) flags.push("hold_review_due");
   if (status === "blocked") flags.push("blocked");
-  if (currentOrder && !accepted && status !== "site_verified") {
+  if (paymentReadiness.ready && (executionPaymentReportingStarts(paymentReadiness, policy) ?? localDate) <= localDate && currentOrder && !accepted && status !== "site_verified") {
     if (assignment.targetDate && assignment.targetDate < localDate) flags.push("original_deadline_overdue");
     if (state?.schedule?.finishDate && state.schedule.finishDate < localDate) flags.push("overdue");
   }
@@ -150,7 +157,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   if (editable && state) {
     if (actor.role === "vendor" && editableExecutionStates.includes(state.status) && !state.hold) {
       if (!state.acknowledgedAt) allowedActions.push("acknowledge");
-      else { allowedActions.push("propose_schedule"); if (state.schedule) { allowedActions.push("report"); if (state.progress === 100 && state.latestReportAt && new Date(state.latestReportAt) >= new Date(state.roundStartedAt)) allowedActions.push("submit"); } }
+      else { allowedActions.push("propose_schedule"); if (state.schedule && paymentReadiness.ready) { allowedActions.push("report"); if (state.progress === 100 && state.latestReportAt && new Date(state.latestReportAt) >= new Date(state.roundStartedAt)) allowedActions.push("submit"); } }
     }
     if (manager && editableExecutionStates.includes(state.status)) {
       if (state.acknowledgedAt && state.proposedSchedule) allowedActions.push("confirm_schedule");
@@ -161,6 +168,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule) || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
   if (!siteManager && nextOwner === "site_manager") nextOwner = "super_admin";
   return {
+    paymentReadiness,
     ...(materialRequirements?.length ? { materialRequirements } : {}),
     id: String(assignment._id), projectId: assignment.projectId, projectName: project?.name ?? assignment.projectId, ...(includeProjectNumber ? { projectNumber } : {}), vendorId: assignment.vendorId, vendorName: vendor?.name ?? order?.vendorName ?? assignment.vendorId,
     orderId: assignment.orderId, orderNumber: revision?.orderNumber ?? order?.orderNumber ?? assignment.orderId, orderRevision: assignment.orderRevision, lineId: assignment.lineId, sourceLineItemKey: assignment.sourceLineItemKey,
@@ -178,7 +186,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     verification: state?.verificationId && review?.decision?.outcome === "verified" ? { id: state.verificationId, verifiedAt: iso(review.decision.decidedAt)!, verifiedById: review.decision.actorId, executionRound: review.executionRound } : null,
     evidenceExemption: null,
     imageIds: state ? await currentExecutionImages(assignment, state, session) : legacyClientReview?.imageIds ?? [], daily, flags, nextOwner, allowedActions,
-    canSubmitToClient: Boolean(actor.role === "vendor" && editable && state?.status === "site_verified" && ["in_progress", "changes_requested"].includes(assignment.status) && Number(site?.currentRound ?? 0) === 0)
+    canSubmitToClient: Boolean(paymentReadiness.ready && actor.role === "vendor" && editable && state?.status === "site_verified" && ["in_progress", "changes_requested"].includes(assignment.status) && Number(site?.currentRound ?? 0) === 0)
   };
 }
 export function executionCounts(items: ExecutionWork[]): ExecutionCounts { return { total: items.length, open: items.filter(item => !["client_approved", "superseded"].includes(item.status)).length, reported: items.filter(item => item.latestReportAt).length,

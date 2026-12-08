@@ -14,7 +14,7 @@ import { VendorExecutionReviewModel } from "../models/VendorExecutionReview.js";
 import { VendorWorkAssignmentModel } from "../models/VendorWorkAssignment.js";
 import type { AuditService } from "./audit.service.js";
 import { appendExecutionChange } from "./execution-change-events.js";
-import { executionAccessStarts, obligationDates, readExecutionDaily, reportingContext, reportingSuspendedAt, settleObligation, type ReportingRow } from "./execution-obligations.js";
+import { executionPaymentReportingStarts, executionAccessStarts, obligationDates, readExecutionDaily, reportingContext, reportingSuspendedAt, settleObligation, type ReportingRow } from "./execution-obligations.js";
 
 export interface SchedulerDependencies { audit: AuditService; now: () => Date; policyForProject: (projectId: string, session?: ClientSession, at?: Date) => Promise<ExecutionPolicy> }
 export async function executionEscalationReasons(assignment: ReportingRow, state: ReportingRow, policy: ExecutionPolicy, at: Date, session?: ClientSession) {
@@ -32,7 +32,8 @@ export async function executionEscalationReasons(assignment: ReportingRow, state
   const daily = await readExecutionDaily(assignment, state, policy, at, session);
   if (daily.state === "missing") reasons.push("Daily update missing");
   if (state.status === "blocked") reasons.push("Work blocked");
-  if (state.schedule?.finishDate < date || assignment.targetDate && assignment.targetDate < date) reasons.push("Work deadline overdue");
+  const paymentStarts = executionPaymentReportingStarts(context.payment, policy);
+  if (context.payment.ready && (!paymentStarts || paymentStarts <= date) && (state.schedule?.finishDate < date || assignment.targetDate && assignment.targetDate < date)) reasons.push("Work deadline overdue");
   if (!state.acknowledgedAt && state.accessAvailableAt && at >= executionCutoff(nextExecutionDate(executionLocalDate(new Date(state.accessAvailableAt), policy.timezone)), policy.deadlineTime, policy.timezone)) reasons.push("Acknowledgement overdue");
   if (state.acknowledgedAt && !state.schedule) reasons.push("Schedule confirmation required");
   if (state.status === "awaiting_verification") {
@@ -90,7 +91,7 @@ export function createExecutionReminderScheduler(options: SchedulerDependencies)
       if (context.eligible) {
         // Account activation after a pause starts a full future day, even if setup predates it.
         const accessStarts = executionAccessStarts(context.account, state, policy);
-        const starts = [state.reportingStartsOn, resumesOn, accessStarts].filter(Boolean).sort().at(-1)!;
+        const starts = [state.reportingStartsOn, resumesOn, accessStarts, executionPaymentReportingStarts(context.payment, policy)].filter(Boolean).sort().at(-1)!;
         if (nextDate < starts) nextDate = starts;
         const dates = new Set<string>();
         for (let count = 0; nextDate <= date && count < 7; count++) { dates.add(nextDate); nextDate = nextExecutionDate(nextDate); }

@@ -2,7 +2,7 @@ import { materialVendorPriceUpsertSchema, type MaterialVendorPricingService } fr
 import { KNOWLEDGE_MODE_CONFIGURATION_SCOPES } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import { knowledgeMaterialUpdateSchema, knowledgeMaterialOptionCreateSchema, knowledgeMaterialOptionListSchema, materialSpecificationCommandSchema, knowledgeMaterialConsumptionUpdateSchema, knowledgeMaterialTypeLabelUpdateSchema } from "../domain/ai-estimator-knowledge-material.js";
+import { knowledgeMaterialUpdateSchema, knowledgeMaterialOptionCreateSchema, knowledgeMaterialOptionListSchema, materialSpecificationCommandSchema, knowledgeMaterialConsumptionUpdateSchema, knowledgeMaterialTypeLabelUpdateSchema, materialNameCreateSchema, materialNameListSchema, materialUnitMetadataSchema } from "../domain/ai-estimator-knowledge-material.js";
 import { inHouseScopeSchema, marginPreviewSchema, marginDefaultsSchema, marginApprovalSchema, marginEditsSchema } from "./knowledge-margin-decision-schemas.js";
 
 import { KNOWLEDGE_CUSTOM_DISCOUNT_MESSAGE, type CalculateKnowledgePreviewInput } from "../domain/ai-estimator-knowledge-calculation.js";
@@ -27,6 +27,9 @@ import {
 } from "../domain/ai-estimator-knowledge-validation.js";
 import { AiEstimatorKnowledgeSectionModel } from "../models/AiEstimatorKnowledgeSection.js";
 import { AiEstimatorKnowledgeUomModel } from "../models/AiEstimatorKnowledgeUom.js";
+import { hasPermission } from "../domain/authorization.js";
+import type { createMaterialConfigurationAttachments } from "../services/material-configuration-attachments.service.js";
+import { publicMaterialDetails } from "../services/ai-estimator-knowledge-material-details.service.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireOperation } from "../middleware/authorization.js";
 import { ApiError } from "../middleware/errors.js";
@@ -40,11 +43,17 @@ import type {
   AiEstimatorKnowledgeReferenceService
 } from "../services/ai-estimator-knowledge-reference.service.js";
 import {
+  materialCatalogueApplySchema,
+  materialCatalogueCommandSchema,
   materialWorkbookApplySchema,
   materialWorkbookCommandSchema,
   type MaterialConfigurationWorkbookService
 } from "../services/material-configuration-workbook.service.js";
 import type { AuthService } from "../services/auth.service.js";
+import type { AuditService } from "../services/audit.service.js";
+import { materialWorkbookReferencePdf } from "../services/material-workbook-reference-pdf.js";
+import { materialMasterOptionCreateSchema, materialMasterOptionSearchSchema, materialMasterOptionUpdateSchema } from "../domain/material-master-options.js";
+import { listMaterialSpecificationMasters, materialSpecificationMasterCommand, materialSpecificationMasterQuery, writeMaterialSpecificationMaster } from "../services/material-specification-master.service.js";
 import { procurementVendorClassificationCommandSchema, procurementVendorProfileSchema } from "../services/procurement-vendor-profile.js";
 
 const stableIdSchema = z.string().trim().min(1).max(128);
@@ -312,7 +321,7 @@ const surfaceCreateSchema = z
   })
   .strict();
 const uomCreateSchema = z
-  .object({ ...commonMasterFields, code: commonMasterFields.code.optional(), decimalScale: z.number().int().min(0).max(3) })
+  .object({ ...commonMasterFields, code: commonMasterFields.code.optional(), decimalScale: z.number().int().min(0).max(3), ...materialUnitMetadataSchema.shape })
   .strict();
 const taxVersionSchema = z
   .object({
@@ -349,7 +358,7 @@ const surfaceUpdateSchema = z
   .strict()
   .refine(hasMasterChange, { message: "At least one reusable-value field must be changed." });
 const uomUpdateSchema = z
-  .object({ ...commonMasterUpdateFields, decimalScale: z.number().int().min(0).max(3).optional() })
+  .object({ ...commonMasterUpdateFields, decimalScale: z.number().int().min(0).max(3).optional(), ...materialUnitMetadataSchema.shape })
   .strict()
   .refine(hasMasterChange, { message: "At least one reusable-value field must be changed." });
 const taxUpdateSchema = z
@@ -447,7 +456,9 @@ export interface AiEstimatorKnowledgeAdminRouterServices {
   readonly qualityControlOptions: AiEstimatorKnowledgeQualityControlOptionService;
   readonly specificationItemNames: AiEstimatorKnowledgeSpecificationItemNameService;
   readonly materialEngineEnabled?: boolean;
+  readonly materialAudit?: Pick<AuditService, "appendInMongoTransaction">;
   readonly materialWorkbook?: MaterialConfigurationWorkbookService;
+  readonly materialAttachments?: ReturnType<typeof createMaterialConfigurationAttachments>;
   readonly materialVendorPricing?: MaterialVendorPricingService;
 }
 
@@ -464,13 +475,14 @@ function materialEngineUnavailable() {
   return new ApiError(503, "MATERIAL_ENGINE_UNAVAILABLE", "This workspace has not enabled the Material Configuration Engine.");
 }
 
-function procurementMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowledgeAdminRouterServices["item"]["getItem"]>>, engineEnabled: boolean) {
+function procurementMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowledgeAdminRouterServices["item"]["getItem"]>>, engineEnabled: boolean, canReadPrices: boolean) {
   function materialRevision(revision: typeof detail.draftRevision) {
     if (!revision) return null;
     const { id, revisionNumber, status, category, material, materialItems } = revision;
     const scoped = <T extends NonNullable<typeof material>>({ pricePaise: _price, ...item }: T) => {
-      if (engineEnabled) return item;
-      const { specification: _spec, packQuantity: _pack, materialGroupId: _group, consumption: _rule, ...legacy } = item;
+      if (engineEnabled) return item.details ? { ...item, details: publicMaterialDetails(item.details, canReadPrices) } : item;
+      const { specification: _spec, packQuantity: _pack, materialGroupId: _group, consumption: _rule, details: _details,
+        beforeDeliveryResponsibleRoles: _before, afterDeliveryResponsibleRoles: _after, ...legacy } = item;
       return legacy;
     };
     return { id, revisionNumber, status, category, material: material ? scoped(material) : null,
@@ -490,6 +502,7 @@ export function createAiEstimatorKnowledgeAdminRouter(
   const prefix = "/admin/ai-estimator-knowledge";
   const procurement = "/procurement/material-configuration";
   const workbook = "/procurement/material-configuration/main-lines/:mainLineId/workbook";
+  const catalogueWorkbook = "/procurement/material-configuration/workbook";
   const vendorPrices = "/procurement/material-configuration/main-lines/:mainLineId/material-items/:itemId/vendor-prices";
   const definitions = "/procurement/material-configuration/material-types/:materialTypeId/specifications";
   const requireMaterialEngine: RequestHandler = (_request, response, next) => {
@@ -500,13 +513,15 @@ export function createAiEstimatorKnowledgeAdminRouter(
   const requireMaterialEngineForTypedFields: RequestHandler = (request, response, next) => {
     const command = request.body as z.infer<typeof knowledgeMaterialUpdateSchema>;
     const change = command.itemChange?.operation !== "remove" ? command.itemChange?.value : undefined;
-    const values = [command.material, change, command.brandSelection?.newItemDetails, command.brandSelection?.editedItemDetails];
-    if (command.itemChange?.operation === "add" && command.itemChange.variantOfId || values.some(value => value?.specification || value?.packQuantity)) {
+    const values = [command.material, change, command.brandSelection?.newItemDetails, command.brandSelection?.editedItemDetails,
+      ...Object.values(command.brandSelection?.brandItemDetails ?? {})];
+    if (command.itemChange?.operation === "add" && command.itemChange.variantOfId || values.some(value => value?.specification || value?.packQuantity || value?.details ||
+        value?.beforeDeliveryResponsibleRoles || value?.afterDeliveryResponsibleRoles)) {
       requireMaterialEngine(request, response, next);
     } else next();
   };
-  async function scopedMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowledgeItemService["getItem"]>>) {
-    const result = procurementMaterialDetail(detail, services.materialEngineEnabled === true);
+  async function scopedMaterialDetail(detail: Awaited<ReturnType<AiEstimatorKnowledgeItemService["getItem"]>>, canReadPrices: boolean) {
+    const result = procurementMaterialDetail(detail, services.materialEngineEnabled === true, canReadPrices);
     if (!services.materialEngineEnabled) return { ...result, materialEngineEnabled: false };
     const revisions = [result.draftRevision, result.activeRevision].filter(revision => revision !== null);
     const sections = await AiEstimatorKnowledgeSectionModel.find({
@@ -541,7 +556,10 @@ export function createAiEstimatorKnowledgeAdminRouter(
     requireOperation("GET /procurement/material-configuration/baskets"), validateQuery(basketListQuerySchema),
     handler(async (request, response) => {
       const { filters, pagination } = splitPagination(response.locals.validatedQuery);
-      return pageEnvelope(await services.reference.listBaskets(request.authenticatedUser!, filters, pagination), pagination);
+      return {
+        ...pageEnvelope(await services.reference.listBaskets(request.authenticatedUser!, filters, pagination), pagination),
+        materialWorkbookEnabled: services.materialEngineEnabled === true && Boolean(services.materialWorkbook)
+      };
     }));
   router.get(`${procurement}/baskets/:basketId/sub-baskets`, protectedRoute,
     requireOperation("GET /procurement/material-configuration/baskets/:basketId/sub-baskets"),
@@ -560,8 +578,21 @@ export function createAiEstimatorKnowledgeAdminRouter(
     requireOperation("GET /procurement/material-configuration/main-lines/:mainLineId"),
     handler(async (request, response) => {
       response.set("Cache-Control", "private, no-store");
-      return scopedMaterialDetail(await services.item.getItem(request.authenticatedUser!, String(request.params.mainLineId), true));
+      return scopedMaterialDetail(await services.item.getItem(request.authenticatedUser!, String(request.params.mainLineId), true),
+        hasPermission(request.authenticatedUser!.role, "procurement.material_configuration.vendor_prices.manage"));
     }));
+  router.get(`${procurement}/master-options`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/master-options"), requireMaterialEngine, validateQuery(materialMasterOptionSearchSchema),
+    handler(async (request, response) => {
+      response.set("Cache-Control", "private, no-store");
+      return services.item.searchMaterialMasterOptions(request.authenticatedUser!, response.locals.validatedQuery);
+    }));
+  router.post(`${procurement}/master-options`, protectedRoute,
+    requireOperation("POST /procurement/material-configuration/master-options"), requireMaterialEngine, validateBody(materialMasterOptionCreateSchema),
+    handler(async request => services.item.createMaterialMasterOption(request.authenticatedUser!, request.body), 201));
+  router.patch(`${procurement}/master-options/:optionId`, protectedRoute,
+    requireOperation("PATCH /procurement/material-configuration/master-options/:optionId"), requireMaterialEngine, validateBody(materialMasterOptionUpdateSchema),
+    handler(async request => services.item.updateMaterialMasterOption(request.authenticatedUser!, String(request.params.optionId), request.body)));
   router.get(`${procurement}/material-options`, protectedRoute,
     requireOperation("GET /procurement/material-configuration/material-options"), validateQuery(knowledgeMaterialOptionListSchema),
     handler(async (request, response) => {
@@ -569,15 +600,24 @@ export function createAiEstimatorKnowledgeAdminRouter(
       const { kind, mainLineId } = response.locals.validatedQuery;
       return services.item.listMaterialOptions(request.authenticatedUser!, kind, mainLineId, true);
     }));
+  function requireScopedMaterialMaster(kind: string) {
+    if (services.materialEngineEnabled && (kind === "material_type" || kind === "material_category")) {
+      throw new ApiError(422, "MATERIAL_MASTER_REQUIRED", "Use Material Configuration to create categories and assign types to a category.");
+    }
+  }
+
   router.post(`${procurement}/material-options`, protectedRoute,
     requireOperation("POST /procurement/material-configuration/material-options"), validateBody(knowledgeMaterialOptionCreateSchema),
-    handler(async request => services.item.createMaterialOption(request.authenticatedUser!, request.body, true), 201));
+    handler(async request => {
+      requireScopedMaterialMaster(request.body.kind);
+      return services.item.createMaterialOption(request.authenticatedUser!, request.body, true);
+    }, 201));
   router.put(`${procurement}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`, protectedRoute,
     requireOperation("PUT /procurement/material-configuration/main-lines/:mainLineId/revisions/:revisionId/material-configuration"),
     validateBody(knowledgeMaterialUpdateSchema), requireMaterialEngineForTypedFields,
     handler(async request => scopedMaterialDetail(await services.item.updateMaterialConfiguration(
       request.authenticatedUser!, String(request.params.mainLineId), String(request.params.revisionId), request.body, true, services.materialEngineEnabled === true
-    ))));
+    ), hasPermission(request.authenticatedUser!.role, "procurement.material_configuration.vendor_prices.manage"))));
 
   router.put(`${procurement}/main-lines/:mainLineId/revisions/:revisionId/material-items/:itemId/consumption`, protectedRoute,
     requireOperation("PUT /procurement/material-configuration/main-lines/:mainLineId/revisions/:revisionId/material-items/:itemId/consumption"),
@@ -585,7 +625,7 @@ export function createAiEstimatorKnowledgeAdminRouter(
     handler(async request => scopedMaterialDetail(await services.item.saveMaterialConsumption(
       request.authenticatedUser!, String(request.params.mainLineId), String(request.params.revisionId),
       String(request.params.itemId), request.body
-    ))));
+    ), hasPermission(request.authenticatedUser!.role, "procurement.material_configuration.vendor_prices.manage"))));
 
   router.patch(`${procurement}/material-types/:materialTypeId`, protectedRoute,
     requireOperation("PATCH /procurement/material-configuration/material-types/:materialTypeId"),
@@ -606,6 +646,67 @@ export function createAiEstimatorKnowledgeAdminRouter(
       if (!services.materialVendorPricing) throw materialEngineUnavailable();
       return services.materialVendorPricing.upsert(request.authenticatedUser!, String(request.params.mainLineId), String(request.params.itemId), request.body);
     }));
+  router.get(`${procurement}/material-names`, protectedRoute, requireOperation("GET /procurement/material-configuration/material-names"),
+    requireMaterialEngine, validateQuery(materialNameListSchema),
+    handler(async (request, response) => services.item.listMaterialNames(request.authenticatedUser!, response.locals.validatedQuery)));
+  router.post(`${procurement}/material-names`, protectedRoute, requireOperation("POST /procurement/material-configuration/material-names"),
+    requireMaterialEngine, validateBody(materialNameCreateSchema),
+    handler(async request => services.item.createMaterialName(request.authenticatedUser!, request.body), 201));
+  router.get(`${procurement}/units`, protectedRoute, requireOperation("GET /procurement/material-configuration/units"),
+    requireMaterialEngine, handler(async request => services.item.listMaterialUnits(request.authenticatedUser!)));
+
+  router.post(`${procurement}/units`, protectedRoute,
+    requireOperation("POST /procurement/material-configuration/units"), requireMaterialEngine, validateBody(uomCreateSchema),
+    handler(async request => services.reference.createMaster(request.authenticatedUser!, "uoms", request.body, true), 201));
+  router.patch(`${procurement}/units/:id`, protectedRoute,
+    requireOperation("PATCH /procurement/material-configuration/units/:id"), requireMaterialEngine, validateBody(uomUpdateSchema),
+    handler(async request => services.reference.updateMaster(request.authenticatedUser!, "uoms", String(request.params.id), request.body, true)));
+
+  const specificationDatasheets = `${prefix}/main-lines/:mainLineId/specification-datasheets`;
+  router.get(`${specificationDatasheets}/:attachmentId`, protectedRoute,
+    requireOperation("GET /admin/ai-estimator-knowledge/main-lines/:mainLineId/specification-datasheets/:attachmentId"),
+    async (request, response) => {
+      if (!services.materialAttachments) throw materialEngineUnavailable();
+      const file = await services.materialAttachments.read(request.authenticatedUser!, String(request.params.mainLineId), String(request.params.attachmentId), true);
+      response.set("Cache-Control", "private, no-store").set("X-Content-Type-Options", "nosniff")
+        .attachment(file.filename).type(file.mimeType).send(file.bytes);
+    });
+
+  const materialAttachments = `${procurement}/main-lines/:mainLineId/attachments`;
+  router.post(materialAttachments, protectedRoute,
+    requireOperation("POST /procurement/material-configuration/main-lines/:mainLineId/attachments"), requireMaterialEngine,
+    handler(async request => {
+      if (!services.materialAttachments) throw materialEngineUnavailable();
+      return services.materialAttachments.upload(request, request.authenticatedUser!, String(request.params.mainLineId));
+    }, 201));
+  router.get(`${materialAttachments}/:attachmentId`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/main-lines/:mainLineId/attachments/:attachmentId"), requireMaterialEngine,
+    async (request, response) => {
+      if (!services.materialAttachments) throw materialEngineUnavailable();
+      const file = await services.materialAttachments.read(request.authenticatedUser!, String(request.params.mainLineId), String(request.params.attachmentId));
+      response.set("X-Content-Type-Options", "nosniff").attachment(file.filename).type(file.mimeType).send(file.bytes);
+    });
+
+  router.get(`${procurement}/specification-masters`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/specification-masters"), requireMaterialEngine, validateQuery(materialSpecificationMasterQuery),
+    handler(async (request, response) => {
+      response.set("Cache-Control", "private, no-store");
+      return listMaterialSpecificationMasters(request.authenticatedUser!, response.locals.validatedQuery);
+    }));
+  router.post(`${procurement}/specification-masters`, protectedRoute,
+    requireOperation("POST /procurement/material-configuration/specification-masters"), requireMaterialEngine, validateBody(materialSpecificationMasterCommand),
+    handler(async request => {
+      if (!services.materialAudit) throw materialEngineUnavailable();
+      return writeMaterialSpecificationMaster(request.authenticatedUser!, request.body, services.materialAudit);
+    }));
+  router.put(`${procurement}/material-types/:materialTypeId/specification-mapping`, protectedRoute,
+    requireOperation("PUT /procurement/material-configuration/material-types/:materialTypeId/specification-mapping"),
+    requireMaterialEngine, validateBody(materialSpecificationCommandSchema),
+    handler(async request => {
+      if (request.body.action !== "save_mapping") throw new ApiError(400, "VALIDATION_ERROR", "Submit a specification mapping draft.");
+      return services.item.updateMaterialSpecifications(request.authenticatedUser!, String(request.params.materialTypeId), request.body);
+    }));
+
   router.get(definitions, protectedRoute,
     requireOperation("GET /procurement/material-configuration/material-types/:materialTypeId/specifications"),
     requireMaterialEngine,
@@ -614,6 +715,23 @@ export function createAiEstimatorKnowledgeAdminRouter(
     requireOperation("POST /procurement/material-configuration/material-types/:materialTypeId/specifications"),
     requireMaterialEngine, validateBody(materialSpecificationCommandSchema),
     handler(async request => services.item.updateMaterialSpecifications(request.authenticatedUser!, String(request.params.materialTypeId), request.body)));
+
+  router.get(`${catalogueWorkbook}/reference.pdf`, protectedRoute,
+    requireOperation("GET /procurement/material-configuration/workbook/reference.pdf"), requireMaterialEngine,
+    async (_request, response) => {
+      const pdf = await materialWorkbookReferencePdf();
+      response.set("Cache-Control", "private, no-store").set("X-Content-Type-Options", "nosniff")
+        .attachment("Lisno-material-workbook-guide.pdf").type("application/pdf").send(pdf);
+    });
+  router.get(catalogueWorkbook, protectedRoute, requireOperation("GET /procurement/material-configuration/workbook"),
+    requireMaterialEngine,
+    handler(async request => workbookService().exportCatalogue(request.authenticatedUser!)));
+  router.post(`${catalogueWorkbook}/preview`, protectedRoute, requireOperation("POST /procurement/material-configuration/workbook/preview"),
+    requireMaterialEngine, validateBody(materialCatalogueCommandSchema),
+    handler(async request => workbookService().previewCatalogue(request.authenticatedUser!, request.body)));
+  router.post(`${catalogueWorkbook}/apply`, protectedRoute, requireOperation("POST /procurement/material-configuration/workbook/apply"),
+    requireMaterialEngine, validateBody(materialCatalogueApplySchema),
+    handler(async request => workbookService().applyCatalogue(request.authenticatedUser!, request.body)));
 
   router.get(workbook, protectedRoute, requireOperation("GET /procurement/material-configuration/main-lines/:mainLineId/workbook"),
     requireMaterialEngine,
@@ -637,7 +755,10 @@ export function createAiEstimatorKnowledgeAdminRouter(
     }));
   router.post(`${prefix}/material-options`, protectedRoute,
     requireOperation("POST /admin/ai-estimator-knowledge/material-options"), validateBody(knowledgeMaterialOptionCreateSchema),
-    handler(async request => services.item.createMaterialOption(request.authenticatedUser!, request.body), 201));
+    handler(async request => {
+      requireScopedMaterialMaster(request.body.kind);
+      return services.item.createMaterialOption(request.authenticatedUser!, request.body);
+    }, 201));
   router.put(`${prefix}/main-lines/:mainLineId/revisions/:revisionId/material-configuration`, protectedRoute,
     requireOperation("PUT /admin/ai-estimator-knowledge/main-lines/:mainLineId/revisions/:revisionId/material-configuration"),
     validateBody(knowledgeMaterialUpdateSchema), requireMaterialEngineForTypedFields,

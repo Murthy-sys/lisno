@@ -1,3 +1,4 @@
+import { hasPermission } from "../domain/authorization.js";
 import type { ClientSession } from "mongoose";
 import type { LifecycleState,LifecycleSummary } from "../contracts/procurement-lifecycle.js";
 import {lcConflict,lcParse,lcSetupSchema,lcPolicySchema,lcLocalDate} from "../domain/procurement-lifecycle.js";
@@ -26,7 +27,9 @@ export function createProcurementLifecycleService(deps:LifecycleDependencies){
     const payments=state?await listPaymentAlertSources(projectId,session,now()):null;
     const attention={overduePayments:payments?payments.filter(row=>row.kind==="payment"&&row.dueDate&&row.dueDate<lcLocalDate(now(),row.timezone)).length:null,progressActions:readiness?readiness.blockers.filter(row=>row.tab==="progress").length:null,handoverActions:readiness?readiness.blockers.filter(row=>row.tab==="handover").length:null,signoffBlockers:readiness?.blockers.length??null};
     const blockers=[...designSignoff.blockers.map(blocker=>({...blocker,tab:"vendors" as const})),...source.blockers,...(!state&&!legacy?[{code:"LIFECYCLE_SETUP_REQUIRED",message:"Set up progress checks and the project inspection policy.",tab:"progress" as const}]:[])];
-    return {projectId,designSignoff,projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:designSignoff.procurementAllowed&&actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
+    const materialVerificationAccess = hasPermission(actor.role, "procurement.material_verification.read")
+      ? { mayRecord: hasPermission(actor.role, "procurement.material_verification.record") } : undefined;
+    return {projectId,designSignoff,...(materialVerificationAccess ? {materialVerificationAccess} : {}),projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:designSignoff.procurementAllowed&&actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
   }
   return {
     get:(actor:PublicUser,projectId:string)=>lcTransaction(session=>summary(actor,projectId,session)),

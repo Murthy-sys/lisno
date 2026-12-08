@@ -1,3 +1,8 @@
+import { vendorActivation } from "../src/services/vendor-readiness.service.js";
+import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
+import { VendorInductionRequestModel, VendorInductionReviewModel, VendorInductionSubmissionModel } from "../src/models/VendorInduction.js";
+import { createVendorInductionService } from "../src/services/vendor-induction.service.js";
+import { basketAwardApprovalRoute } from "../src/services/procurement-basket-award-routing.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
 import { ProjectMaterialSelectionModel } from "../src/models/ProjectMaterialSelection.js";
@@ -41,6 +46,7 @@ import { newEstimationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
 import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 
+const pmcSourceKeys = new Set<string>();
 const digest = "a".repeat(64);
 const at = new Date("2026-10-05T00:00:00.000Z");
 const buyer: PublicUser = { id: "buyer", name: "Buyer", email: "buyer@example.test", role: "procurement" };
@@ -93,6 +99,7 @@ vi.mock("../src/services/procurement.service.js", async importOriginal => ({
     if (actor.role !== "procurement" || projectId !== "project-a") throw new ApiError(403, "FORBIDDEN", "Forbidden.");
   }),
   procurementItemSourceSnapshot: vi.fn(async () => ({ allLineItems: basket.lines.map(line => ({
+    key: line.sourceLineItemKey, included: line.included, approvedPricingMode: pmcSourceKeys.has(line.sourceLineItemKey) ? "pmc" : "sub_vendor",
     source: line.source, mainBasketId: basket.id, sectionId: basket.id,
     subBasketId: line.subBasketId, uomId: line.mode?.uom?.id, mainLineId: line.mainLineId
   })) }))
@@ -130,10 +137,10 @@ beforeAll(async () => {
     ProcurementBasketEnquiryModel, ProcurementBasketBoqRevisionModel, ProcurementBasketInvitationModel,
     ProcurementBasketWhatsAppAccessModel, ProcurementBasketSourceReconciliationModel,
     ProcurementBasketBidModel, ProcurementBasketCounterofferModel, ProcurementBasketInvitationBatchModel, ProcurementBasketAwardModel,
-    ProcurementBasketAwardRevisionModel, ProcurementBasketAwardApprovalModel].map(model => model.syncIndexes()));
+    ProcurementBasketAwardRevisionModel, ProcurementBasketAwardApprovalModel, VendorInductionRequestModel, VendorInductionReviewModel, VendorInductionSubmissionModel].map(model => model.syncIndexes()));
 }, 120_000);
 beforeEach(async () => {
-  await replica.clear(); sent.length = 0; mailer.sendRequest.mockClear();
+  await replica.clear(); pmcSourceKeys.clear(); sent.length = 0; mailer.sendRequest.mockClear();
   delete basket.preparationSource; delete prep.preparationSource;
   basket.estimateSource = { estimateId: "estimate-a", estimateVersion: 1, estimateReviewRoundId: "round-a" };
   prep.estimateSource = basket.estimateSource;
@@ -198,6 +205,7 @@ beforeEach(async () => {
     rubricVersion: 1, rubricGeneration: 0, scores: [], averageScoreBps: index ? 9_000 : 8_000,
     revision: 1, submittedAt: at, actorId: buyer.id, idempotencyKey: `kpi-${vendorId}`, payloadHash: digest })));
   await seedApprovedDesignSignoff("project-a", at);
+  await Promise.all(["vendor-a", "vendor-b"].map(id => seedApprovedWorkOrderInduction(id, "execution", buyer.id, at)));
 });
 afterAll(async () => { await replica?.stop(); });
 
@@ -2035,4 +2043,184 @@ it("requires Designer checklist readiness even for small awards but permits enqu
       .rejects.toMatchObject({ code: "DESIGN_REQUIREMENTS_PO_BLOCKED" });
     expect((await ProcurementBasketAwardModel.findById(award.id).lean())?.status).toBe("draft");
   } finally { guard.mockRestore(); }
+});
+
+
+const pmcClient: PublicUser = { id: "client-pmc", name: "PMC Client", email: "pmc-client@example.test", role: "client" };
+async function pmcAwardDraft() {
+  pmcSourceKeys.add("line-a");
+  await UserModel.create({ _id: pmcClient.id, ...pmcClient, emailNormalized: pmcClient.email, passwordHash: "fixture", active: true });
+  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { clientId: pmcClient.id } });
+  const enquiry = await sentEnquiry(["vendor-a"]);
+  const token = sent[0]!.rawToken;
+  const boq = await enquiries.inspectVendorBoq(token);
+  const bid = await enquiries.submitVendorBid({ token, idempotencyKey: "pmc-client-bid",
+    lines: [{ boqLineId: boq.lines[0]!.id, unitPricePaise: 2_000_000, gstBasisPoints: 1800 }] });
+  const preview = await awards.preview(buyer, "project-a", "basket-a", enquiry.id, { bidId: bid.bidId, advanceBasisPoints: 2000 });
+  expect(preview).toMatchObject({ approvalRoute: "client", clientId: pmcClient.id, requiredSlots: ["client"], budgetOverrideRequired: false,
+    assignedSiteManager: null, assignedDesigner: null, approverBlockers: [] });
+  expect(preview.milestones.every(row => row.reviewerSlots?.length === 0)).toBe(true);
+  const award = await awards.create(buyer, "project-a", "basket-a", enquiry.id, { expectedVersion: enquiry.version,
+    idempotencyKey: "pmc-client-create", bidId: bid.bidId, advanceBasisPoints: 2000 });
+  return { enquiry, award };
+}
+
+describe("Client-only PMC award approvals", () => {
+  it("returns every client award with frozen Main Line identity instead of truncating at 100", async () => {
+    const { award } = await pmcAwardDraft();
+    const saved = await ProcurementBasketAwardModel.findById(award.id).lean();
+    const proposal = await ProcurementBasketAwardRevisionModel.findById(award.proposalRevisionId).lean();
+    const boq = await ProcurementBasketBoqRevisionModel.findById(proposal!.boqRevisionId).lean();
+    await ProcurementBasketAwardModel.collection.updateOne({ _id: award.id }, { $set: { status: "issued" } });
+    await ProcurementBasketAwardModel.collection.insertMany(Array.from({ length: 100 }, (_, i) => ({ ...saved,
+      _id: `scope-award-${i}`, enquiryId: `scope-enquiry-${i}`, status: "issued", currentProposalRevisionId: `scope-proposal-${i}` })) as any);
+    await ProcurementBasketAwardRevisionModel.collection.insertMany(Array.from({ length: 100 }, (_, i) => ({ ...proposal,
+      _id: `scope-proposal-${i}`, awardId: `scope-award-${i}` })) as any);
+    const visible = await awards.clientList(pmcClient, "project-a");
+    expect(visible).toHaveLength(101);
+    expect(visible.every(row => row.scopeLines.length === 1)).toBe(true);
+    expect(visible[0]!.scopeLines[0]).toMatchObject({ sourceLineItemKey: "line-a",
+      mainLineId: boq!.lines[0].mainLineId ?? null, mainLineName: boq!.lines[0].mainLineName ?? boq!.lines[0].description });
+    expect(visible[0]).toHaveProperty("issuedPurchaseOrderId", null);
+  });
+  it("routes an over-budget PMC award solely to Client and preserves decision identity on retry", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "pmc-client-submit", autoIssueOnApproval: true });
+    expect(submitted.autoIssueOnApproval).toBe(false);
+    expect(await awards.approvalQueue(buyer)).toEqual([]);
+    const visible = await awards.clientList(pmcClient, "project-a");
+    expect(visible).toHaveLength(1);
+    expect(visible[0]).toMatchObject({ canDecide: true, proposal: { totals: { netPaise: 20_000_000, gstPaise: 3_600_000, totalPaise: 23_600_000 } } });
+    expect(visible[0]!.proposal).not.toHaveProperty("committedNetPaise");
+    expect(visible[0]!.proposal).not.toHaveProperty("officialKpiAssessmentId");
+    await expect(awards.decide(buyer, award.id, { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
+      idempotencyKey: "pmc-buyer-denied", slot: "client", decision: "approve" })).rejects.toMatchObject({ status: 403 });
+    const decision = { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
+      idempotencyKey: "pmc-client-approve", decision: "approve" as const };
+    const approved = await awards.clientDecide(pmcClient, "project-a", award.id, decision);
+    expect(approved).toMatchObject({ status: "ready_to_issue", canDecide: false });
+    expect(await awards.clientDecide(pmcClient, "project-a", award.id, decision)).toEqual(approved);
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId: award.id })).toBe(1);
+  });
+  it("rejects cross-project Client reads and stale approval after Client ownership changes", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "pmc-scope-submit" });
+    await expect(awards.clientDetail(pmcClient, "project-b", award.id)).rejects.toMatchObject({ status: 404 });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { clientId: "different-client" } });
+    await expect(awards.clientDecide(pmcClient, "project-a", award.id, { expectedVersion: submitted.version,
+      proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "pmc-scope-decision", decision: "approve" })).rejects.toMatchObject({ status: 404 });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments()).toBe(0);
+  });
+  it("keeps rejection in history and requires a fresh decision after revision", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "pmc-reject-submit" });
+    const rejected = await awards.clientDecide(pmcClient, "project-a", award.id, { expectedVersion: submitted.version,
+      proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "pmc-reject-decision", decision: "reject", reason: "Please revise advance" });
+    expect(rejected.status).toBe("rejected");
+    const revised = await awards.update(buyer, "project-a", "basket-a", enquiry.id, award.id, { expectedVersion: rejected.version,
+      idempotencyKey: "pmc-reject-revise", advanceBasisPoints: 1000 });
+    expect(revised.proposalRevisionId).not.toBe(submitted.proposalRevisionId);
+    expect(revised.approvals).toEqual([]);
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments()).toBe(1);
+  });
+  it("requires a fresh proposal when a legacy PMC draft carries internal approvals", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    await ProcurementBasketAwardRevisionModel.collection.updateOne({ _id: award.proposalRevisionId },
+      { $unset: { approvalRoute: "", clientId: "" }, $set: { requiredSlots: ["procurement"],
+        milestones: award.proposal.milestones.map(row => ({ ...row, reviewerSlots: ["procurement"] })) } });
+    expect((await awards.get(buyer, "project-a", "basket-a", enquiry.id, award.id)).requiresRevision).toBe(true);
+    await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "pmc-legacy-submit" })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+
+it("blocks mixed PMC/non-PMC award scope instead of bypassing internal approvals", async () => {
+  pmcSourceKeys.add("line-a");
+  basket.lines.push({ ...firstLine, sourceLineItemKey: "line-b" });
+  await expect(mongoose.connection.transaction(session => basketAwardApprovalRoute("project-a", ["line-a", "line-b"], session)))
+    .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_MIXED_APPROVAL_SCOPE" });
+  await expect(mongoose.connection.transaction(session => basketAwardApprovalRoute("project-a", ["missing-line"], session)))
+    .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_APPROVAL_SOURCE_UNAVAILABLE" });
+});
+
+
+describe("induction before vendor award approval", () => {
+  it.each(["missing", "submitted", "changes_requested", "rejected", "reopened"])("blocks submission with %s induction without recording an approval request", async state => {
+    const { enquiry, award } = await pmcAwardDraft();
+    if (state === "missing") await VendorInductionRequestModel.deleteOne({ vendorId: "vendor-a" });
+    else if (state === "submitted") await VendorInductionReviewModel.deleteOne({ vendorId: "vendor-a" });
+    else await VendorInductionReviewModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { decision: state } });
+    const preview = await awards.preview(buyer, "project-a", "basket-a", enquiry.id, { bidId: award.bidId, advanceBasisPoints: 2000 });
+    expect(preview.approvalBlocker?.code).toBe("VENDOR_AWARD_INDUCTION_REQUIRED");
+    await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "blocked-induction-submit" })).rejects.toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+    expect(await ProcurementBasketAwardModel.findById(award.id).lean()).toMatchObject({ status: "draft", version: award.version });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments()).toBe(0);
+    expect(await awards.clientList(pmcClient, "project-a")).toEqual([]);
+  });
+
+  it("blocks a pending Client approval after induction is reopened, but permits rejection", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "induction-submit" });
+    const induction = createVendorInductionService({ audit, now: () => at, mailer: { deliveryKind: "disabled" }, activationForVendor: vendorActivation });
+    await induction.reopen(buyer, "vendor-a", { expectedReviewVersion: 1, reason: "Updated documents are required", idempotencyKey: "induction-reopen" });
+    expect(await awards.clientDetail(pmcClient, "project-a", award.id)).toMatchObject({ canDecide: true, canApprove: false,
+      inductionStatus: "reopened", approvalBlocker: { code: "VENDOR_AWARD_INDUCTION_REQUIRED" } });
+    const input = { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
+      idempotencyKey: "induction-blocked-client-approval", decision: "approve" as const };
+    await expect(awards.clientDecide(pmcClient, "project-a", award.id, input)).rejects.toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments()).toBe(0);
+    const rejected = await awards.clientDecide(pmcClient, "project-a", award.id, { ...input,
+      idempotencyKey: "induction-client-reject", decision: "reject", reason: "Choose another vendor" });
+    expect(rejected.status).toBe("rejected");
+  });
+
+  it("records matching induction proof and preserves committed approval replay after reopening", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "proof-submit" });
+    const input = { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
+      idempotencyKey: "proof-client-approve", decision: "approve" as const };
+    await awards.clientDecide(pmcClient, "project-a", award.id, input);
+    const saved = await ProcurementBasketAwardApprovalModel.findOne({ awardId: award.id }).lean();
+    expect(saved).toMatchObject({ actorId: pmcClient.id, inductionProof: { vendorId: "vendor-a",
+      submissionId: "induction-submission-vendor-a", reviewId: "induction-review-vendor-a" } });
+    const induction = createVendorInductionService({ audit, now: () => at, mailer: { deliveryKind: "disabled" }, activationForVendor: vendorActivation });
+    await induction.reopen(buyer, "vendor-a", { expectedReviewVersion: 1, reason: "Updated documents are required", idempotencyKey: "proof-reopen" });
+    await expect(awards.clientDecide(pmcClient, "project-a", award.id, input)).resolves.toMatchObject({ status: "ready_to_issue" });
+    expect(await ProcurementBasketAwardApprovalModel.findOne({ awardId: award.id }).lean()).toEqual(saved);
+  });
+
+  it("serializes concurrent induction reopening against a new Client approval", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "race-submit" });
+    const induction = createVendorInductionService({ audit, now: () => at, mailer: { deliveryKind: "disabled" }, activationForVendor: vendorActivation });
+    const [reopened, decision] = await Promise.allSettled([
+      induction.reopen(buyer, "vendor-a", { expectedReviewVersion: 1, reason: "Review updated documentation", idempotencyKey: "race-reopen" }),
+      awards.clientDecide(pmcClient, "project-a", award.id, { expectedVersion: submitted.version,
+        proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "race-approval", decision: "approve" })
+    ]);
+    expect(reopened.status).toBe("fulfilled");
+    if (decision.status === "fulfilled") {
+      expect(await ProcurementBasketAwardApprovalModel.findOne({ awardId: award.id }).lean()).toMatchObject({
+        inductionProof: { vendorId: "vendor-a", reviewId: "induction-review-vendor-a" } });
+    } else {
+      expect(decision.reason).toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+      expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId: award.id })).toBe(0);
+    }
+    expect(await awards.clientDetail(pmcClient, "project-a", award.id)).toMatchObject({ canApprove: false, inductionStatus: "reopened" });
+  });
+
+  it("does not accept another vendor's submitted induction proof", async () => {
+    const { enquiry, award } = await pmcAwardDraft();
+    await VendorInductionSubmissionModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { vendorId: "vendor-b" } });
+    await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "foreign-induction" })).rejects.toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+  });
 });

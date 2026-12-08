@@ -1,3 +1,4 @@
+import type { MaterialQualitySnapshot } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "./design-signoff.js";
 
 /** Public lifecycle data. Amounts are integer paise; dates are ISO strings. */
@@ -15,6 +16,7 @@ export interface LifecycleItem {
   scopeType: "supply" | "execution" | "supply_and_execution"; targetDate: string | null;
   priority: "P1" | "P2" | "P3" | null; priorityRevisionId: string | null;
   vendorProgress: number | null; vendorNote: string | null; vendorStatus: string | null;
+  materialQuality?: Array<{ materialItemId: string; description: string; requirements: MaterialQualitySnapshot }>;
 }
 export interface LifecycleOrder {
   id: string; revisionId: string; revision: number; vendorId: string; vendorName: string;
@@ -34,6 +36,7 @@ export interface LifecycleSummary {
   version: number; sourceDigest: string; availability: "available" | "setup_required" | "source_unavailable" | "legacy_completed";
   state: LifecycleState | null; source: LifecycleSource; blockers: LifecycleBlocker[]; allowedActions: string[];
   findingOwners: Array<{ id: string; name: string; role: string }>;
+  materialVerificationAccess?: { mayRecord: boolean };
   attention: { overduePayments: number | null; progressActions: number | null; handoverActions: number | null; signoffBlockers: number | null };
 }
-export interface LifecycleEvidence { id: string; entityId: string; purpose: "payment" | "inspection" | "handover"; name: string; mimeType: string; kind: "image" | "video" | "document"; }
+export interface LifecycleEvidence { id: string; entityId: string; purpose: "payment" | "inspection" | "handover" | "material_verification"; name: string; mimeType: string; kind: "image" | "video" | "document"; }

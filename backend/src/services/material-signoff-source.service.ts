@@ -6,6 +6,7 @@ import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { ApiError } from "../middleware/errors.js";
 import { AiEstimatorKnowledgeMainLineModel } from "../models/AiEstimatorKnowledgeMainLine.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../models/AiEstimatorKnowledgeMaterialOption.js";
+import { materialSpecificationDisplayValue } from "./ai-estimator-knowledge-material-specification.service.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../models/AiEstimatorKnowledgeMaterialSpecification.js";
 import { AiEstimatorKnowledgeRevisionModel } from "../models/AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeVendorModel } from "../models/AiEstimatorKnowledgeVendor.js";
@@ -141,9 +142,10 @@ export async function readMaterialSignoffSource(
       return valid ? [{ line, revision, item }] : [];
     });
   });
-  const definitionIds = [...new Set(manualEntries.flatMap(({ item }) => item.specification ? [item.specification.definitionId] : []))];
+  const definitionIds = [...new Set([...configuration.values()].flatMap(revision => revision.items.flatMap(item =>
+    item.specification ? [item.specification.definitionId] : [])))];
   const definitions = definitionIds.length ? await AiEstimatorKnowledgeMaterialSpecificationModel.find({
-    _id: { $in: definitionIds }, status: { $in: ["active", "retired"] }
+    _id: { $in: definitionIds }, status: { $in: ["active", "category_active", "retired"] }
   }).select({ fields: 1, materialTypeId: 1 }).session(session).lean() : [];
   const definitionsById = new Map(definitions.map(definition => [String(definition._id), definition]));
   const manualCandidates = manualEntries.flatMap(({ line, revision, item }): MaterialSignoffSourceItem[] => {
@@ -152,8 +154,8 @@ export async function readMaterialSignoffSource(
     const specification = (definition?.fields as MaterialSpecificationField[] | undefined)?.flatMap(field => {
       const value = item.specification?.values[field.id];
       if (value === undefined) return [];
-      return [{ label: field.label, value: typeof value === "boolean" ? (value ? "Yes" : "No") :
-        field.choices?.find(choice => choice.id === value)?.label ?? value, ...(field.unit ? { unit: field.unit } : {}) }];
+      return [{ label: field.label, value: materialSpecificationDisplayValue(field, value),
+        ...(field.unit ? { unit: field.unit } : {}) }];
     });
     return [{
       manual: true, key: designSignoffDigest([line.key, item.id]), sourceLineItemKey: line.key, mainLineId: line.mainLineId!,
@@ -177,11 +179,19 @@ export async function readMaterialSignoffSource(
         return original && designSignoffDigest(purchaseBasis(original)) === designSignoffDigest(purchaseBasis(item));
       }).map(baseline => baseline.key);
       if (!itemKeys.length) return [];
+      const definition = item.specification ? definitionsById.get(item.specification.definitionId) : undefined;
+      const declared = new Map((definition?.fields as MaterialSpecificationField[] | undefined)?.map(field => [field.id, field]));
       return [{ itemKeys, id: designSignoffDigest([mainLineId, item.id]), mainLineId, materialItemId: item.id, materialRevisionId: config.id,
         description: item.description, brandId: item.brandId, brandName: brands.get(item.brandId), materialTypeId: item.materialTypeId,
         materialTypeName: item.materialTypeId ? materialTypes.get(item.materialTypeId) : undefined,
         specificationDefinitionId: item.specification?.definitionId ?? null,
-        specification: Object.entries(item.specification?.values ?? {}).map(([label, value]) => ({ label, value: String(value) })),
+        ...(item.details?.quality ? { qualityRequirements: item.details.quality } : {}),
+        specification: Object.entries(item.specification?.values ?? {}).map(([label, value]) => {
+          const field = declared.get(label);
+          return field && (field.kind === "file" || field.kind === "multi_choice")
+            ? { label: field.label, value: materialSpecificationDisplayValue(field, value) }
+            : { label, value: String(value) };
+        }),
         unit: item.consumption.materialUnit }];
     });
   });
@@ -228,6 +238,11 @@ export async function readMaterialSignoffSource(
 /** An alternate can reuse the original demand calculation only on the same purchase basis. */
 function purchaseBasis(item: KnowledgeMaterialItem) {
   return { consumption: item.consumption, packSize: item.packSize, packQuantity: item.packQuantity,
-    minimumOrderQuantity: item.minimumOrderQuantity, verificationBeforeDelivery: item.verificationBeforeDelivery ?? false,
-    verificationAfterDelivery: item.verificationAfterDelivery ?? false };
+    minimumOrderQuantity: item.minimumOrderQuantity,
+    ...(item.details?.materialUnitId ? { materialUnitId: item.details.materialUnitId } : {}),
+    ...(item.details?.packUnitId ? { packUnitId: item.details.packUnitId } : {}),
+    verificationBeforeDelivery: item.verificationBeforeDelivery ?? false,
+    verificationAfterDelivery: item.verificationAfterDelivery ?? false,
+    ...(item.beforeDeliveryResponsibleRoles?.length ? { beforeDeliveryResponsibleRoles: [...item.beforeDeliveryResponsibleRoles].sort() } : {}),
+    ...(item.afterDeliveryResponsibleRoles?.length ? { afterDeliveryResponsibleRoles: [...item.afterDeliveryResponsibleRoles].sort() } : {}) };
 }

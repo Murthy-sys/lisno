@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { materialUnitMetadataSchema, type MATERIAL_UNIT_PURPOSES } from "../domain/ai-estimator-knowledge-material.js";
 import { hasPermission } from "../domain/authorization.js";
 import { ADDITIONAL_KNOWLEDGE_MODE_CONFIGURATION_SCOPES } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import mongoose, { type ClientSession, type Model } from "mongoose";
@@ -182,6 +183,9 @@ export interface AiEstimatorKnowledgeMasterDto {
   readonly displayOrder: number;
   readonly status: KnowledgeMasterStatus;
   readonly version: number;
+  readonly purposes?: (typeof MATERIAL_UNIT_PURPOSES)[number][];
+  readonly dimension?: string;
+  readonly baseFactor?: string;
   readonly decimalScale?: number;
   readonly semanticTier?: KnowledgePrioritySemanticTier;
   readonly taxVersions?: readonly KnowledgeTaxVersion[];
@@ -262,6 +266,9 @@ export interface AiEstimatorKnowledgeCreateMasterInput {
   readonly description?: string | null;
   readonly displayOrder?: number;
   readonly status?: MutableMasterStatus;
+  readonly purposes?: (typeof MATERIAL_UNIT_PURPOSES)[number][];
+  readonly dimension?: string;
+  readonly baseFactor?: string;
   readonly decimalScale?: number;
   readonly taxVersion?: AiEstimatorKnowledgeTaxVersionInput;
 }
@@ -276,6 +283,9 @@ export interface AiEstimatorKnowledgeCreateSurfaceInput {
   readonly description?: string | null;
   readonly displayOrder?: number;
   readonly status?: MutableMasterStatus;
+  readonly purposes?: never;
+  readonly dimension?: never;
+  readonly baseFactor?: never;
   readonly decimalScale?: never;
   readonly taxVersion?: never;
 }
@@ -291,6 +301,9 @@ export interface AiEstimatorKnowledgeUpdateMasterInput {
   readonly description?: string | null;
   readonly displayOrder?: number;
   readonly status?: MutableMasterStatus;
+  readonly purposes?: (typeof MATERIAL_UNIT_PURPOSES)[number][];
+  readonly dimension?: string;
+  readonly baseFactor?: string;
   readonly decimalScale?: number;
   readonly taxVersion?: AiEstimatorKnowledgeTaxVersionUpdateInput;
 }
@@ -306,6 +319,9 @@ export interface AiEstimatorKnowledgeUpdateSurfaceInput {
   readonly description?: string | null;
   readonly displayOrder?: number;
   readonly status?: MutableMasterStatus;
+  readonly purposes?: never;
+  readonly dimension?: never;
+  readonly baseFactor?: never;
   readonly decimalScale?: never;
   readonly taxVersion?: never;
 }
@@ -376,13 +392,15 @@ export interface AiEstimatorKnowledgeReferenceService {
   createMaster(
     actor: PublicUser,
     masterType: AiEstimatorKnowledgeMasterType,
-    input: AiEstimatorKnowledgeAnyCreateMasterInput
+    input: AiEstimatorKnowledgeAnyCreateMasterInput,
+    procurementUnits?: boolean
   ): Promise<AiEstimatorKnowledgeMasterDto>;
   updateMaster(
     actor: PublicUser,
     masterType: AiEstimatorKnowledgeMasterType,
     id: string,
-    input: AiEstimatorKnowledgeAnyUpdateMasterInput
+    input: AiEstimatorKnowledgeAnyUpdateMasterInput,
+    procurementUnits?: boolean
   ): Promise<AiEstimatorKnowledgeMasterDto>;
   archiveMaster(
     actor: PublicUser,
@@ -1030,9 +1048,9 @@ export function createAiEstimatorKnowledgeReferenceService(
       };
     },
 
-    async createMaster(actor, masterType, input) {
+    async createMaster(actor, masterType, input, procurementUnits) {
       return mapMongoConflict(() => withMongoTransaction(startSession, async (session) => {
-        const authorized = await (masterType === "vendors" ? vendorActorGuard : actorGuard).requireMutationActor(actor, session);
+        const authorized = await (masterType === "vendors" || masterType === "uoms" && procurementUnits ? vendorActorGuard : actorGuard).requireMutationActor(actor, session);
         const model = requireMasterModel(masterType);
         validateMasterCreate(masterType, input);
         const command = masterType === "vendors" ? vendorSaveCommand(authorized.id, null, input) : null;
@@ -1081,7 +1099,9 @@ export function createAiEstimatorKnowledgeReferenceService(
           description: input.description ?? null,
           displayOrder,
           status: input.status ?? "active",
-          ...(masterType === "uoms" ? { decimalScale: input.decimalScale } : {}),
+          ...(masterType === "uoms" ? {
+            decimalScale: input.decimalScale, ...materialUnitMetadata(input)
+          } : {}),
           ...(procurementProfile ? { procurementProfile, msmeCertificate } : {}),
           version: 1,
           createdById: authorized.id,
@@ -1118,9 +1138,9 @@ export function createAiEstimatorKnowledgeReferenceService(
       }));
     },
 
-    async updateMaster(actor, masterType, id, input) {
+    async updateMaster(actor, masterType, id, input, procurementUnits) {
       return mapMongoConflict(() => withMongoTransaction(startSession, async (session) => {
-        const authorized = await (masterType === "vendors" ? vendorActorGuard : actorGuard).requireMutationActor(actor, session);
+        const authorized = await (masterType === "vendors" || masterType === "uoms" && procurementUnits ? vendorActorGuard : actorGuard).requireMutationActor(actor, session);
         const model = requireMasterModel(masterType);
         validateMasterUpdate(masterType, input);
         const command = masterType === "vendors" ? vendorSaveCommand(authorized.id, id, input) : null;
@@ -1172,21 +1192,24 @@ export function createAiEstimatorKnowledgeReferenceService(
           }
         }
         let dependencyEpochFilter: Record<string, unknown> = {};
-        if (masterType === "uoms" && input.decimalScale !== undefined) {
-          if (Number(current.decimalScale) !== input.decimalScale) {
-            if (await uomHasAnyKnowledgeReference(id, session)) {
-              throw new ApiError(
-                409,
-                "REFERENCED_UOM_SCALE_IMMUTABLE",
-                "UOM decimal scale cannot change after the UOM has been referenced."
-              );
+        if (masterType === "uoms") {
+          const metadata = materialUnitMetadata(input);
+          const conversionChanged = Object.entries(metadata).some(([key, value]) => JSON.stringify(current[key]) !== JSON.stringify(value));
+          const precisionChanged = input.decimalScale !== undefined && Number(current.decimalScale) !== input.decimalScale;
+          assertMaterialUnitConversion({ dimension: input.dimension ?? current.dimension, baseFactor: input.baseFactor ?? current.baseFactor });
+          if (precisionChanged || conversionChanged) {
+            if (precisionChanged ? await uomHasAnyKnowledgeReference(id, session) : await uomHasAnyMaterialReference(id, session)) {
+              throw new ApiError(409, precisionChanged ? "REFERENCED_UOM_SCALE_IMMUTABLE" : "REFERENCED_UOM_CONVERSION_IMMUTABLE",
+                precisionChanged ? "UOM decimal scale cannot change after the UOM has been referenced." :
+                  "UOM conversion settings cannot change after the UOM has been referenced.");
             }
             const dependencyEpoch = safeDependencyEpoch(current.dependencyEpoch, "UOM");
             dependencyEpochFilter = dependencyEpoch === 0
               ? { $or: [{ dependencyEpoch: 0 }, { dependencyEpoch: { $exists: false } }] }
               : { dependencyEpoch };
           }
-          set.decimalScale = input.decimalScale;
+          Object.assign(set, metadata);
+          if (input.decimalScale !== undefined) set.decimalScale = input.decimalScale;
         }
         const updated = await model.findOneAndUpdate(
           {
@@ -1633,6 +1656,9 @@ function validateMasterSpecificInput(
   if (input.idempotencyKey !== undefined && (masterType !== "vendors" || typeof input.idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{8,200}$/u.test(input.idempotencyKey))) throw new ApiError(400, "VALIDATION_ERROR", "Use a stable vendor save identity.", { idempotencyKey: "Use 8 to 200 letters, digits, underscores, or hyphens." });
   if (input.confirmPhysicalAddressVerification !== undefined && (masterType !== "vendors" || input.procurementProfile === undefined || typeof input.confirmPhysicalAddressVerification !== "boolean")) throw new ApiError(400, "VALIDATION_ERROR", "Verification confirmation requires a vendor profile.");
   validateKnowledgeMasterScale(masterType, input.decimalScale, creating);
+  const metadata = materialUnitMetadata(input);
+  if (masterType !== "uoms" && Object.keys(metadata).length) throw new ApiError(400, "VALIDATION_ERROR", "Unit metadata is valid only for units.");
+  if (masterType === "uoms" && creating) assertMaterialUnitConversion(metadata);
   if (masterType !== "taxes" && input.taxVersion !== undefined) {
     throw new ApiError(400, "VALIDATION_ERROR", "taxVersion is valid only for Tax.", { taxVersion: "Field is not applicable." });
   }
@@ -1654,6 +1680,24 @@ function validateMasterSpecificInput(
         });
       }
     }
+  }
+}
+
+function materialUnitMetadata(input: AiEstimatorKnowledgeAnyCreateMasterInput | AiEstimatorKnowledgeAnyUpdateMasterInput) {
+  const parsed = materialUnitMetadataSchema.safeParse(Object.fromEntries(
+    (["purposes", "dimension", "baseFactor"] as const).flatMap(key => input[key] === undefined ? [] : [[key, input[key]]])
+  ));
+  if (!parsed.success) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Enter valid unit settings.",
+      Object.fromEntries(parsed.error.issues.map(issue => [issue.path.join("."), issue.message])));
+  }
+  return parsed.data;
+}
+
+function assertMaterialUnitConversion(value: { dimension?: unknown; baseFactor?: unknown }) {
+  if (value.baseFactor !== undefined && value.dimension === undefined) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Choose a unit dimension before entering a conversion factor.",
+      { dimension: "Enter the unit dimension." });
   }
 }
 
@@ -1722,7 +1766,7 @@ async function uomHasAnyKnowledgeReference(
   uomId: string,
   session: ClientSession
 ): Promise<boolean> {
-  const [sectionReference, priceReference] = await Promise.all([
+  const [sectionReference, priceReference, materialReference] = await Promise.all([
     AiEstimatorKnowledgeSectionModel.exists({
       $or: [
         { "payload.uomId": uomId },
@@ -1731,9 +1775,17 @@ async function uomHasAnyKnowledgeReference(
         { "payload.slabRates.uomId": uomId }
       ]
     }).session(session),
-    AiEstimatorKnowledgePriceVersionModel.exists({ uomId }).session(session)
+    AiEstimatorKnowledgePriceVersionModel.exists({ uomId }).session(session),
+    uomHasAnyMaterialReference(uomId, session)
   ]);
-  return Boolean(sectionReference || priceReference);
+  return Boolean(sectionReference || priceReference || materialReference);
+}
+
+function uomHasAnyMaterialReference(uomId: string, session: ClientSession) {
+  return AiEstimatorKnowledgeRevisionModel.exists({ $or: [
+    { "material.details.materialUnitId": uomId }, { "material.details.packUnitId": uomId },
+    { "materialItems.details.materialUnitId": uomId }, { "materialItems.details.packUnitId": uomId }
+  ] }).session(session);
 }
 
 async function appendTaxVersion(
@@ -1960,7 +2012,12 @@ function masterDto(
     displayOrder: Number(row.displayOrder),
     status: row.status as KnowledgeMasterStatus,
     version: Number(row.version),
-    ...(masterType === "uoms" ? { decimalScale: Number(row.decimalScale) } : {}),
+    ...(masterType === "uoms" ? {
+      decimalScale: Number(row.decimalScale),
+      ...(Array.isArray(row.purposes) ? { purposes: row.purposes as (typeof MATERIAL_UNIT_PURPOSES)[number][] } : {}),
+      ...(typeof row.dimension === "string" ? { dimension: row.dimension } : {}),
+      ...(typeof row.baseFactor === "string" ? { baseFactor: row.baseFactor } : {})
+    } : {}),
     ...(canonicalPriority ? { semanticTier: canonicalPriority.semanticTier } : {}),
     ...(masterType === "taxes" ? { taxVersions: taxVersions ?? [] } : {}),
     createdById: String(row.createdById),

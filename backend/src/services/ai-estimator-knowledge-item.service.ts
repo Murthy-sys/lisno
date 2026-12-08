@@ -1,3 +1,5 @@
+import { persistWorkbookMasters, type WorkbookMasterOverlay } from "./material-workbook-masters.js";
+import { preserveLegacySpecificationTechnicalDetails } from "./knowledge-specification-legacy-technical.js";
 import { resolveEstimateDimensionRule } from "../domain/estimate-dimensions.js";
 import { isKnowledgeModeTier, isKnowledgeModeConfigurationScope, isKnowledgeModeSection, knowledgeModeTierPayload, knowledgeModeConfigurationPayloads, projectKnowledgeModeTierSection, mergeKnowledgeModeTierPayload, expandKnowledgeModeTierRows, type KnowledgeModeConfigurationScope, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { copyUninitializedTierDescriptions, initializeSavedTierDescriptions } from "../domain/ai-estimator-knowledge-tier-description-copy.js";
@@ -24,7 +26,12 @@ import {
 } from "../domain/ai-estimator-knowledge-material.js";
 import { listMaterialOptions, createMaterialOption, ensureMaterialOption,
   updateMaterialTypeLabel, validateMaterialReferences } from "./ai-estimator-knowledge-material.service.js";
-import { listMaterialSpecifications, updateMaterialSpecifications, validateMaterialItemSpecification } from "./ai-estimator-knowledge-material-specification.service.js";
+import { listMaterialSpecifications, updateMaterialSpecifications, validateMaterialItemSpecification, reconcileMaterialScopedSpecifications } from "./ai-estimator-knowledge-material-specification.service.js";
+import { createMaterialName, listMaterialNames, listMaterialUnits, materialEnhancementValues,
+  validateMaterialEnhancementReferences } from "./ai-estimator-knowledge-material-details.service.js";
+import type { MaterialNameCreate, MaterialNameList } from "../domain/ai-estimator-knowledge-material.js";
+import type { MaterialMasterOptionCreate, MaterialMasterOptionSearch, MaterialMasterOptionUpdate } from "../domain/material-master-options.js";
+import { searchMaterialMasterOptions, createMaterialMasterOption, updateMaterialMasterOption } from "./material-master-options.service.js";
 
 import type {
   KnowledgeCompletenessSummary,
@@ -201,8 +208,15 @@ export interface AiEstimatorKnowledgeMainLineDeletionResult {
 export interface AiEstimatorKnowledgeItemService {
   updateMaterialTypeLabel(actor: PublicUser, materialTypeId: string, input: KnowledgeMaterialTypeLabelUpdate): Promise<KnowledgeMaterialOption>;
   listMaterialSpecifications(actor: PublicUser, materialTypeId: string): Promise<MaterialSpecificationList>;
+  listMaterialNames(actor: PublicUser, filters: MaterialNameList): ReturnType<typeof listMaterialNames>;
+  searchMaterialMasterOptions(actor: PublicUser, filters: MaterialMasterOptionSearch): ReturnType<typeof searchMaterialMasterOptions>;
+  createMaterialMasterOption(actor: PublicUser, input: MaterialMasterOptionCreate): ReturnType<typeof createMaterialMasterOption>;
+  updateMaterialMasterOption(actor: PublicUser, optionId: string, input: MaterialMasterOptionUpdate): ReturnType<typeof updateMaterialMasterOption>;
+  createMaterialName(actor: PublicUser, input: MaterialNameCreate): ReturnType<typeof createMaterialName>;
+  listMaterialUnits(actor: PublicUser): ReturnType<typeof listMaterialUnits>;
   updateMaterialSpecifications(actor: PublicUser, materialTypeId: string, input: MaterialSpecificationCommand): Promise<MaterialSpecificationList>;
-  validateMaterialConfigurationBatch(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialBatchUpdate): Promise<void>;
+  validateMaterialConfigurationBatch(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialBatchUpdate, overlay?: WorkbookMasterOverlay): Promise<void>;
+  createWorkbookMastersInSession(actor: PublicUser, masters: WorkbookMasterOverlay, session: ClientSession): Promise<void>;
   saveMaterialConfigurationBatchInSession(actor: PublicUser, mainLineId: string, revisionId: string, input: KnowledgeMaterialBatchUpdate, session: ClientSession): Promise<void>;
   saveMaterialConsumption(actor: PublicUser, mainLineId: string, revisionId: string, itemId: string,
     input: KnowledgeMaterialConsumptionUpdate): Promise<AiEstimatorKnowledgeItemDetail>;
@@ -652,6 +666,7 @@ export function createAiEstimatorKnowledgeItemService(
       : sectionKey === "recommendations"
         ? normalizeRecommendationPayload(input.payload)
         : structuredClone(input.payload);
+    preserveLegacySpecificationTechnicalDetails(previousPayload, persistedPayload);
     if (sectionKey === "overview") await fenceDimensionUom(persistedPayload, session);
     await coordinateNewDesignVendorReference(sectionKey, previousPayload, persistedPayload, session);
     await coordinateNewBasketReferences(
@@ -778,7 +793,7 @@ export function createAiEstimatorKnowledgeItemService(
   async function saveMaterialInSession(actor: PublicUser, mainLineId: string, requestedRevisionId: string,
     command: KnowledgeMaterialUpdate & { itemChanges?: KnowledgeMaterialBatchUpdate["itemChanges"];
       consumptionChange?: { itemId: string; consumption: KnowledgeMaterialConsumptionUpdate["consumption"] } },
-    session: ClientSession, procurement: boolean, preview = false, enableMaterialEngine = true): Promise<void> {
+    session: ClientSession, procurement: boolean, preview = false, enableMaterialEngine = true, overlay: WorkbookMasterOverlay = []): Promise<void> {
     const guard = procurement ? aiEstimatorKnowledgeMaterialActorGuard : actorGuard;
     const authorized = preview ? await guard.requireReadActor(actor, session) : await guard.requireMutationActor(actor, session);
     const changes = command.itemChanges ?? (command.itemChange ? [command.itemChange] : []);
@@ -786,7 +801,8 @@ export function createAiEstimatorKnowledgeItemService(
     const consumptionChange = command.consumptionChange;
     if (procurement && (command.category !== "material" || !(changes.length || selection) ||
       changes.some(change => change.operation !== "remove" && change.value.pricePaise !== undefined) ||
-      selection?.newItemDetails?.pricePaise !== undefined || selection?.editedItemDetails?.pricePaise !== undefined)) {
+      selection?.newItemDetails?.pricePaise !== undefined || selection?.editedItemDetails?.pricePaise !== undefined ||
+      Object.values(selection?.brandItemDetails ?? {}).some(details => details.pricePaise !== undefined))) {
       throw new ApiError(400, "VALIDATION_ERROR", "Provide a Material item change without pricing.");
     }
     let line = asRow(await AiEstimatorKnowledgeMainLineModel.findById(mainLineId).session(session).lean().exec());
@@ -815,7 +831,8 @@ export function createAiEstimatorKnowledgeItemService(
     const packLabels = new Set<string>();
 
     function protectMappedItem(previous: KnowledgeMaterialItem | undefined, next?: KnowledgeMaterialItem) {
-      if (previous?.consumption && (!next || previous.brandId !== next.brandId || previous.materialTypeId !== next.materialTypeId)) {
+      if (previous?.consumption && (!next || previous.brandId !== next.brandId || previous.materialTypeId !== next.materialTypeId ||
+        (next.details !== undefined && previous.details?.materialId !== next.details.materialId))) {
         throw new ApiError(409, "MATERIAL_CONSUMPTION_IN_USE", "Remove the Work consumption mapping before changing or removing this Material item.",
           { [`items.${previous.id}.consumption`]: "A Super Admin must remove the Work consumption mapping first." });
       }
@@ -830,9 +847,11 @@ export function createAiEstimatorKnowledgeItemService(
     async function validateRow(row: KnowledgeMaterialItem, previous?: KnowledgeMaterialItem, manageConsumption = false) {
       if (!manageConsumption) protectMappedItem(previous, row);
       try {
-        await validateMaterialReferences(row, mainLineId, session);
-        const withConsumption = !manageConsumption && previous?.consumption ? { ...row, consumption: previous.consumption } : row;
-        const normalized = await validateMaterialItemSpecification(withConsumption, previous, session);
+        const enhanced = materialEnhancementValues(row, previous, authorized, enableMaterialEngine, command.itemChanges === undefined);
+        await validateMaterialReferences(enhanced, mainLineId, session, preview ? overlay : []);
+        const withConsumption = !manageConsumption && previous?.consumption ? { ...enhanced, consumption: previous.consumption } : enhanced;
+        const withValidatedDetails = await validateMaterialEnhancementReferences(withConsumption, previous, mainLineId, session, !preview, enableMaterialEngine, preview ? overlay : []);
+        const normalized = await validateMaterialItemSpecification(withValidatedDetails, previous, session, false, mainLineId);
         if (normalized.consumption && normalized.packQuantity && normalized.consumption.materialUnit !== normalized.packQuantity.unit) {
           throw new ApiError(422, "MATERIAL_CONSUMPTION_UNIT_MISMATCH", "Use the same material unit for pack quantity and Work consumption.",
             { [manageConsumption ? "consumption.materialUnit" : "packQuantity.unit"]: "Use the saved material unit." });
@@ -854,12 +873,16 @@ export function createAiEstimatorKnowledgeItemService(
             { [`items.${change.id}.id`]: "This Material item already exists." });
           if (materialItems.length >= KNOWLEDGE_MATERIAL_MAX_ITEMS) throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`,
             { [`items.${change.id}.id`]: "The Main Line has reached the Material item limit." });
-          const variantOfId = "variantOfId" in change ? change.variantOfId : undefined;
+          const variantOfId = change.variantOfId ?? (enableMaterialEngine && change.value.details?.materialId
+            ? materialItems.find(item => item.materialTypeId === change.value.materialTypeId &&
+                item.details?.materialId === change.value.details?.materialId)?.id
+            : undefined);
           if (variantOfId) {
             if (!enableMaterialEngine) throw new ApiError(404, "NOT_FOUND", "Material variants are unavailable.");
             const parentIndex = materialItems.findIndex(item => item.id === variantOfId);
             const parent = materialItems[parentIndex];
-            if (!parent || parent.materialTypeId !== change.value.materialTypeId) {
+            if (!parent || parent.materialTypeId !== change.value.materialTypeId ||
+                parent.details?.materialId !== change.value.details?.materialId) {
               throw new ApiError(422, "INVALID_MATERIAL_VARIANT_PARENT", "Choose a saved Material item of the same type on this Main Line.",
                 { [`items.${change.id}.variantOfId`]: "The selected parent is unavailable for this variant." });
             }
@@ -880,7 +903,8 @@ export function createAiEstimatorKnowledgeItemService(
             const next = {
               ...change.value, id: change.id,
               ...(previous.materialTypeId === change.value.materialTypeId &&
-                previous.materialGroupId ? { materialGroupId: previous.materialGroupId } : {}),
+                previous.materialGroupId && (change.value.details === undefined ||
+                  previous.details?.materialId === change.value.details.materialId) ? { materialGroupId: previous.materialGroupId } : {}),
               ...(procurement && previous.pricePaise !== undefined ? { pricePaise: previous.pricePaise } : {})
             };
             if (next.materialGroupId && next.brandId !== previous.brandId) checkVariantBrand(materialItems, next);
@@ -897,34 +921,52 @@ export function createAiEstimatorKnowledgeItemService(
       const retainedEditBrand = edited?.brandId && selected.has(edited.brandId) ? edited.brandId : undefined;
       const newDetails = selection.newItemDetails;
       const editedDetails = selection.editedItemDetails ?? newDetails;
+      const sameMaterial = (row: KnowledgeMaterialItem) => row.materialTypeId === selection.materialTypeId &&
+        row.details?.materialId === selection.materialId;
       materialItems = beforeItems.filter(row => {
         const retained = row.id === edited?.id ? Boolean(retainedEditBrand)
-          : row.materialTypeId !== selection.materialTypeId || !row.brandId || selected.has(row.brandId);
+          : !sameMaterial(row) || !row.brandId || selected.has(row.brandId);
         if (!retained) protectMappedItem(row);
         return retained;
       });
       const savedBrands = new Set(materialItems.map(row => row.id === edited?.id && retainedEditBrand
-        ? retainedEditBrand : row.materialTypeId === selection.materialTypeId ? row.brandId : undefined));
+        ? retainedEditBrand : sameMaterial(row) ? row.brandId : undefined));
       const newBrands = selection.brandIds.filter(brandId => !savedBrands.has(brandId));
+      if (Object.keys(selection.brandItemDetails ?? {}).some(brandId => !newBrands.includes(brandId))) {
+        throw new ApiError(422, "INVALID_MATERIAL_VARIANT_SCOPE", "Edit a saved brand variant through its own Material row.");
+      }
       if (materialItems.length + newBrands.length > KNOWLEDGE_MATERIAL_MAX_ITEMS) {
         throw new ApiError(422, "MATERIAL_ITEM_LIMIT", `A Main Line can contain at most ${KNOWLEDGE_MATERIAL_MAX_ITEMS} Material items.`);
       }
       await validateMaterialReferences({ materialTypeId: selection.materialTypeId }, mainLineId, session);
-      const oldGroupId = edited?.materialTypeId === selection.materialTypeId ? edited?.materialGroupId : undefined;
-      const groupId = enableMaterialEngine
-        ? oldGroupId ?? (newBrands.length + Number(Boolean(retainedEditBrand)) > 1 ? uuid() : undefined)
-        : undefined;
+      const namedPeers = selection.materialId ? materialItems.filter(sameMaterial) : [];
+      const oldGroupId = (edited && sameMaterial(edited) ? edited.materialGroupId : undefined) ??
+        namedPeers.find(row => row.materialGroupId)?.materialGroupId;
+      const groupedCount = selection.materialId
+        ? namedPeers.length + newBrands.length + Number(Boolean(edited && retainedEditBrand && !sameMaterial(edited)))
+        : newBrands.length + Number(Boolean(retainedEditBrand));
+      const groupId = enableMaterialEngine ? oldGroupId ?? (groupedCount > 1 ? uuid() : undefined) : undefined;
+      if (selection.materialId && groupId) {
+        materialItems = materialItems.map(row => sameMaterial(row) && !row.materialGroupId ? { ...row, materialGroupId: groupId } : row);
+      }
       const editedGroupId = groupId ?? oldGroupId;
       if (retainedEditBrand && edited) {
         if (!editedDetails) throw new ApiError(400, "VALIDATION_ERROR", "Enter details for the edited Material item.");
+        if ((editedDetails.details ?? edited.details)?.materialId !== selection.materialId) {
+          throw new ApiError(422, "INVALID_MATERIAL_VARIANT_SCOPE", "Choose one Material Name for the selected brands.");
+        }
         const index = materialItems.findIndex(row => row.id === edited.id);
         materialItems[index] = await validateRow({ ...editedDetails, ...(editedGroupId ? { materialGroupId: editedGroupId } : {}),
           id: edited.id, brandId: retainedEditBrand, materialTypeId: selection.materialTypeId,
           ...(procurement && edited.pricePaise !== undefined ? { pricePaise: edited.pricePaise } : {}) }, edited);
       }
       for (const brandId of newBrands) {
-        if (!newDetails) throw new ApiError(400, "VALIDATION_ERROR", "Enter item details for the new brands.");
-        materialItems.push(await validateRow({ ...newDetails, ...(groupId ? { materialGroupId: groupId } : {}),
+        const brandDetails = selection.brandItemDetails?.[brandId] ?? newDetails;
+        if (!brandDetails) throw new ApiError(400, "VALIDATION_ERROR", "Enter item details for the new brands.");
+        if (brandDetails.details?.materialId !== selection.materialId) {
+          throw new ApiError(422, "INVALID_MATERIAL_VARIANT_SCOPE", "Choose one Material Name for the selected brands.");
+        }
+        materialItems.push(await validateRow({ ...brandDetails, ...(groupId ? { materialGroupId: groupId } : {}),
           id: uuid(), brandId, materialTypeId: selection.materialTypeId }));
       }
       material = null;
@@ -952,6 +994,9 @@ export function createAiEstimatorKnowledgeItemService(
       materialItems = [...beforeItems];
       materialItems[index] = await validateRow(consumption ? { ...item, consumption } : item, previous, true);
       material = null;
+    }
+    if (enableMaterialEngine && materialItems && (changes.length || selection)) {
+      materialItems = await reconcileMaterialScopedSpecifications(materialItems, beforeItems, session, command.itemChanges === undefined);
     }
     const afterItems = normalizedMaterialItems(material as KnowledgeRevision["material"], materialItems);
     if (preview) return;
@@ -995,16 +1040,37 @@ export function createAiEstimatorKnowledgeItemService(
     async updateMaterialTypeLabel(actor, materialTypeId, input) {
       return updateMaterialTypeLabel(actor, materialTypeId, input, actorGuard, dependencies.audit, now);
     },
+    async listMaterialNames(actor, filters) {
+      return listMaterialNames(actor, filters);
+    },
+    async searchMaterialMasterOptions(actor, filters) {
+      return searchMaterialMasterOptions(actor, filters);
+    },
+    async createMaterialMasterOption(actor, input) {
+      return createMaterialMasterOption(actor, input, dependencies.audit, now);
+    },
+    async updateMaterialMasterOption(actor, optionId, input) {
+      return updateMaterialMasterOption(actor, optionId, input, dependencies.audit, now);
+    },
+    async createMaterialName(actor, input) {
+      return createMaterialName(actor, input, dependencies.audit, now);
+    },
+    async listMaterialUnits(actor) {
+      return listMaterialUnits(actor);
+    },
     async listMaterialSpecifications(actor, materialTypeId) {
       return listMaterialSpecifications(actor, materialTypeId);
     },
     async updateMaterialSpecifications(actor, materialTypeId, input) {
       return updateMaterialSpecifications(actor, materialTypeId, input, actorGuard, dependencies.audit, now);
     },
-    async validateMaterialConfigurationBatch(actor, mainLineId, revisionId, input) {
+    async createWorkbookMastersInSession(actor, masters, session) {
+      await persistWorkbookMasters(actor, masters, session, dependencies.audit, now);
+    },
+    async validateMaterialConfigurationBatch(actor, mainLineId, revisionId, input, overlay) {
       const command = parseMaterialBatch(input);
       await mongoose.connection.transaction(session =>
-        saveMaterialInSession(actor, mainLineId, revisionId, command, session, true, true));
+        saveMaterialInSession(actor, mainLineId, revisionId, command, session, true, true, true, overlay));
     },
     async saveMaterialConfigurationBatchInSession(actor, mainLineId, revisionId, input, session) {
       if (!session.inTransaction()) throw new Error("Material batch writes require an existing Mongo transaction.");
@@ -1813,7 +1879,7 @@ export async function activateKnowledgeRevisionInSession(options: {
   const materialItems = revision.materialItems as KnowledgeRevision["materialItems"];
   for (const item of normalizedMaterialItems(material, materialItems)) {
     await validateMaterialReferences(item, mainLineId, session);
-    await validateMaterialItemSpecification(item, item, session, true);
+    await validateMaterialItemSpecification(item, item, session, true, mainLineId);
   }
   const hasWorkConfiguration = !isMaterial || expandKnowledgeModeTierRows(rows).some(row =>
     isKnowledgeModeSection(row.sectionKey) && row.applicability === "configured");

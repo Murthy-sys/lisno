@@ -10,7 +10,7 @@ export interface EstimateChangeNotification {
 
 export interface ChatNotification {
   id: string;
-  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated";
+  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated" | "pmc.payment.updated" | "pmc.award.updated";
   projectId: string;
   projectName: string;
   messageId: string;
@@ -20,6 +20,8 @@ export interface ChatNotification {
   readAt: string | null;
   routing?: {priority: "important" | "critical"; messageVersion: number; lastAlertAt: string};
   estimateChange?: EstimateChangeNotification;
+  pmcAward?: { awardId: string; proposalRevisionId: string; clientId: string; recipientRole: "client" | "procurement" };
+  pmcPayment?: { requestId: string; vendorId: string; recipientRole: "client" | "vendor" | "procurement" };
   materialSignoffRole?: "designer" | "procurement";
 }
 export interface NotificationPage {

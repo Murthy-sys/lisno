@@ -20,11 +20,13 @@ export function KnowledgeMaterialBrandPicker({ options, selected, disabled, canC
   const id = useId();
   const details = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(false);
+  const [search, setSearch] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [created, setCreated] = useState<KnowledgeMaterialOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const available = [...options, ...created.filter(row => !options.some(saved => saved.id === row.id))];
+  const matching = available.filter(option => !search.trim() || option.name.toLowerCase().includes(search.trim().toLowerCase()));
   const names = selected.map(id => available.find(row => row.id === id)?.name ?? "Unavailable brand");
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   function dismiss() {
@@ -59,7 +61,11 @@ export function KnowledgeMaterialBrandPicker({ options, selected, disabled, canC
         {names.length ? names.join(", ") : "Select brands"}
       </summary>
       <div className="material-brand-menu" role="group" aria-labelledby={id}>
-        {available.map(option => <label key={option.id}><input type="checkbox" checked={selected.includes(option.id)} disabled={disabled || saving}
+        <label htmlFor={`${id}-search`}>Search brands</label>
+        <input id={`${id}-search`} type="search" value={search} disabled={disabled || saving}
+          onChange={event => setSearch(event.target.value)} />
+        {!matching.length && <p role="status">No matching brands.</p>}
+        {matching.map(option => <label key={option.id}><input type="checkbox" checked={selected.includes(option.id)} disabled={disabled || saving}
           onChange={event => onChange(event.target.checked ? [...selected, option.id] : selected.filter(id => id !== option.id))} />{option.name}</label>)}
         {selected.filter(id => !available.some(row => row.id === id)).map(id => <label key={id}><input type="checkbox" checked disabled={disabled || saving}
           onChange={() => onChange(selected.filter(current => current !== id))} />Unavailable brand</label>)}

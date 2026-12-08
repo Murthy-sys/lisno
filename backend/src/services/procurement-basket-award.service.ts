@@ -1,3 +1,7 @@
+import type { PmcScopeLine } from "../contracts/pmc-client-payments.js";
+import { readAwardScopeLines } from "./pmc-client-payments/client-scope.js";
+import { basketAwardApprovalRoute } from "./procurement-basket-award-routing.js";
+import { notifyPmcAwardTransition } from "./pmc-award-notifications.service.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { fenceBasketConfiguration } from "./procurement-basket-enquiry.service.js";
@@ -27,6 +31,7 @@ import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { assertBasketVendorEligible } from "./procurement-basket-vendor-eligibility.service.js";
 import { readWorkOrderVendorInduction, WORK_ORDER_VENDOR_INDUCTION_REQUIRED, workOrderVendorInductionBlocker,
+  fenceAndRequireAwardVendorInduction, VENDOR_AWARD_INDUCTION_REQUIRED, vendorAwardInductionBlocker,
   type WorkOrderVendorInduction } from "./vendor-induction-read.js";
 import { assertBasketActionReady, assertBasketSourceUnreserved, basketReconciliationForRevision, currentBasketForVendorScope, currentBasket, getBasketEnquiry, getCurrentBoq,
   requireBasketBuyer, tenderConflict, tenderId, tenderIso, tenderTransaction, type TenderRow }
@@ -63,10 +68,12 @@ export interface ProcurementBasketAwardDto {
   requiresRevision: boolean;
   autoIssueOnApproval: boolean;
   issueBlocker: { code: string; message: string } | null;
+  approvalBlocker: { code: string; message: string } | null;
   vendorInduction?: WorkOrderVendorInduction[];
   vendorId: string; bidId: string; proposalRevisionId: string; issuedPurchaseOrderId: string | null;
   withdrawal: { priorProposalRevisionId: string; reason: string; withdrawnAt: string; withdrawnById: string } | null;
   proposal: {
+    approvalRoute: "client" | "internal"; clientId: string | null;
     revision: number; proposalDigest: string; boqRevisionId: string; bidId: string; vendorId: string; vendorName: string;
     totals: { netPaise: number; gstPaise: number; totalPaise: number };
     approvedEstimatePaise: number; committedNetPaise: number;
@@ -82,6 +89,9 @@ export interface ProcurementBasketAwardDto {
 }
 
 export interface ProcurementBasketAwardPreviewDto extends BasketProjectApprovers {
+  vendorInduction: WorkOrderVendorInduction;
+  approvalBlocker: { code: string; message: string } | null;
+  approvalRoute: "client" | "internal"; clientId: string | null;
   bidId: string; vendorId: string; vendorName: string;
   totals: { netPaise: number; gstPaise: number; totalPaise: number };
   milestones: ProcurementBasketPaymentMilestone[]; requiredSlots: string[]; budgetOverrideRequired: boolean;
@@ -89,7 +99,22 @@ export interface ProcurementBasketAwardPreviewDto extends BasketProjectApprovers
   programManagerId: string | null; lines: ProcurementBasketComparisonLine[];
 }
 
+export interface PmcClientAwardDto {
+  scopeLines: PmcScopeLine[];
+  issuedPurchaseOrderId: string | null;
+  id: string; projectId: string; version: number; status: ProcurementBasketAwardDto["status"];
+  proposalRevisionId: string; requiresRevision: boolean; canDecide: boolean; canApprove: boolean;
+  inductionStatus: WorkOrderVendorInduction["status"] | null;
+  approvalBlocker: { code: string; message: string } | null;
+  proposal: Pick<ProcurementBasketAwardDto["proposal"], "approvalRoute" | "clientId" | "revision" | "proposalDigest" | "vendorId" | "vendorName" | "totals" | "terms" | "lineTerms" | "advanceBasisPoints" | "milestones">;
+  lines: ProcurementBasketComparisonLine[];
+  approvals: ProcurementBasketAwardDto["approvals"];
+}
 export interface ProcurementBasketAwardService {
+  clientList(actor: PublicUser, projectId: string): Promise<PmcClientAwardDto[]>;
+  clientDetail(actor: PublicUser, projectId: string, awardId: string): Promise<PmcClientAwardDto>;
+  clientDecide(actor: PublicUser, projectId: string, awardId: string,
+    input: Omit<ProcurementBasketAwardDecisionInput, "slot">): Promise<PmcClientAwardDto>;
   comparison(actor: PublicUser, projectId: string, basketId: string, enquiryId: string): Promise<ProcurementBasketComparisonDto>;
   preview(actor: PublicUser, projectId: string, basketId: string, enquiryId: string,
     input: { bidId: string; advanceBasisPoints: number; designerId?: string | null;
@@ -118,7 +143,43 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
       await requireBasketBuyer(actor, projectId, session);
       return awardDto(await scopedAward(awardId, projectId, basketId, enquiryId, session), session);
     });
-  return {
+  const service: ProcurementBasketAwardService = {
+    async clientList(actor, projectId) {
+      return tenderTransaction(async session => {
+        await requireClientProject(actor, projectId, session);
+        const awards = await ProcurementBasketAwardModel.aggregate<TenderRow>([
+          { $match: { projectId, status: { $ne: "draft" } } },
+          { $lookup: { from: ProcurementBasketAwardRevisionModel.collection.name, localField: "currentProposalRevisionId", foreignField: "_id", as: "proposal" } },
+          { $unwind: "$proposal" },
+          { $match: { "proposal.approvalRoute": "client", "proposal.clientId": actor.id } },
+          { $addFields: { approvalPriority: { $cond: [{ $eq: ["$status", "pending_approvals"] }, 0, 1] } } },
+          { $sort: { approvalPriority: 1, updatedAt: -1, _id: 1 } }
+        ]).session(session);
+        const result: PmcClientAwardDto[] = [];
+        for (const award of awards) {
+          const proposal = await currentProposal(award, session);
+          if (proposal.approvalRoute === "client" && proposal.clientId === actor.id)
+            result.push(await clientAwardDto(await awardDto(award, session), session));
+        }
+        return result;
+      });
+    },
+    async clientDetail(actor, projectId, awardId) {
+      return tenderTransaction(async session => {
+        await requireClientProject(actor, projectId, session);
+        const award = await ProcurementBasketAwardModel.findOne({ _id: awardId, projectId, status: { $ne: "draft" } }).session(session).lean() as TenderRow | null;
+        if (!award) throw new ApiError(404, "PROCUREMENT_BASKET_AWARD_NOT_FOUND", "This award is unavailable.");
+        const proposal = await currentProposal(award, session);
+        if (proposal.approvalRoute !== "client" || proposal.clientId !== actor.id)
+          throw new ApiError(404, "PROCUREMENT_BASKET_AWARD_NOT_FOUND", "This award is unavailable.");
+        return clientAwardDto(await awardDto(award, session), session);
+      });
+    },
+    async clientDecide(actor, projectId, awardId, input) {
+      await service.clientDetail(actor, projectId, awardId);
+      await service.decide(actor, awardId, { ...input, slot: "client" });
+      return service.clientDetail(actor, projectId, awardId);
+    },
     comparison(actor, projectId, basketId, enquiryId) {
       return tenderTransaction(async session => {
         await requireBasketBuyer(actor, projectId, session);
@@ -136,9 +197,6 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
       });
     },
     async create(actor, projectId, basketId, enquiryId, input) {
-      if (!procurementBasketMilestoneReviewersSchema.safeParse(input.milestoneReviewers).success)
-        throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED",
-          "Select payment-row approvers before saving the work-order proposal.");
       const awardId = await tenderTransaction(async session => {
         await requireBasketBuyer(actor, projectId, session);
         const enquiry = await getBasketEnquiry(projectId, basketId, enquiryId, session);
@@ -186,9 +244,6 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
     },
     get,
     async update(actor, projectId, basketId, enquiryId, awardId, input) {
-      if (!procurementBasketMilestoneReviewersSchema.safeParse(input.milestoneReviewers).success)
-        throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED",
-          "Select payment-row approvers before saving a new work-order revision.");
       await tenderTransaction(async session => {
         await requireBasketBuyer(actor, projectId, session);
         const award = await scopedAward(awardId, projectId, basketId, enquiryId, session);
@@ -316,6 +371,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         if (!project) tenderConflict("PROCUREMENT_BASKET_PROJECT_INACTIVE", "This project is not active.");
         await assertProposalFresh(award, proposal, session);
         await assertAwardDesignRequirements(award, session);
+        const inductionProof = await fenceAndRequireAwardVendorInduction(String(proposal.vendorId), String(proposal.vendorName), session);
         if (proposal.requiredSlots.includes("finance_head")) {
           const financeTask = await ProjectWorkflowTaskModel.exists({ projectId, kind: "finance",
             assigneeRole: "finance_head" }).session(session);
@@ -324,7 +380,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
             tenderConflict("PROCUREMENT_BASKET_FINANCE_REVIEWER_REQUIRED",
               "Assign an active Finance reviewer to this project before submitting the work order.");
         }
-        const autoIssueOnApproval = ![2, 3].includes(project.estimationWorkflowVersion ?? 0) &&
+        const autoIssueOnApproval = proposal.approvalRoute !== "client" && ![2, 3].includes(project.estimationWorkflowVersion ?? 0) &&
           ![2, 3].includes(proposal.preparationSource?.workflowVersion ?? 0) && input.autoIssueOnApproval === true;
         const changed = await ProcurementBasketAwardModel.updateOne({ _id: awardId, version: input.expectedVersion,
           status: "draft" }, { $set: { status: "pending_approvals", updatedById: actor.id,
@@ -338,10 +394,13 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         { $set: { status: "award_pending", updatedById: actor.id }, $inc: { version: 1 } }, { session });
         if (submitted.modifiedCount !== 1)
           tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed before award submission.");
+        if (proposal.approvalRoute === "client") await notifyPmcAwardTransition(session, { projectId, awardId,
+          proposalRevisionId: String(proposal._id), clientId: String(proposal.clientId), kind: "requested",
+          actor: { id: actor.id, name: actor.name }, occurredAt: now().toISOString() });
         await audit.appendInMongoTransaction({ actorId: actor.id, action: "procurement_basket_award_submitted",
           entityType: "procurement_basket_award", entityId: awardId, occurredAt: now().toISOString(),
           newValues: { projectId, enquiryId, proposalRevisionId: proposal._id, requiredSlots: proposal.requiredSlots,
-            autoIssueOnApproval } }, session);
+            autoIssueOnApproval, inductionProof } }, session);
       });
       return get(actor, projectId, basketId, enquiryId, awardId);
     },
@@ -393,6 +452,14 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           ]).session(session);
           for (const award of pending) {
             const proposal = award.proposal as TenderRow;
+            const boq = await ProcurementBasketBoqRevisionModel.findById(proposal.boqRevisionId).session(session).lean() as TenderRow | null;
+            if (!boq) continue;
+            try {
+              if (await basketAwardApprovalRoute(String(award.projectId), (boq.lines as ProcurementBasketBoqLine[]).map(line => line.sourceLineItemKey), session) !== "internal") continue;
+            } catch (error) {
+              if (error instanceof ApiError && error.status === 409) continue;
+              throw error;
+            }
             const project = award.project as TenderRow;
             const approvers = await proposalApprovers(award, proposal, session);
             if (actorSlot(actor, approvers, proposal) !== slot) continue;
@@ -423,6 +490,8 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
       });
     },
     async decide(actor, awardId, input) {
+      if (input.decision === "reject" && !input.reason?.trim())
+        throw new ApiError(400, "VALIDATION_ERROR", "Give a rejection reason.");
       if (input.slot === "budget_override" && input.decision === "approve" &&
         (!input.reason || input.reason.trim().length < 10))
         throw new ApiError(400, "PROCUREMENT_BASKET_OVERRIDE_REASON_REQUIRED", "Give a budget override reason of at least 10 characters.");
@@ -455,6 +524,8 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           tenderConflict("PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", "This award changed. Reload before deciding.");
         await assertProposalFresh(award, proposal, session);
         if (input.decision === "approve") await assertAwardDesignRequirements(award, session);
+        const inductionProof = input.decision === "approve"
+          ? await fenceAndRequireAwardVendorInduction(String(proposal.vendorId), String(proposal.vendorName), session) : null;
         const prior = await ProcurementBasketAwardApprovalModel.find({ awardId, proposalRevisionId: proposal._id })
           .session(session).lean() as TenderRow[];
         if (prior.some(row => row.slot === input.slot || row.actorId === actor.id))
@@ -464,7 +535,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         await ProcurementBasketAwardApprovalModel.create([{ _id: approvalId, awardId, proposalRevisionId: proposal._id,
           projectId: award.projectId, slot: input.slot, actorId: actor.id, decision: input.decision,
           reason: input.reason ?? null, proposalDigest: proposal.proposalDigest, decidedAt: timestamp,
-          idempotencyKey: input.idempotencyKey }], { session });
+          idempotencyKey: input.idempotencyKey, ...(inductionProof ? { inductionProof } : {}) }], { session });
         const approvedSlots = new Set(prior.filter(row => row.decision === "approve").map(row => row.slot));
         if (input.decision === "approve") approvedSlots.add(input.slot);
         const status = input.decision === "reject" ? "rejected" : (proposal.requiredSlots as string[]).every(slot => approvedSlots.has(slot))
@@ -481,10 +552,13 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
           if (reopened.modifiedCount !== 1)
             tenderConflict("PROCUREMENT_BASKET_VERSION_CONFLICT", "This enquiry changed before rejection was recorded.");
         }
+        if (proposal.approvalRoute === "client") await notifyPmcAwardTransition(session, { projectId: String(award.projectId), awardId,
+          proposalRevisionId: String(proposal._id), clientId: String(proposal.clientId), kind: input.decision === "approve" ? "approved" : "rejected",
+          actor: { id: actor.id, name: actor.name }, occurredAt: timestamp.toISOString() });
         await audit.appendInMongoTransaction({ actorId: actor.id, action: "procurement_basket_award_decided",
           entityType: "procurement_basket_award", entityId: awardId, occurredAt: timestamp.toISOString(),
           newValues: { projectId: award.projectId, proposalRevisionId: proposal._id, slot: input.slot,
-            decision: input.decision, status }, reason: input.reason ?? null }, session);
+            decision: input.decision, status, ...(inductionProof ? { inductionProof } : {}) }, reason: input.reason ?? null }, session);
         return { projectId: String(award.projectId), basketId: String(award.mainBasketId), enquiryId: String(award.enquiryId),
           autoIssueOnApproval: autoIssueOnApproval && status === "ready_to_issue",
           proposalRevisionId: String(proposal._id), expectedVersion: input.expectedVersion + 1,
@@ -513,6 +587,7 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
       return tenderTransaction(async session => awardDto(await scopedAward(awardId, scope.projectId, scope.basketId, scope.enquiryId, session), session));
     }
   };
+  return service;
 }
 
 interface InternalComparison extends ProcurementBasketComparisonDto { revision: TenderRow; latestBids: Map<string, TenderRow> }
@@ -647,23 +722,28 @@ async function prepareAward(enquiry: TenderRow, bidId: string, advanceBasisPoint
   const project = await ProjectModel.findById(enquiry.projectId).session(session).lean() as TenderRow | null;
   if (!project || !procurementPreparationProjectAllowed(project)) tenderConflict("PROCUREMENT_BASKET_PROJECT_INACTIVE", "This project is not active.");
   const gross = Number(bid.totals.totalPaise);
-  const budgetOverrideRequired = gross >= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE &&
+  const approvalRoute = await basketAwardApprovalRoute(String(enquiry.projectId),
+    (comparison.revision.lines as ProcurementBasketBoqLine[]).map(line => line.sourceLineItemKey), session);
+  if (fence && approvalRoute === "internal" && !procurementBasketMilestoneReviewersSchema.safeParse(milestoneReviewers).success)
+    throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED", "Select payment-row approvers before saving the work-order proposal.");
+  const budgetOverrideRequired = approvalRoute === "internal" && gross >= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE &&
     BigInt(preparation.committedPaise) + BigInt(bid.totals.netPaise) > BigInt(preparation.approvedEstimatePaise);
-  const requiredSlots = [...requiredProcurementBasketApprovalSlots(gross), ...(budgetOverrideRequired ? ["budget_override" as const] : [])];
+  const requiredSlots = approvalRoute === "client" ? ["client"] : [...requiredProcurementBasketApprovalSlots(gross), ...(budgetOverrideRequired ? ["budget_override" as const] : [])];
   let milestones: ProcurementBasketPaymentMilestone[];
   try {
-    milestones = withProcurementBasketMilestoneReviewers(gross,
-      procurementBasketPaymentSchedule(gross, advanceBasisPoints), milestoneReviewers);
+    milestones = approvalRoute === "client" ? procurementBasketPaymentSchedule(gross, advanceBasisPoints).map(row => ({ ...row, reviewerSlots: [] }))
+      : withProcurementBasketMilestoneReviewers(gross, procurementBasketPaymentSchedule(gross, advanceBasisPoints), milestoneReviewers);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_INVALID", error.message);
   }
   const approvers = await resolveBasketProjectApprovers(String(enquiry.projectId), preparation.estimateSource.estimateId,
     requiredSlots, session, fence);
-  if (designerId && designerId !== approvers.assignedDesigner?.id)
+  if (approvalRoute === "internal" && designerId && designerId !== approvers.assignedDesigner?.id)
     tenderConflict("PROCUREMENT_BASKET_DESIGNER_NOT_ASSIGNED", "The Designer must match this project's current assignment.");
   if (fence) requireBasketProjectApprovers(approvers);
-  const preview = { bidId, vendorId: row.vendorId, vendorName: row.vendorName,
+  const vendorInduction = await readWorkOrderVendorInduction(row.vendorId, row.vendorName, session);
+  const preview = { vendorInduction, approvalBlocker: awardInductionBlocker(vendorInduction), approvalRoute, clientId: approvers.assignedClient?.id ?? null, bidId, vendorId: row.vendorId, vendorName: row.vendorName,
     totals: bid.totals as { netPaise: number; gstPaise: number; totalPaise: number },
     milestones, requiredSlots,
     budgetOverrideRequired, recommendedBidId: comparison.recommendedBidId,
@@ -679,7 +759,7 @@ function proposalRecord(awardId: string, enquiry: TenderRow,
   actorId: string, revision: number, at: Date): TenderRow {
   const { comparison, bid, preview, preparation } = calculation;
   const proposalId = tenderId("basket-proposal");
-  const data = { awardId, enquiryId: String(enquiry._id), projectId: String(enquiry.projectId), revision,
+  const data = { ...(preview.approvalRoute === "client" ? { approvalRoute: "client", clientId: preview.clientId } : {}), awardId, enquiryId: String(enquiry._id), projectId: String(enquiry.projectId), revision,
     boqRevisionId: comparison.boqRevisionId, boqDigest: comparison.boqDigest,
     bidId: String(bid._id), bidDigest: String(bid.bidDigest), vendorId: String(bid.vendorId),
     vendorName: preview.vendorName, officialKpiScoreBps: comparison.rows.find(row => row.bidId === bid._id)!.officialKpiScoreBps!,
@@ -710,6 +790,7 @@ function milestoneSelections(raw: unknown): ProcurementBasketMilestoneReviewersI
 }
 
 function assertSubmittedMilestoneReviewerCoverage(proposal: TenderRow): void {
+  if (proposal.approvalRoute === "client") return;
   const selected = milestoneSelections(proposal.milestones);
   if (!selected) return; // Proposals saved before selectable approvers use their existing approval route.
   const grossPaise = Number(proposal.totals?.totalPaise);
@@ -804,14 +885,29 @@ async function awardDto(award: TenderRow, session: ClientSession): Promise<Procu
       unitPricePaise: Number(line.unitPricePaise), gstBasisPoints: Number(line.gstBasisPoints),
       netPaise: Number(line.netPaise), gstPaise: Number(line.gstPaise), totalPaise: Number(line.totalPaise) };
   });
+  let approvalRevisionRequired = false;
+  if (award.status !== "issued") {
+    try {
+      const route = await basketAwardApprovalRoute(String(award.projectId), (boq.lines as ProcurementBasketBoqLine[]).map(line => line.sourceLineItemKey), session);
+      approvalRevisionRequired = route !== (proposal.approvalRoute ?? "internal");
+      if (route === "client") {
+        const project = await ProjectModel.findById(award.projectId).select({ clientId: 1 }).session(session).lean();
+        approvalRevisionRequired ||= !project?.clientId || project.clientId !== proposal.clientId;
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409)) throw error;
+      approvalRevisionRequired = true;
+    }
+  }
   const vendorInduction = award.status !== "issued" ? await readWorkOrderVendorInduction(String(award.vendorId), String(proposal.vendorName), session) : null;
   const inductionBlocker = award.status === "ready_to_issue" && vendorInduction && vendorInduction.status !== "approved" ? {
     code: WORK_ORDER_VENDOR_INDUCTION_REQUIRED, message: workOrderVendorInductionBlocker(vendorInduction)
   } : null;
   return { designSignoff: await readDesignSignoff(String(award.projectId), session), id: String(award._id), enquiryId: String(award.enquiryId), projectId: String(award.projectId),
     mainBasketId: String(award.mainBasketId), version: Number(award.version), status: award.status,
-    requiresRevision: Boolean(award.requiresRevision),
+    requiresRevision: Boolean(award.requiresRevision) || approvalRevisionRequired,
     autoIssueOnApproval: await automaticIssueEnabled(award, proposal, session),
+    approvalBlocker: vendorInduction ? awardInductionBlocker(vendorInduction) : null,
     ...(vendorInduction ? { vendorInduction: [vendorInduction] } : {}),
     issueBlocker: inductionBlocker ?? (award.issueBlocker ? { code: String(award.issueBlocker.code),
       message: String(award.issueBlocker.message) } : null),
@@ -821,7 +917,7 @@ async function awardDto(award: TenderRow, session: ClientSession): Promise<Procu
       priorProposalRevisionId: String(proposal.withdrawnFromProposalRevisionId),
       reason: String(proposal.withdrawalReason), withdrawnAt: tenderIso(proposal.createdAt),
       withdrawnById: String(proposal.createdById) } : null,
-    proposal: { revision: Number(proposal.revision), proposalDigest: String(proposal.proposalDigest),
+    proposal: { approvalRoute: proposal.approvalRoute === "client" ? "client" : "internal", clientId: proposal.clientId ?? null, revision: Number(proposal.revision), proposalDigest: String(proposal.proposalDigest),
       boqRevisionId: String(proposal.boqRevisionId), bidId: String(proposal.bidId), vendorId: String(proposal.vendorId),
       vendorName: String(proposal.vendorName), totals: proposal.totals,
       approvedEstimatePaise: Number(proposal.approvedEstimatePaise), committedNetPaise: Number(proposal.committedNetPaise),
@@ -842,7 +938,7 @@ async function awardDto(award: TenderRow, session: ClientSession): Promise<Procu
 }
 
 async function automaticIssueEnabled(award: TenderRow, proposal: TenderRow, session: ClientSession): Promise<boolean> {
-  if (award.autoIssueOnApproval !== true || [2, 3].includes(proposal.preparationSource?.workflowVersion ?? 0)) return false;
+  if (proposal.approvalRoute === "client" || award.autoIssueOnApproval !== true || [2, 3].includes(proposal.preparationSource?.workflowVersion ?? 0)) return false;
   const project = await ProjectModel.findById(award.projectId).select({ estimationWorkflowVersion: 1 }).session(session).lean();
   // Recheck the current project on decision replays too: an older stored true
   // flag cannot turn collaborative internal approval into automatic issuance.
@@ -854,6 +950,8 @@ export async function assertProposalFresh(award: TenderRow, proposal: TenderRow,
   const enquiry = await getBasketEnquiry(String(award.projectId), String(award.mainBasketId), String(award.enquiryId), session);
   const current = await prepareAward(enquiry, String(proposal.bidId), Number(proposal.advanceBasisPoints),
     null, session);
+  if ((proposal.approvalRoute ?? "internal") !== current.preview.approvalRoute)
+    tenderConflict("PROCUREMENT_BASKET_REVISION_REQUIRED", "Save a fresh proposal for Client-only PMC approval.");
   const approvers = await resolveBasketProjectApprovers(String(award.projectId), current.preparation.estimateSource.estimateId,
     proposal.requiredSlots, session, true);
   assertBasketFrozenApprovers(proposal, approvers);
@@ -873,8 +971,8 @@ export async function assertProposalFresh(award: TenderRow, proposal: TenderRow,
     String(current.bid.bidDigest) !== proposal.bidDigest ||
     String(current.kpiAssessment._id) !== String(proposal.officialKpiAssessmentId) ||
     Number(current.kpiAssessment.revision) !== Number(proposal.officialKpiAssessmentRevision) ||
-    current.preparation.approvedEstimatePaise !== Number(proposal.approvedEstimatePaise) ||
-    current.preparation.committedPaise !== Number(proposal.committedNetPaise) ||
+    (current.preview.approvalRoute !== "client" && (current.preparation.approvedEstimatePaise !== Number(proposal.approvedEstimatePaise) ||
+      current.preparation.committedPaise !== Number(proposal.committedNetPaise))) ||
     (current.preview.budgetOverrideRequired || retainedBudgetOverride) !== proposal.budgetOverrideRequired)
     tenderConflict("PROCUREMENT_BASKET_PROPOSAL_STALE", "The BOQ, bid, KPI, budget or project approver changed. Revise and resubmit this award.");
 }
@@ -889,13 +987,14 @@ async function proposalApprovers(award: TenderRow, proposal: TenderRow, session:
 }
 
 async function activeRole(actorId: string, role: string, session: ClientSession): Promise<boolean> {
-  return !!await UserModel.exists({ _id: actorId, role, active: true }).session(session);
+  return !!await UserModel.exists({ _id: actorId, role, active: true, deletedAt: null }).session(session);
 }
 async function requireActiveActor(actor: PublicUser, session: ClientSession): Promise<void> {
   if (!await activeRole(actor.id, actor.role, session)) throw new ApiError(403, "FORBIDDEN", "Your account cannot review this work order.");
 }
 
 function actorSlot(actor: PublicUser, approvers: BasketProjectApprovers, proposal: TenderRow): string | null {
+  if (proposal.approvalRoute === "client") return actor.role === "client" && approvers.assignedClient?.id === actor.id && proposal.clientId === actor.id ? "client" : null;
   if (actor.role === "site_manager" && approvers.assignedSiteManager?.id === actor.id && proposal.programManagerId === actor.id) return "program_manager";
   if (actor.role === "designer" && approvers.assignedDesigner?.id === actor.id && proposal.designerId === actor.id) return "designer";
   if (actor.role === "procurement") return "procurement";
@@ -921,4 +1020,30 @@ async function assertAwardDesignRequirements(award: TenderRow, session: ClientSe
   if (!boq) tenderConflict("PROCUREMENT_BASKET_BOQ_UNAVAILABLE", "The award's source BOQ is unavailable.");
   await assertDesignRequirementsPoAllowed(String(award.projectId),
     (boq.lines as ProcurementBasketBoqLine[]).map(line => line.sourceLineItemKey), session);
+}
+
+async function requireClientProject(actor: PublicUser, projectId: string, session: ClientSession): Promise<void> {
+  await requireActiveActor(actor, session);
+  const project = actor.role === "client" ? await ProjectModel.exists({ _id: projectId, clientId: actor.id,
+    ...procurementPreparationProjectFilter() }).session(session) : null;
+  if (!project) throw new ApiError(404, "PROCUREMENT_BASKET_AWARD_NOT_FOUND", "This award is unavailable.");
+}
+
+function awardInductionBlocker(vendor: WorkOrderVendorInduction): { code: string; message: string } | null {
+  return vendor.status === "approved" ? null : { code: VENDOR_AWARD_INDUCTION_REQUIRED, message: vendorAwardInductionBlocker(vendor) };
+}
+
+async function clientAwardDto(dto: ProcurementBasketAwardDto, session: ClientSession): Promise<PmcClientAwardDto> {
+  const { approvalRoute, clientId, revision, proposalDigest, vendorId, vendorName, totals, terms, lineTerms,
+    advanceBasisPoints, milestones } = dto.proposal;
+  return { scopeLines: await readAwardScopeLines(dto.projectId, dto.id, dto.proposalRevisionId, session),
+    issuedPurchaseOrderId: dto.issuedPurchaseOrderId,
+    id: dto.id, projectId: dto.projectId, version: dto.version, status: dto.status,
+    proposalRevisionId: dto.proposalRevisionId, requiresRevision: dto.requiresRevision,
+    inductionStatus: dto.vendorInduction?.[0]?.status ?? null, approvalBlocker: dto.approvalBlocker,
+    canApprove: dto.status === "pending_approvals" && !dto.requiresRevision && !dto.approvalBlocker && !dto.approvals.some(row => row.slot === "client"),
+    canDecide: dto.status === "pending_approvals" && !dto.requiresRevision && !dto.approvals.some(row => row.slot === "client"),
+    proposal: { approvalRoute, clientId, revision, proposalDigest, vendorId, vendorName, totals, terms,
+      lineTerms, advanceBasisPoints, milestones }, lines: dto.lines,
+    approvals: dto.approvals.filter(row => row.slot === "client") };
 }

@@ -1,0 +1,113 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, expect, it, vi } from "vitest";
+import { renderWithQuery } from "../../test/render";
+import { server } from "../../test/server";
+import { VendorPaymentChecks } from "./VendorPaymentChecks";
+import type { VendorPaymentCheck } from "./vendorPaymentChecksApi";
+const auth = vi.hoisted(() => ({ id: "actor", vendorId: "vendor-one", permissions: ["vendor.payments.read", "vendor.payments.acknowledge", "pmc.payments.acknowledge"] }));
+vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: auth.id, vendorId: auth.vendorId, role: "vendor" }, authorization: { role: "vendor", permissions: auth.permissions } }) }));
+const base: VendorPaymentCheck = { id: "transaction-one", source: "lisno", payer: "lisno", projectId: "project-one", projectName: "Oak home", orderId: "order-one", orderNumber: "PO-1", vendorId: "vendor-one", amountPaise: 123456, paidAt: "2026-12-06T10:00:00Z", recordedAt: "2026-12-06T11:00:00Z", method: "bank_transfer", reference: "BANK-001", milestones: [{ id: "advance", name: "Advance", amountPaise: 123456 }], status: "pending", acknowledgedAt: null, canAcknowledge: true, blockers: [], evidence: [], pmc: null };
+let rows: VendorPaymentCheck[];
+let queries: URL[];
+beforeEach(() => {
+  auth.id = "actor"; auth.vendorId = "vendor-one"; auth.permissions = ["vendor.payments.read", "vendor.payments.acknowledge", "pmc.payments.acknowledge"];
+  rows = [structuredClone(base)]; queries = [];
+  server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => { const url = new URL(request.url); queries.push(url); const status = url.searchParams.get("status"); const items = rows.filter(row => status === "all" || row.status === status); return HttpResponse.json({ data: { items, total: items.length, limit: 20, offset: 0 } }); }));
+});
+it("renders actual mixed payer amounts and requires explicit confirmation before acknowledging Lisno payment", async () => {
+  rows.push({ ...base, id: "receipt-two", projectName: "Pine home", source: "pmc", payer: "client", reference: "UPI-002", amountPaise: 987600, pmc: { requestId: "request-two", expectedVersion: 3, expectedRequestVersion: 7 } });
+  let posted: unknown;
+  server.use(http.post("/api/v1/vendor/payment-checks/transaction-one/acknowledge", async ({ request }) => { posted = await request.json(); rows[0] = { ...rows[0], status: "acknowledged", canAcknowledge: false, acknowledgedAt: "2026-12-07T10:00:00Z" }; return HttpResponse.json({ data: rows[0] }); }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  expect(await screen.findByText("Oak home")).toBeVisible(); expect(screen.getByText("Pine home")).toBeVisible();
+  expect(screen.getByText("Client")).toBeVisible(); expect(screen.getByText("Lisno")).toBeVisible();
+  expect(screen.getByText("₹1,234.56")).toBeVisible(); expect(screen.getByText("₹9,876.00")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Check payment BANK-001" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("button", { name: "Acknowledge payment received" })).toBeDisabled();
+  await user.click(dialog.getByRole("checkbox")); await user.click(dialog.getByRole("button", { name: "Acknowledge payment received" }));
+  expect(await screen.findByText("Payment receipt acknowledged.")).toBeVisible();
+  expect(posted).toEqual({ idempotencyKey: expect.any(String) });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Check payment BANK-001" })).not.toBeInTheDocument());
+  expect(queries.length).toBeGreaterThan(1);
+});
+it("dispatches PMC acknowledgements with approved source versions", async () => {
+  rows = [{ ...base, id: "receipt-two", source: "pmc", payer: "client", pmc: { requestId: "request-two", expectedVersion: 3, expectedRequestVersion: 7 } }];
+  let posted: unknown;
+  server.use(http.post("/api/v1/vendor/pmc-payments/receipts/receipt-two/acknowledge", async ({ request }) => { posted = await request.json(); rows = []; return HttpResponse.json({ data: {} }); }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "Check payment BANK-001" })); await user.click(screen.getByRole("checkbox")); await user.click(screen.getByRole("button", { name: "Acknowledge payment received" }));
+  await waitFor(() => expect(posted).toEqual({ expectedVersion: 3, expectedRequestVersion: 7, idempotencyKey: expect.any(String) }));
+});
+it("filters history server-side and hides actions for reversed or unavailable payments", async () => {
+  rows = [{ ...base, status: "reversed", canAcknowledge: false, blockers: [{ code: "reversed", message: "Payment reversed." }] }];
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  expect(await screen.findByText("Payment reversed.")).toBeVisible(); expect(screen.queryByRole("button", { name: /Check payment BANK/ })).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "pending"); expect(await screen.findByText("No payments awaiting acknowledgement.")).toBeVisible();
+  expect(queries.at(-1)?.searchParams.get("status")).toBe("pending"); expect(queries.at(-1)?.searchParams.get("offset")).toBe("0");
+});
+it("blocks acknowledgement and evidence after a failed background refresh", async () => {
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "Check payment BANK-001" })); await user.click(screen.getByRole("checkbox"));
+  server.use(http.get("/api/v1/vendor/payment-checks", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Payments unavailable" } }, { status: 503 })));
+  await user.click(screen.getByRole("button", { name: "Refresh payments" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Payments unavailable"); expect(screen.getByRole("button", { name: "Acknowledge payment received" })).toBeDisabled();
+});
+it("does not expose mismatched vendor data", async () => {
+  rows = [{ ...base, vendorId: "other-vendor" }]; renderWithQuery(<VendorPaymentChecks />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("not available to your account"); expect(screen.queryByText("Oak home")).not.toBeInTheDocument();
+});
+it("does not fetch without read access", async () => {
+  auth.permissions = []; renderWithQuery(<VendorPaymentChecks />); expect(screen.queryByRole("heading", { name: "Payment checks" })).not.toBeInTheDocument(); expect(queries).toHaveLength(0);
+});
+it("requires refresh and renewed confirmation after a stale acknowledgement conflict", async () => {
+  let writes = 0;
+  server.use(http.post("/api/v1/vendor/payment-checks/transaction-one/acknowledge", () => { writes++; return HttpResponse.json({ error: { code: "STALE", message: "Payment changed" } }, { status: 409 }); }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "Check payment BANK-001" })); await user.click(screen.getByRole("checkbox")); await user.click(screen.getByRole("button", { name: "Acknowledge payment received" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Payment changed");
+  expect(screen.getByRole("button", { name: "Acknowledge payment received" })).toBeDisabled(); expect(screen.getByRole("checkbox")).not.toBeChecked(); expect(writes).toBe(1);
+  rows = [{ ...base, status: "reversed", canAcknowledge: false }];
+  await user.click(screen.getByRole("button", { name: "Refresh payment" }));
+  expect(await screen.findByText(/This payment changed/)).toBeVisible(); expect(screen.getByRole("button", { name: "Acknowledge payment received" })).toBeDisabled();
+});
+it("keeps receipt evidence behind its authenticated endpoint and reports failed access", async () => {
+  rows[0].evidence = [{ id: "evidence-one", fileName: "bank-proof.png", mimeType: "image/png" }];
+  let evidenceReads = 0;
+  server.use(http.get("/api/v1/vendor/payment-checks/transaction-one/evidence/evidence-one/file", () => { evidenceReads++; return HttpResponse.json({ error: { code: "DENIED", message: "Receipt access denied" } }, { status: 403 }); }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByText("Transaction evidence (1)"));
+  await user.click(screen.getByRole("button", { name: "View bank-proof.png" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Receipt access denied"); expect(evidenceReads).toBe(1); expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});
+it("hides acknowledgement controls without the source-specific permission", async () => {
+  auth.permissions = ["vendor.payments.read", "pmc.payments.acknowledge"];
+  renderWithQuery(<VendorPaymentChecks />); await screen.findByText("Oak home");
+  expect(screen.queryByRole("button", { name: "Check payment BANK-001" })).not.toBeInTheDocument();
+});
+it("previews protected receipt bytes and revokes the object URL on close", async () => {
+  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:payment-receipt");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  rows[0].evidence = [{ id: "evidence-one", fileName: "bank-proof.png", mimeType: "image/png" }];
+  server.use(http.get("/api/v1/vendor/payment-checks/transaction-one/evidence/evidence-one/file", () => new HttpResponse(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } })));
+  try {
+    const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+    await user.click(await screen.findByText("Transaction evidence (1)")); await user.click(screen.getByRole("button", { name: "View bank-proof.png" }));
+    expect(await screen.findByRole("img", { name: "Receipt BANK-001" })).toHaveAttribute("src", "blob:payment-receipt");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close bank-proof.png" }));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:payment-receipt")); expect(create).toHaveBeenCalledOnce();
+  } finally { create.mockRestore(); revoke.mockRestore(); }
+});
+it("requests the next server page and resets pagination when the filter changes", async () => {
+  server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => {
+    const url = new URL(request.url); queries.push(url); const offset = Number(url.searchParams.get("offset"));
+    return HttpResponse.json({ data: { items: [{ ...base, projectName: offset ? "Second page home" : "First page home" }], total: 21, limit: 20, offset } });
+  }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await screen.findByText("First page home"); await user.click(screen.getByRole("button", { name: "Next payments" }));
+  expect(await screen.findByText("Second page home")).toBeVisible(); expect(queries.at(-1)?.searchParams.get("offset")).toBe("20");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "acknowledged"); await screen.findByText("First page home");
+  expect(queries.at(-1)?.searchParams.get("offset")).toBe("0"); expect(queries.at(-1)?.searchParams.get("status")).toBe("acknowledged");
+});

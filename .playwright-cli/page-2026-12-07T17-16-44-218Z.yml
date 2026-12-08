@@ -1,0 +1,41 @@
+- main [ref=e3]:
+  - region "Specifications" [ref=e5]:
+    - generic [ref=e6]:
+      - generic [ref=e7]:
+        - heading "Specifications" [level=3] [ref=e8]
+        - paragraph [ref=e9]: Configure the item, its Brands and concise work guidance.
+      - button "Add Specification" [ref=e10] [cursor=pointer]
+    - table "Configured Specifications" [ref=e15]:
+      - caption [ref=e16]: Configured Specifications
+      - rowgroup [ref=e17]:
+        - row [ref=e18]:
+          - columnheader "Item name" [ref=e19]
+          - columnheader "Brands" [ref=e20]
+          - columnheader "Brief description" [ref=e21]
+          - columnheader "Status" [ref=e22]
+          - columnheader "Actions" [ref=e23]
+      - rowgroup [ref=e25]:
+        - row [ref=e26]:
+          - 'rowheader "Edit Specification 1: Plywood" [ref=e27]':
+            - 'button "Edit Specification 1: Plywood" [ref=e28] [cursor=pointer]': Plywood
+          - cell "Example brand" [ref=e29]
+          - cell "Material guidance" [ref=e30]
+          - cell "Unsaved" [ref=e31]
+          - cell [ref=e33]:
+            - generic [ref=e34]:
+              - button "Edit Specification 1" [ref=e35] [cursor=pointer]:
+                - generic [ref=e36]: Edit
+              - 'button "Remove Specification 1: Plywood" [ref=e43] [cursor=pointer]':
+                - generic [ref=e44]: Remove
+        - row [ref=e51]:
+          - 'rowheader "Edit Specification 2: Hardware" [ref=e52]':
+            - 'button "Edit Specification 2: Hardware" [ref=e53] [cursor=pointer]': Hardware
+          - cell "Example brand" [ref=e54]
+          - cell "Not configured" [ref=e55]
+          - cell "Unsaved" [ref=e56]
+          - cell [ref=e58]:
+            - generic [ref=e59]:
+              - button "Edit Specification 2" [ref=e60] [cursor=pointer]:
+                - generic [ref=e61]: Edit
+              - 'button "Remove Specification 2: Hardware" [ref=e68] [cursor=pointer]':
+                - generic [ref=e69]: Remove

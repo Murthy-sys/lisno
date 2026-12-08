@@ -9,8 +9,8 @@ import { requireLifecycleProject, type LifecycleRow } from "./access.js";
 import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 export interface LifecycleDependencies { audit: AuditService; now?:()=>Date; }
 export const lcTransaction=<T>(work:(session:ClientSession)=>Promise<T>):Promise<T>=>mongoose.connection.transaction(work,{readConcern:{level:"snapshot"},writeConcern:{w:"majority"},readPreference:"primary"});
-export async function lcRunCommand<T>(deps:LifecycleDependencies,actor:PublicUser,projectId:string,input:LifecycleCommand,action:string,roles:readonly Role[],work:(session:ClientSession,project:LifecycleRow)=>Promise<T>,options:{allowCompleted?:boolean;entityId?:string;reason?:string|null;allowBeforeDesignSignoff?:true}={}):Promise<T>{
-  const digest=lcDigest({action,input});
+export async function lcRunCommand<T>(deps:LifecycleDependencies,actor:PublicUser,projectId:string,input:LifecycleCommand,action:string,roles:readonly Role[],work:(session:ClientSession,project:LifecycleRow)=>Promise<T>,options:{allowCompleted?:boolean;entityId?:string;reason?:string|null;allowBeforeDesignSignoff?:true;requestScope?:string}={}):Promise<T>{
+  const digest=lcDigest({action,input,...(options.requestScope ? { scope: options.requestScope } : {})});
   return lcTransaction(async session=>{
     const project=await requireLifecycleProject(actor,projectId,session,true,roles,options.allowCompleted);
     const prior=await ProcurementLifecycleCommandModel.findOne({projectId,actorId:actor.id,idempotencyKey:input.idempotencyKey}).session(session).lean();

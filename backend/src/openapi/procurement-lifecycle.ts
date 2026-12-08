@@ -4,7 +4,45 @@ const amount = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, 
 const version = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 };
 const digest = { type: "string", pattern: "^[a-f0-9]{64}$" };
 const envelope = { expectedVersion: version, sourceDigest: digest, idempotencyKey: { type: "string", pattern: "^[A-Za-z0-9_-]{8,128}$" } };
+const dateTime = { type: "string", format: "date-time" };
+const nullableDateTime = { ...dateTime, nullable: true };
+const verificationRole = { type: "string", enum: ["designer", "procurement", "site_manager", "super_admin"] };
+const verificationStage = { type: "string", enum: ["before_delivery", "after_delivery"] };
+const materialVerificationRoot = "/projects/:projectId/procurement-lifecycle/material-verifications";
+const issuedMaterialCheck = {
+  id, stage: verificationStage, orderId: id, orderRevisionId: id, orderNumber: id, lineId: id, materialItemId: id,
+  materialRevisionId: id, description: { type: "string" }, brandName: { type: "string", nullable: true },
+  roomName: { type: "string" }, issuedAt: dateTime, targetDate: { type: "string", nullable: true },
+  eligibleRoles: { type: "array", items: verificationRole, uniqueItems: true }
+};
 export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
+  MaterialVerificationCommand: { type: "object", additionalProperties: false,
+    required: ["expectedVersion", "sourceDigest", "idempotencyKey", "performedAt", "result", "remarks", "evidenceIds"],
+    properties: { ...envelope, performedAt: dateTime, result: { type: "string", enum: ["pass", "fail"] },
+      remarks: { type: "string" }, evidenceIds: { type: "array", items: id }, correctionReason: { type: "string" },
+      finding: { type: "object", required: ["ownerId", "dueAt"], additionalProperties: false, properties: { ownerId: id, dueAt: dateTime } } } },
+  MaterialVerificationResult: { type: "object", additionalProperties: false,
+    required: ["id", "check", "version", "actorId", "actorName", "actorRole", "performedAt", "recordedAt",
+      "result", "remarks", "evidenceIds", "deliveryRecordedAt", "late", "correctionOf", "correctionReason", "findingId"],
+    properties: { id, check: { type: "object", additionalProperties: false, required: Object.keys(issuedMaterialCheck), properties: issuedMaterialCheck },
+      version, actorId: id, actorName: { type: "string" }, actorRole: verificationRole, performedAt: dateTime, recordedAt: dateTime,
+      result: { type: "string", enum: ["pass", "fail"] }, remarks: { type: "string" }, evidenceIds: { type: "array", items: id },
+      deliveryRecordedAt: nullableDateTime, late: { type: "boolean" }, correctionOf: { ...id, nullable: true },
+      correctionReason: { type: "string", nullable: true }, findingId: { ...id, nullable: true } } },
+  MaterialVerificationPage: { type: "object", additionalProperties: false, required: ["projectId", "sourceDigest", "total", "limit", "offset", "items", "findingOwners"],
+    properties: { projectId: id, sourceDigest: digest, total: version, limit: version, offset: version,
+      findingOwners: { type: "array", items: { type: "object", required: ["id", "name", "role"], additionalProperties: false,
+        properties: { id, name: { type: "string" }, role: { type: "string" } } } },
+      items: { type: "array", items: { type: "object", additionalProperties: false,
+        required: [...Object.keys(issuedMaterialCheck), "deliveryRecordedAt", "version", "status", "late", "canRecord", "results"],
+        properties: { ...issuedMaterialCheck, deliveryRecordedAt: nullableDateTime, version,
+          status: { type: "string", enum: ["owners_required", "awaiting_delivery", "pending", "passed", "failed", "historical"] },
+          late: { type: "boolean" }, canRecord: { type: "boolean" }, results: { type: "array", items: ref("MaterialVerificationResult") } } } } } },
+  MaterialVerificationEvidenceUpload: { type: "object", additionalProperties: false,
+    properties: { mediaFiles: { type: "array", maxItems: 12, items: { type: "string", format: "binary" } },
+      file: { type: "string", format: "binary" } } },
+  MaterialVerificationEvidence: { type: "object", required: ["items"], additionalProperties: false,
+    properties: { items: { type: "array", items: { type: "object", additionalProperties: true } } } },
   ProcurementLifecycleCommand: { type: "object", required: ["expectedVersion", "sourceDigest", "idempotencyKey"], properties: {
     ...envelope, action: { type: "string" }, reason: { type: "string", minLength: 3, maxLength: 2000 },
     orderId: id, amountPaise: amount, transactionId: id, supersedesReconciliationId: { ...id, description: "For Finance/Admin append-only opening corrections, the current opening reconciliation ID. The original record remains immutable; correction evidence and reason are required." },
@@ -19,6 +57,8 @@ export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
     properties: { ...envelope, intervalDays: { type: "integer", enum: [2, 3] }, ownerId: id, reason: { type: "string", minLength: 3, maxLength: 2000 } } }
 };
 export const PROCUREMENT_LIFECYCLE_REQUESTS: Record<string, unknown> = {
+  [`POST ${materialVerificationRoot}/:checkId/results`]: { required: true, content: { "application/json": { schema: ref("MaterialVerificationCommand") } } },
+  [`POST ${materialVerificationRoot}/:checkId/evidence`]: { required: true, content: { "multipart/form-data": { schema: ref("MaterialVerificationEvidenceUpload") } } },
   "POST /procurement/projects/:projectId/lifecycle/setup": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/policy": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
   "POST /procurement/projects/:projectId/lifecycle/reviews/actions": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
@@ -53,6 +93,9 @@ export const PROCUREMENT_LIFECYCLE_REQUESTS: Record<string, unknown> = {
   "POST /procurement-lifecycle/notifications/:notificationId/read": { required: false, content: { "application/json": { schema: ref("ProcurementLifecycleNotificationRead") } } },
 };
 export const PROCUREMENT_LIFECYCLE_RESPONSES: Record<string, string> = {
+  [`GET ${materialVerificationRoot}`]: "MaterialVerificationPage",
+  [`POST ${materialVerificationRoot}/:checkId/results`]: "MaterialVerificationResult",
+  [`POST ${materialVerificationRoot}/:checkId/evidence`]: "MaterialVerificationEvidence",
   "GET /procurement/projects/:projectId/lifecycle": "ProcurementLifecycleView",
   "GET /procurement/projects/:projectId/lifecycle/reviews": "ProcurementLifecycleView",
   "GET /procurement/projects/:projectId/lifecycle/reviews/:roundId": "ProcurementLifecycleView",
@@ -107,6 +150,11 @@ export const PROCUREMENT_LIFECYCLE_RESPONSES: Record<string, string> = {
   "GET /admin/procurement-lifecycle/health": "ProcurementLifecycleView",
 };
 export const PROCUREMENT_LIFECYCLE_QUERIES: Record<string, unknown[]> = {
+  [`GET ${materialVerificationRoot}`]: [
+    { in: "query", name: "stage", schema: verificationStage },
+    { in: "query", name: "limit", schema: { type: "integer", minimum: 1, maximum: 100, default: 30 } },
+    { in: "query", name: "offset", schema: { type: "integer", minimum: 0, default: 0 } }
+  ],
   "GET /procurement/projects/:projectId/lifecycle/reviews": [{"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}}, {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
   "GET /procurement/projects/:projectId/lifecycle/inspections": [{"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}}, {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "default": 0}}],
   "GET /procurement/projects/:projectId/lifecycle/handover": [{"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}}, {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "default": 0}}],

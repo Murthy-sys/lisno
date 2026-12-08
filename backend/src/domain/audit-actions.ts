@@ -1,4 +1,5 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "vendor_payment.acknowledged",
   "sales_design_handoff_acknowledged",
   "material_selection_action_recorded",
   "procurement_lifecycle_action_recorded",
@@ -177,6 +178,10 @@ export const PROCUREMENT_AUDIT_ACTIONS = [
   "vendor_induction.delivery_failed",
   "vendor_induction.submitted",
   "vendor_induction.approved",
+  "vendor_induction.rejected",
+  "vendor_induction.banking_viewed",
+  "vendor_induction.attachment_viewed",
+  "vendor_induction.attachment_uploaded",
   "vendor_induction.changes_requested",
   "vendor_induction.reopened",
   "procurement_vendor_allocation_baseline_recorded",

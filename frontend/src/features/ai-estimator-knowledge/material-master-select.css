@@ -1,0 +1,33 @@
+.material-master-select {
+  min-inline-size: 0;
+}
+
+.material-master-select .search-combobox__popup [role="listbox"] {
+  max-block-size: min(18rem, 40vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.material-master-select__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+}
+
+.material-master-select > .ui-field__hint:empty {
+  display: none;
+}
+
+.material-master-select > .ui-field__hint > span {
+  display: block;
+}
+
+/* Keep the searchable list visibly recognizable as a dropdown. */
+.material-master-select .search-combobox input[role="combobox"] {
+  padding-inline-end: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='10' viewBox='0 0 14 10'%3E%3Cpath d='m2 2 5 5 5-5' fill='none' stroke='%23585c54' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right .8rem center;
+}

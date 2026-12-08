@@ -54,7 +54,11 @@ import { AiEstimatorKnowledgePriceVersionModel } from "./AiEstimatorKnowledgePri
 import { AiEstimatorKnowledgePriorityModel } from "./AiEstimatorKnowledgePriority.js";
 import { AiEstimatorKnowledgeQualityControlOptionModel } from "./AiEstimatorKnowledgeQualityControlOption.js";
 import { MaterialWorkbookImportModel } from "./MaterialWorkbookImport.js";
+import { AiEstimatorKnowledgeMaterialNameModel } from "./AiEstimatorKnowledgeMaterialName.js";
+import { MaterialConfigurationAttachmentModel } from "./MaterialConfigurationAttachment.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "./AiEstimatorKnowledgeMaterialSpecification.js";
+import { AiEstimatorKnowledgeSpecificationMasterModel } from "./AiEstimatorKnowledgeSpecificationMaster.js";
+import { AiEstimatorKnowledgeMaterialOptionModel } from "./AiEstimatorKnowledgeMaterialOption.js";
 import { AiEstimatorKnowledgeRevisionModel } from "./AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "./AiEstimatorKnowledgeSection.js";
 import { AiEstimatorKnowledgeSurfaceModel } from "./AiEstimatorKnowledgeSurface.js";
@@ -110,6 +114,10 @@ export async function initializeApplicationIndexes(): Promise<void> {
   await AiEstimatorKnowledgeMainLineModel.init();
   await AiEstimatorKnowledgeRevisionModel.init();
   await AiEstimatorKnowledgeMaterialSpecificationModel.init();
+  await AiEstimatorKnowledgeSpecificationMasterModel.init();
+  await AiEstimatorKnowledgeMaterialOptionModel.init();
+  await AiEstimatorKnowledgeMaterialNameModel.init();
+  await MaterialConfigurationAttachmentModel.init();
   await MaterialWorkbookImportModel.init();
   await MaterialVendorPriceModel.init();
   await AiEstimatorKnowledgeSectionModel.init();

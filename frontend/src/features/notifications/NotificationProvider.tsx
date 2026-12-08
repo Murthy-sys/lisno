@@ -46,7 +46,7 @@ export const useNotifications = () => useContext(NotificationsContext);
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const token = tokenStorage.get();
-  const enabled = auth.status === "authenticated" && Boolean(auth.user && token) && hasFrontendPermission(auth.authorization, "chat.read");
+  const enabled = auth.status === "authenticated" && Boolean(auth.user && token) && (hasFrontendPermission(auth.authorization, "notifications.read") || hasFrontendPermission(auth.authorization, "chat.read"));
   const identity = useMemo(() => crypto.randomUUID(), [auth.user?.id, enabled, token]);
   return <ProcurementNotificationProvider><BasketNotificationProvider><ExecutionNotificationProvider><NotificationSession key={identity} enabled={enabled} sessionToken={token}>{children}</NotificationSession></ExecutionNotificationProvider></BasketNotificationProvider></ProcurementNotificationProvider>;
 }

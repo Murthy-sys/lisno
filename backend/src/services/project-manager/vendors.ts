@@ -1,3 +1,4 @@
+import { resolvePmcOrderRouting } from "../pmc-client-payments/source.js";
 import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 import { readOrderPayments } from "../procurement-payments.service.js";
 import type { ClientSession } from "mongoose";
@@ -90,6 +91,10 @@ function allowedCertificationSlot(actor: PublicUser, row: PMRow, source: Certifi
 /** Lifecycle payments share the exact issued milestone and reviewer binding. */
 export { certificationSource as readPaymentCertificationSource };
 async function paymentFact(actor: PublicUser, projectId: string, orderId: string, milestoneId: string, session: ClientSession): Promise<string> {
+  const routing = await resolvePmcOrderRouting(projectId, orderId, session);
+  if (routing.hasPmc && routing.financeTotalPaise === 0) return "Client pays vendor directly; vendor acknowledgement required";
+  if (routing.mixed) return "Client pays PMC allocation directly; Lisno Finance pays the remaining allocation";
+  if (!routing.available) return "Payment routing needs reconciliation";
   if (!["procurement", "finance_head", "super_admin"].includes(actor.role)) return "Managed by Finance";
   const payment = await readOrderPayments(projectId, orderId, session);
   const milestone = payment.milestones.find(row => row.id === milestoneId);

@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../../api/client";
 import { Button } from "../../../components/ui/Button";
 import { refreshProcurementLifecycle } from "../procurementLifecycleQueries";
-import { lifecycleApi, lifecycleKeys, type LifecycleAudience, type LifecycleBlocker, type LifecycleEvidence, type LifecycleHistory, type LifecycleTab } from "./lifecycleApi";
+import { lifecycleApi, lifecycleKeys, materialVerificationApi, type LifecycleAudience, type LifecycleBlocker, type LifecycleEvidence, type LifecycleHistory, type LifecycleTab } from "./lifecycleApi";
 
 export interface LifecyclePanelProps { projectId: string; actorId: string; audience?: LifecycleAudience; disabled?: boolean; }
 export const lifecycleLabel = (value: string) => value.replaceAll("_", " ").replace(/^./u, text => text.toUpperCase());
@@ -71,11 +71,15 @@ export function ReasonAction({ label, disabled, onSubmit, pending, error, childr
 }
 export function EvidenceField({ projectId, audience = "procurement", entityId, purpose, value, onChange, disabled, existingNames }: LifecyclePanelProps & { entityId: string; purpose: LifecycleEvidence["purpose"]; value: string[]; onChange: (ids: string[]) => void; existingNames?: Record<string, string> }) {
   const [files, setFiles] = useState<LifecycleEvidence[]>([]); const [progress, setProgress] = useState(0); const input = useRef<HTMLInputElement>(null);
-  const upload = useMutation({ mutationFn: (selection: File[]) => lifecycleApi(projectId, audience).upload(entityId, purpose, selection, setProgress), onSuccess: records => {
+  const upload = useMutation({ mutationFn: (selection: File[]) => purpose === "material_verification"
+    ? materialVerificationApi(projectId).upload(entityId, selection, setProgress)
+    : lifecycleApi(projectId, audience).upload(entityId, purpose, selection, setProgress), onSuccess: records => {
     setFiles(current => [...current, ...records]); onChange([...new Set([...value, ...records.map(record => record.id)])]); if (input.current) input.current.value = "";
   } });
   const download = useMutation({ mutationFn: async (id: string) => {
-    const result = await lifecycleApi(projectId, audience).evidence(id); const url = URL.createObjectURL(result.blob); const link = document.createElement("a"); link.href = url; link.download = result.filename ?? "Procurement evidence"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const result = await (purpose === "material_verification"
+      ? materialVerificationApi(projectId).evidence(entityId, id)
+      : lifecycleApi(projectId, audience).evidence(id)); const url = URL.createObjectURL(result.blob); const link = document.createElement("a"); link.href = url; link.download = result.filename ?? "Procurement evidence"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   } });
   return <div className="lc-evidence"><label>Evidence files<input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf" disabled={disabled || upload.isPending} onChange={event => { const selection = Array.from(event.target.files ?? []); if (selection.length) upload.mutate(selection); }} /></label><p className="lc-muted">Photos, videos and one PDF per upload. Files stay private to this project.</p>
     {upload.isPending ? <p role="status">Uploading evidence: {progress}%</p> : null}<MutationNotice error={upload.error ?? download.error} />

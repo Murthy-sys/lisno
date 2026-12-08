@@ -38,7 +38,7 @@ export function createNotificationEmailDispatcher(options: {
         }));
       };
       const notificationType = row.type;
-      if (notificationType === "estimate.change.requested" || notificationType === "material.signoff.updated") { await finish("disabled"); continue; }
+      if (notificationType === "estimate.change.requested" || notificationType === "material.signoff.updated" || notificationType === "pmc.payment.updated" || notificationType === "pmc.award.updated") { await finish("disabled"); continue; }
       if (row.email.attempts > maxAttempts) { await finish("failed", "DELIVERY_ATTEMPTS_EXHAUSTED"); continue; }
       if (options.mailer.deliveryKind === "disabled") { await finish("disabled", "EMAIL_DISABLED"); continue; }
       const mailer = options.mailer;

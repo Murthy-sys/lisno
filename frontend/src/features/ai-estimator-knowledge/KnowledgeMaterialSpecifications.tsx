@@ -2,14 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import type {
   MaterialSpecificationCommand, MaterialSpecificationDefinition, MaterialSpecificationField,
-  MaterialSpecificationFieldKind, MaterialSpecificationList, MaterialSpecificationValues
+  MaterialSpecificationFieldKind, MaterialSpecificationList, MaterialSpecificationValue, MaterialSpecificationValues
 } from "../../../../shared/knowledge/materialConfigurationEngine";
 import { ApiError } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Checkbox, Field, Input, Select } from "../../components/ui/Field";
 import { InlineMessage } from "../../components/ui/InlineMessage";
+import { MaterialAttachmentField, type MaterialDetailsDataSource } from "./KnowledgeMaterialDetails";
 import { knowledgeQueryKeys } from "./knowledgeQueryKeys";
+import { materialMasterKeys } from "./materialMasterApi";
 
 export interface MaterialSpecificationDataSource {
   readonly queryKey: (id: string) => readonly unknown[];
@@ -42,22 +44,43 @@ function scaledDecimal(value: string) {
   return BigInt(whole + fraction.padEnd(18, "0"));
 }
 
+export function materialSpecificationDefaults(definition: MaterialSpecificationDefinition | undefined): MaterialSpecificationValues["values"] {
+  return Object.fromEntries(definition?.fields.flatMap(field =>
+    field.active !== false && field.defaultValue !== undefined ? [[field.id, field.defaultValue]] : []) ?? []);
+}
+
 export function validateMaterialSpecifications(definition: MaterialSpecificationDefinition, values: MaterialSpecificationValues["values"]) {
   const fieldErrors: Record<string, string> = {};
-  const validated: Record<string, string | boolean> = {};
+  const validated: Record<string, MaterialSpecificationValue> = {};
   for (const field of definition.fields) {
+    if (field.active === false) continue;
     const value = values[field.id];
     const clean = typeof value === "string" ? value.trim() : value;
-    if (clean === "" || clean === undefined) {
+    if (clean === "" || clean === undefined || Array.isArray(clean) && !clean.length) {
       if (field.required) fieldErrors[field.id] = `Enter ${field.label}.`;
+      else if (field.defaultValue !== undefined && value !== undefined) validated[field.id] = clean as "" | readonly string[];
       continue;
     }
-    if (field.kind === "decimal") {
+    if (field.kind === "decimal" || field.kind === "measurement") {
       const number = typeof clean === "string" ? canonicalMaterialDecimal(clean) : undefined;
       if (number === undefined) fieldErrors[field.id] = "Enter a nonnegative decimal with up to 18 decimal places.";
+      else if ((number.split(".")[1]?.length ?? 0) > (field.decimalPrecision ?? 18)) fieldErrors[field.id] = `Enter no more than ${field.decimalPrecision} decimal places.`;
       else if (field.minimum !== undefined && scaledDecimal(number) < scaledDecimal(field.minimum)) fieldErrors[field.id] = `Enter a value of at least ${field.minimum}.`;
       else if (field.maximum !== undefined && scaledDecimal(number) > scaledDecimal(field.maximum)) fieldErrors[field.id] = `Enter a value of at most ${field.maximum}.`;
       else validated[field.id] = number;
+    } else if (field.kind === "multi_choice" && (!Array.isArray(clean) ||
+      new Set(clean).size !== clean.length || !field.allowCustomValues && clean.some(value => !field.choices?.some(choice => choice.id === value)))) {
+      fieldErrors[field.id] = "Choose listed options.";
+    } else if (field.kind === "choice" && (typeof clean !== "string" || !field.allowCustomValues && !field.choices?.some(choice => choice.id === clean))) {
+      fieldErrors[field.id] = "Choose a listed option.";
+    } else if (field.kind === "text" && typeof clean === "string" && (clean.length < (field.minimumLength ?? 0) ||
+      clean.length > (field.maximumLength ?? 4000) || field.pattern && !new RegExp(field.pattern, "u").test(clean))) {
+      fieldErrors[field.id] = `Enter ${field.label} in the configured format.`;
+    } else if (field.kind === "date" && (typeof clean !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(clean)
+      || Number.isNaN(Date.parse(clean)) || new Date(clean).toISOString().slice(0, 10) !== clean)) {
+      fieldErrors[field.id] = "Enter a valid date.";
+    } else if (field.kind === "boolean" && typeof clean !== "boolean" || ["text", "file"].includes(field.kind) && typeof clean !== "string") {
+      fieldErrors[field.id] = `Enter a valid value for ${field.label}.`;
     } else {
       validated[field.id] = clean;
     }
@@ -65,41 +88,104 @@ export function validateMaterialSpecifications(definition: MaterialSpecification
   return { fieldErrors, specification: { definitionId: definition.id, values: validated } };
 }
 
-export function MaterialSpecificationFields({ definition, values, errors, disabled, label = "Specifications", onChange }: {
+function CustomSpecificationChoices({ field, value, onChange }: {
+  field: MaterialSpecificationField; value: MaterialSpecificationValue | undefined; onChange: (value: MaterialSpecificationValue) => void;
+}) {
+  const id = useId();
+  const [custom, setCustom] = useState("");
+  const selected = Array.isArray(value) ? value as readonly string[] : [];
+  const extras = selected.filter(item => !field.choices?.some(choice => choice.id === item));
+  const newValue = custom.trim();
+  return <div>
+    <Field id={id} label="Custom value">{props => <Input {...props} maxLength={200} value={custom}
+      onChange={event => setCustom(event.target.value)} />}</Field>
+    <Button type="button" variant="quiet" disabled={!newValue || selected.includes(newValue)}
+      onClick={() => { onChange([...selected, newValue]); setCustom(""); }}>Add value</Button>
+    {extras.map(item => <Button type="button" key={item} variant="quiet" aria-label={`Remove ${item}`}
+      onClick={() => onChange(selected.filter(entry => entry !== item))}>{item} · Remove</Button>)}
+  </div>;
+}
+
+export function MaterialSpecificationFields({ definition, values, errors, disabled, label = "Specifications", attachmentSource, mainLineId, onUploading, onChange }: {
   definition: MaterialSpecificationDefinition;
   values: MaterialSpecificationValues["values"];
   errors: Readonly<Record<string, string>>;
   disabled: boolean;
   label?: string;
-  onChange: (fieldId: string, value: string | boolean) => void;
+  attachmentSource?: MaterialDetailsDataSource;
+  mainLineId?: string;
+  onUploading?: (delta: number) => void;
+  onChange: (fieldId: string, value: MaterialSpecificationValue) => void;
 }) {
   const id = useId();
-  if (!definition.fields.length) return null;
+  const visible = definition.fields.filter(field => field.active !== false)
+    .map((field, index) => ({ field, index })).sort((a, b) => (a.field.groupOrder ?? 0) - (b.field.groupOrder ?? 0) ||
+      (a.field.displayOrder ?? a.index) - (b.field.displayOrder ?? b.index));
+  if (!visible.length) return null;
+  const groups = new Map<string, typeof visible>();
+  for (const entry of visible) {
+    const name = entry.field.groupLabel ?? "";
+    const group = groups.get(name) ?? [];
+    group.push(entry);
+    groups.set(name, group);
+  }
   return <fieldset className="knowledge-material-specifications" disabled={disabled}>
     <legend>{label} · Version {definition.revisionNumber}</legend>
-    <div className="knowledge-material-grid">
-      {definition.fields.map(field => {
+    {[...groups].map(([group, entries]) => <div key={group || "ungrouped"}>
+      {group && <h4>{group}</h4>}
+      <div className="knowledge-material-grid">
+      {entries.map(({ field }) => {
         const value = values[field.id];
         const limits = [field.minimum !== undefined ? `Minimum ${field.minimum}` : "", field.maximum !== undefined ? `Maximum ${field.maximum}` : ""].filter(Boolean).join(" · ");
+        if (field.kind === "file") return attachmentSource && mainLineId
+          ? <div key={field.id}><MaterialAttachmentField source={attachmentSource} mainLineId={mainLineId}
+              value={typeof value === "string" ? value : undefined} change={next => onChange(field.id, next ?? "")}
+              label={field.label} disabled={disabled} onUploading={onUploading} />
+              {errors[field.id] && <p role="alert">{errors[field.id]}</p>}
+            </div>
+          : <p key={field.id}>{field.label} requires an uploaded file.</p>;
+        if (field.kind === "multi_choice") return <fieldset key={field.id} className="knowledge-material-choice">
+          <legend>{field.label}{field.required ? " (required)" : ""}</legend>
+          {field.helpText && <p>{field.helpText}</p>}
+          <div>{field.choices?.map(choice => <label key={choice.id}><Checkbox
+            checked={Array.isArray(value) && value.includes(choice.id)} onChange={event => {
+              const previous = Array.isArray(value) ? value as readonly string[] : [];
+              onChange(field.id, event.target.checked ? [...previous, choice.id] : previous.filter(id => id !== choice.id));
+            }} />{choice.label}</label>)}</div>
+          {field.allowCustomValues && <CustomSpecificationChoices field={field} value={value} onChange={next => onChange(field.id, next)} />}
+          {errors[field.id] && <p role="alert">{errors[field.id]}</p>}
+        </fieldset>;
         return <Field key={field.id} id={`${id}-${field.id}`} label={field.unit ? `${field.label} (${field.unit})` : field.label}
-          hint={limits || undefined} required={field.required} error={errors[field.id]}>{props => {
+          hint={[field.helpText, limits].filter(Boolean).join(" · ") || undefined} required={field.required} error={errors[field.id]}>{props => {
           if (field.kind === "boolean") return <Select {...props} value={typeof value === "boolean" ? String(value) : ""} onChange={event => {
             const next = event.target.value;
             onChange(field.id, next === "" ? "" : next === "true");
           }}><option value="">Select answer</option><option value="true">Yes</option><option value="false">No</option></Select>;
+          if (field.kind === "choice" && field.allowCustomValues) return <>
+            <Input {...props} list={`${id}-${field.id}-choices`} value={typeof value === "string" ? value : ""}
+              onChange={event => onChange(field.id, event.target.value)} />
+            <datalist id={`${id}-${field.id}-choices`}>
+              {field.choices?.map(choice => <option key={choice.id} value={choice.id} label={choice.label} />)}
+            </datalist>
+          </>;
           if (field.kind === "choice") return <Select {...props} value={typeof value === "string" ? value : ""} onChange={event => onChange(field.id, event.target.value)}>
             <option value="">Select option</option>
             {field.choices?.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           </Select>;
-          return <Input {...props} inputMode={field.kind === "decimal" ? "decimal" : undefined}
-            value={typeof value === "string" ? value : ""} maxLength={field.kind === "decimal" ? 64 : 4000} onChange={event => onChange(field.id, event.target.value)} />;
+          const numeric = field.kind === "decimal" || field.kind === "measurement";
+          return <Input {...props} type={field.kind === "date" ? "date" : "text"} inputMode={numeric ? "decimal" : undefined}
+            value={typeof value === "string" ? value : ""} maxLength={numeric ? 64 : field.maximumLength ?? 4000} onChange={event => onChange(field.id, event.target.value)} />;
         }}</Field>;
       })}
-    </div>
+      </div>
+    </div>)}
   </fieldset>;
 }
 
-const kinds: Record<MaterialSpecificationFieldKind, string> = { text: "Text", decimal: "Decimal", choice: "Choice", boolean: "Yes / no" };
+const kinds: Record<MaterialSpecificationFieldKind, string> = {
+  text: "Text", decimal: "Number", choice: "Dropdown", multi_choice: "Multi-select",
+  boolean: "Yes / no", date: "Date", measurement: "Measurement", file: "File"
+};
 const newField = (): MaterialSpecificationField => ({ id: crypto.randomUUID(), label: "", required: false, kind: "text" });
 const newChoice = () => ({ id: crypto.randomUUID(), label: "" });
 
@@ -110,14 +196,17 @@ export function MaterialSpecificationFieldList({ fields }: { fields: readonly Ma
   </li>)}</ul>;
 }
 
-export function MaterialSpecificationManager({ source, typeId, typeName, onClose }: {
+export function MaterialSpecificationManager({ source, typeId, typeName, categories = [], categoryId, onClose }: {
   source: MaterialSpecificationDataSource;
   typeId: string;
   typeName: string;
+  categories?: readonly { id: string; name: string }[];
+  categoryId?: string;
   onClose: () => void;
 }) {
   const result = useMaterialSpecifications(source, typeId);
-  const definitions = result.data?.items ?? [];
+  const [scope, setScope] = useState(categoryId ?? "");
+  const definitions = (result.data?.items ?? []).filter(definition => (definition.categoryId ?? "") === scope);
   const draft = definitions.find(definition => definition.status === "draft");
   const active = definitions.find(definition => definition.status === "active");
   const history = [...definitions].sort((a, b) => b.revisionNumber - a.revisionNumber);
@@ -140,7 +229,10 @@ export function MaterialSpecificationManager({ source, typeId, typeName, onClose
   const rename = useMutation({
     mutationFn: ({ expectedName, name }: { expectedName: string; name: string }) => source.rename!(typeId, expectedName, name.trim()),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
+        client.invalidateQueries({ queryKey: materialMasterKeys.all })
+      ]);
       setRenameDraft(null);
       setAnnouncement("Material type renamed.");
     }
@@ -165,18 +257,22 @@ export function MaterialSpecificationManager({ source, typeId, typeName, onClose
   function saveDraft() {
     const cleaned = fields.map(field => ({
       id: field.id, label: field.label.trim(), kind: field.kind, required: field.required,
-      ...(field.kind === "decimal" ? {
+      ...(field.helpText?.trim() ? { helpText: field.helpText.trim() } : {}),
+      ...(field.displayOrder !== undefined ? { displayOrder: field.displayOrder } : {}),
+      ...(field.active !== undefined ? { active: field.active } : {}),
+      ...(field.scope ? { scope: field.scope } : {}),
+      ...(field.kind === "decimal" || field.kind === "measurement" ? {
         ...(field.unit?.trim() ? { unit: field.unit.trim() } : {}),
         ...(field.minimum?.trim() ? { minimum: canonicalMaterialDecimal(field.minimum.trim()) ?? field.minimum.trim() } : {}),
         ...(field.maximum?.trim() ? { maximum: canonicalMaterialDecimal(field.maximum.trim()) ?? field.maximum.trim() } : {})
       } : {}),
-      ...(field.kind === "choice" ? { choices: field.choices?.map(choice => ({ ...choice, label: choice.label.trim() })) ?? [] } : {})
+      ...(["choice", "multi_choice"].includes(field.kind) ? { choices: field.choices?.map(choice => ({ ...choice, label: choice.label.trim() })) ?? [] } : {})
     }));
-    if (cleaned.some(field => !field.label || (field.kind === "choice" && (!field.choices?.length || field.choices.some(choice => !choice.label))))) {
+    if (cleaned.some(field => !field.label || (["choice", "multi_choice"].includes(field.kind) && (!field.choices?.length || field.choices.some(choice => !choice.label))))) {
       setValidationError("Enter a field label and a label for every choice.");
       return;
     }
-    send({ action: "save_draft", expectedVersion: editing?.expectedVersion ?? draft?.version ?? 0, fields: cleaned });
+    send({ action: "save_draft", ...(scope ? { categoryId: scope } : {}), expectedVersion: editing?.expectedVersion ?? draft?.version ?? 0, fields: cleaned });
   }
   function requestClose() {
     if (changed || nameChanged) setConfirmClose(true);
@@ -206,6 +302,11 @@ export function MaterialSpecificationManager({ source, typeId, typeName, onClose
           onClick={() => { if (renameDraft) rename.mutate(renameDraft); }}>Rename type</Button>
       </div>}
       {result.data && !result.isError && <>
+        {categories.length > 0 && <Field id={`${id}-category`} label="Applicable category">{props => <Select {...props}
+          value={scope} disabled={busy || changed} onChange={event => { setScope(event.target.value); setValidationError(null); }}>
+          <option value="">Default for this material type</option>
+          {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+        </Select>}</Field>}
         {active && <section className="knowledge-material-specification-summary" aria-labelledby={`${id}-active`}>
           <h3 id={`${id}-active`}>Active specification · Version {active.revisionNumber}</h3>
           <MaterialSpecificationFieldList fields={active.fields} />
@@ -221,12 +322,22 @@ export function MaterialSpecificationManager({ source, typeId, typeName, onClose
               <Field id={`${uid}-kind`} label="Field type">{props => <Select {...props} value={field.kind} onChange={event => changeField(field.id, { kind: event.target.value as MaterialSpecificationFieldKind })}>
                 {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </Select>}</Field>
-              {field.kind === "decimal" && <>
+              <Field id={`${uid}-help`} label="Help text">{props => <Input {...props} value={field.helpText ?? ""}
+                onChange={event => changeField(field.id, { helpText: event.target.value })} />}</Field>
+              <Field id={`${uid}-scope`} label="Applies to">{props => <Select {...props} value={field.scope ?? "material"}
+                onChange={event => changeField(field.id, { scope: event.target.value === "brand" ? "brand" : "material" })}>
+                <option value="material">Material</option><option value="brand">Brand</option>
+              </Select>}</Field>
+              <Field id={`${uid}-order`} label="Display order">{props => <Input {...props} type="number" min={0} step={1}
+                value={field.displayOrder ?? ""} onChange={event => changeField(field.id, {
+                  displayOrder: event.target.value ? Number(event.target.value) : undefined
+                })} />}</Field>
+              {(field.kind === "decimal" || field.kind === "measurement") && <>
                 <Field id={`${uid}-unit`} label="Unit">{props => <Input {...props} value={field.unit ?? ""} onChange={event => changeField(field.id, { unit: event.target.value })} />}</Field>
                 <Field id={`${uid}-min`} label="Minimum">{props => <Input {...props} inputMode="decimal" value={field.minimum ?? ""} onChange={event => changeField(field.id, { minimum: event.target.value })} />}</Field>
                 <Field id={`${uid}-max`} label="Maximum">{props => <Input {...props} inputMode="decimal" value={field.maximum ?? ""} onChange={event => changeField(field.id, { maximum: event.target.value })} />}</Field>
               </>}
-              {field.kind === "choice" && <div>
+              {["choice", "multi_choice"].includes(field.kind) && <div>
                 {field.choices?.map((choice, choiceIndex) => <div className="knowledge-material-actions" key={choice.id}>
                   <Field id={`${uid}-${choice.id}`} label={`Choice ${choiceIndex + 1}`} required>{props => <Input {...props} value={choice.label} onChange={event => changeField(field.id, { choices: field.choices?.map(candidate => candidate.id === choice.id ? { ...candidate, label: event.target.value } : candidate) })} />}</Field>
                   <Button variant="quiet" aria-label={`Remove choice ${choiceIndex + 1} from field ${index + 1}`} onClick={() => changeField(field.id, { choices: field.choices?.filter(candidate => candidate.id !== choice.id) })}>Remove</Button>
@@ -235,6 +346,7 @@ export function MaterialSpecificationManager({ source, typeId, typeName, onClose
               </div>}
             </div>
             <div className="knowledge-material-actions">
+              <label><Checkbox checked={field.active !== false} onChange={event => changeField(field.id, { active: event.target.checked })} /> Active</label>
               <label><Checkbox checked={field.required} onChange={event => changeField(field.id, { required: event.target.checked })} /> Required</label>
               <Button variant="quiet" aria-label={`Remove field ${index + 1}`} onClick={() => changeFields(fields.filter(candidate => candidate.id !== field.id))}>Remove field</Button>
             </div>
@@ -278,7 +390,10 @@ export function SavedMaterialSpecifications({ source, typeId, specification }: {
     {!Object.keys(specification.values).length ? <div><dt>Specification values</dt><dd>No specification values saved for this item.</dd></div> : definition.fields.map(field => {
       const value = specification.values[field.id];
       const display = value === undefined ? "Not set" : typeof value === "boolean" ? (value ? "Yes" : "No") :
-        field.kind === "choice" ? field.choices?.find(choice => choice.id === value)?.label ?? "Choice unavailable" : `${value}${field.unit ? ` ${field.unit}` : ""}`;
+        field.kind === "choice" ? field.choices?.find(choice => choice.id === value)?.label ?? (field.allowCustomValues ? value : "Choice unavailable")
+        : field.kind === "multi_choice" && Array.isArray(value) ? value.map(id =>
+          field.choices?.find(choice => choice.id === id)?.label ?? (field.allowCustomValues ? id : "Choice unavailable")).join(", ")
+        : field.kind === "file" ? "File attached" : `${value}${field.unit ? ` ${field.unit}` : ""}`;
       return <div key={field.id}><dt>{field.label}</dt><dd>{display}</dd></div>;
     })}
   </>;

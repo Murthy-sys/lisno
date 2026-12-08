@@ -1,0 +1,2 @@
+[      48ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[     411ms] The requested module '/.induction-qa/auth.ts' does not provide an export named 'AuthProvider'

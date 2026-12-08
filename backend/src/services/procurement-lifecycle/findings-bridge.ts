@@ -6,6 +6,8 @@ import { ProcurementFindingModel } from "../../models/ProcurementFinding.js";
 import { ProcurementLifecycleEvidenceModel } from "../../models/ProcurementLifecycleEvidence.js";
 import type { FileStorage } from "../../storage/storage.js";
 import { createWorkflowEvidenceStorage } from "../workflow-evidence-storage.js";
+import { MATERIAL_VERIFICATION_ROLES } from "../../domain/material-verification.js";
+import { assertMaterialVerificationEvidenceScope } from "./material-verification-source.js";
 import { handoverEvidenceEntityId } from "../procurement-handover.service.js";
 import type { PublicUser } from "../auth.service.js";
 import { requireProjectSnagOwner } from "../project-manager/client.js";
@@ -13,11 +15,13 @@ import { pmRecord } from "../project-manager/common.js";
 import { requireLifecycleProject } from "./access.js";
 import { readLifecycleSource } from "./source.js";
 import { lcTransaction, type LifecycleDependencies } from "./transaction.js";
-interface FindingInput {actor:PublicUser;projectId:string;findingId:string;sourceItem:LifecycleItem|null;title:string;note:string;ownerId:string;dueAt:string;evidenceIds:string[];origin:{kind:"handover"|"inspection"|"urgent";entityId:string;checkId?:string};}
+interface FindingInput {actor:PublicUser;projectId:string;findingId:string;sourceItem:LifecycleItem|null;title:string;note:string;ownerId:string;dueAt:string;evidenceIds:string[];origin:{kind:"handover"|"inspection"|"urgent"|"material_verification";entityId:string;checkId?:string};}
 export function createLifecycleFindingBridge(deps:LifecycleDependencies){
   return async(input:FindingInput,session:ClientSession):Promise<{snagId:string}>=>{
     const {actor,projectId}=input;
-    const project=await requireLifecycleProject(actor,projectId,session,true,["procurement"]);
+    const materialVerification = input.origin.kind === "material_verification";
+    const project=await requireLifecycleProject(actor,projectId,session,true,materialVerification ? MATERIAL_VERIFICATION_ROLES : ["procurement"]);
+    if (materialVerification) await assertMaterialVerificationEvidenceScope(actor, projectId, input.origin.entityId, session, true);
     const owner=await requireProjectSnagOwner(project,input.ownerId,session);
     const source=await readLifecycleSource(projectId,session,true);
     const item=input.sourceItem?source.items.find(row=>row.id===input.sourceItem!.id):null;
@@ -39,9 +43,9 @@ export function createProcurementFindingEvidenceService(storage: FileStorage) {
     const snag = await ProjectSnagModel.findOne({ _id: snagId, projectId, procurementFindingId: { $type: "string" } }).session(session).lean();
     if (!snag) lcMissing();
     const finding = await ProcurementFindingModel.findOne({ _id: snag.procurementFindingId, projectId, snagId,
-      evidenceIds: evidenceId, "origin.kind": { $in: ["inspection", "handover", "urgent"] } }).session(session).lean();
+      evidenceIds: evidenceId, "origin.kind": { $in: ["inspection", "handover", "urgent", "material_verification"] } }).session(session).lean();
     if (!finding) lcMissing();
-    const purpose = finding.origin.kind === "inspection" ? "inspection" : "handover";
+    const purpose = finding.origin.kind === "inspection" || finding.origin.kind === "material_verification" ? finding.origin.kind : "handover";
     const entityId = finding.origin.kind === "handover" ? handoverEvidenceEntityId(projectId) : finding.origin.entityId;
     const row = await ProcurementLifecycleEvidenceModel.findOne({ _id: evidenceId, projectId, entityId, purpose })
       .select("+storageReference +sha256").session(session).lean();

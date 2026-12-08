@@ -3,7 +3,7 @@ import { vendorInductionQuestionVisible } from "../../../../shared/knowledge/ven
 
 export const answerTypeLabels: Record<VendorInductionQuestion["type"], string> = {
   short_text: "Short text", paragraph: "Paragraph", number: "Number", yes_no: "Yes or no",
-  single_choice: "Choose one", multi_choice: "Choose multiple"
+  single_choice: "Choose one", multi_choice: "Choose multiple", email: "Email", phone: "Phone", url: "Website", date: "Date", secure_text: "Secure text", declaration: "Declaration", file: "Document", files: "Documents", multi_text: "Multiple entries"
 };
 
 export const inductionId = () => globalThis.crypto?.randomUUID?.() ?? `induction_${Date.now()}_${Math.random().toString(36).slice(2)}`;

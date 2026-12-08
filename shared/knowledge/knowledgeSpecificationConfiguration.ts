@@ -1,3 +1,4 @@
+import { type KnowledgeTechnicalDetails } from "./knowledgeTechnicalSpecifications";
 import type {
   KnowledgeJsonObject,
   KnowledgeJsonValue
@@ -13,6 +14,7 @@ export interface KnowledgeSpecificationConfiguration {
   /** Retain malformed wire data during unrelated edits until explicitly repaired. */
   readonly invalidBrandAssociation?: KnowledgeJsonObject;
   readonly description: string | null;
+  readonly technicalDetails?: KnowledgeTechnicalDetails;
   /** Compatibility-only data from the former typed Specification contract. */
   readonly hiddenTypedFields: KnowledgeJsonObject | null;
 }
@@ -186,8 +188,8 @@ export function parseKnowledgeSpecifications(
       Object.hasOwn(entry, key)
     );
     const allowedKeys = hasTypedCompatibility
-      ? ["id", "name", "brandId", "brandIds", "description", ...TYPED_COMPATIBILITY_KEYS]
-      : ["id", "name", "brandId", "brandIds", "description"];
+      ? ["id", "name", "brandId", "brandIds", "description", "technicalDetails", ...TYPED_COMPATIBILITY_KEYS]
+      : ["id", "name", "brandId", "brandIds", "description", "technicalDetails"];
     for (const key of Object.keys(entry)) {
       if (!allowedKeys.includes(key)) {
         issues.push({ path: `${path}.${key}`, message: "Unknown Specification property." });
@@ -219,6 +221,7 @@ export function parseKnowledgeSpecifications(
         : typeof entry.description === "string"
           ? entry.description
           : "",
+      ...(Object.hasOwn(entry, "technicalDetails") ? { technicalDetails: entry.technicalDetails as unknown as KnowledgeTechnicalDetails } : {}),
       hiddenTypedFields: hasTypedCompatibility ? hiddenTypedFields : null
     });
   });
@@ -305,6 +308,7 @@ export function serializeKnowledgeSpecifications(
       : specification.description.trim()
         ? { description: specification.description }
         : {}),
+    ...(specification.technicalDetails !== undefined ? { technicalDetails: specification.technicalDetails as unknown as KnowledgeJsonValue } : {}),
     ...(specification.hiddenTypedFields ?? {})
   }));
 }

@@ -1,3 +1,4 @@
+import { MaterialVerificationPanel } from "../procurement/lifecycle/MaterialVerificationPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -20,6 +21,7 @@ import type {
   ProjectHierarchy,
   ProjectTask
 } from "../../api/types";
+import { hasFrontendPermission } from "../../auth/authorization";
 import { useAuth } from "../../auth/AuthProvider";
 import { DesignUploadDialog } from "../../components/tasks/DesignUploadDialog";
 import { TaskRow } from "../../components/tasks/TaskRow";
@@ -119,6 +121,9 @@ export function ProjectWorkspace() {
         actions={<div className="project-status-header-actions"><StatusBadge label={projectStatuses[project.status]} tone={projectTones[project.status]} /><KeyCollectionHeader projectId={project.id} projectName={project.name} /><ProjectStatusButton projectId={project.id} projectName={project.name} presentation="chip" /></div>}
       />
 
+      {hasFrontendPermission(auth.authorization, "procurement.material_verification.read")
+        ? <MaterialVerificationPanel projectId={projectId} actorId={user.id}
+          mayRecord={hasFrontendPermission(auth.authorization, "procurement.material_verification.record")} /> : null}
       <ProjectChatNavigation projectId={projectId} overviewTo={`/designer/projects/${projectId}`} showStatus={false} />
       {project.estimationWorkflowVersion === 3 ? <DesignTeamPicker key={`team-${projectId}`} projectId={projectId} /> : null}
 

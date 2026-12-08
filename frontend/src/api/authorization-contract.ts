@@ -114,6 +114,14 @@ export const REQUESTABLE_MODULES_BY_ROLE = {
 } as const satisfies Record<Role, readonly RequestableProjectModule[]>;
 
 export const PERMISSION_CODES = [
+  "notifications.read",
+  "pmc.awards.read",
+  "pmc.awards.approve",
+  "pmc.payments.approve",
+  "pmc.payments.read",
+  "pmc.payments.request",
+  "pmc.payments.submit",
+  "pmc.payments.acknowledge",
   "estimation.custom_costing.read",
   "estimation.custom_costing.manage",
   "design.custom_costing.read",
@@ -295,10 +303,8 @@ export const PERMISSION_CODES = [
   "project_access_grant.revoke",
   "execution.worker_assignment.override",
   "procurement.material_configuration.read",
-  "material_signoff.read",
-  "material_signoff.manage",
-  "material_signoff.queue",
-  "material_signoff.templates.manage",
+  "procurement.material_verification.read",
+  "procurement.material_verification.record",
   "procurement.material_configuration.manage",
   "procurement.material_configuration.specifications.read",
   "procurement.material_configuration.specifications.manage",
@@ -330,6 +336,10 @@ export const PERMISSION_CODES = [
   "chat.participants.manage",
   "chat.action_types.manage",
   "chat.project_name.manage",
+  "material_signoff.read",
+  "material_signoff.manage",
+  "material_signoff.queue",
+  "material_signoff.templates.manage",
   "procurement.items.read",
   "procurement.items.manage",
   "procurement.purchase_orders.read",
@@ -368,13 +378,15 @@ export const PERMISSION_CODES = [
   "procurement.vendor_induction.read",
   "procurement.vendor_induction.manage",
   "procurement.vendor_induction.request",
-  "procurement.vendor_induction.review"
+  "procurement.vendor_induction.review",
+  "vendor.payments.read",
+  "vendor.payments.acknowledge"
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-11-28.custom-costing.v1" as const;
+  "2026-12-07.vendor-payment-checks.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

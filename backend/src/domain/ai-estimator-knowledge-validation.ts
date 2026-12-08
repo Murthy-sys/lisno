@@ -630,8 +630,8 @@ function validateSpecificationRows(
     validateExactRowKeys(
       row,
       isCanonical
-        ? ["id", "name", "description", "brandId", "brandIds", "type", "options", "value"]
-        : ["id", "name", "description", "brandId", "brandIds"],
+        ? ["id", "name", "description", "brandId", "brandIds", "type", "options", "value", "technicalDetails"]
+        : ["id", "name", "description", "brandId", "brandIds", "technicalDetails"],
       isCanonical
         ? ["id", "name", "type", "options", "value"]
         : ["id", "name"],

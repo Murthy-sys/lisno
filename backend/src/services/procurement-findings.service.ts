@@ -14,7 +14,7 @@ import type { LifecycleRow } from "./procurement-lifecycle/access.js";
 export interface CreateLifecycleFindingInput {
   actor: PublicUser; projectId: string; findingId: string; sourceItem: LifecycleItem | null;
   title: string; note: string; ownerId: string; dueAt: string; evidenceIds: string[];
-  origin: { kind: "handover" | "inspection" | "urgent"; entityId: string; checkId?: string };
+  origin: { kind: "handover" | "inspection" | "urgent" | "material_verification"; entityId: string; checkId?: string };
 }
 export type CreateLifecycleFinding = (input: CreateLifecycleFindingInput, session: ClientSession) => Promise<{ snagId: string }>;
 export interface FindingsDependencies extends LifecycleDependencies { createFindingInSession: CreateLifecycleFinding; }
@@ -32,7 +32,7 @@ export async function recordLifecycleFindingInSession(deps: FindingsDependencies
     return String(existing._id);
   }
   await assertLifecycleEvidence(input.projectId, input.evidenceEntityId ?? input.origin.entityId, input.evidenceIds, session,
-    input.origin.kind === "inspection" ? "inspection" : "handover");
+    input.origin.kind === "inspection" || input.origin.kind === "material_verification" ? input.origin.kind : "handover");
   const result = await deps.createFindingInSession(input, session);
   const snag = await ProjectSnagModel.findOne({ _id: result.snagId, projectId: input.projectId, procurementFindingId: input.findingId }).session(session).lean();
   if (!snag) lcConflict("The corrective action could not be linked to its canonical snag.");

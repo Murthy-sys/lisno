@@ -40,12 +40,12 @@ async function canReadMaterialSignoffNotification(tx: ChatTransaction, actor: Ch
 export function createNotificationService(options: {repository: ProjectChatRepository; clock?: Clock; onChange?: (recipientId: string) => void}): NotificationService {
   const clock = options.clock ?? systemClock;
   async function page(tx: ChatTransaction, actor: ChatActor, query: {limit: number; offset: number}) {
-    await authenticatedChatUser(tx, actor, clock);
+    await authenticatedChatUser(tx, actor, clock, "notifications.read");
     const allowed: string[] = [];
     const estimateProjects: string[] = [];
     const materialProjects: string[] = [];
     const recipientRole = estimateChangeRole(actor);
-    for (const projectId of await tx.notificationProjectIds(actor.id)) {
+    if (hasPermission(actor.role, "chat.read")) for (const projectId of await tx.notificationProjectIds(actor.id)) {
       const sources = await tx.sources(projectId);
       if (sources && resolveChatMembership(sources, await tx.selections(projectId)).participants.some(person => person.id === actor.id)) allowed.push(projectId);
     }
@@ -59,8 +59,9 @@ export function createNotificationService(options: {repository: ProjectChatRepos
         if (await canReadMaterialSignoffNotification(tx, actor, projectId)) materialProjects.push(projectId);
       }
     }
+    const pmcIds = hasPermission(actor.role, "pmc.payments.read") ? await tx.authorizedPmcNotificationIds(actor) : [];
     const rows = await tx.notificationPage(actor.id, allowed, query.limit, query.offset, recipientRole
-      ? { projectIds: estimateProjects, recipientRole } : undefined, materialProjects);
+      ? { projectIds: estimateProjects, recipientRole } : undefined, materialProjects, pmcIds);
     const actionable = recipientRole && hasPermission(recipientRole, "estimation.estimate.save")
       ? await tx.actionableEstimateChangeNotifications(actor.id, recipientRole, rows.items) : undefined;
     return notificationPage(rows, query.limit, query.offset, actionable);
@@ -73,11 +74,13 @@ export function createNotificationService(options: {repository: ProjectChatRepos
     async read(actor, id, input) {
       const value = parseChatInput(notificationReadSchema, input ?? {});
       const result = await options.repository.mutate(async tx => {
-        await authenticatedChatUser(tx, actor, clock, "chat.read_state");
+        await authenticatedChatUser(tx, actor, clock, "notifications.read");
         const row = await tx.notification(id, actor.id);
         if (!row) chatNotFound();
         const recipientRole = estimateChangeRole(actor);
-        if (row.type === "estimate.change.requested") {
+        if ((row.type === "pmc.payment.updated" || row.type === "pmc.award.updated")) {
+          if (!hasPermission(actor.role, "pmc.payments.read") || !(await tx.authorizedPmcNotificationIds(actor)).includes(row.id)) chatNotFound();
+        } else if (row.type === "estimate.change.requested") {
           if (!row.estimateChange || !recipientRole || row.estimateChangeRecipientRole !== recipientRole ||
             !await canReadEstimateChangeProject(tx, actor, row.projectId)) chatNotFound();
         } else if (row.type === "material.signoff.updated") {

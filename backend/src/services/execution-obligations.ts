@@ -1,3 +1,4 @@
+import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import type { ClientSession } from "mongoose";
 import type { ExecutionDailyStatus, ExecutionPolicy } from "../contracts/vendor-execution.js";
 import { approvedEstimateLineItemKey } from "../domain/estimate-line-item.js";
@@ -37,8 +38,9 @@ export async function reportingContext(assignment: ReportingRow, state: Reportin
   const accepted = assignment.status === "client_approved" && (!state || state.status === "site_verified");
   const clientReview = assignment.status === "submitted_for_client" || accepted || ["pending_client", "client_approved"].includes(site?.status ?? "");
   const review = clientReview || ["awaiting_verification", "site_verified"].includes(state?.status ?? "");
+  const payment = await readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey);
   const available = Boolean(current && project?.status === "active" && account);
-  return { project, account, current, sourceAvailable, clientReview, review, available, eligible: Boolean(available && sourceAvailable && state?.reportingStartsOn && state.schedule && !review && !state.hold) };
+  return { project, account, current, sourceAvailable, clientReview, review, available, payment, eligible: Boolean(payment.ready && available && sourceAvailable && state?.reportingStartsOn && state.schedule && !review && !state.hold) };
 }
 async function firstReport(assignmentId: string, start: Date, end: Date, session?: ClientSession) {
   return VendorExecutionEventModel.findOne({ assignmentId, action: "report", occurredAt: { $gte: start, $lt: end } }).sort({ occurredAt: 1, _id: 1 }).session(session ?? null).lean() as Promise<ReportingRow | null>;
@@ -51,6 +53,11 @@ export function executionAccessStarts(account: ReportingRow | null, state: Repor
   // acknowledgement evidence; subsequent pauses are observed by the durable cursor.
   const instants = [account?.createdAt, state?.accessAvailableAt, state?.acknowledgedAt].filter(Boolean).map(value => new Date(value).getTime()).filter(Number.isFinite);
   return instants.length ? nextExecutionDate(executionLocalDate(new Date(Math.max(...instants)), policy.timezone)) : null;
+}
+/** Payment acknowledgement starts reporting on the next full local day, including after worker downtime. */
+export function executionPaymentReportingStarts(payment: Awaited<ReturnType<typeof readPmcExecutionPaymentReadiness>>, policy: ExecutionPolicy): string | null {
+  if (!payment.applicable || !payment.ready || !payment.advanceAcknowledgedAt) return null;
+  return nextExecutionDate(executionLocalDate(new Date(payment.advanceAcknowledgedAt), policy.timezone));
 }
 export function reportingSuspendedAt(state: ReportingRow | null, cursor: ReportingRow | null, at: Date): Date {
   return new Date(state?.hold?.startedAt ?? cursor?.suspendedAt ?? (cursor?.eligible === false ? cursor.lastObservedAt : at));
@@ -71,6 +78,7 @@ export async function readExecutionDaily(assignment: ReportingRow, state: Report
   const context = await reportingContext(assignment, state, session);
   const cursor = await ExecutionReportingCursorModel.findById(assignment._id).session(session ?? null).lean();
   const accessStarts = executionAccessStarts(context.account, state, policy);
+  const paymentStarts = executionPaymentReportingStarts(context.payment, policy);
   const report = await firstReport(String(assignment._id), new Date(dates.dayStartsAt), new Date(dates.dayEndsAt), session);
   const reportedAt = report ? new Date(report.occurredAt).toISOString() : null;
   if (existing?.outcome === "exempt") return { localDate: date, state: "exempt", dueAt: null, reportedAt };
@@ -79,7 +87,7 @@ export async function readExecutionDaily(assignment: ReportingRow, state: Report
   if (!frozen && (!report || new Date(report.occurredAt) > new Date(dates.dueAt)) && await hasReportingHold(String(assignment._id), dates, session)) {
     return { localDate: date, state: "exempt", dueAt: null, reportedAt };
   }
-  if (!frozen && (!context.eligible || accessStarts && accessStarts > date || cursor?.resumesOn && cursor.resumesOn > date)) {
+  if (!frozen && (!context.eligible || paymentStarts && paymentStarts > date || accessStarts && accessStarts > date || cursor?.resumesOn && cursor.resumesOn > date)) {
     if (!existing) return { localDate: date, state: state?.hold ? "exempt" : "not_due", dueAt: null, reportedAt: null };
     if (at < new Date(dates.dueAt) || reportingSuspendedAt(state, cursor, at) <= new Date(dates.dueAt)) return { localDate: date, state: "exempt", dueAt: null, reportedAt };
   }

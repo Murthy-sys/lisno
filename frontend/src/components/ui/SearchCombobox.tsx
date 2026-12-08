@@ -26,7 +26,11 @@ export function SearchCombobox<T>({
   required = false,
   invalid = false,
   describedBy,
-  inputRef
+  inputRef,
+  disabled = false,
+  retainSelectionWhileTyping = false,
+  onDismiss,
+  popupActions
 }: {
   label: string;
   name?: string;
@@ -47,6 +51,10 @@ export function SearchCombobox<T>({
   invalid?: boolean;
   describedBy?: string;
   inputRef?: Ref<HTMLInputElement>;
+  disabled?: boolean;
+  retainSelectionWhileTyping?: boolean;
+  onDismiss?: () => void;
+  popupActions?: ReactNode;
 }) {
   const generatedId = useId();
   const inputId = `${generatedId}-input`;
@@ -60,15 +68,27 @@ export function SearchCombobox<T>({
     ? enabledItems.findIndex((item) => itemKey(item) === activeKey)
     : -1;
   const activeItem = activeIndex >= 0 ? enabledItems[activeIndex] : null;
-  const showListbox = open && !loading && !error && items.length > 0;
+  const expanded = open && !disabled;
+  const showListbox = expanded && !loading && !error && items.length > 0;
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  const closeList = () => {
+    setOpen(false);
+    setActiveKey(null);
+    dismissRef.current?.();
+  };
 
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node)) closeList();
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, []);
+
+  useEffect(() => {
+    if (disabled && open) closeList();
+  }, [disabled, open]);
 
   useEffect(() => {
     setActiveKey((current) =>
@@ -78,15 +98,20 @@ export function SearchCombobox<T>({
     );
   }, [items, itemKey, itemDisabled]);
 
+  useEffect(() => {
+    if (!showListbox || !activeKey) return;
+    document.getElementById(`${listboxId}-${activeKey}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeKey, listboxId, showListbox]);
+
   const select = (item: T) => {
     if (itemDisabled?.(item)) return;
     onChange(item);
     onQueryChange(itemLabel(item));
-    setOpen(false);
-    setActiveKey(null);
+    closeList();
   };
 
   const openList = () => {
+    if (disabled) return;
     setOpen(true);
     setActiveKey((current) => {
       if (current && enabledItems.some((item) => itemKey(item) === current)) {
@@ -113,7 +138,19 @@ export function SearchCombobox<T>({
   };
 
   return (
-    <div className="search-combobox" ref={rootRef}>
+    <div className="search-combobox" ref={rootRef}
+      onBlur={onDismiss ? event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) closeList();
+      } : undefined}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget && (event.target as HTMLElement).id !== inputId &&
+          event.key === "Escape" && expanded) {
+          event.preventDefault();
+          event.stopPropagation();
+          rootRef.current?.querySelector("input")?.focus();
+          closeList();
+        }
+      }}>
       <label htmlFor={inputId}>{label}</label>
       <input
         ref={inputRef}
@@ -125,8 +162,9 @@ export function SearchCombobox<T>({
         autoComplete="off"
         value={query}
         required={required}
+        disabled={disabled}
         aria-autocomplete="list"
-        aria-expanded={open}
+        aria-expanded={expanded}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         aria-controls={showListbox ? listboxId : undefined}
@@ -137,7 +175,7 @@ export function SearchCombobox<T>({
         onClick={openList}
         onChange={(event) => {
           const nextQuery = event.target.value;
-          if (value && nextQuery !== itemLabel(value)) onChange(null);
+          if (!retainSelectionWhileTyping && value && nextQuery !== itemLabel(value)) onChange(null);
           onQueryChange(nextQuery);
           setOpen(true);
           setActiveKey(null);
@@ -157,12 +195,11 @@ export function SearchCombobox<T>({
           } else if (event.key === "Escape" && open) {
             event.preventDefault();
             event.stopPropagation();
-            setOpen(false);
-            setActiveKey(null);
+            closeList();
           }
         }}
       />
-      {open ? (
+      {expanded ? (
         <div className="search-combobox__popup">
           {loading ? (
             <p className="search-combobox__status" role="status">Loading options…</p>
@@ -201,6 +238,7 @@ export function SearchCombobox<T>({
               })}
             </div>
           ) : null}
+          {popupActions}
         </div>
       ) : null}
     </div>

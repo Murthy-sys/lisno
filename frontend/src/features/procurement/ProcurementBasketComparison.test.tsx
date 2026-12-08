@@ -3,12 +3,17 @@ import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { authorizationFor } from "../../test/authFixtures";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
+import { BiddingInductionProvider, ProjectVendorInduction } from "./WorkOrderVendorInduction";
 import { ProcurementBasketComparison } from "./ProcurementBasketComparison";
 import type { BasketAward, BasketAwardPreview, BasketEnquiry, BasketMilestoneReviewers } from "./procurementBasketApi";
+
+vi.mock("../../auth/AuthProvider", () => ({useAuth: () => ({user:{id:"buyer",role:"procurement"}, authorization:authorizationFor("procurement",["procurement.vendor_induction.read","procurement.vendor_kpi.read"])})}));
 
 const digest = "a".repeat(64);
 const enquiry: BasketEnquiry = { id: "enquiry-one", projectId: "project-one", mainBasketId: "basket-one", version: 3,
@@ -45,6 +50,64 @@ const assignedPreview: BasketAwardPreview = {
 };
 
 describe("basket bid comparison and award", () => {
+  it("keeps the selected bidder status in the project panel after closing the award drawer and updates on a different bid", async () => {
+    const api = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one";
+    server.use(
+      http.get(`${api}/comparison`, () => HttpResponse.json({ data: { rows, awardId: null } })),
+      http.post(`${api}/award-preview`, async ({ request }) => { const input = await request.json() as { bidId: string }; const row = rows.find(row => row.bidId === input.bidId)!;
+        return HttpResponse.json({ data: { ...assignedPreview, bidId: row.bidId, vendorId: row.vendorId, vendorName: row.vendorName } }); }),
+      http.get("/api/v1/procurement/vendor-inductions/:id", ({ params }) => HttpResponse.json({ data: {
+        vendor: { id: params.id, vendorType: "execution" }, activation: { gates: { inductionApproved: false } },
+        requestEligibility: params.id === "vendor-one" ? "awaiting_review" : "cooldown",
+        request: { status: params.id === "vendor-one" ? "consumed" : "sent", requestedAt: "2026-12-07T10:00:00Z" }, review: null
+      } }))
+    );
+    renderWithQuery(<MemoryRouter><BiddingInductionProvider>
+      <ProcurementBasketComparison projectId="project-one" basketId="basket-one" enquiry={enquiry} frozen={false} afterChange={async () => {}} />
+      <ProjectVendorInduction projectId="project-one" actorId="buyer" />
+    </BiddingInductionProvider></MemoryRouter>);
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: "Award" }))[0]);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+    const panel = within(screen.getByLabelText("Selected vendor induction"));
+    expect(await panel.findByText("Submitted for review")).toBeVisible(); expect(panel.getByText("Sharma Interiors")).toBeVisible();
+    await user.click(screen.getAllByRole("button", { name: "Award" })[1]);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+    expect(await panel.findByText("Awaiting vendor acknowledgement")).toBeVisible();
+    expect(panel.getByText("Decor Masters")).toBeVisible(); expect(panel.queryByText("Sharma Interiors")).not.toBeInTheDocument();
+  });
+  it("requires vendor induction before sending a PMC award only to Client", async () => {
+    const preview: BasketAwardPreview = { ...assignedPreview, vendorInduction: {vendorId:"vendor-two", vendorName:"Decor Masters", status:"submitted", submittedAt:null, reviewedAt:null}, approvalBlocker:{code:"VENDOR_AWARD_INDUCTION_REQUIRED",message:"Complete vendor induction first."}, approvalRoute: "client", clientId: "client-one", requiredSlots: ["client"], milestones: milestones.map(row => ({...row, reviewerSlots: []})), budgetOverrideRequired: false, assignedSiteManager: null, assignedDesigner: null, approverBlockers: [], designerOptions: [], programManagerId: null };
+    let saved: BasketAward | null = null; let createInput: unknown; let submitInput: unknown;
+    server.use(
+      http.get("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/comparison", () => HttpResponse.json({data:{enquiryId:enquiry.id,boqRevisionId:"boq-revision-one",boqDigest:digest,comparisonDigest:digest,averageBidNetPaise:6000000,rows:[rows[1]],recommendedBidId:"bid-two",awardId:saved?.id ?? null,bidHistory:[],counteroffers:[]}})),
+      http.post("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/award-preview",()=>HttpResponse.json({data:preview})),
+      http.post("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/awards",async({request})=>{
+        createInput=await request.json(); saved={id:"award-client",projectId:"project-one",enquiryId:enquiry.id,mainBasketId:"basket-one",version:1,status:"draft",requiresRevision:false,withdrawal:null,bidId:"bid-two",vendorId:"vendor-two",proposalRevisionId:"proposal-client",issuedPurchaseOrderId:null,approvals:[],lines:[line],proposal:{...preview,revision:1,proposalDigest:digest,boqRevisionId:"boq-revision-one",approvedEstimatePaise:7000000,committedNetPaise:0,terms:null,advanceBasisPoints:2000,nonRecommendedReason:null,designerId:null,officialKpiAssessmentId:"kpi-one",officialKpiAssessmentRevision:1}};return HttpResponse.json({data:saved});
+      }),
+      http.get("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/awards/award-client",()=>HttpResponse.json({data:saved})),
+      http.post("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/awards/award-client/submit",async({request})=>{submitInput=await request.json();saved={...saved!,version:2,status:"pending_approvals"};return HttpResponse.json({data:saved});})
+    );
+    renderWithQuery(<MemoryRouter><ProcurementBasketComparison projectId="project-one" basketId="basket-one" enquiry={enquiry} collaborative frozen={false} afterChange={async()=>{}} /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button",{name:"Award"}));
+    const dialog=within(await screen.findByRole("dialog",{name:"Award vendor"}));
+    const send=await dialog.findByRole("button",{name:"Send to Client for approval"});
+    expect(send).toBeDisabled();
+    expect(dialog.getByRole("link",{name:"Open induction for Decor Masters"})).toHaveAttribute("href","/procurement/vendors/vendor-two?section=induction");
+    expect(dialog.getByText("Request vendor induction and complete Procurement verification before submitting or approving the award.")).toBeInTheDocument();
+    preview.vendorInduction = {...preview.vendorInduction!,status:"approved"}; preview.approvalBlocker=null;
+    await userEvent.click(dialog.getByRole("button",{name:"Refresh induction status"}));
+    await waitFor(()=>expect(send).toBeEnabled());
+    expect(dialog.queryByRole("button",{name:"Advance Project Manager approver"})).not.toBeInTheDocument();
+    expect(dialog.queryByText(/Assigned project Designer/)).not.toBeInTheDocument();
+    expect(dialog.getAllByText("Client approval")).toHaveLength(5);
+    await userEvent.click(send);
+    await waitFor(()=>expect(submitInput).toBeDefined());
+    expect(createInput).not.toHaveProperty("milestoneReviewers");
+    expect(submitInput).toMatchObject({autoIssueOnApproval:false});
+    await dialog.findByText("Awaiting Client approval of the vendor and payment schedule.");
+  });
+
   it.each([
     { slot: "program_manager" as const, code: "SITE_MANAGER_REQUIRED", message: "Assign a Project Manager to this project's Site execution task before submitting the award." },
     { slot: "designer" as const, code: "DESIGNER_INACTIVE", message: "The assigned project Designer is inactive. Update the project's Designer assignment." },

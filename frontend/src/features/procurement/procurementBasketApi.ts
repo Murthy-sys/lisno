@@ -483,13 +483,17 @@ export interface BasketMilestoneReviewers {
   reviewerSlots: BasketMilestoneReviewerSlot[];
 }
 export interface BasketAwardApproval {
-  slot: "program_manager" | "designer" | "procurement" | "finance_head" | "budget_override";
+  slot: "program_manager" | "designer" | "procurement" | "finance_head" | "budget_override" | "client";
   actorId: string;
   decision: "approve" | "reject";
   reason: string | null;
   decidedAt: string;
 }
 export interface BasketAwardPreview {
+  vendorInduction?: WorkOrderVendorInductionState;
+  approvalBlocker?: { code: string; message: string } | null;
+  approvalRoute?: "client" | "internal";
+  clientId?: string | null;
   bidId: string;
   vendorId: string;
   vendorName: string;
@@ -506,6 +510,8 @@ export interface BasketAwardPreview {
   lines: BasketBidLine[];
 }
 export interface BasketAwardProposal {
+  approvalRoute?: "client" | "internal";
+  clientId?: string | null;
   revision: number;
   proposalDigest: string;
   boqRevisionId: string;
@@ -535,6 +541,8 @@ export interface BasketAwardLineTerms {
   deliveryLocation?: string;
 }
 export interface BasketAward {
+  approvalBlocker?: { code: string; message: string } | null;
+  canDecide?: boolean;
   designSignoff?: DesignSignoffView;
   id: string;
   enquiryId: string;
@@ -700,17 +708,17 @@ export function getBasketComparison(projectId: string, basketId: string, enquiry
 export function requestBasketCounteroffer(projectId: string, basketId: string, enquiryId: string, input: { vendorId: string; expectedVersion: number; reason: string; targetNetPaise?: number | null; idempotencyKey: string }) {
   return apiClient.post<BasketEnquiry>(`${enquiryPath(projectId, basketId, enquiryId)}/counteroffers`, input);
 }
-export function createBasketAward(projectId: string, basketId: string, enquiryId: string, input: { bidId: string; nonRecommendedReason?: string | null; advanceBasisPoints: number; designerId?: string | null; terms?: string; lineTerms?: BasketAwardLineTerms[]; milestoneReviewers: BasketMilestoneReviewers[]; expectedVersion: number; idempotencyKey: string }) {
+export function createBasketAward(projectId: string, basketId: string, enquiryId: string, input: { bidId: string; nonRecommendedReason?: string | null; advanceBasisPoints: number; designerId?: string | null; terms?: string; lineTerms?: BasketAwardLineTerms[]; milestoneReviewers?: BasketMilestoneReviewers[]; expectedVersion: number; idempotencyKey: string }) {
   return apiClient.post<BasketAward>(`${enquiryPath(projectId, basketId, enquiryId)}/awards`, input);
 }
-export function previewBasketAward(projectId: string, basketId: string, enquiryId: string, input: { bidId: string; advanceBasisPoints: number; milestoneReviewers: BasketMilestoneReviewers[]; designerId?: string }) {
+export function previewBasketAward(projectId: string, basketId: string, enquiryId: string, input: { bidId: string; advanceBasisPoints: number; milestoneReviewers?: BasketMilestoneReviewers[]; designerId?: string }) {
   return apiClient.post<BasketAwardPreview>(`${enquiryPath(projectId, basketId, enquiryId)}/award-preview`, input, { showGlobalLoader: false });
 }
 const awardPath = (projectId: string, basketId: string, enquiryId: string, awardId: string) => `${enquiryPath(projectId, basketId, enquiryId)}/awards/${encodeURIComponent(awardId)}`;
 export function getBasketAward(projectId: string, basketId: string, enquiryId: string, awardId: string, signal?: AbortSignal) {
   return apiClient.get<BasketAward>(awardPath(projectId, basketId, enquiryId, awardId), { signal, showGlobalLoader: false });
 }
-export function updateBasketAward(projectId: string, basketId: string, enquiryId: string, awardId: string, input: { expectedVersion: number; idempotencyKey: string; bidId?: string; advanceBasisPoints: number; designerId?: string | null; terms?: string; lineTerms?: BasketAwardLineTerms[]; milestoneReviewers: BasketMilestoneReviewers[]; nonRecommendedReason?: string | null }) {
+export function updateBasketAward(projectId: string, basketId: string, enquiryId: string, awardId: string, input: { expectedVersion: number; idempotencyKey: string; bidId?: string; advanceBasisPoints: number; designerId?: string | null; terms?: string; lineTerms?: BasketAwardLineTerms[]; milestoneReviewers?: BasketMilestoneReviewers[]; nonRecommendedReason?: string | null }) {
   return apiClient.put<BasketAward>(awardPath(projectId, basketId, enquiryId, awardId), input);
 }
 export function withdrawBasketAward(projectId: string, basketId: string, enquiryId: string, awardId: string, input: { expectedVersion: number; idempotencyKey: string; reason: string }) {
@@ -769,4 +777,29 @@ export function reconcileBasketEnquirySource(projectId: string, basketId: string
   expectedVersion: number; expectedSourceSnapshotId: string; reason: string; idempotencyKey: string;
 }) {
   return apiClient.post<BasketEnquiry>(`${enquiryPath(projectId, basketId, enquiryId)}/reconcile-source`, input);
+}
+
+export interface ClientPmcAward {
+  scopeLines?: import("../pmc-payments/pmcPaymentTypes").PmcScopeLine[];
+  issuedPurchaseOrderId?: string | null;
+  id: string; projectId: string; version: number; status: string; proposalRevisionId: string;
+  requiresRevision: boolean; canDecide: boolean; canApprove: boolean;
+  inductionStatus: WorkOrderVendorInductionState["status"] | null;
+  approvalBlocker: { code: string; message: string } | null;
+  proposal: Pick<BasketAwardProposal, "approvalRoute" | "clientId" | "revision" | "proposalDigest" | "vendorId" | "vendorName" | "totals" | "terms" | "lineTerms" | "advanceBasisPoints" | "milestones">;
+  lines: BasketBidLine[]; approvals: BasketAwardApproval[];
+}
+export const clientPmcAwardKeys = ["client", "pmc-awards"] as const;
+const clientPmcAwardPath = (projectId: string) => `/client/projects/${encodeURIComponent(projectId)}/pmc-awards`;
+export function getClientPmcAwards(projectId: string, signal?: AbortSignal) {
+  return apiClient.get<ClientPmcAward[]>(clientPmcAwardPath(projectId), { signal, showGlobalLoader: false });
+}
+export function getClientPmcAward(projectId: string, awardId: string, signal?: AbortSignal) {
+  return apiClient.get<ClientPmcAward>(`${clientPmcAwardPath(projectId)}/${encodeURIComponent(awardId)}`, { signal, showGlobalLoader: false });
+}
+export function decideClientPmcAward(projectId: string, awardId: string, input: {
+  expectedVersion: number; proposalRevisionId: string; decision: "approve" | "reject";
+  reason?: string; idempotencyKey: string;
+}) {
+  return apiClient.post<ClientPmcAward>(`${clientPmcAwardPath(projectId)}/${encodeURIComponent(awardId)}/decision`, input);
 }

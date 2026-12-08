@@ -1,3 +1,4 @@
+import { inductionAnswers } from "./VendorInductionFields";
 import { vendorLoginAccessFixture } from "./vendorLoginAccessFixtures";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -62,7 +63,9 @@ describe("staff vendor induction", () => {
   it("opens induction directly from a work-order link", async () => {
     server.use(http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(baseInduction)));
     staffPage("?section=induction");
-    expect(await screen.findByRole("region", { name: "Questionnaire draft" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Standard vendor onboarding" })).toBeVisible();
+    await userEvent.setup().click(screen.getByText("Custom questionnaire (existing workflow)"));
+    expect(screen.getByRole("region", { name: "Questionnaire draft" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Induction" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("region", { name: "Vendor activation" })).not.toBeInTheDocument();
   });
@@ -80,7 +83,9 @@ describe("staff vendor induction", () => {
     await user.click(screen.getByRole("button", { name: "Induction" }));
     expect(screen.getByRole("button", { name: "Induction" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Overview" })).not.toHaveAttribute("aria-current");
-    expect(await screen.findByRole("region", { name: "Questionnaire draft" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Standard vendor onboarding" })).toBeVisible();
+    await userEvent.setup().click(screen.getByText("Custom questionnaire (existing workflow)"));
+    expect(screen.getByRole("region", { name: "Questionnaire draft" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Download Excel template" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Request induction from vendor" })).not.toBeInTheDocument();
   });
@@ -109,6 +114,7 @@ describe("staff vendor induction", () => {
     const view = staffPage(); const user = userEvent.setup();
     view.client.setQueryData(projectProcurementKeys.vendorSearch(""), { pages: [], pageParams: [] });
     await user.click(await screen.findByRole("button", { name: "Induction" }));
+    await user.click(screen.getByText("Custom questionnaire (existing workflow)"));
     await user.click(screen.getByRole("button", { name: "Add question" }));
     await user.type(screen.getByRole("textbox", { name: "Question" }), "Can you provide a named site supervisor?");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
@@ -157,6 +163,7 @@ describe("staff vendor induction", () => {
     );
     staffPage(); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Induction" }));
+    await user.click(screen.getByText("Custom questionnaire (existing workflow)"));
     const tools = createVendorInductionWorkbookTools(() => import("exceljs"));
     const buffer = await tools.createExportBuffer([first]);
     const file = new File([buffer], "vendor-induction.xlsx", { type: VENDOR_INDUCTION_WORKBOOK_MIME });
@@ -207,3 +214,89 @@ describe("one-time vendor induction", () => {
     expect(screen.queryByText("Timber House")).not.toBeInTheDocument();
   });
 });
+
+describe("standard onboarding checklist", () => {
+  const question = (id: string, prompt: string, type: VendorInductionQuestion["type"], extra: Partial<VendorInductionQuestion> = {}): VendorInductionQuestion => ({ ...first, id, key: id, section: "Banking and declarations", prompt, type, unit: null, min: null, max: null, helpText: null, ...extra });
+  const standard = { ...questionnaire, template: "general_vendor_v1" as const, terms: { version: "test-v1", content: "Fixture vendor terms supplied for this test." }, questions: [
+    question("account_number", "Account Number", "secure_text"), question("confirm_account_number", "Confirm Account Number", "secure_text"),
+    question("proof", "Bank Proof", "file"), question("vendor_terms", "I agree to the vendor terms.", "declaration")
+  ] };
+  it("submits the active standard form without collecting banking details", async () => {
+    const active = { ...standard, questions: [question("business_name", "Business Name", "short_text", { section: "Basic Vendor Information" }),
+      question("vendor_terms", "I agree to the vendor terms.", "declaration", { section: "Vendor Declarations" })] };
+    const submissions: unknown[] = [];
+    server.use(http.post("/api/v1/vendor-induction/inspect", () => data({ vendor: { name: "Timber House", vendorType: "execution", workProfile: "Cabinetry", representativeName: "Asha", representativePosition: "Owner" }, questionnaire: active, changeNote: null, expiresAt: "2099-01-01T00:00:00Z" })),
+      http.post("/api/v1/vendor-induction/submit", async ({ request }) => { submissions.push(await request.json()); return data({ submittedAt: "2026-12-07T10:00:00Z" }); }));
+    publicPage(); const user = userEvent.setup(); await user.type(await screen.findByLabelText(/^Business Name/), "Timber House");
+    expect(screen.queryByText("Banking Information")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Account Number|IFSC|Bank Proof/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review answers" }));
+    expect(screen.getByText("Please complete the highlighted questions before reviewing your answers.")).toBeVisible();
+    expect(submissions).toHaveLength(0);
+    await user.click(screen.getByRole("checkbox", { name: "I agree to the vendor terms." }));
+    await user.click(screen.getByRole("button", { name: "Review answers" }));
+    await user.click(screen.getByRole("button", { name: "Submit answers" }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]).toMatchObject({ answers: [{ questionId: "business_name", value: "Timber House" }, { questionId: "vendor_terms", value: true }] });
+  });
+  it("requests the standard checklist without creating a manual questionnaire", async () => {
+    const requests: unknown[] = [];
+    server.use(http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(baseInduction)), http.post("/api/v1/procurement/vendor-inductions/vendor-one/requests", async ({ request }) => { requests.push(await request.json()); return data({ ...baseInduction, published: standard, requestEligibility: "pending" }); }));
+    staffPage("?section=induction"); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Request standard induction" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ expectedRequestVersion: null, useStandardChecklist: true });
+    expect(screen.getByText("Custom questionnaire (existing workflow)").closest("details")).not.toHaveAttribute("open");
+  });
+
+  it("requires matching accounts, uploaded proof and declarations before review; masks review values", async () => {
+    const submissions: unknown[] = []; let uploadedToken: FormDataEntryValue | null = null; let uploadAuthorization: string | null = null;
+    server.use(
+      http.post("/api/v1/vendor-induction/inspect", () => data({ vendor: { name: "Timber House", vendorType: "execution", workProfile: "Cabinetry", representativeName: "Asha", representativePosition: "Owner" }, questionnaire: standard, changeNote: null, expiresAt: "2099-01-01T00:00:00Z" })),
+      http.post("/api/v1/vendor-induction/attachments", async ({ request }) => { const body = await request.text(); uploadedToken = body.includes(token) ? token : null; uploadAuthorization = request.headers.get("Authorization"); return data({ id: "proof-one", questionId: "proof", filename: "bank.pdf", mimeType: "application/pdf", sizeBytes: 5 }); }),
+      http.post("/api/v1/vendor-induction/submit", async ({ request }) => { submissions.push(await request.json()); return data({ submittedAt: "2026-12-07T10:00:00Z" }); })
+    );
+    publicPage(); const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/^Account Number/), "0012345678");
+    await user.type(screen.getByLabelText(/^Confirm Account Number/), "0012345679");
+    await user.click(screen.getByRole("button", { name: "Review answers" }));
+    expect(await screen.findByText("Account numbers must match.")).toBeVisible();
+    await user.clear(screen.getByLabelText(/^Confirm Account Number/)); await user.type(screen.getByLabelText(/^Confirm Account Number/), "0012345678");
+    await user.upload(screen.getByLabelText(/^Bank Proof/), new File(["%PDF-"], "bank.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("bank.pdf")).toBeVisible(); expect(uploadedToken).toBe(token); expect(uploadAuthorization).toBeNull();
+    await user.click(screen.getByText("Read vendor terms and conditions"));
+    expect(screen.getByText("Fixture vendor terms supplied for this test.")).toBeVisible();
+    await user.click(screen.getByRole("checkbox", { name: "I agree to the vendor terms." }));
+    await user.click(screen.getByRole("button", { name: "Review answers" }));
+    const review = await screen.findByRole("region", { name: "Review answers" });
+    expect(within(review).queryByText("0012345678")).not.toBeInTheDocument();
+    expect(within(review).getByText("bank.pdf")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Submit answers" }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0]).toMatchObject({ answers: [{ questionId: "account_number", value: "0012345678" }, { questionId: "confirm_account_number", value: "0012345678" }, { questionId: "proof", value: "proof-one" }, { questionId: "vendor_terms", value: true }] });
+  });
+
+  it("requires Procurement verification and remarks for rejection, with private banking hidden by default", async () => {
+    const submission = { id: "standard-submission", requestId: "request-one", questionnaireVersion: 1, questionnaire: standard, answers: [{ questionId: "account_number", value: "••••5678" }, { questionId: "vendor_terms", value: true }], submittedAt: "2026-12-07T10:00:00Z" };
+    const current: VendorInductionStaffDetail = { ...baseInduction, published: standard, submission, requestEligibility: "awaiting_review", verificationQuestions: [{ key: "banking", label: "Banking Details Verified?", required: true, options: ["verified", "rejected", "requires_clarification"] }], history: { submissions: [submission], reviews: [] } };
+    const writes: unknown[] = [];
+    server.use(http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(current)), http.post("/api/v1/procurement/vendor-inductions/vendor-one/reviews", async ({ request }) => { writes.push(await request.json()); return data(current); }), http.post("/api/v1/procurement/vendor-inductions/vendor-one/submissions/standard-submission/banking", () => data({ accountNumber: "0012345678" })));
+    staffPage("?section=induction"); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Submit verification" }));
+    expect(screen.getByText("Complete all applicable verification checks before approving induction.")).toBeVisible(); expect(writes).toHaveLength(0);
+    expect(screen.queryByText("0012345678")).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Show account number" })[0]);
+    expect(await screen.findByText("0012345678")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Hide account number" }));
+    expect(screen.queryByText("0012345678")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(/^Banking Details Verified/), "rejected");
+    await user.selectOptions(screen.getByLabelText(/^Final onboarding decision/), "rejected");
+    await user.click(screen.getByRole("button", { name: "Submit verification" })); expect(writes).toHaveLength(0);
+    await user.type(screen.getByLabelText("Internal verification remarks"), "Bank proof does not match the account.");
+    await user.click(screen.getByRole("button", { name: "Submit verification" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ decision: "rejected", verification: { banking: "rejected" }, reason: "Bank proof does not match the account." });
+  });
+});
+
+it("omits cleared optional multi-text answers", () => { expect(inductionAnswers([{ ...first, id: "brands", type: "multi_text", required: false }], { brands: ["", "   "] })).toEqual([]); });

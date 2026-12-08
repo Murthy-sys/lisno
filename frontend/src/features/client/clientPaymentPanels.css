@@ -1,0 +1,29 @@
+.client-payment-panels { display: grid; gap: 12px; margin-block: 16px; min-width: 0; }
+.client-payment-panel { min-width: 0; }
+.client-payment-panel__body { padding: 12px; min-width: 0; }
+.client-payment-panel__body > .payment-section-head { gap: 12px; margin-bottom: 12px; }
+.client-payment-panel__body > .payment-section-head > p { margin: 0; }
+.client-payment-main-line { margin-top: 10px; }
+.client-payment-main-line .pmc-payments { margin-block: 8px; padding-block: 8px; }
+.client-payment-order { min-width: 0; margin-top: 12px; }
+.client-payment-order > h4 { margin-block: 8px; overflow-wrap: anywhere; }
+.client-payment-order > .pmc-payments__request { margin-top: 8px; }
+.pmc-payments__inline-editor { margin-block: 12px; padding-block: 12px; border-block: 1px solid var(--payment-border); }
+.pmc-payments__inline-editor > h5 { margin: 0 0 10px; font-size: 1rem; }
+.pmc-payments__inline-editor > .ui-button { margin-top: 8px; }
+.pmc-payments__inline-editor .pmc-payments__form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pmc-payments__inline-editor .pmc-payments__form > :is(p, div[role="alert"]) { grid-column: 1 / -1; }
+.client-payment-panel .signoff-evidence { margin-top: 0; }
+@media (max-width: 650px) {
+  .client-payment-panel__body { padding: 10px; }
+  .pmc-payments__inline-editor .pmc-payments__form { grid-template-columns: minmax(0, 1fr); }
+}
+
+.client-payment-panel .pmc-payments__request > summary { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; padding: 10px; gap: 8px; }
+.client-payment-panel .pmc-payments__request > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
+.client-payment-panel .pmc-payments__request[open] > summary::before { transform: rotate(45deg); }
+.pmc-payments__inline-editor .pmc-payments__form > .ui-button { align-self: end; }
+@media (max-width: 650px) {
+  .client-payment-panel .pmc-payments__request > summary { grid-template-columns: 12px minmax(0, 1fr); }
+  .client-payment-panel .pmc-payments__request > summary > span { grid-column: 2; }
+}

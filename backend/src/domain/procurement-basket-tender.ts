@@ -89,7 +89,7 @@ export const procurementBasketAwardCreateSchema = z.object({
   expectedVersion: version, idempotencyKey: key, bidId: id,
   nonRecommendedReason: z.string().trim().min(10).max(2_000).nullable().optional(),
   advanceBasisPoints: z.number().int().min(0).max(10_000),
-  milestoneReviewers: procurementBasketMilestoneReviewersSchema,
+  milestoneReviewers: procurementBasketMilestoneReviewersSchema.optional(),
   designerId: id.nullable().optional(),
   terms: z.string().trim().min(1).max(4_000).optional(),
   lineTerms: z.array(z.object({ boqLineId: id,
@@ -102,7 +102,7 @@ export const procurementBasketAwardUpdateSchema = z.object({
   expectedVersion: version, idempotencyKey: key,
   bidId: id.optional(),
   advanceBasisPoints: z.number().int().min(0).max(10_000),
-  milestoneReviewers: procurementBasketMilestoneReviewersSchema,
+  milestoneReviewers: procurementBasketMilestoneReviewersSchema.optional(),
   designerId: id.nullable().optional(),
   terms: z.string().trim().min(1).max(4_000).optional(),
   lineTerms: procurementBasketAwardCreateSchema.shape.lineTerms,
@@ -117,13 +117,19 @@ export const procurementBasketAwardPreviewSchema = z.object({ bidId: id,
   milestoneReviewers: procurementBasketMilestoneReviewersSchema.optional() }).strict();
 export const procurementBasketAwardDecisionSchema = z.object({
   expectedVersion: version, proposalRevisionId: id, idempotencyKey: key,
-  slot: z.enum(["program_manager", "designer", "procurement", "finance_head", "budget_override"]),
+  slot: z.enum(["program_manager", "designer", "procurement", "finance_head", "budget_override", "client"]),
   decision: z.enum(["approve", "reject"]), reason: z.string().trim().max(2_000).nullable().optional()
 }).strict().superRefine((value, context) => {
   if (value.decision === "reject" && !value.reason) context.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "Give a rejection reason." });
   if (value.decision === "approve" && value.slot === "budget_override" && (!value.reason || value.reason.length < 10))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "Give an override reason of at least 10 characters." });
 });
+
+export const procurementBasketClientAwardDecisionSchema = z.object({
+  expectedVersion: version, proposalRevisionId: id, idempotencyKey: key,
+  decision: z.enum(["approve", "reject"]), reason: z.string().trim().max(2_000).nullable().optional()
+}).strict().refine(value => value.decision !== "reject" || Boolean(value.reason),
+  { path: ["reason"], message: "Give a rejection reason." });
 
 export type ProcurementBasketBoqLineInput = z.infer<typeof procurementBasketBoqLineInputSchema>;
 export type ProcurementBasketEnquiryCreateInput = z.infer<typeof procurementBasketEnquiryCreateSchema>;

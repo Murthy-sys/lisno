@@ -23,7 +23,7 @@ export interface ProcurementFinding {
   id: string; projectId: string; snagId: string; status: "open" | "in_progress" | "resolved" | "verified" | "unavailable";
   title: string; note: string; itemId: string | null; vendorId: string | null;
   ownerId: string; dueAt: string; reportedAt: string; reportedById: string; evidenceIds: string[];
-  origin: { kind: "handover" | "inspection" | "urgent"; entityId: string; checkId?: string };
+  origin: { kind: "handover" | "inspection" | "urgent" | "material_verification"; entityId: string; checkId?: string };
 }
 export interface FindingReportCommand extends LifecycleCommand {
   recordId: string; itemId?: string | null; title: string; note: string; ownerId: string; dueAt: string; evidenceIds: string[];

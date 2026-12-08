@@ -204,7 +204,10 @@ function signedSnapshot(source: MaterialSignoffSource, baseline: MaterialDemandS
   const alternative = baseline.materialItemId !== proposal.materialItemId
     ? source.alternatives?.find(item => item.materialItemId === proposal.materialItemId && item.materialRevisionId === proposal.materialRevisionId)
     : undefined;
-  return { ...baseline,
+  const { qualityRequirements: originalQuality, ...basis } = baseline;
+  const qualityRequirements = alternative ? alternative.qualityRequirements : originalQuality;
+  return { ...basis,
+    ...(qualityRequirements ? { qualityRequirements } : {}),
     ...(alternative ? { specificationDefinitionId: alternative.specificationDefinitionId ?? null,
       materialTypeName: alternative.materialTypeName } : {}),
     materialItemId: proposal.materialItemId, revisionId: proposal.materialRevisionId,

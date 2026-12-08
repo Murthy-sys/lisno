@@ -8,6 +8,7 @@ import { authorizationFor } from "../../test/authFixtures";
 import { designSignoffFixture } from "../../test/fixtures/designSignoff";
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
+import { BiddingInductionProvider, ProjectVendorInduction } from "./WorkOrderVendorInduction";
 import { PreparedOrderActions } from "./PreparedOrderActions";
 import { ProcurementBasketComparison } from "./ProcurementBasketComparison";
 import type { BasketAward, BasketEnquiry } from "./procurementBasketApi";
@@ -77,11 +78,19 @@ it("keeps an approved basket award unissued until its awarded vendor's induction
   server.use(
     http.get(`${api}/comparison`, () => HttpResponse.json({ data: { rows: [], averageBidNetPaise: null, awardId: award.id } })),
     http.get(`${api}/awards/award-one`, () => HttpResponse.json({ data: award })),
+    http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => HttpResponse.json({ data: {
+      vendor: { id: "vendor-one", name: vendor.vendorName, vendorType: "execution" },
+      activation: { gates: { inductionApproved: false } }, requestEligibility: "cooldown",
+      request: { status: "sent", requestedAt: "2026-12-07T10:00:00Z" }, review: null, submission: null
+    } })),
     http.post(`${api}/awards/award-one/issue`, issue)
   );
-  renderWithQuery(<MemoryRouter><ProcurementBasketComparison projectId={enquiry.projectId} basketId={enquiry.mainBasketId} enquiry={enquiry}
-    frozen={false} collaborative issueReadiness={order.issueReadiness} afterChange={async () => {}} /></MemoryRouter>);
+  renderWithQuery(<MemoryRouter><BiddingInductionProvider><ProjectVendorInduction projectId="project-one" actorId="synthetic-buyer" /><ProcurementBasketComparison projectId={enquiry.projectId} basketId={enquiry.mainBasketId} enquiry={enquiry}
+    frozen={false} collaborative issueReadiness={order.issueReadiness} afterChange={async () => {}} /></BiddingInductionProvider></MemoryRouter>);
   const user = userEvent.setup();
+  const panel = within(await screen.findByLabelText("Selected vendor induction"));
+  expect(await panel.findByText("Awaiting vendor acknowledgement")).toBeVisible();
+  expect(panel.getByText(vendor.vendorName)).toBeVisible();
   await user.click(await screen.findByRole("button", { name: "Review saved award" }));
   const modal = within(screen.getByRole("dialog", { name: "Award vendor" }));
   expect(await modal.findByText("Awaiting vendor acknowledgement")).toBeVisible();

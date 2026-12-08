@@ -2,9 +2,11 @@ import { apiClient, ApiError, type Pagination } from "../../api/client";
 
 export interface ProjectNotification {
   id: string;
-  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated";
+  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated" | "pmc.payment.updated" | "pmc.award.updated";
   routing?: { priority: "important" | "critical"; messageVersion: number; lastAlertAt: string };
   estimateChange?: { requestId: string; changeKind: "add" | "edit"; approverRole: "estimator_sales" | "super_admin"; actionable: boolean };
+  pmcAward?: { awardId: string; proposalRevisionId: string; clientId: string; recipientRole: "client" | "procurement" };
+  pmcPayment?: { requestId: string; vendorId: string; recipientRole: "client" | "vendor" | "procurement" };
   materialSignoffRole?: "designer" | "procurement";
   projectId: string;
   projectName: string;
@@ -29,6 +31,17 @@ export const notificationApi = {
 };
 export const notificationDenied = (error: unknown) => error instanceof ApiError && [401, 403].includes(error.status);
 export function notificationPath(item: ProjectNotification) {
+  if (item.type === "pmc.award.updated") {
+    return item.pmcAward?.recipientRole === "client"
+      ? `/client/projects/${encodeURIComponent(item.projectId)}#pmc-awards`
+      : `/procurement/projects/${encodeURIComponent(item.projectId)}`;
+  }
+  if (item.type === "pmc.payment.updated") {
+    if (item.pmcPayment?.recipientRole === "vendor") return "/vendor#pmc-payments";
+    if (item.pmcPayment?.recipientRole === "client") return `/client/projects/${encodeURIComponent(item.projectId)}#pmc-payments`;
+    if (item.pmcPayment?.recipientRole === "procurement") return `/procurement/projects/${encodeURIComponent(item.projectId)}#pmc-payments`;
+    return undefined;
+  }
   if (item.type === "material.signoff.updated") return item.materialSignoffRole === "designer"
     ? `/designer/design-plans?projectId=${encodeURIComponent(item.projectId)}`
     : `/procurement/projects/${encodeURIComponent(item.projectId)}#material-signoff`;
@@ -42,6 +55,8 @@ export function notificationPath(item: ProjectNotification) {
 }
 
 export function notificationTitle(item: ProjectNotification) {
+  if (item.type === "pmc.award.updated") return `PMC vendor award in ${item.projectName}`;
+  if (item.type === "pmc.payment.updated") return `Client-to-vendor payment in ${item.projectName}`;
   if (item.type === "material.signoff.updated") return `Handover checklist in ${item.projectName}`;
   if (item.type === "estimate.change.requested") {
     return `Estimate item ${item.estimateChange?.changeKind === "add" ? "addition" : "edit"} in ${item.projectName}`;

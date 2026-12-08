@@ -1,3 +1,4 @@
+import type { PmcExecutionPaymentReadiness } from "../pmc-payments/pmcPaymentTypes";
 import type { VendorMaterialRequirement } from "../../../../shared/knowledge/materialConfigurationEngine";
 import { apiClient } from "../../api/client";
 
@@ -123,6 +124,7 @@ export interface ExecutionWork {
   daily: ExecutionDailyStatus;
   flags: string[];
   nextOwner: "vendor" | "site_manager" | "program_manager" | "client" | "super_admin" | "none";
+  paymentReadiness?: PmcExecutionPaymentReadiness;
   allowedActions: ExecutionAction[];
   canSubmitToClient: boolean;
 }

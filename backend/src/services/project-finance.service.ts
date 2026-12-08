@@ -1,3 +1,4 @@
+import { classifyIssuedLines } from "./pmc-client-payments/source.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -2110,7 +2111,7 @@ async function loadFinanceEnrichments(
   const approvedRevisionIds = [...new Set(orders.flatMap(order => typeof order.approvedRevisionId === "string" ? [order.approvedRevisionId] : []))];
   const revisionQuery = ProjectPurchaseOrderRevisionModel.find({ projectId: { $in: uniqueIds }, _id: { $in: approvedRevisionIds } }).select({
     _id: 1, projectId: 1, orderId: 1, vendorId: 1, tenderAwardId: 1, revision: 1, estimateId: 1, estimateVersion: 1,
-    netPaise: 1, gstPaise: 1, totalPaise: 1, "lines.id": 1, "lines.netPaise": 1, "lines.gstPaise": 1, "lines.totalPaise": 1
+    netPaise: 1, gstPaise: 1, totalPaise: 1, lines: 1
   }).lean();
   if (session) revisionQuery.session(session);
   const revisions = await revisionQuery.exec();
@@ -2120,7 +2121,18 @@ async function loadFinanceEnrichments(
   if (session) entryQuery.session(session);
   const commitmentEntries = await entryQuery.exec();
   for (const order of orders) result.get(String(order.projectId))!.commitmentSources.orders.push(order);
-  for (const revision of revisions) result.get(String(revision.projectId))!.commitmentSources.revisions.push(revision);
+  for (const revision of revisions) {
+    let financeRoutingResolved = false, financeNetPaise = 0;
+    try {
+      const lines = await classifyIssuedLines(String(revision.projectId), revision.lines, session);
+      financeNetPaise = lines.filter(line => line.route === "lisno_finance").reduce((sum, line) => sum + line.netPaise, 0);
+      financeRoutingResolved = Number.isSafeInteger(financeNetPaise);
+    } catch (error) {
+      // Preserve storage failures; only unavailable immutable scope becomes reconciliation.
+      if (!(error instanceof Error) || error.name !== "Error") throw error;
+    }
+    result.get(String(revision.projectId))!.commitmentSources.revisions.push({ ...revision, financeRoutingResolved, financeNetPaise });
+  }
   for (const entry of commitmentEntries) result.get(String(entry.projectId))!.commitmentSources.entries.push(entry);
   for (const row of spendingRows) {
     const projectId = String(row._id);

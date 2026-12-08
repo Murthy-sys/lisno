@@ -1,0 +1,27 @@
+.pmc-payments { margin-block: 18px; padding-block: 14px; border-block: 1px solid var(--payment-border); }
+.pmc-payments__requests { display: grid; gap: 10px; margin-top: 12px; }
+.pmc-payments__request { min-width: 0; border: 1px solid var(--payment-border); background: var(--payment-surface); }
+.pmc-payments__request > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; cursor: pointer; padding: 12px; list-style: revert; }
+.pmc-payments__request > summary > span { font-size: .8rem; color: var(--payment-forest); font-weight: 600; }
+.pmc-payments__request-body { padding: 0 12px 12px; overflow-wrap: anywhere; }
+.pmc-payments__receipts { list-style: none; margin: 12px 0 0; padding: 0; }
+.pmc-payments__receipts > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding-block: 10px; border-top: 1px solid var(--payment-border); }
+.pmc-payments__receipts > li > div:first-child { display: grid; gap: 4px; font-size: .85rem; }
+.pmc-payments__receipts .payment-actions { margin: 0; }
+.pmc-payments__blockers { margin: 6px 0; padding-left: 18px; font-size: .82rem; }
+.pmc-payments__form { display: grid; gap: 16px; min-width: 0; }
+.pmc-payments__form > p { margin: 0; }
+.pmc-payments__form .ui-button { justify-self: start; }
+.pmc-payments__confirm { display: flex; align-items: start; gap: 10px; }
+.pmc-payments__confirm input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--color-primary, #264f38); }
+.pmc-payments__preview { display: block; width: 100%; max-height: 70vh; object-fit: contain; border: 0; }
+iframe.pmc-payments__preview { height: 65vh; }
+.pmc-payments .payment-schedule { margin-block: 12px; }
+.pmc-payments .payment-schedule small { display: block; }
+@media (max-width: 650px) { .pmc-payments__request > summary { align-items: start; flex-direction: column; } .pmc-payments__receipts > li { flex-direction: column; } .pmc-payments__receipts .payment-actions { align-items: start; } }
+/* Preserve the shared button's overlaid busy state inside schedule table cells. */
+.pmc-payments .payment-schedule td .ui-button span { margin-bottom: 0; }
+.pmc-payments .payment-schedule td .ui-button__stack { display: grid; }
+.pmc-payments .payment-schedule td :is(.ui-button__content,.ui-button__busy) { display: inline-flex; }
+.pmc-payments .button--download { box-shadow: none; }
+.pmc-payments__form .button--download { box-shadow: none; justify-self: start; }

@@ -25,7 +25,8 @@ export interface NotificationTransactions {
   routeNotification(record: NotificationRecord, resurface: boolean): Promise<void>;
   notification(id: string, recipientId: string): Promise<NotificationRecord | null>;
   notificationProjectIds(recipientId: string, estimateRecipientRole?: EstimateRevisionApprover, material?: boolean): Promise<string[]>;
-  notificationPage(recipientId: string, projectIds: string[], limit: number, offset: number, estimateChanges?: EstimateChangeNotificationScope, materialProjectIds?: string[]):
+  authorizedPmcNotificationIds(actor: import("../contracts/project-chat.js").ChatActor): Promise<string[]>;
+  notificationPage(recipientId: string, projectIds: string[], limit: number, offset: number, estimateChanges?: EstimateChangeNotificationScope, materialProjectIds?: string[], pmcNotificationIds?: string[]):
     Promise<{items: NotificationRecord[]; total: number; unreadCount: number}>;
   actionableEstimateChangeNotifications(recipientId: string, role: EstimateRevisionApprover,
     records: NotificationRecord[]): Promise<Set<string>>;
@@ -36,6 +37,8 @@ export interface NotificationTransactions {
 export function publicNotification(row: NotificationRecord, actionable = false): ChatNotification {
   const { id, type, projectId, projectName, messageId, actor, excerpt, createdAt, readAt } = row;
   return { id, type, projectId, projectName, messageId, actor, excerpt, createdAt, readAt,
+    ...(row.pmcAward ? { pmcAward: row.pmcAward } : {}),
+    ...(row.pmcPayment ? { pmcPayment: row.pmcPayment } : {}),
     ...(row.materialSignoffRole ? { materialSignoffRole: row.materialSignoffRole } : {}),
     ...(row.routing ? { routing: row.routing } : {}),
     ...(type === "estimate.change.requested" && row.estimateChange ? { estimateChange: { ...row.estimateChange, actionable } } : {}) };

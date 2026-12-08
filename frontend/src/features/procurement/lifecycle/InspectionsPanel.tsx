@@ -1,3 +1,4 @@
+import { MaterialVerificationPanel } from "./MaterialVerificationPanel";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { Field, Select, Textarea } from "../../../components/ui/Field";
@@ -95,7 +96,7 @@ export function InspectionsPanel({ summary, scheduleDisabled, ...props }: Lifecy
   const edit = (selection: typeof editing, button: HTMLElement) => { trigger.current = button; setEditing(selection); };
   const closeEditor = () => { setEditing(null); trigger.current?.focus(); };
   const query = useLifecycleQuery(props, "inspections", () => lifecycleApi(props.projectId, props.audience).inspections({ limit: 10, offset }), { offset });
-  return <section className="lc-inspections"><h3>Project physical inspections</h3><ReadState query={query}>{(data, stale) => {
+  return <section className="lc-inspections"><h3>Project physical inspections</h3>{summary.materialVerificationAccess ? <MaterialVerificationPanel {...props} stage="before_delivery" mayRecord={summary.materialVerificationAccess.mayRecord} /> : null}<ReadState query={query}>{(data, stale) => {
     const latestVisit = data.visits.find(visit => visit.id === data.schedule?.latestVisitId);
     return <>
     {data.schedule !== undefined ? <section className="lc-inspection-schedule">

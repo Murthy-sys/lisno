@@ -87,14 +87,14 @@ describe("frontend authorization contract parity", () => {
   });
 
   it("publishes the Project Manager policy on both sides", () => {
-    expect(AUTHORIZATION_POLICY_VERSION).toBe("2026-11-28.custom-costing.v1");
-    expect(FRONTEND_POLICY_VERSION).toBe("2026-11-28.custom-costing.v1");
-    expect(PERMISSION_CODES).toHaveLength(253);
-    expect(FRONTEND_PERMISSION_CODES).toHaveLength(253);
-    expect(new Set(PERMISSION_CODES).size).toBe(253);
-    expect(new Set(FRONTEND_PERMISSION_CODES).size).toBe(253);
-    expect(PERMISSION_CODES.at(-1)).toBe("procurement.vendor_induction.review");
-    expect(FRONTEND_PERMISSION_CODES.at(-1)).toBe("procurement.vendor_induction.review");
+    expect(AUTHORIZATION_POLICY_VERSION).toBe("2026-12-07.vendor-payment-checks.v1");
+    expect(FRONTEND_POLICY_VERSION).toBe("2026-12-07.vendor-payment-checks.v1");
+    expect(PERMISSION_CODES).toHaveLength(285);
+    expect(FRONTEND_PERMISSION_CODES).toHaveLength(285);
+    expect(new Set(PERMISSION_CODES).size).toBe(285);
+    expect(new Set(FRONTEND_PERMISSION_CODES).size).toBe(285);
+    expect(PERMISSION_CODES.at(-1)).toBe("vendor.payments.acknowledge");
+    expect(FRONTEND_PERMISSION_CODES.at(-1)).toBe("vendor.payments.acknowledge");
     for (const permission of STAFF_INVITATION_PERMISSIONS) {
       expect(PERMISSION_CODES).toContain(permission);
       expect(FRONTEND_PERMISSION_CODES).toContain(permission);

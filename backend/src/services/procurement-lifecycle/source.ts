@@ -1,5 +1,6 @@
 import type { ClientSession } from "mongoose";
 import type { LifecycleSource, LifecycleItem } from "../../contracts/procurement-lifecycle.js";
+import type { MaterialDemandSnapshot } from "../../domain/material-demand.js";
 import { lcConflict, lcDigest } from "../../domain/procurement-lifecycle.js";
 import { ApiError } from "../../middleware/errors.js";
 import { ProjectPurchaseOrderModel } from "../../models/ProjectPurchaseOrder.js";
@@ -36,7 +37,10 @@ export async function readLifecycleSource(projectId:string,session:ClientSession
       const work=assignments.filter(row=>row.orderId===order._id&&row.orderRevision===revision.revision&&row.lineId===line.id&&row.vendorId===order.vendorId&&row.sourceLineItemKey===line.sourceLineItemKey);
       if(!approved||work.length!==1){blockers.push({code:"ITEM_SOURCE_UNAVAILABLE",message:`Reconcile the current assignment for ${line.itemName}.`,tab:"vendors",entityId:line.id});continue;}
       const assignment=work[0]!; const priority=approved.mainLineId?priorities.get(approved.mainLineId):null;
-      items.push({id:String(assignment._id),assignmentId:String(assignment._id),sourceLineItemKey:line.sourceLineItemKey,mainLineId:approved.mainLineId??null,basketId:line.sourceSectionId,itemName:approved.mainLineName??line.itemName,roomName:line.roomName,roomId:approved.roomId??null,orderId:String(order._id),orderRevisionId:String(revision._id),lineId:line.id,vendorId:order.vendorId,vendorName:order.vendorName,scopeType:line.scopeType??"supply_and_execution",targetDate:line.targetDate??null,priority:priority?.state==="resolved"?priority.value:null,priorityRevisionId:priority?.revision?.id??null,vendorProgress:assignment.progress??null,vendorNote:assignment.note??null,vendorStatus:assignment.status??null});
+      const materialQuality = ((line.materialRequirements ?? []) as readonly MaterialDemandSnapshot[]).flatMap(material =>
+        material.qualityRequirements ? [{ materialItemId: material.materialItemId, description: material.description,
+          requirements: material.qualityRequirements }] : []);
+      items.push({...(materialQuality.length ? { materialQuality } : {}),id:String(assignment._id),assignmentId:String(assignment._id),sourceLineItemKey:line.sourceLineItemKey,mainLineId:approved.mainLineId??null,basketId:line.sourceSectionId,itemName:approved.mainLineName??line.itemName,roomName:line.roomName,roomId:approved.roomId??null,orderId:String(order._id),orderRevisionId:String(revision._id),lineId:line.id,vendorId:order.vendorId,vendorName:order.vendorName,scopeType:line.scopeType??"supply_and_execution",targetDate:line.targetDate??null,priority:priority?.state==="resolved"?priority.value:null,priorityRevisionId:priority?.revision?.id??null,vendorProgress:assignment.progress??null,vendorNote:assignment.note??null,vendorStatus:assignment.status??null});
     }
   }
   const result:Omit<LifecycleSource,"digest">={available:blockers.length===0,estimateId:snapshot.estimateId,estimateVersion:snapshot.estimateVersion,items,orders:orders.map(row=>({id:String(row._id),revisionId:row.approvedRevisionId,revision:row.approvedRevision,vendorId:row.vendorId,vendorName:row.vendorName,orderNumber:row.orderNumber,awardId:row.tenderAwardId??null,issuedAt:row.approvedAt?new Date(row.approvedAt).toISOString():null,totalPaise:row.approvedTotalPaise})),blockers};

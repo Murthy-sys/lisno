@@ -1,3 +1,4 @@
+import type { MaterialConfigurationDetails, MaterialUnitPurpose, MaterialVerificationRole } from "./materialDetails";
 import type { KnowledgeModeConfigurationScope, KnowledgeModeTier } from "./knowledgeModeTiers";
 import type { VendorKpiDirectorySummary } from "./vendorKpi";
 import type { VendorActivation } from "./vendorInduction";
@@ -32,7 +33,7 @@ export type KnowledgeEstimationVisibility = "internal" | "external";
 export type KnowledgeRevisionStatus = "draft" | "active" | "superseded";
 export type KnowledgeConfigurationCategory = "work" | "material";
 export type KnowledgeMaterialLeadTime = "under_1_day" | "under_3_days" | "under_7_days" | "15_days";
-export type KnowledgeMaterialOptionKind = "brand" | "material_type" | "pack_size";
+export type KnowledgeMaterialOptionKind = "brand" | "material_type" | "pack_size" | "material_category";
 
 /** Partial fields are allowed in saved drafts; activation requires a complete Material form. */
 export interface KnowledgeMaterialConfiguration {
@@ -42,6 +43,9 @@ export interface KnowledgeMaterialConfiguration {
   readonly minimumOrderQuantity?: number;
   readonly verificationBeforeDelivery?: boolean;
   readonly verificationAfterDelivery?: boolean;
+  readonly beforeDeliveryResponsibleRoles?: readonly MaterialVerificationRole[];
+  readonly afterDeliveryResponsibleRoles?: readonly MaterialVerificationRole[];
+  readonly details?: MaterialConfigurationDetails;
   readonly leadTime?: KnowledgeMaterialLeadTime;
   readonly stockCheckRequired?: boolean;
   readonly materialTypeId?: string;
@@ -206,6 +210,9 @@ export interface KnowledgeMaster extends KnowledgeVersionedResource {
   readonly status: KnowledgeMasterStatus;
   readonly semanticTier?: KnowledgePrioritySemanticTier;
   readonly decimalScale?: number;
+  readonly purposes?: readonly MaterialUnitPurpose[];
+  readonly dimension?: string;
+  readonly baseFactor?: string;
   readonly taxVersions?: readonly KnowledgeTaxVersion[];
   readonly procurementSummary?: ProcurementVendorSummary;
   readonly vendorKpi?: VendorKpiDirectorySummary;

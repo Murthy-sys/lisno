@@ -32,14 +32,14 @@ export function LifecycleDisclosure({ title, subtitle, initialOpen = false, reve
   </details>;
 }
 
-export function LifecycleWorkspace({ children, induction, scheduleDisabled, ...props }: LifecyclePanelProps & {
-  children?: ReactNode; induction?: ReactNode; scheduleDisabled?: boolean;
+export function LifecycleWorkspace({ children, induction, pmcPayments, scheduleDisabled, ...props }: LifecyclePanelProps & {
+  children?: ReactNode; induction?: ReactNode; pmcPayments?: ReactNode; scheduleDisabled?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const admin = props.audience === "admin";
   const tabs = admin ? adminTabs : procurementTabs;
-  const requested = params.get("tab");
+  const requested = params.get("tab") ?? (location.hash === "#pmc-payments" ? "payments" : null);
   const progressLink = !admin && requested === "progress";
   const signoffLink = !admin && requested === "signoff";
   const active = progressLink ? "vendors" : signoffLink ? "handover" :
@@ -83,6 +83,7 @@ export function LifecycleWorkspace({ children, induction, scheduleDisabled, ...p
     {visibleSummary ? <DesignSignoffNotice projectId={props.projectId} view={visibleSummary.designSignoff} /> : null}
     {visibleSummary?.availability === "legacy_completed" ? <p className="lc-message">This project was completed before lifecycle tracking. Its original closeout is retained; earlier inspections and payments have not been invented.</p> : null}
     {tabs.map(tab => <section key={tab} id={`lc-panel-${tab}`} role="tabpanel" aria-labelledby={`lc-tab-${tab}`} hidden={active !== tab} tabIndex={0}>
+      {tab === "payments" && visited.current.has(tab) && !admin ? pmcPayments : null}
       {tab === "vendors" ? admin ? children : <LifecycleDisclosure title="Bidding & awards" subtitle="Review approved scope, invite vendors, compare bids and award work." className="procurement-bidding-panel" icon={<SidebarIcon destination="" name="procurement-vendors" />} initialOpen revealKey={progressLink ? location.key : undefined}>
         {children}
         <LifecycleDisclosure title="Vendor induction" className="procurement-bidding-disclosure" icon={<SidebarIcon destination="" name="people" />}>{induction ?? <p>Vendor induction is checked before work-order release.</p>}</LifecycleDisclosure>

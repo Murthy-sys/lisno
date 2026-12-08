@@ -1,3 +1,4 @@
+import { MyPmcPayments } from "../pmc-payments/PmcPaymentsPanel";
 import { SidebarIcon } from "../../components/layout/SidebarIcon";
 import "./procurementProjectPage.css";
 import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
@@ -22,7 +23,7 @@ import { AssignedProjectOverview } from "../projects/AssignedProjectOverview";
 import { projectReadDenied, useAssignedProject } from "../projects/projectReadQueries";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
 import { MaterialSignoffSection } from "../material-signoff/MaterialSignoffSection";
-import { ProjectVendorInduction } from "./WorkOrderVendorInduction";
+import { BiddingInductionProvider, ProjectVendorInduction } from "./WorkOrderVendorInduction";
 import {
   procurementError,
   useProcurementProjects
@@ -103,8 +104,9 @@ export function ProcurementProjectPage() {
         />
       ) : null}
       {visibleProject ? <DesignSignoffNotice projectId={projectId} view={visibleProject.designSignoff} /> : null}
-      {canRead && !accessRevoked && (visibleProject || details.project) ? <LifecycleWorkspace key={`${actor}:${projectId}`} projectId={projectId} actorId={auth.user?.id ?? ""}
+      {canRead && !accessRevoked && (visibleProject || details.project) ? <BiddingInductionProvider key={`${actor}:${projectId}`}><LifecycleWorkspace projectId={projectId} actorId={auth.user?.id ?? ""}
         disabled={projectSourceStale || !designSignoffAllowed(visibleProject?.designSignoff, projectId)}
+        pmcPayments={<MyPmcPayments audience="procurement" projectId={projectId} />}
         scheduleDisabled={Boolean(integrityError) || details.query.isError}
         induction={<ProjectVendorInduction projectId={projectId} actorId={auth.user?.id ?? ""} />}>
       {canRead && !accessRevoked && visibleProject && hasFrontendPermission(auth.authorization, "execution.tracker.read") ? <p className="procurement-bidding-execution-link"><Link to={`/projects/${encodeURIComponent(projectId)}/execution`}>View Main Line execution</Link></p> : null}
@@ -117,7 +119,7 @@ export function ProcurementProjectPage() {
       {canRead && !accessRevoked && visibleProject ? <ProcurementBasketWorkspace key={`basket-workspace-${projectId}`}
         projectId={projectId} projectName={visibleProject.projectName} projectSourceStale={projectSourceStale || !designSignoffAllowed(visibleProject.designSignoff, projectId)} issueReadiness={visibleProject.issueReadiness}
         currentEstimate={project && query.isSuccess && !integrityError ? { estimateId: project.estimateId, estimateVersion: project.estimateVersion } : undefined} /> : null}
-      </LifecycleWorkspace> : null}
+      </LifecycleWorkspace></BiddingInductionProvider> : null}
     </section>
   );
 }

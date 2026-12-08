@@ -150,11 +150,13 @@ export interface KnowledgeMaterialConfigurationUpdate {
   /** Mutually exclusive with the legacy single-object material payload. */
   readonly itemChange?: KnowledgeMaterialItemChange;
   readonly brandSelection?: {
+    readonly materialId?: string;
     readonly editedItemId?: string;
     readonly materialTypeId: string;
     readonly brandIds: readonly string[];
     readonly newItemDetails?: Omit<KnowledgeMaterialConfiguration, "brandId" | "materialTypeId">;
     readonly editedItemDetails?: Omit<KnowledgeMaterialConfiguration, "brandId" | "materialTypeId">;
+    readonly brandItemDetails?: Readonly<Record<string, Omit<KnowledgeMaterialConfiguration, "materialTypeId" | "brandId">>>;
   };
 }
 
@@ -303,6 +305,9 @@ export interface KnowledgeCreateMasterInput {
   readonly description?: string | null;
   readonly displayOrder?: number;
   readonly decimalScale?: number;
+  readonly purposes?: KnowledgeMaster["purposes"];
+  readonly dimension?: string;
+  readonly baseFactor?: string;
   readonly taxVersion?: KnowledgeTaxVersionInput;
 }
 

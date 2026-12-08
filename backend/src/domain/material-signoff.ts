@@ -78,6 +78,7 @@ export type MaterialSignoffAlternative = Pick<MaterialSignoffSourceItem, "mainLi
     id: string;
     itemKeys?: string[];
     specificationDefinitionId?: string | null;
+    qualityRequirements?: MaterialDemandSnapshot["qualityRequirements"];
   };
 
 export interface MaterialSignoffOptions {

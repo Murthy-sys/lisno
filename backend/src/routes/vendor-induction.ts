@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { authenticate } from "../middleware/auth.js";
 import { requireOperation } from "../middleware/authorization.js";
+import { uploadSingleFile } from "../middleware/upload.js";
 import { validateBody } from "../middleware/validate.js";
 import type { AuthService } from "../services/auth.service.js";
 import type { VendorInductionService } from "../services/vendor-induction.service.js";
@@ -15,7 +16,7 @@ const condition = z.object({ questionId: z.string().min(1).max(128), optionIds: 
 const question = z.object({
   id: z.string().min(1).max(128), key: z.string().min(1).max(64), section: z.string().min(1).max(120),
   prompt: z.string().min(1).max(500), helpText: z.string().max(1000).nullable(),
-  type: z.enum(["short_text", "paragraph", "number", "yes_no", "single_choice", "multi_choice"]),
+  type: z.enum(["short_text", "paragraph", "number", "yes_no", "single_choice", "multi_choice", "email", "phone", "url", "date", "secure_text", "declaration", "file", "files", "multi_text"]),
   required: z.boolean(), enabled: z.boolean(), options: z.array(option).max(12),
   unit: z.string().max(40).nullable(), min: z.number().finite().nonnegative().nullable(), max: z.number().finite().nonnegative().nullable(),
   showIf: condition.nullable()
@@ -23,9 +24,9 @@ const question = z.object({
 const draft = z.object({ expectedVersion: nullableVersion, idempotencyKey,
   vendorType: z.enum(["execution", "supplier"]), questions: z.array(question).max(100) }).strict();
 const publish = z.object({ expectedDraftVersion: version, idempotencyKey }).strict();
-const requestInput = z.object({ expectedRequestVersion: nullableVersion, idempotencyKey }).strict();
-const review = z.object({ submissionId: z.string().min(1).max(160), decision: z.enum(["approved", "changes_requested"]),
-  reason: z.string().trim().max(2000).nullable(), expectedReviewVersion: nullableVersion, idempotencyKey }).strict();
+const requestInput = z.object({ expectedRequestVersion: nullableVersion, idempotencyKey, useStandardChecklist: z.boolean().optional() }).strict();
+const review = z.object({ submissionId: z.string().min(1).max(160), decision: z.enum(["approved", "changes_requested", "rejected"]),
+  reason: z.string().trim().max(2000).nullable(), expectedReviewVersion: nullableVersion, idempotencyKey, verification: z.record(z.string().max(64),z.string().max(64)).optional() }).strict();
 const reopen = z.object({ reason: z.string().trim().min(1).max(2000), expectedReviewVersion: version, idempotencyKey }).strict();
 const inspect = z.object({ token: z.string() }).strict();
 const answer = z.object({ questionId: z.string().min(1).max(128), value: z.union([
@@ -39,7 +40,7 @@ const publicPolicy: RequestHandler = (request, response, next) => {
   next();
 };
 
-export function createVendorInductionRouter(auth: AuthService, service: VendorInductionService, publicLimit: RequestHandler, deliveryLimit: RequestHandler): Router {
+export function createVendorInductionRouter(auth: AuthService, service: VendorInductionService, publicLimit: RequestHandler, deliveryLimit: RequestHandler, maxUploadBytes = 10 * 1024 * 1024): Router {
   const router = Router();
   const privateResponse = (response: Parameters<RequestHandler>[1]) => response.set("Cache-Control", "private, no-store");
   router.get("/procurement/vendor-inductions/:vendorId", authenticate(auth), requireOperation("GET /procurement/vendor-inductions/:vendorId"), async (request, response, next) => {
@@ -65,6 +66,18 @@ export function createVendorInductionRouter(auth: AuthService, service: VendorIn
   });
   router.post("/vendor-induction/submit", publicPolicy, publicLimit, validateBody(submit), async (request, response, next) => {
     try { response.json({ data: await service.submit(request.body) }); } catch (error) { next(error); }
+  });
+  router.post("/vendor-induction/attachments", publicPolicy, publicLimit, uploadSingleFile(maxUploadBytes, {fieldName:"file",maxFields:2,allowedDetectedMimeTypes:new Set(["application/pdf","image/jpeg","image/png","image/webp"]),allowedTypeMessage:"Choose a PDF, JPEG, PNG or WebP document."}), validateBody(z.object({token:z.string(),questionId:z.string().min(1).max(128)}).strict()), async (request,response,next) => {
+    try { response.json({data:await service.upload(request.body.token,request.body.questionId,request.validatedUpload!)}); } catch(error) { next(error); }
+  });
+  router.post("/vendor-induction/attachments/:attachmentId/download",publicPolicy,publicLimit,validateBody(inspect),async(request,response,next) => {
+    try { const file = await service.downloadPublic(request.body.token,String(request.params.attachmentId)); response.type(file.mimeType).attachment(file.filename).set("X-Content-Type-Options","nosniff").send(file.data); } catch(error) { next(error); }
+  });
+  router.get("/procurement/vendor-inductions/:vendorId/attachments/:attachmentId",authenticate(auth),requireOperation("GET /procurement/vendor-inductions/:vendorId/attachments/:attachmentId"),async(request,response,next) => {
+    try { const file = await service.download(request.authenticatedUser!,String(request.params.vendorId),String(request.params.attachmentId)); privateResponse(response).type(file.mimeType).attachment(file.filename).set("X-Content-Type-Options","nosniff").send(file.data); } catch(error) { next(error); }
+  });
+  router.post("/procurement/vendor-inductions/:vendorId/submissions/:submissionId/banking",authenticate(auth),requireOperation("POST /procurement/vendor-inductions/:vendorId/submissions/:submissionId/banking"),async(request,response,next) => {
+    try { privateResponse(response).json({data:await service.reveal(request.authenticatedUser!,String(request.params.vendorId),String(request.params.submissionId))}); } catch(error) { next(error); }
   });
   return router;
 }

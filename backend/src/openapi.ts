@@ -1,3 +1,7 @@
+import { SIGNOFF_PAYMENT_SCHEMAS } from "./openapi/signoff-payments.js";
+import { VENDOR_PAYMENT_CHECK_SCHEMAS, VENDOR_PAYMENT_CHECK_REQUESTS, VENDOR_PAYMENT_CHECK_RESPONSES, VENDOR_PAYMENT_CHECK_QUERIES } from "./openapi/vendor-payment-checks.js";
+import { PMC_AWARD_SCHEMAS, PMC_AWARD_REQUESTS, PMC_AWARD_RESPONSES } from "./openapi/pmc-awards.js";
+import { PMC_PAYMENT_SCHEMAS, PMC_PAYMENT_REQUESTS, PMC_PAYMENT_RESPONSES, PMC_PAYMENT_QUERIES } from "./openapi/pmc-client-payments.js";
 import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONSES, CUSTOM_COSTING_QUERIES } from "./openapi/estimate-custom-costing.js";
 import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
 import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
@@ -191,6 +195,9 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...VENDOR_ACCESS_REQUESTS,
   ...PROJECT_COMPLETION_REQUESTS,
   ...PROCUREMENT_LIFECYCLE_REQUESTS,
+  ...VENDOR_PAYMENT_CHECK_REQUESTS,
+  ...PMC_PAYMENT_REQUESTS,
+  ...PMC_AWARD_REQUESTS,
   ...SITE_COMPLETION_REQUESTS,
   ...VENDOR_SUGGESTION_REQUESTS,
   ...VENDOR_KPI_REQUESTS,
@@ -316,6 +323,7 @@ const operationsWithoutBodies = new Set<string>([
 ]);
 
 const responseSchemaByOperation: Readonly<Record<string, string>> = {
+  "GET /projects/:projectId/signoff-payments": "SignoffPaymentsRead",
   "GET /projects/:projectId/material-signoff": "MaterialSignoffProjectView",
   "POST /projects/:projectId/material-signoff/actions": "MaterialSignoffProjectView",
   ...ESTIMATE_REVISION_RESPONSES,
@@ -344,6 +352,9 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...VENDOR_ACCESS_RESPONSES,
   ...PROJECT_COMPLETION_RESPONSES,
   ...PROCUREMENT_LIFECYCLE_RESPONSES,
+  ...VENDOR_PAYMENT_CHECK_RESPONSES,
+  ...PMC_PAYMENT_RESPONSES,
+  ...PMC_AWARD_RESPONSES,
   "GET /procurement/dashboard": "ProcurementProjectsDashboard",
   ...SITE_COMPLETION_RESPONSES,
   ...VENDOR_SUGGESTION_RESPONSES,
@@ -502,6 +513,7 @@ const attachmentOperations = new Set<string>([
 ]);
 
 const multipartOperations = new Set<string>([
+  "POST /client/projects/:projectId/pmc-payments/requests/:requestId/receipts",
   "PUT /projects/:projectId/signoff-agreement",
   "POST /projects/:projectId/signoff-payments",
   "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image",
@@ -899,6 +911,8 @@ const queryParametersByOperation: Readonly<
   "GET /admin/purchase-order-requests/pending": PROJECT_PURCHASE_ORDER_REQUEST_QUERY_PARAMETERS,
   "GET /admin/project-completion-tasks": PROJECT_COMPLETION_QUERY_PARAMETERS,
   ...PROCUREMENT_LIFECYCLE_QUERIES,
+  ...VENDOR_PAYMENT_CHECK_QUERIES,
+  ...PMC_PAYMENT_QUERIES,
   "GET /vendor/work": VENDOR_WORK_QUERY_PARAMETERS,
   "GET /clients/projects/:projectId/vendor-work-reviews": VENDOR_WORK_QUERY_PARAMETERS,
   "GET /admin/dashboard/overview": [dashboardPeriodParameter()],
@@ -1277,6 +1291,16 @@ addOperation(paths, "/vendor-kpi/submit", "POST", publicOperation("POST /vendor-
   responses: publicJsonResponses("VendorKpiSubmissionReceipt", ["400", "404", "409", "410", "429", "500"])
 }));
 
+addOperation(paths, "/vendor-induction/attachments", "POST", publicOperation("POST /vendor-induction/attachments", {
+  tags: ["Vendor induction"], requestBody: requestBodiesByOperation["POST /vendor-induction/attachments"],
+  responses: publicJsonResponses("VendorInductionAttachment", ["400", "404", "409", "410", "413", "415", "429", "500"])
+}));
+addOperation(paths, "/vendor-induction/attachments/{attachmentId}/download", "POST", publicOperation("POST /vendor-induction/attachments/:attachmentId/download", {
+  tags: ["Vendor induction"], parameters: pathParameters("/vendor-induction/attachments/{attachmentId}/download"),
+  requestBody: requestBodiesByOperation["POST /vendor-induction/attachments/:attachmentId/download"],
+  responses: binaryResponses(["application/pdf", "image/jpeg", "image/png", "image/webp"], "Request-scoped vendor induction document.")
+}));
+
 addOperation(paths, "/vendor-induction/inspect", "POST", publicOperation("POST /vendor-induction/inspect", {
   tags: ["Vendor induction"],
   requestBody: requestBodiesByOperation["POST /vendor-induction/inspect"],
@@ -1501,14 +1525,38 @@ function requestBodyFor(
 }
 
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
+  if (key === "GET /procurement/material-configuration/workbook/reference.pdf")
+    return binaryResponses("application/pdf", "Material workbook operator guide.");
+  if (key === "POST /procurement/material-configuration/master-options")
+    return { "201": dataResponse("MaterialMasterOption", "Material category or type created."), ...standardProtectedErrors };
+  if (key === "POST /procurement/material-configuration/units")
+    return { "201": dataResponse("KnowledgeMaster", "Material or packaging unit created."), ...standardProtectedErrors };
+  if (key === "GET /vendor/payment-checks/:transactionId/evidence/:evidenceId/file")
+    return binaryResponses(["application/octet-stream", "application/pdf", "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"], "Payment evidence belonging to the authenticated vendor and transaction. Private, no-store and nosniff.");
+  if (key === "GET /procurement/vendor-inductions/:vendorId/attachments/:attachmentId")
+    return binaryResponses(["application/pdf", "image/jpeg", "image/png", "image/webp"], "Authorized submitted vendor induction document.");
   if (key === "GET /projects/:projectId/signoff-agreement/:documentId/pdf")
     return binaryResponses("application/pdf", "Authorized project agreement PDF.");
+  if (key === "GET /projects/:projectId/pmc-payments/receipts/:receiptId/file")
+    return binaryResponses(["application/pdf", "image/jpeg", "image/png", "image/webp"], "Authorized client-to-vendor payment receipt.");
   if (key === "GET /projects/:projectId/signoff-payments/:receiptId/file")
     return binaryResponses(["application/pdf", "image/jpeg", "image/png", "image/webp"], "Authorized Client payment receipt.");
 
   if (key === "GET /estimate-design-uploads/:uploadId/render-pdf" || key === "GET /design-render-rounds/:roundId/pdf" ||
     key === "GET /client/design-render-rounds/:roundId/pdf")
     return binaryResponses("application/pdf", "Original render PDF bytes.");
+  if (key === "GET /admin/ai-estimator-knowledge/main-lines/:mainLineId/specification-datasheets/:attachmentId")
+    return binaryResponses("application/pdf", "Authenticated Main Line specification datasheet.");
+  if (key === "GET /procurement/material-configuration/main-lines/:mainLineId/attachments/:attachmentId" ||
+    key === "GET /projects/:projectId/procurement-lifecycle/material-verifications/:checkId/evidence/:evidenceId")
+    return binaryResponses(["application/pdf", "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"],
+      "Validated attachment in the authorized material or project check scope.");
+  if (key === "POST /procurement/material-configuration/material-names")
+    return { "201": dataResponse("MaterialName", "Material Name registered or reused."), ...standardProtectedErrors };
+  if (key === "POST /procurement/material-configuration/main-lines/:mainLineId/attachments")
+    return { "201": dataResponse("MaterialConfigurationAttachment", "Protected material attachment uploaded."), ...standardProtectedErrors };
+  if (key === "POST /projects/:projectId/procurement-lifecycle/material-verifications/:checkId/evidence")
+    return { "201": dataResponse("MaterialVerificationEvidence", "Verification evidence uploaded."), ...standardProtectedErrors };
   if (key === "GET /projects/:projectId/material-selections/:selectionId/images/:imageId") return binaryResponses(["image/jpeg", "image/png", "image/webp"], "Authorized immutable material option image. Private, no-store and nosniff; Client drafts are inaccessible.");
   if (key === "POST /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/rounds/:roundId/options/:optionId/image" || key === "POST /projects/:projectId/material-selections/:selectionId/rounds/:roundId/options/:optionId/image") return { "201": dataResponse("MaterialSelectionDetail", "Option image saved."), ...standardProtectedErrors, "413": { $ref: "#/components/responses/PayloadTooLarge" }, "415": { $ref: "#/components/responses/UnsupportedMediaType" } };
   if (key === "GET /projects/:projectId/pm/evidence/:evidenceId" || key === "GET /projects/:projectId/pm/snags/:snagId/procurement-evidence/:evidenceId") {
@@ -1897,6 +1945,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   ...VENDOR_ACCESS_SCHEMAS,
     ...PROJECT_COMPLETION_SCHEMAS,
     ...PROCUREMENT_LIFECYCLE_SCHEMAS,
+  ...VENDOR_PAYMENT_CHECK_SCHEMAS,
+  ...SIGNOFF_PAYMENT_SCHEMAS,
+  ...PMC_PAYMENT_SCHEMAS,
+  ...PMC_AWARD_SCHEMAS,
     ProcurementProjectsDashboard: {
       type: "object",
       required: ["serverNow", "timezone", "projects", "weeks", "pipeline", "needsReviewProjectIds"],

@@ -1,3 +1,8 @@
+import { ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel } from "../models/ProcurementBasketTender.js";
+import { canReadPmcPaymentNotification, canReadPmcAwardNotification } from "../domain/pmc-payment-notification-access.js";
+import { PmcPaymentRequestModel } from "../models/PmcPaymentRequest.js";
+import { requireExecutionActor } from "../services/vendor-execution-access.js";
+import type { PublicUser } from "../services/auth.service.js";
 import { resolveProjectManagerAssignment } from "../services/project-manager-assignment.service.js";
 import { createMongoAssistantOperations } from "./project-assistant-mongo.js";
 import { ProjectChatActionTypeModel, ProjectChatExclusionModel } from "../models/ProjectChatAction.js";
@@ -93,16 +98,53 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
             await ChatNotificationModel.updateOne({_id: prior._id}, {$set: {routing: row.routing, ...(resurface ? {readAt: null, email: row.email} : {})}}, {session, runValidators: true});
         },
         async notification(id, recipientId) { return record(await ChatNotificationModel.findOne({_id: id, recipientId}).session(session).lean()); },
+        async authorizedPmcNotificationIds(actor) {
+            if (!["client", "vendor", "procurement"].includes(actor.role)) return [];
+            const user = await UserModel.findOne({_id: actor.id, role: actor.role, active: true, deletedAt: null}).session(session).lean();
+            if (!user) return [];
+            let vendorActive = false;
+            if (actor.role === "vendor") {
+                try { await requireExecutionActor({...user, id: String(user._id)} as unknown as PublicUser, session); vendorActive = true; }
+                catch (error) { if (error instanceof ApiError && [401,403,404].includes(error.status)) return []; throw error; }
+            }
+            const alerts = await ChatNotificationModel.find({recipientId: actor.id, type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}}).session(session).lean();
+            const ids: string[] = [];
+            for (const alert of alerts) {
+                if (alert.type === "pmc.award.updated") {
+                    const context = alert.pmcAward;
+                    if (!context) continue;
+                    const award = await ProcurementBasketAwardModel.findOne({_id: context.awardId, projectId: alert.projectId}).session(session).lean();
+                    const proposal = award ? await ProcurementBasketAwardRevisionModel.findOne({_id: context.proposalRevisionId, awardId: award._id}).session(session).lean() : null;
+                    const project = award ? await ProjectModel.findById(alert.projectId).select({clientId: 1}).session(session).lean() : null;
+                    const tasks = actor.role === "procurement" ? await ProjectWorkflowTaskModel.find({projectId: alert.projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null}).select({assigneeUserId: 1}).limit(2).session(session).lean() : [];
+                    if (canReadPmcAwardNotification({actor, notification: alert as unknown as Parameters<typeof canReadPmcAwardNotification>[0]["notification"],
+                        award: award ? {id: String(award._id), projectId: String(award.projectId)} : null,
+                        proposal: proposal ? {id: String(proposal._id), awardId: String(proposal.awardId), approvalRoute: String(proposal.approvalRoute), clientId: String(proposal.clientId)} : null,
+                        projectClientId: project?.clientId ?? null, procurementOwnerIds: tasks.map(row => String(row.assigneeUserId))})) ids.push(String(alert._id));
+                    continue;
+                }
+                const request = alert.pmcPayment ? await PmcPaymentRequestModel.findOne({_id: alert.pmcPayment.requestId, projectId: alert.projectId}).session(session).lean() : null;
+                const project = request ? await ProjectModel.findById(request.projectId).select({clientId: 1}).session(session).lean() : null;
+                if (!project) continue;
+                const tasks = actor.role === "procurement" ? await ProjectWorkflowTaskModel.find({projectId: alert.projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null}).select({assigneeUserId: 1}).limit(2).session(session).lean() : [];
+                if (canReadPmcPaymentNotification({actor: {id: actor.id, role: actor.role, vendorId: user.vendorId},
+                    notification: alert as unknown as Parameters<typeof canReadPmcPaymentNotification>[0]["notification"],
+                    request: request ? {id: String(request._id), projectId: request.projectId, clientId: request.clientId, vendorId: request.vendorId} : null,
+                    projectClientId: project.clientId ?? null, procurementOwnerIds: tasks.map(row => String(row.assigneeUserId)), vendorActive})) ids.push(String(alert._id));
+            }
+            return ids;
+        },
         async notificationProjectIds(recipientId, estimateRecipientRole, material) {
             const filter = material ? {recipientId, type: "material.signoff.updated"} : estimateRecipientRole
                 ? {recipientId, type: "estimate.change.requested", estimateChangeRecipientRole: estimateRecipientRole}
-                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated"]}};
+                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}};
             return ChatNotificationModel.distinct("projectId", filter).session(session).exec();
         },
-        async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds) {
-            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated"]}, projectId: {$in: projectIds}}];
+        async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds, pmcNotificationIds) {
+            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}, projectId: {$in: projectIds}}];
             const filter = {recipientId, $or: [
                 ...audiences,
+                ...(pmcNotificationIds?.length ? [{type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}, _id: {$in: pmcNotificationIds}}] : []),
                 ...(estimateChanges ? [{type: "estimate.change.requested", projectId: {$in: estimateChanges.projectIds},
                     estimateChangeRecipientRole: estimateChanges.recipientRole, "estimateChange.requestId": {$type: "string"}}] : []),
                 ...(materialProjectIds?.length ? [{type: "material.signoff.updated", projectId: {$in: materialProjectIds}}] : [])

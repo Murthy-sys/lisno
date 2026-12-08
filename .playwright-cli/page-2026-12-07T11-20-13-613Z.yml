@@ -1,0 +1,58 @@
+- generic [ref=e2]:
+  - main [ref=e3]:
+    - region "Payment details" [ref=e4]:
+      - heading "Payment details" [level=3] [ref=e5]
+      - generic [ref=e6]:
+        - paragraph [ref=e7]: Based on your approved estimation. Direct vendor payment requests show the approved vendor order amounts.
+        - region "PMC payment breakdown" [ref=e8]:
+          - heading "PMC" [level=4] [ref=e9]
+          - generic [ref=e10]:
+            - generic [ref=e11]:
+              - term [ref=e12]: Payable to Lisno
+              - definition [ref=e13]: ₹230.01
+            - generic [ref=e14]:
+              - term [ref=e15]: Payable directly to vendor
+              - definition [ref=e16]: ₹1,720.03
+        - region "Non-PMC payment breakdown" [ref=e17]:
+          - heading "Non-PMC" [level=4] [ref=e18]
+          - generic [ref=e20]:
+            - term [ref=e21]: Payable to Lisno
+            - definition [ref=e22]: ₹1,269.99
+      - generic [ref=e23]:
+        - generic [ref=e24]:
+          - term [ref=e25]: Total payable to Lisno
+          - definition [ref=e26]: ₹1,500.00
+        - generic [ref=e27]:
+          - term [ref=e28]: Paid to Lisno and verified
+          - definition [ref=e29]: ₹0.00
+        - generic [ref=e30]:
+          - term [ref=e31]: Outstanding to Lisno
+          - definition [ref=e32]: ₹1,500.00
+      - region "Submit a payment to Lisno" [ref=e33]:
+        - heading "Submit a payment to Lisno" [level=4] [ref=e34]
+        - generic [ref=e35]:
+          - generic [ref=e36]:
+            - generic [ref=e37]: Payment mode*
+            - combobox "Payment mode" [ref=e38] [cursor=pointer]:
+              - option "Select payment mode" [selected]
+              - option "UPI"
+          - generic [ref=e39]:
+            - generic [ref=e40]: Amount paid (₹)*
+            - spinbutton "Amount paid (₹)" [ref=e41]
+          - generic [ref=e42]:
+            - generic [ref=e43]: Transaction screenshot*
+            - button "Transaction screenshot" [ref=e44] [cursor=pointer]
+          - generic [ref=e45]:
+            - generic [ref=e46]: Payment date*
+            - generic [ref=e48]:
+              - button "Payment date" [ref=e49] [cursor=pointer]:
+                - generic [ref=e50]: Select date
+              - generic [ref=e54]: Required
+          - generic [ref=e55]:
+            - generic [ref=e56]: Transaction reference or UPI UTR*
+            - textbox "Transaction reference or UPI UTR" [ref=e57]
+          - button "Submit payment receipt" [disabled] [ref=e58]
+      - heading "Payments to Lisno · Transaction history" [level=4] [ref=e62]
+      - paragraph [ref=e63]: No payment receipts submitted yet.
+  - status "Application announcements" [ref=e64]
+  - region "Notifications"

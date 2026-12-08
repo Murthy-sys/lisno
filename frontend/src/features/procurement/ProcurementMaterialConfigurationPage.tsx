@@ -1,3 +1,4 @@
+import { materialMasterKeys } from "../ai-estimator-knowledge/materialMasterApi";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -18,12 +19,12 @@ import { materialSelectionKeys } from "../workflow/materialSelectionsApi";
 import { MaterialWorkbookPanel } from "./MaterialWorkbookPanel";
 import { ProcurementMaterialItemSettings } from "./ProcurementMaterialItemSettings";
 import { ProcurementMaterialVendorPrices } from "./ProcurementMaterialVendorPrices";
-import { invalidateMaterialDemandConsumers, procurementMaterialApi, procurementMaterialDataSource, procurementMaterialKeys, type ProcurementMaterialDetail } from "./procurementMaterialConfigurationApi";
+import { invalidateMaterialDemandConsumers, procurementMaterialApi, procurementMaterialDataSource, procurementMaterialDetailsDataSource, procurementMaterialKeys, type ProcurementMaterialDetail } from "./procurementMaterialConfigurationApi";
 import "../ai-estimator-knowledge/ai-estimator-knowledge.css";
 import "../ai-estimator-knowledge/knowledge-configuration-ui.css";
 import "../ai-estimator-knowledge/knowledge-index.css";
 
-function useCataloguePages<T>(queryKey: readonly unknown[], load: (offset: number) => Promise<KnowledgePageEnvelope<T>>) {
+function useCataloguePages<T extends KnowledgePageEnvelope<unknown>>(queryKey: readonly unknown[], load: (offset: number) => Promise<T>) {
   const { user } = useAuth();
   return useInfiniteQuery({
     queryKey: [...queryKey, user?.id, user?.role], initialPageParam: 0, queryFn: ({ pageParam }) => load(pageParam),
@@ -51,6 +52,9 @@ function CatalogueStatus({ isPending, isError, isFetchingNextPage, hasNextPage, 
 export function ProcurementMaterialConfigurationPage() {
   const { user, authorization } = useAuth();
   const admin = user?.role === "super_admin";
+  const queryClient = useQueryClient();
+  const canExportCatalogue = hasFrontendPermission(authorization, "procurement.material_configuration.read");
+  const canImportCatalogue = hasFrontendPermission(authorization, "procurement.material_configuration.manage");
   const canManage = hasFrontendPermission(authorization, admin ? "ai_estimator_knowledge.configuration.update" : "procurement.material_configuration.manage");
   const canCreateOptions = admin ? hasFrontendPermission(authorization, "ai_estimator_knowledge.configuration.create") : canManage;
   const [params, setParams] = useSearchParams();
@@ -83,10 +87,27 @@ export function ProcurementMaterialConfigurationPage() {
     }
   }
 
+  async function refreshCatalogueMaterials() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: procurementMaterialKeys.items }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.items() }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.itemLists() }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
+      queryClient.invalidateQueries({ queryKey: materialMasterKeys.all }),
+      queryClient.invalidateQueries({ queryKey: procurementMaterialDetailsDataSource.key }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.masterLists() }),
+      queryClient.invalidateQueries({ queryKey: ["material-specification-masters"] }),
+      queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all }),
+      invalidateMaterialDemandConsumers(queryClient)
+    ]);
+  }
+
   return <>
     <div hidden={Boolean(openLineId)}>
       <section ref={catalogue} tabIndex={-1} className="knowledge-page knowledge-page--index" aria-labelledby="procurement-material-title">
         <PageHeader id="procurement-material-title" title="Material Configuration" />
+        {query.data?.pages[0]?.materialWorkbookEnabled && <MaterialWorkbookPanel
+          canExport={canExportCatalogue} canImport={canImportCatalogue} onApplied={refreshCatalogueMaterials} />}
         <div className="knowledge-basket-groups">
           {baskets.map(basket => <KnowledgeBasketCard key={basket.id} variant="main" name={basket.name}
             panelId={`procurement-material-basket-${basket.id}`} imageUrl={resolveMainBasketImage(basket.name)} countText=""
@@ -179,9 +200,9 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
   const canManageSpecifications = admin && hasFrontendPermission(authorization, "procurement.material_configuration.specifications.manage");
   const canManageConsumption = admin && hasFrontendPermission(authorization, "procurement.material_configuration.consumption.manage");
   const canManageVendorPrices = admin && hasFrontendPermission(authorization, "procurement.material_configuration.vendor_prices.manage");
-  const canExport = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.export");
-  const canPreview = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.preview");
-  const canApply = admin && hasFrontendPermission(authorization, "procurement.material_configuration.workbook.apply");
+  const canExport = hasFrontendPermission(authorization, "procurement.material_configuration.workbook.export");
+  const canPreview = hasFrontendPermission(authorization, "procurement.material_configuration.workbook.preview");
+  const canApply = hasFrontendPermission(authorization, "procurement.material_configuration.workbook.apply");
   const mode = useRef<KnowledgeMaterialModePanelHandle>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -209,6 +230,10 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
       queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.item(lineId) }),
       queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.itemLists() }),
       queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.materialOptions() }),
+      queryClient.invalidateQueries({ queryKey: materialMasterKeys.all }),
+      queryClient.invalidateQueries({ queryKey: procurementMaterialDetailsDataSource.key }),
+      queryClient.invalidateQueries({ queryKey: knowledgeQueryKeys.masterLists() }),
+      queryClient.invalidateQueries({ queryKey: ["material-specification-masters"] }),
       queryClient.invalidateQueries({ queryKey: materialSelectionKeys.all }),
       invalidateMaterialDemandConsumers(queryClient)
     ]);
@@ -245,7 +270,8 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
       {archived && <InlineMessage tone="info">Archived materials are read-only.</InlineMessage>}
       <KnowledgeMaterialModePanel ref={mode} item={currentItem}
         dataSource={procurementMaterialDataSource} editable={canManage && !archived && !isError} canCreateOptions={canCreateOptions} onDirtyChange={setDirty}
-        enableMaterialEngine={engineEnabled} canReadSpecifications={canReadSpecifications} canManageSpecifications={canManageSpecifications}
+        enableMaterialEngine={engineEnabled} canManageMasters={canManage && canCreateOptions}
+        canCreateMaterialNames={admin && canCreateOptions} canReadSpecifications={canReadSpecifications} canManageSpecifications={canManageSpecifications}
         renderItemSettings={engineEnabled && (canManageConsumption || canManageVendorPrices) ? row => <>
           {canManageConsumption && <ProcurementMaterialItemSettings item={row} mainLine={currentItem}
             disabled={rowSettingsDisabled} onSaved={saveMaterialSettings} />}

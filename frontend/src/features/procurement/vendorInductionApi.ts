@@ -1,5 +1,6 @@
-import { apiClient } from "../../api/client";
+import { ApiError, apiClient, resolveApiUrl } from "../../api/client";
 import type {
+  VendorInductionAttachment,
   VendorInductionDraftSaveInput,
   VendorInductionPublishInput,
   VendorInductionPublicInspection,
@@ -36,3 +37,21 @@ export const inspectPublicVendorInduction = (token: string) =>
   apiClient.postPublic<VendorInductionPublicInspection>("/vendor-induction/inspect", { token }, publicOptions);
 export const submitPublicVendorInduction = (input: VendorInductionPublicSubmitInput) =>
   apiClient.postPublic<VendorInductionSubmissionReceipt>("/vendor-induction/submit", input, publicOptions);
+
+// The induction link is the sole credential. Never attach a signed-in staff session.
+export async function uploadPublicVendorInductionAttachment(token: string, questionId: string, file: File, signal?: AbortSignal): Promise<VendorInductionAttachment> {
+  const body = new FormData(); body.append("token", token); body.append("questionId", questionId); body.append("file", file);
+  const response = await fetch(resolveApiUrl(import.meta.env.VITE_API_URL ?? "/api/v1", "/vendor-induction/attachments"), {
+    method: "POST", body, signal, redirect: "error", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer"
+  });
+  if (!response.ok) {
+    const envelope = await response.json().catch(() => null);
+    throw new ApiError(response.status, envelope?.error?.code ?? "UPLOAD_FAILED", envelope?.error?.message ?? "The document could not be uploaded.");
+  }
+  return (await response.json()).data as VendorInductionAttachment;
+}
+export const downloadStaffVendorInductionAttachment = (vendorId: string, attachmentId: string) =>
+  apiClient.getBlob(`${staffPath(vendorId)}/attachments/${encodeURIComponent(attachmentId)}`, { maxBytes: 20 * 1024 * 1024 });
+
+export const revealVendorInductionBanking = (vendorId: string, submissionId: string) =>
+  apiClient.post<{ accountNumber: string }>(`${staffPath(vendorId)}/submissions/${encodeURIComponent(submissionId)}/banking`, {}, { cache: "no-store" });
