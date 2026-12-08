@@ -46,11 +46,41 @@ type DetailProps = {
 };
 
 export function MaterialInformationFields({ source, mainLineId, disabled, details, change,
-  materialTypeId, masterPairActive, canManageMasters, canCreateMaterialNames = canManageMasters, onUploading }: DetailProps & {
+  materialTypeId, masterPairActive, canManageMasters, canCreateMaterialNames = canManageMasters, onUploading, compact = false, leadingFields, brands }: DetailProps & {
   materialTypeId: string;
+  compact?: boolean;
+  leadingFields?: ReactNode;
+  brands?: ReactNode;
   masterPairActive: boolean;
   canManageMasters: boolean;
   canCreateMaterialNames?: boolean;
+}) {
+  const [creatingName, setCreatingName] = useState(false);
+  return <fieldset disabled={disabled || creatingName} className={compact ? "material-information-grid" : "knowledge-material-grid"}>
+    {leadingFields}
+    <MaterialNameFields key={JSON.stringify([details.categoryId, materialTypeId])}
+      source={source} details={details} change={change} materialTypeId={materialTypeId}
+      masterPairActive={masterPairActive} canCreateMaterialNames={canCreateMaterialNames}
+      compact={compact} onPendingChange={setCreatingName} />
+    <TextField label="Material Code / SKU" value={details.sku} change={sku => change({ ...details, sku })} />
+    <div className={compact ? "material-unit-fields" : "material-fields-pass-through"}><MaterialUnitSelect source={source} label="Material Unit" value={details.materialUnitId}
+      canCreate={canManageMasters} disabled={disabled}
+      onChange={materialUnitId => change({ ...details, materialUnitId })} /></div>
+    {compact && <div className="material-information-brands">{brands}</div>}
+    <MaterialAttachmentField source={source} mainLineId={mainLineId} disabled={disabled} label="Material Image" image compact={compact}
+      value={details.imageId} change={imageId => change({ ...details, imageId })} onUploading={onUploading} />
+  </fieldset>;
+}
+
+function MaterialNameFields({ source, details, change, materialTypeId, masterPairActive, canCreateMaterialNames, compact, onPendingChange }: {
+  source: MaterialDetailsDataSource;
+  details: MaterialConfigurationDetails;
+  change: DetailProps["change"];
+  materialTypeId: string;
+  masterPairActive: boolean;
+  canCreateMaterialNames: boolean;
+  compact: boolean;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const mounted = useRef(true);
   const [query, setQuery] = useState("");
@@ -103,7 +133,11 @@ export function MaterialInformationFields({ source, mainLineId, disabled, detail
       }
     }
   });
-  return <fieldset disabled={disabled || create.isPending} className="knowledge-material-grid">
+  useEffect(() => {
+    onPendingChange(create.isPending);
+    return () => onPendingChange(false);
+  }, [create.isPending, onPendingChange]);
+  return <div className={compact ? "material-name-fields" : "material-fields-pass-through"}>
     <SearchCombobox label="Material Name" disabled={!canChooseMaterial} placeholder={canChooseMaterial ? "Search material names" : "Select an active category and matching type first"} value={materialName ?? null} items={matching} query={query || materialName?.name || ""}
       itemKey={item => item.id} itemLabel={item => item.name} renderItem={item => item.name} onQueryChange={setQuery}
       onChange={item => {
@@ -123,13 +157,7 @@ export function MaterialInformationFields({ source, mainLineId, disabled, detail
       </div>
       {create.error && <InlineMessage role="alert" tone="error">{create.error.message}</InlineMessage>}
     </>}
-    <TextField label="Material Code / SKU" value={details.sku} change={sku => change({ ...details, sku })} />
-    <MaterialUnitSelect source={source} label="Material Unit" value={details.materialUnitId}
-      canCreate={canManageMasters} disabled={disabled}
-      onChange={materialUnitId => change({ ...details, materialUnitId })} />
-    <MaterialAttachmentField source={source} mainLineId={mainLineId} disabled={disabled} label="Material Image" image
-      value={details.imageId} change={imageId => change({ ...details, imageId })} onUploading={onUploading} />
-  </fieldset>;
+    </div>;
 }
 
 export function MaterialProductFields({ label, product, change, source, mainLineId, disabled, onUploading }: {
@@ -153,19 +181,22 @@ export function MaterialProductFields({ label, product, change, source, mainLine
   </details>;
 }
 
-export function MaterialAttachmentField({ source, mainLineId, disabled, label, value, change, image, documentOnly, onUploading }: {
+export function MaterialAttachmentField({ source, mainLineId, disabled, label, value, change, image, documentOnly, onUploading, compact = false }: {
   source: MaterialDetailsDataSource;
   mainLineId: string;
   disabled: boolean;
   label: string;
   value?: string;
   change: (id?: string) => void;
+  compact?: boolean;
   image?: boolean;
   documentOnly?: boolean;
   onUploading?: (delta: number) => void;
 }) {
   const id = useId();
   const [fileName, setFileName] = useState("");
+  const [previewImage, setPreviewImage] = useState<{ id: string; url: string } | null>(null);
+  useEffect(() => () => { if (previewImage) URL.revokeObjectURL(previewImage.url); }, [previewImage]);
   const changeRef = useRef(change);
   const mounted = useRef(false);
   changeRef.current = change;
@@ -173,7 +204,9 @@ export function MaterialAttachmentField({ source, mainLineId, disabled, label, v
   const upload = useMutation({ mutationFn: (file: File) => source.upload(mainLineId, file),
     onMutate: () => { onUploading?.(1); },
     onSettled: () => { onUploading?.(-1); },
-    onSuccess: file => { if (mounted.current) { setFileName(file.filename); changeRef.current(file.id); } }
+    onSuccess: (file, uploaded) => { if (mounted.current) { setFileName(file.filename); changeRef.current(file.id);
+      if (compact && image && ["image/png", "image/jpeg", "image/webp"].includes(uploaded.type)) setPreviewImage({ id: file.id, url: URL.createObjectURL(uploaded) });
+    } }
   });
   const download = useMutation({ mutationFn: (attachmentId: string) => source.download(mainLineId, attachmentId),
     onSuccess: ({ blob, filename }) => {
@@ -185,7 +218,8 @@ export function MaterialAttachmentField({ source, mainLineId, disabled, label, v
       finally { anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1_000); }
     }
   });
-  return <div>
+  return <div className={compact ? "material-image-field" : undefined}>
+    {previewImage && previewImage.id === value && <img className="material-image-preview" src={previewImage.url} alt="Selected material" />}
     <Field id={id} label={label} error={upload.error?.message ?? download.error?.message}>{props => <Input {...props}
       type="file" accept={image ? "image/png,image/jpeg,image/webp" : documentOnly ? "application/pdf" : "application/pdf,image/png,image/jpeg,image/webp"}
       disabled={disabled || upload.isPending} onChange={event => {
@@ -196,7 +230,7 @@ export function MaterialAttachmentField({ source, mainLineId, disabled, label, v
     {upload.isPending && <p role="status">Uploading…</p>}
     {value && <div className="knowledge-material-actions">
       <Button variant="quiet" disabled={download.isPending} onClick={() => download.mutate(value)}>{fileName || `Download ${label}`}</Button>
-      <Button variant="quiet" disabled={disabled || upload.isPending} onClick={() => { setFileName(""); change(); }}>Remove attachment</Button>
+      <Button variant="quiet" disabled={disabled || upload.isPending} onClick={() => { setFileName(""); setPreviewImage(null); change(); }}>Remove attachment</Button>
     </div>}
   </div>;
 }

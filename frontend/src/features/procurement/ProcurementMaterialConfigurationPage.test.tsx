@@ -147,8 +147,9 @@ describe("Procurement Material Configuration", () => {
     const file = new File([buffer], "catalogue.xlsx");
     Object.defineProperty(file, "arrayBuffer", { value: async () => buffer });
     await user.upload(screen.getByLabelText("Choose material workbook"), file);
-    expect(await screen.findByText("Interiors / Finishes / Laminate")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Apply workbook changes" }));
+    expect(await screen.findByText("catalogue.xlsx")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("1 material row applied.")).toBeVisible();
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["procurement-material-master-options"] }));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["material-specification-masters"] });
@@ -176,6 +177,27 @@ describe("Procurement Material Configuration", () => {
     }
   });
 
+  it("keeps keyboard focus on category and type while dependent material fields reset", async () => {
+    const user = setup();
+    await openLine(user, line.name);
+    const editor = await screen.findByRole("region", { name: "Material Mode" });
+    const fields = within(editor);
+    const category = fields.getByRole("combobox", { name: "Material Category" });
+    await user.click(category);
+    await fields.findByRole("option", { name: "Board materials" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(category).toHaveValue("Board materials"));
+    expect(fields.getByRole("combobox", { name: "Material Category" })).toBe(category);
+    expect(category).toHaveFocus();
+    const type = fields.getByRole("combobox", { name: "Type of material" });
+    await user.click(type);
+    await fields.findByRole("option", { name: "Type One" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(type).toHaveValue("Type One"));
+    expect(fields.getByRole("combobox", { name: "Type of material" })).toBe(type);
+    expect(type).toHaveFocus();
+  });
+
   it("uses the same active Configuration units in both dropdowns and offers inline master creation", async () => {
     auth.role = "super_admin";
     let unitCreated = false;
@@ -198,7 +220,7 @@ describe("Procurement Material Configuration", () => {
     await user.click(await within(editor).findByRole("button", { name: "Add material category" }));
     await user.type(within(editor).getByRole("textbox", { name: "New material category" }), "Metal");
     await user.click(within(editor).getByRole("button", { name: "Save material category" }));
-    await waitFor(() => expect(category).toHaveValue("Metal"));
+    await waitFor(() => expect(within(editor).getByRole("combobox", { name: "Material Category" })).toHaveValue("Metal"));
     expect(within(editor).queryByText(/Commercial Details|Quality & Inspection|Delivery instructions and storage/)).not.toBeInTheDocument();
 
     const materialUnit = within(editor).getByRole<HTMLSelectElement>("combobox", { name: "Material Unit" });
@@ -448,7 +470,7 @@ describe("Procurement Material Configuration", () => {
     }));
   });
 
-  it("adds a variant against the selected saved row and excludes brands from its group", async () => {
+  it("deletes only the selected saved row through the existing confirmation", async () => {
     const current = item(line.id);
     const groupId = "group-one";
     const details = { categoryId: "option-material_category" };
@@ -469,25 +491,18 @@ describe("Procurement Material Configuration", () => {
     vi.mocked(apiClient.put).mockResolvedValue({ ...saved, version: 8 });
     const user = setup();
     await openLine(user, line.name);
-    await user.click(await screen.findByRole("button", { name: /Add variant for Waterproof laminate/ }));
-    expect(screen.getByRole("combobox", { name: "Type of material" })).toBeDisabled();
-    const brands = screen.getByRole("combobox", { name: "Brand" });
-    expect(brands).toHaveValue("");
-    expect(within(brands).queryByRole("option", { name: "Brand One" })).not.toBeInTheDocument();
-    expect(within(brands).queryByRole("option", { name: "Brand Two" })).not.toBeInTheDocument();
-    await waitFor(() => expect(brands).toBeEnabled());
-    await user.selectOptions(brands, "brand-three");
-    await user.click(screen.getByRole("button", { name: "Save variant" }));
+    expect(screen.queryByRole("button", { name: /Add variant/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Delete Waterproof laminate/ }));
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Remove material item?" }));
+    expect(apiClient.put).not.toHaveBeenCalled();
+    await user.click(confirmation.getByRole("button", { name: "Remove item" }));
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith(expect.any(String), {
       category: "material", expectedVersion: 7,
-      itemChange: { operation: "add", id: expect.any(String), variantOfId: material.id, value: {
-        description: material.description, brandId: "brand-three", packSize: material.packSize,
-        minimumOrderQuantity: material.minimumOrderQuantity, materialTypeId: material.materialTypeId, details
-      } }
+      itemChange: { operation: "remove", id: material.id }
     }));
   });
 
-  it("requires reconciliation before adding a variant to a saved legacy material", async () => {
+  it("opens a saved legacy material directly for editing without exposing Add variant", async () => {
     const current = item(line.id);
     const saved = { ...current, activeRevision: { ...current.activeRevision, materialItems: [material] } };
     const original = vi.mocked(apiClient.get).getMockImplementation()!;
@@ -495,11 +510,9 @@ describe("Procurement Material Configuration", () => {
       path === `${apiPrefix}/main-lines/${line.id}` ? Promise.resolve(saved as never) : original(path, options));
     const user = setup();
     await openLine(user, line.name);
-    await user.click(await screen.findByRole("button", { name: /Add variant for Waterproof laminate/ }));
-    expect(screen.getByText(/choose an active category and matching type before adding a variant/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save variant" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Edit saved material" }));
-    expect(screen.getByRole("heading", { name: "Edit material item" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Add variant/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Edit Waterproof laminate/ }));
+    expect(screen.getByRole("heading", { name: "Edit Material" })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Material Category" })).toBeEnabled();
     expect(apiClient.put).not.toHaveBeenCalled();
   });
@@ -634,6 +647,18 @@ describe("Procurement Material Configuration", () => {
     });
     await openLine(user, line.name);
     const editor = await screen.findByRole("region", { name: "Material Mode" });
+    expect(within(editor).getByRole("heading", { name: "Add Material" })).toBeInTheDocument();
+    expect(within(editor).queryByRole("heading", { name: "Mode" })).not.toBeInTheDocument();
+    expect(editor).toHaveClass("knowledge-material-mode--compact");
+    const information = within(editor).getByRole("combobox", { name: "Material Category" }).closest("fieldset");
+    expect(information).toHaveClass("material-information-grid");
+    expect(within(information!).getByRole("combobox", { name: "Type of material" })).toBeInTheDocument();
+    expect(within(information!).getByRole("combobox", { name: "Material Name" })).toBeInTheDocument();
+    expect(within(information!).getByLabelText("Material Image")).toBeInTheDocument();
+    const technical = within(editor).getByText("Technical Specifications").closest("details")!;
+    expect(technical.open).toBe(false);
+    await user.click(within(editor).getByText("Technical Specifications"));
+    expect(technical.open).toBe(true);
     expect(within(editor).queryByRole("textbox", { name: /Price .* per pack/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
     await fillMaterial(user, editor);

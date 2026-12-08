@@ -28,6 +28,7 @@ type MaterialWorkbookPanelProps = ({
   revisionId?: undefined;
   expectedVersion?: undefined;
 }) & {
+  compactPresentation?: boolean;
   canExport: boolean;
   canImport: boolean;
   canPreview?: boolean;
@@ -45,7 +46,7 @@ interface ReviewedBatch {
 const messageOf = (error: unknown, message: string) => error instanceof Error ? error.message : message;
 export function MaterialWorkbookPanel({
   mainLineId, revisionId, expectedVersion, canExport, canImport, canPreview = canImport, canApply = canImport,
-  hasUnsavedChanges, onApplied
+  hasUnsavedChanges, onApplied, compactPresentation = false
 }: MaterialWorkbookPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const previewRequest = useRef<AbortController | null>(null);
@@ -178,12 +179,13 @@ export function MaterialWorkbookPanel({
   return <div className="material-workbook">
     <div className="material-workbook__actions">
       {canExport && <>
-        <Button type="button" variant="secondary" disabled={Boolean(pending)} onClick={() => void download(false)}>Download template</Button>
-        <Button type="button" variant="secondary" disabled={Boolean(pending)} onClick={() => void download(true)}>Export saved items</Button>
+        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation ? <WorkbookActionIcon /> : undefined} onClick={() => void download(false)}>Download template</Button>
+        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation ? <WorkbookActionIcon exportItems /> : undefined} onClick={() => void download(true)}>Export saved items</Button>
       </>}
       {(canExport || canPreview) && <div className="material-workbook__upload">
         {canPreview && <>
           <Button type="button" variant="secondary" aria-describedby={`${id}-operations`}
+            leadingIcon={compactPresentation ? <WorkbookActionIcon upload /> : undefined}
             disabled={Boolean(pending)} onClick={() => fileInput.current?.click()}>
             Upload workbook
           </Button>
@@ -247,4 +249,11 @@ export function MaterialWorkbookPanel({
       <Button type="button" disabled={Boolean(pending || stale || issues.length || hasUnsavedChanges)} onClick={() => void apply()}>Apply</Button>
     </div>}
   </div>;
+}
+
+function WorkbookActionIcon({ upload = false, exportItems = false }: { upload?: boolean; exportItems?: boolean }) {
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+    {exportItems ? <path d="M8 8H4v13h14v-4M8 3h12v12H8zM14 12V6m-3 3 3-3 3 3" />
+      : <><path d="M4 14v6h16v-6M12 3v13" /><path d={upload ? "m7 8 5-5 5 5" : "m7 11 5 5 5-5"} /></>}
+  </svg>;
 }

@@ -58,6 +58,7 @@ export interface MaterialModeDataSource {
 }
 
 interface Props {
+  readonly compactPresentation?: boolean;
   readonly item: MaterialModeItem;
   readonly dataSource?: MaterialModeDataSource;
   readonly editable: boolean;
@@ -207,7 +208,7 @@ function payloadFor(form: MaterialForm, includePrice: boolean): KnowledgeMateria
 }
 
 export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelHandle, Props>(function KnowledgeMaterialModePanel(
-  { item, dataSource, editable, canCreateOptions, enableMaterialEngine, canReadSpecifications, detailsSource, canManageMasters, canCreateMaterialNames, canManageSpecifications, renderItemSettings, onDirtyChange, onSavingChange, onSaveErrorChange, onAnnouncement }, ref
+  { compactPresentation = false, item, dataSource, editable, canCreateOptions, enableMaterialEngine, canReadSpecifications, detailsSource, canManageMasters, canCreateMaterialNames, canManageSpecifications, renderItemSettings, onDirtyChange, onSavingChange, onSaveErrorChange, onAnnouncement }, ref
 ) {
   const queryClient = useQueryClient();
   const id = useId();
@@ -644,21 +645,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     finally { setReloading(false); }
   }
 
-  return <Surface as="section" className="knowledge-workspace-section knowledge-material-mode" aria-label="Material Mode">
-    <div className="knowledge-section-heading"><div><h2>Mode</h2><p>Material details and delivery checks.</p></div></div>
-    {editable ? <div className="knowledge-material-form" key={editingId ?? addId}>
-    <h3>{editingId ? "Edit material item" : variant ? "Add material variant" : "Material items"}</h3>
-    {variantScopeLoading && <p role="status">Checking the saved category and type…</p>}
-    {variantScopeError && <InlineMessage tone="error" role="alert">
-      Could not check the saved category and type.{" "}
-      <Button variant="quiet" onClick={() => void Promise.all([currentMasterCategory.refetch(), currentMasterType.refetch()])}>Retry</Button>
-    </InlineMessage>}
-    {variantNeedsReconciliation && variantSource && <InlineMessage tone="warning" role="status">
-      Edit the saved material and choose an active category and matching type before adding a variant.{" "}
-      <Button variant="quiet" onClick={() => performAction({ kind: "edit", id: variantSource.id })}>Edit saved material</Button>
-    </InlineMessage>}
-    {materialDetailsSource && <MaterialFormSection title="Material Information">
-      <div className="knowledge-material-grid">
+  const scopeFields = <>
         <MaterialMasterSelect kind="material_category" value={form.details?.categoryId} allowCreate={canManageMasters}
           disabled={disabled || variant} onChange={category => {
             const categoryId = category?.id;
@@ -670,13 +657,40 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
         <MaterialMasterSelect kind="material_type" label="Type of material" categoryId={form.details?.categoryId}
           value={form.materialTypeId || undefined} allowCreate={canManageMasters} disabled={disabled || variant}
           onChange={type => proposeMaterialScope({ categoryId: form.details?.categoryId, materialTypeId: type?.id ?? "" })} />
-      </div>
-      <MaterialInformationFields key={JSON.stringify([form.details?.categoryId, form.materialTypeId])} source={materialDetailsSource}
+      </>;
+  const brandsField = <>
+      {variant
+        ? <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")} createOption={createOption}
+            disabled={disabled} canCreate={canCreateOptions} excludedIds={variantBrandIds} onChange={value => change("brandId", value)} />
+        : <div><KnowledgeMaterialBrandPicker key={form.materialTypeId} options={options("brand").data?.items ?? []} selected={form.brandIds}
+            disabled={disabled || movingMaterial || !form.materialTypeId || options("brand").isPending || options("brand").isError}
+            canCreate={canCreateOptions} createOption={createOption} onCreating={setCreatingBrand} onChange={ids => change("brandIds", ids)} />
+          {movingMaterial && <p className="ui-field__hint">Save the material change before editing brands.</p>}
+          <OptionQueryState query={options("brand")} label="brands" /></div>}
+  </>;
+
+  return <Surface as="section" className={`knowledge-workspace-section knowledge-material-mode${compactPresentation ? " knowledge-material-mode--compact" : ""}`} aria-label="Material Mode">
+    <div className="knowledge-section-heading">{compactPresentation && <span className="material-form-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5" /></svg></span>}<div><h2>{compactPresentation ? editable ? editingId ? "Edit Material" : variant ? "Add Material Variant" : "Add Material" : "Materials" : "Mode"}</h2><p>{compactPresentation ? "Material details, specifications and delivery checks." : "Material details and delivery checks."}</p></div></div>
+    {editable ? <div className="knowledge-material-form" key={editingId ?? addId}>
+    {!compactPresentation && <h3>{editingId ? "Edit material item" : variant ? "Add material variant" : "Material items"}</h3>}
+    {variantScopeLoading && <p role="status">Checking the saved category and type…</p>}
+    {variantScopeError && <InlineMessage tone="error" role="alert">
+      Could not check the saved category and type.{" "}
+      <Button variant="quiet" onClick={() => void Promise.all([currentMasterCategory.refetch(), currentMasterType.refetch()])}>Retry</Button>
+    </InlineMessage>}
+    {variantNeedsReconciliation && variantSource && <InlineMessage tone="warning" role="status">
+      Edit the saved material and choose an active category and matching type before adding a variant.{" "}
+      <Button variant="quiet" onClick={() => performAction({ kind: "edit", id: variantSource.id })}>Edit saved material</Button>
+    </InlineMessage>}
+    {materialDetailsSource && <MaterialFormSection title="Material Information">
+      {!compactPresentation && <div className="knowledge-material-grid">{scopeFields}</div>}
+      <MaterialInformationFields source={materialDetailsSource}
         mainLineId={item.mainLineId} details={form.details ?? {}} change={changeDetails} materialTypeId={form.materialTypeId}
         disabled={disabled} masterPairActive={masterPairActive} canManageMasters={Boolean(canManageMasters)}
-        canCreateMaterialNames={canCreateMaterialNames} onUploading={onUploading} />
+        canCreateMaterialNames={canCreateMaterialNames} onUploading={onUploading}
+        compact={compactPresentation} leadingFields={compactPresentation ? scopeFields : undefined} brands={compactPresentation ? brandsField : undefined} />
     </MaterialFormSection>}
-    <div className="knowledge-material-grid">
+    <div className={compactPresentation ? "material-type-context" : "knowledge-material-grid"}>
       <div className="knowledge-material-option">{!materialDetailsSource && <MaterialOptionSelect id={`${id}-type`} label="Type of material" kind="material_type" value={form.materialTypeId} query={options("material_type")} createOption={createOption}
         disabled={disabled || Boolean(enableMaterialEngine && variantSource)} canCreate={canCreateOptions} onChange={materialTypeId => {
           const brandIds = brandsForType(items, materialTypeId, materialTypeId === form.materialTypeId ? form.details?.materialId : undefined);
@@ -706,15 +720,8 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
         </section>}
       </div>
       <div>
-      {materialDetailsSource && <h4>Brands</h4>}
-      {variant
-        ? <MaterialOptionSelect id={`${id}-brand`} label="Brand" kind="brand" value={form.brandId} query={options("brand")} createOption={createOption}
-            disabled={disabled} canCreate={canCreateOptions} excludedIds={variantBrandIds} onChange={value => change("brandId", value)} />
-        : <div><KnowledgeMaterialBrandPicker key={form.materialTypeId} options={options("brand").data?.items ?? []} selected={form.brandIds}
-            disabled={disabled || movingMaterial || !form.materialTypeId || options("brand").isPending || options("brand").isError}
-            canCreate={canCreateOptions} createOption={createOption} onCreating={setCreatingBrand} onChange={ids => change("brandIds", ids)} />
-          {movingMaterial && <p className="ui-field__hint">Save the material change before editing brands.</p>}
-          <OptionQueryState query={options("brand")} label="brands" /></div>}
+      {materialDetailsSource && !compactPresentation && <h4>Brands</h4>}
+      {(!compactPresentation || !materialDetailsSource) && brandsField}
       </div>
     </div>
     {showItemDetails && <>
@@ -766,7 +773,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
         onChange={(fieldId, value) => change("brandSpecifications", { ...form.brandSpecifications,
           [brandId]: { definitionId: brandFieldDefinition.id, values: { ...brandValues(brandId), [fieldId]: value } }
         })} />)}
-    <Field id={`${id}-description`} label="Description">{props => <Textarea {...props} ref={descriptionRef} rows={3} maxLength={4000} disabled={disabled} value={form.description} onChange={event => change("description", event.target.value)} />}</Field>
+    <div className={compactPresentation ? "material-description-section" : undefined}><Field id={`${id}-description`} label="Description">{props => <Textarea {...props} ref={descriptionRef} rows={3} maxLength={4000} disabled={disabled} value={form.description} onChange={event => change("description", event.target.value)} />}</Field></div>
     {materialDetailsSource && <h4>Packaging &amp; Ordering</h4>}
     <div className="knowledge-material-grid">
       <Field id={`${id}-pack`} label="Pack size" hint="Choose a saved size or enter any value, for example 20 kg or Box of 12.">{props => <>
@@ -813,7 +820,7 @@ export const KnowledgeMaterialModePanel = forwardRef<KnowledgeMaterialModePanelH
     </div> : null}
     {error && !pendingAction && !removeTarget ? <InlineMessage tone="error" role="alert">{error}{conflicted ? <Button variant="secondary" busy={reloading} onClick={() => void loadSaved()}>Discard edits and load saved values</Button> : null}</InlineMessage> : null}
     {!editable ? <><OptionQueryState query={options("brand")} label="brands" /><OptionQueryState query={options("material_type")} label="material types" /></> : null}
-    <KnowledgeMaterialItemsTable items={items} brands={options("brand").data?.items ?? []} types={options("material_type").data?.items ?? []}
+    <KnowledgeMaterialItemsTable compactPresentation={compactPresentation} items={items} brands={options("brand").data?.items ?? []} types={options("material_type").data?.items ?? []}
       specifications={specificationSource} detailsSource={materialDetailsSource} units={units.data?.items}
       categories={options("material_category").data?.items}
       renderItemSettings={renderItemSettings}

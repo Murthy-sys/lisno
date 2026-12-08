@@ -250,7 +250,7 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
     else guard.requestNavigation(close);
   }
 
-  return <section className="knowledge-page knowledge-page--item-workspace" aria-labelledby="procurement-material-item">
+  return <section className="knowledge-page knowledge-page--item-workspace procurement-material-workspace" aria-labelledby="procurement-material-item">
     <PageHeader id="procurement-material-item" title={currentItem?.name ?? lineName ?? "Material Configuration"} eyebrow="Material Configuration"
       breadcrumb={<Button autoFocus variant="quiet" size="compact" disabled={saving} onClick={back}>Back to Main Lines</Button>} />
     <p role="status" className="sr-only">{announcement}</p>
@@ -259,7 +259,7 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
     </InlineMessage> : data && data.mainLineId !== lineId ? <InlineMessage tone="error" role="alert">
       Could not load materials for this Main Line. <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
     </InlineMessage> : currentItem?.draftRevision || currentItem?.activeRevision ? <>
-      {engineEnabled && revision && (canExport || (!archived && !isError && (canPreview || canApply))) && <MaterialWorkbookPanel
+      {engineEnabled && revision && (canExport || (!archived && !isError && (canPreview || canApply))) && <MaterialWorkbookPanel compactPresentation
         mainLineId={lineId} revisionId={revision.id} expectedVersion={currentItem.version}
         canExport={canExport} canImport={canPreview && canApply && !archived && !isError}
         canPreview={canPreview && !archived && !isError} canApply={canApply && !archived && !isError}
@@ -268,7 +268,7 @@ function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked,
         Could not refresh material settings. Retry before editing. <Button variant="quiet" onClick={() => void refetch()}>Retry</Button>
       </InlineMessage>}
       {archived && <InlineMessage tone="info">Archived materials are read-only.</InlineMessage>}
-      <KnowledgeMaterialModePanel ref={mode} item={currentItem}
+      <KnowledgeMaterialModePanel compactPresentation ref={mode} item={currentItem}
         dataSource={procurementMaterialDataSource} editable={canManage && !archived && !isError} canCreateOptions={canCreateOptions} onDirtyChange={setDirty}
         enableMaterialEngine={engineEnabled} canManageMasters={canManage && canCreateOptions}
         canCreateMaterialNames={admin && canCreateOptions} canReadSpecifications={canReadSpecifications} canManageSpecifications={canManageSpecifications}
