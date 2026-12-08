@@ -1,3 +1,4 @@
+import { lifecycleFixtures } from "../procurement/lifecycle/lifecycleFixtures.test-support";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -13,7 +14,7 @@ vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authentic
 const item = (overrides: Partial<PMItem> = {}): PMItem => ({ id: "snag-one", kind: "snag", title: "Cabinet alignment", description: "Inspect the repaired door.", status: "resolved", severity: "warning", version: 4, sourceToken: null, facts: [], actions: [{ id: "verify", label: "Verify repair" }, { id: "reopen", label: "Reopen" }], ...overrides });
 const panel = (tab: PMPanel["tab"], items: PMItem[], overrides: Partial<PMPanel> = {}): PMPanel => ({ tab, availability: "available", calculatedAt: "2026-10-27T09:00:00Z", items, total: items.length, issues: [], sources: [], people: [], actions: [], ...overrides });
 const audit = (): PMItem => item({ id: "audit-one", kind: "quality_audit", title: "Carpentry", status: "draft", version: 2, sourceToken: "quality-v3", orderId: "order-one", basketId: "basket-one", week: "2026-10-26", actions: [{ id: "save_audit", label: "Save draft" }, { id: "sign_audit", label: "Sign audit" }], checks: [{ id: "q1", label: "Door alignment", answer: "pass", reason: null, evidenceIds: [], sampleCount: 1 }] });
-beforeEach(() => { vi.restoreAllMocks(); });
+beforeEach(() => { vi.restoreAllMocks(); const data = lifecycleFixtures(); server.use(http.get("/api/v1/pm/projects/project-one/procurement-lifecycle", () => HttpResponse.json({ data: data.summary })), http.get("/api/v1/pm/projects/project-one/procurement-lifecycle/inspections", () => HttpResponse.json({ data: data.inspections }))); });
 function renderTab(tab: "vendors" | "client" | "snagging" | "quality") { return renderWithQuery(<MemoryRouter><PMOperationsPanel projectId="project-one" tab={tab} /></MemoryRouter>); }
 
 describe("Project Manager operational tabs", () => {

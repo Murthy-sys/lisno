@@ -176,3 +176,16 @@ for (const prefix of ["/procurement/projects/:projectId/lifecycle", "/finance/pr
   if (PROCUREMENT_LIFECYCLE_QUERIES[`GET ${prefix}/handover`]) PROCUREMENT_LIFECYCLE_QUERIES[`GET ${prefix}/handover`]!.push({ in: "query", name: "revisionId", schema: id });
 }
 PROCUREMENT_LIFECYCLE_QUERIES["GET /procurement-lifecycle/notifications"]!.push({ in: "query", name: "projectId", schema: id }, { in: "query", name: "unreadOnly", schema: { type: "boolean", default: false } });
+
+// Inspection-only PM surface; runtime validation and canonical project assignment remain authoritative.
+for (const suffix of ["", "/inspections", "/evidence", "/evidence/:evidenceId"]) {
+  const source = `/procurement/projects/:projectId/lifecycle${suffix}`;
+  const target = `/pm/projects/:projectId/procurement-lifecycle${suffix}`;
+  for (const method of ["GET", "POST"]) {
+    if ((method === "POST" && !["/inspections", "/evidence"].includes(suffix)) ||
+        (method === "GET" && suffix === "/evidence")) continue;
+    if (PROCUREMENT_LIFECYCLE_REQUESTS[`${method} ${source}`]) PROCUREMENT_LIFECYCLE_REQUESTS[`${method} ${target}`] = PROCUREMENT_LIFECYCLE_REQUESTS[`${method} ${source}`];
+    if (PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${source}`]) PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${target}`] = PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${source}`]!;
+    if (PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${source}`]) PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${target}`] = PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${source}`]!;
+  }
+}

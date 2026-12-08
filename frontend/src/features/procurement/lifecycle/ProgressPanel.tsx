@@ -174,6 +174,6 @@ function ProgressPanelContent({ summary, workOnly = false, ...props }: Lifecycle
     </>}</ReadState>
     {!query.data ? <ProgressPriorityPanels items={[]} loading={!query.isError} unavailable={query.isError ? "Review unavailable" : "Loading review"} renderItem={() => null} /> : null}
     {props.audience !== "admin" && summary.projectStatus === "active" && summary.source.available ? <><Button variant="secondary" onClick={() => setUrgent(!urgent)}>{urgent ? "Close urgent finding" : "Report urgent delay or defect"}</Button>{urgent ? <FindingForm {...props} summary={summary} onSaved={() => setUrgent(false)} /> : null}</> : null}
-    <ReviewHistory {...props} />{workOnly ? null : <InspectionsPanel {...props} summary={summary} />}
+    <ReviewHistory {...props} /><InspectionsPanel {...props} summary={summary} legacy />
   </div>;
 }

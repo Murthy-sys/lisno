@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../../api/client";
@@ -69,19 +69,32 @@ export function ReasonAction({ label, disabled, onSubmit, pending, error, childr
   const [reason, setReason] = useState("");
   return <form className="lc-form" onSubmit={event => { event.preventDefault(); onSubmit(reason); }}><fieldset disabled={disabled || pending}><legend>{label}</legend>{children}<label>Reason or declaration<textarea required minLength={3} maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label><Button type="submit" busy={pending}>{label}</Button></fieldset><MutationNotice error={error} /></form>;
 }
-export function EvidenceField({ projectId, audience = "procurement", entityId, purpose, value, onChange, disabled, existingNames }: LifecyclePanelProps & { entityId: string; purpose: LifecycleEvidence["purpose"]; value: string[]; onChange: (ids: string[]) => void; existingNames?: Record<string, string> }) {
+export function EvidenceField({ projectId, audience = "procurement", entityId, purpose, value, onChange, disabled, existingNames, label = "Evidence files", onUploadingChange, inspectionPresentation = false }: LifecyclePanelProps & { inspectionPresentation?: boolean; entityId: string; purpose: LifecycleEvidence["purpose"]; value: string[]; onChange: (ids: string[]) => void; existingNames?: Record<string, string>; label?: string; onUploadingChange?: (uploading: boolean) => void }) {
+  const inputId = useId(); const uploadLock = useRef(false);
   const [files, setFiles] = useState<LifecycleEvidence[]>([]); const [progress, setProgress] = useState(0); const input = useRef<HTMLInputElement>(null);
   const upload = useMutation({ mutationFn: (selection: File[]) => purpose === "material_verification"
     ? materialVerificationApi(projectId).upload(entityId, selection, setProgress)
     : lifecycleApi(projectId, audience).upload(entityId, purpose, selection, setProgress), onSuccess: records => {
     setFiles(current => [...current, ...records]); onChange([...new Set([...value, ...records.map(record => record.id)])]); if (input.current) input.current.value = "";
-  } });
+  }, onSettled: () => { uploadLock.current = false; onUploadingChange?.(false); } });
   const download = useMutation({ mutationFn: async (id: string) => {
     const result = await (purpose === "material_verification"
       ? materialVerificationApi(projectId).evidence(entityId, id)
       : lifecycleApi(projectId, audience).evidence(id)); const url = URL.createObjectURL(result.blob); const link = document.createElement("a"); link.href = url; link.download = result.filename ?? "Procurement evidence"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   } });
-  return <div className="lc-evidence"><label>Evidence files<input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf" disabled={disabled || upload.isPending} onChange={event => { const selection = Array.from(event.target.files ?? []); if (selection.length) upload.mutate(selection); }} /></label><p className="lc-muted">Photos, videos and one PDF per upload. Files stay private to this project.</p>
+  const uploadSelection = (selection: File[]) => {
+    if (!selection.length || disabled || uploadLock.current || upload.isPending) return;
+    uploadLock.current = true; setProgress(0); onUploadingChange?.(true); upload.mutate(selection);
+  };
+  const fileInput = <input id={inputId} ref={input} type="file" multiple className={inspectionPresentation ? "sr-only" : undefined} accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf" disabled={disabled || upload.isPending} onChange={event => uploadSelection(Array.from(event.target.files ?? []))} />;
+  return <div className={`lc-evidence${inspectionPresentation ? " lc-pm-evidence-section" : ""}`}>
+    <label htmlFor={inputId} className={inspectionPresentation ? "lc-pm-section-title" : undefined}>{inspectionPresentation ? <span className="lc-pm-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1.5" /><path d="m4 17 5-5 4 4 3-3 5 5" /></svg></span> : null}{label}{!inspectionPresentation ? fileInput : null}</label>
+    {inspectionPresentation ? <div className="lc-pm-evidence-layout">
+      <div className="lc-pm-evidence-drop" aria-label="Inspection file drop area" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); uploadSelection(Array.from(event.dataTransfer.files)); }}>
+        {fileInput}<svg className="lc-pm-upload-icon" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 35H11a8 8 0 0 1-1-16 14 14 0 0 1 27-1 9 9 0 0 1 0 18h-4M24 40V20m-7 7 7-7 7 7" /></svg><div><span>Drag and drop files here or </span><Button variant="quiet" disabled={disabled || upload.isPending} onClick={() => input.current?.click()}>Click to browse</Button></div>
+      </div>
+      <aside className="lc-pm-evidence-help"><strong>Supported files</strong><ul><li>Images: JPG, PNG, WebP</li><li>Videos: MP4, WebM</li><li>Document: PDF (one per upload)</li></ul></aside>
+    </div> : null}<p className="lc-muted">Photos, videos and one PDF per upload. Files stay private to this project.</p>
     {upload.isPending ? <p role="status">Uploading evidence: {progress}%</p> : null}<MutationNotice error={upload.error ?? download.error} />
     {value.length ? <ul className="lc-files">{value.map((id, index) => <li key={id}><button type="button" className="lc-text-button" onClick={() => download.mutate(id)}>{files.find(file => file.id === id)?.name ?? existingNames?.[id] ?? `Evidence ${index + 1}`}</button>{!disabled ? <button type="button" className="lc-text-button" aria-label={`Remove evidence ${index + 1}`} onClick={() => onChange(value.filter(valueId => valueId !== id))}>Remove</button> : null}</li>)}</ul> : null}
   </div>;

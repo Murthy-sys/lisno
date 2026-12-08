@@ -13,7 +13,7 @@ export type * from "../../../../../shared/procurement/inspections";
 export type * from "../../../../../shared/procurement/handover";
 export type * from "../../../../../shared/procurement/readiness";
 
-export type LifecycleAudience = "procurement" | "finance" | "admin";
+export type LifecycleAudience = "procurement" | "finance" | "admin" | "pm";
 export const lifecycleKeys = {
   all: ["procurement-lifecycle"] as const,
   project: (actorId: string, projectId: string, audience: LifecycleAudience) => ["procurement-lifecycle", actorId, projectId, audience] as const,

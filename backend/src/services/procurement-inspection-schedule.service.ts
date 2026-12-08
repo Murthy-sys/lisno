@@ -4,7 +4,7 @@ import { lcAddDays, lcConflict, lcLocalDate, lcNewId } from "../domain/procureme
 import { ProcurementInspectionScheduleModel } from "../models/ProcurementInspectionSchedule.js";
 import { ProjectModel } from "../models/Project.js";
 import { ProjectPurchaseOrderModel } from "../models/ProjectPurchaseOrder.js";
-import { ProjectWorkflowTaskModel } from "../models/ProjectWorkflowTask.js";
+import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import { UserModel } from "../models/User.js";
 
 type OpenTask = NonNullable<ProcurementInspectionSchedule["nextTask"]>;
@@ -35,10 +35,9 @@ function newTask(from: Date, intervalDays: 2 | 3, timezone: string): OpenTask {
 }
 
 export async function eligibleInspectionOwners(projectId: string, session: ClientSession): Promise<{ id: string; name: string }[]> {
-  const assignments = await ProjectWorkflowTaskModel.find({ projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null })
-    .limit(2).select("assigneeUserId").session(session).lean();
-  if (assignments.length !== 1 || !assignments[0]?.assigneeUserId) return [];
-  const user = await UserModel.findOne({ _id: assignments[0].assigneeUserId, active: true, deletedAt: null, role: "procurement" })
+  const assignment = await resolveProjectManagerAssignment(projectId, session);
+  if (assignment.state !== "assigned" || !assignment.ownerId) return [];
+  const user = await UserModel.findOne({ _id: assignment.ownerId, active: true, deletedAt: null, role: "site_manager" })
     .select("name").session(session).lean();
   return user ? [{ id: String(user._id), name: user.name }] : [];
 }
@@ -70,7 +69,7 @@ export async function configureInspectionSchedule(projectId: string, input: {
   expectedVersion: number; intervalDays: 2 | 3; ownerId: string; reason: string;
 }, actorId: string, at: Date, projectTimezone: string, session: ClientSession): Promise<void> {
   const choices = await eligibleInspectionOwners(projectId, session);
-  if (!choices.some(owner => owner.id === input.ownerId)) lcConflict("Assign an active Procurement owner for this project.");
+  if (!choices.some(owner => owner.id === input.ownerId)) lcConflict("Select the active Project Manager assigned to this project.");
   const row = await ProcurementInspectionScheduleModel.findById(projectId).session(session).lean() as ScheduleRecord | null;
   if ((row?.version ?? 0) !== input.expectedVersion) lcConflict("The inspection schedule changed. Refresh before updating it.");
   const { intervalDays, ownerId, reason } = input;
@@ -120,7 +119,7 @@ export async function completeInspectionScheduleTask(projectId: string, taskId: 
     lcConflict("A scheduled visit must occur after the prior inspection and on or after the schedule start.");
   }
   const choices = await eligibleInspectionOwners(projectId, session);
-  if (!choices.some(owner => owner.id === row.ownerId)) lcConflict("Reassign the inspection schedule to an active Procurement owner before recording this visit.");
+  if (!choices.some(owner => owner.id === row.ownerId)) lcConflict("Reassign the inspection schedule to the current active Project Manager before recording this visit.");
   const inspectionTask = { ...row.nextTask, ownerId: row.ownerId, timezone: row.timezone };
   const changed = await ProcurementInspectionScheduleModel.updateOne({ _id: projectId, version: row.version }, {
     $set: { latestVisitId: visitId, lastInspectedAt: inspectedAt, nextTask: newTask(inspectedAt, row.intervalDays, row.timezone) },

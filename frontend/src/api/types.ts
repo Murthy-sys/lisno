@@ -602,6 +602,7 @@ export interface DesignPlanReviewTask {
 }
 
 export interface ProjectWorkflowTask {
+  inspection?: { dueDate: string; originalDueDate: string };
   preparationOnly?: boolean;
   id: string;
   projectId: string;
@@ -613,6 +614,7 @@ export interface ProjectWorkflowTask {
     | "procurement"
     | "finance"
     | "site_execution"
+    | "scheduled_inspection"
     | "trade_execution";
   title: string;
   description: string;

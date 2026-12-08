@@ -14,8 +14,10 @@ import { LifecycleWorkspace } from "./LifecycleWorkspace";
 import { ProgressPanel } from "./ProgressPanel";
 import { HandoverPanel } from "./HandoverPanel";
 import { SignoffPanel } from "./SignoffPanel";
+import { PMScheduledInspection } from "../../project-manager/PMScheduledInspection";
 import { InspectionsPanel } from "./InspectionsPanel";
 
+vi.mock("../../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "pm-a", role: "site_manager" } }) }));
 vi.mock("./PaymentsPanel", () => ({ PaymentsPanel: () => <h2>Vendor payment workspace</h2> }));
 const path = "/api/v1/procurement/projects/project-a/lifecycle";
 const props = { projectId: "project-a", actorId: "buyer-a" };
@@ -119,13 +121,13 @@ describe("Procurement project lifecycle", () => {
   it("configures an inspection cadence inside vendor appointments", async () => {
     const { data } = install();
     data.inspections.schedule = null;
-    data.inspections.ownerChoices = [{ id: "buyer-a", name: "Arun Procurement" }];
+    data.inspections.ownerChoices = [{ id: "pm-a", name: "Assigned Project Manager" }];
     data.inspections.allowedActions.push("configure_schedule");
     let configured: Record<string, unknown> | undefined;
     server.use(http.post(`${path}/inspection-schedule`, async ({ request }) => {
       configured = await request.json() as Record<string, unknown>;
       data.inspections.schedule = {
-        version: 1, intervalDays: 3, ownerId: "buyer-a", timezone: "Asia/Kolkata",
+        version: 1, intervalDays: 3, ownerId: "pm-a", timezone: "Asia/Kolkata",
         state: "scheduled", nextTask: { id: "inspection-task-a", dueDate: "2026-12-06", originalDueDate: "2026-12-06" },
         latestVisitId: null
       };
@@ -134,30 +136,65 @@ describe("Procurement project lifecycle", () => {
     workspace();
     const user = userEvent.setup();
     await user.click(await screen.findByText("Inspection schedule and visits", { selector: "summary" }));
-    await user.click(await screen.findByRole("button", { name: "Set inspection schedule" }));
+    expect(screen.queryByRole("button", { name: "Set inspection schedule" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Inspection owner" })).toHaveValue("pm-a");
     await user.selectOptions(screen.getByRole("combobox", { name: "Inspection interval" }), "3");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Inspection owner" }), "buyer-a");
     await user.type(screen.getByRole("textbox", { name: "Reason" }), "Visits during finishing work.");
-    await user.click(screen.getByRole("button", { name: "Save schedule" }));
-    expect(await screen.findByText("Every 3 days")).toBeVisible();
-    expect(screen.getByText("6 Dec 2026")).toHaveAttribute("datetime", "2026-12-06");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("combobox", { name: "Inspection interval" })).toHaveValue("3");
+    expect(screen.getAllByText("6 Dec 2026")[0]).toHaveAttribute("datetime", "2026-12-06");
     expect(configured).toMatchObject({
       expectedVersion: 0, sourceDigest: data.inspections.sourceDigest, intervalDays: 3,
-      ownerId: "buyer-a", reason: "Visits during finishing work.", idempotencyKey: expect.any(String)
+      ownerId: "pm-a", reason: "Visits during finishing work.", idempotencyKey: expect.any(String)
     });
+  });
+
+  it("resets unsaved inspection changes without writing and exposes compact history disclosures", async () => {
+    const { data } = install();
+    data.inspections.schedule = {
+      version: 1, intervalDays: 3, ownerId: "pm-a", timezone: "Asia/Kolkata",
+      state: "scheduled", nextTask: { id: "task-a", dueDate: "2026-12-06", originalDueDate: "2026-12-06" }, latestVisitId: null
+    };
+    data.inspections.ownerChoices = [{ id: "pm-a", name: "Assigned Project Manager" }];
+    data.inspections.allowedActions.push("configure_schedule");
+    let writes = 0;
+    server.use(http.post(`${path}/inspection-schedule`, () => { writes++; return HttpResponse.json({ data: {} }); }));
+    renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} /></MemoryRouter>);
+    const user = userEvent.setup();
+    await screen.findByRole("combobox", { name: "Inspection interval" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Inspection interval" }), "2");
+    await user.type(screen.getByRole("textbox", { name: "Reason" }), "Unsaved change");
+    expect(screen.getByRole("textbox", { name: "Reason" })).toHaveAttribute("maxlength", "2000");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("combobox", { name: "Inspection interval" })).toHaveValue("3");
+    expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("");
+    expect(writes).toBe(0);
+    const history = screen.getByText("Visit history", { selector: "summary" });
+    expect(history.closest("details")).not.toHaveAttribute("open");
+    await user.click(history);
+    expect(history.closest("details")).toHaveAttribute("open");
   });
 
   it("records a scheduled inspection and refreshes the next due task", async () => {
     const { data } = install();
+    data.summary.state = null;
     data.inspections.schedule = {
-      version: 3, intervalDays: 2, ownerId: "buyer-a", timezone: "Asia/Kolkata",
+      version: 3, intervalDays: 2, ownerId: "pm-a", timezone: "Asia/Kolkata",
       state: "scheduled", nextTask: { id: "task-current", dueDate: "2026-12-04", originalDueDate: "2026-12-04" },
       latestVisitId: null
     };
-    data.inspections.ownerChoices = [{ id: "buyer-a", name: "Arun Procurement" }];
+    data.inspections.ownerChoices = [{ id: "pm-a", name: "Assigned Project Manager" }];
     data.inspections.allowedActions.push("record_scheduled");
     let recorded: Record<string, unknown> | undefined;
-    server.use(http.post(`${path}/inspections`, async ({ request }) => {
+    const pmPath = "/api/v1/pm/projects/project-a/procurement-lifecycle";
+    const inspectionQueries: string[] = [];
+    server.use(http.get(pmPath, () => HttpResponse.json({ data: data.summary })), http.get(`${pmPath}/inspections`, ({ request }) => {
+      const query = new URL(request.url).search;
+      inspectionQueries.push(query);
+      if (query) return HttpResponse.json({ error: { code: "VALIDATION_ERROR", message: "Unexpected inspection query parameters." } }, { status: 400 });
+      return HttpResponse.json({ data: data.inspections });
+    }));
+    server.use(http.post(`${pmPath}/inspections`, async ({ request }) => {
       recorded = await request.json() as Record<string, unknown>;
       data.inspections.schedule = {
         ...data.inspections.schedule!, version: 4, latestVisitId: String(recorded.visitId),
@@ -165,16 +202,21 @@ describe("Procurement project lifecycle", () => {
       };
       return HttpResponse.json({ data: { id: recorded.visitId } });
     }));
-    workspace();
+    renderWithQuery(<MemoryRouter initialEntries={["/?tab=quality"]}><PMScheduledInspection projectId="project-a" /></MemoryRouter>);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("Inspection schedule and visits", { selector: "summary" }));
-    await user.click(await screen.findByRole("button", { name: "Record scheduled inspection" }));
-    expect(screen.getByRole("combobox", { name: "Planned visit" })).toHaveValue("");
+    expect(await screen.findByText("2026-12-04")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Record scheduled inspection" })).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "Submit inspection" });
+    expect(screen.queryByRole("combobox", { name: "Planned visit" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: /Ceiling framework/ }));
     await user.type(screen.getByRole("textbox", { name: "Inspection notes" }), "Verified the ceiling framework on site.");
     await user.click(screen.getByRole("button", { name: "Submit inspection" }));
-    expect(await screen.findByText("6 Dec 2026")).toBeVisible();
-    expect(recorded).toMatchObject({ taskId: "task-current", scheduleVersion: 3, expectedVersion: 1, slotId: null, itemIds: ["item-1"] });
+    expect(await screen.findByText("2026-12-06")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Inspection notes" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Submit inspection" })).toBeDisabled();
+    expect(inspectionQueries.length).toBeGreaterThanOrEqual(2);
+    expect(inspectionQueries.every(query => query === "")).toBe(true);
+    expect(recorded).toMatchObject({ taskId: "task-current", scheduleVersion: 3, expectedVersion: 1, slotId: null, itemIds: ["item-1"], evidenceIds: [] });
   });
 
   it("records a not-started P1 check and unlocks P2 without requiring completion", async () => {
@@ -206,7 +248,7 @@ describe("Procurement project lifecycle", () => {
   it("counts project-wide visits and records multi-item inspection coverage", async () => {
     const { data } = install(); const user = userEvent.setup(); let saved: Record<string, unknown> | undefined;
     server.use(http.post(`${path}/inspections`, async ({ request }) => { saved = await request.json() as Record<string, unknown>; return HttpResponse.json({ data: {} }); }));
-    renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} /></MemoryRouter>);
+    renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} legacy /></MemoryRouter>);
     expect(await screen.findByText(/0 of 3 planned project visits recorded/)).toBeVisible(); await user.click(screen.getByRole("button", { name: "Record inspection" }));
     await user.click(screen.getByRole("checkbox", { name: /Ceiling framework/ })); await user.click(screen.getByRole("checkbox", { name: /Paint finish/ })); await user.type(screen.getByLabelText("Inspection notes"), "Inspected ceiling fixings and painted sample at site.");
     await user.click(screen.getByRole("button", { name: "Submit inspection" }));
@@ -229,4 +271,25 @@ describe("Procurement project lifecycle", () => {
     const { data } = install(); renderWithQuery(<MemoryRouter><SignoffPanel {...props} /></MemoryRouter>);
     const link = await screen.findByRole("link", { name: data.readiness.blockers[0]!.message }); expect(link).toHaveAttribute("href", "/?tab=payments&entity=order-a"); expect(screen.queryByRole("button", { name: "Submit procurement readiness" })).not.toBeInTheDocument();
   });
+});
+
+it("shows the missing PM state without a substitute owner", async () => {
+  const { data } = install(); data.inspections.schedule = null; data.inspections.ownerChoices = []; data.inspections.allowedActions.push("configure_schedule");
+  renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} /></MemoryRouter>);
+  expect(await screen.findByText(/Assign an active Project Manager/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Record inspection" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/planned project visits recorded/)).not.toBeInTheDocument();
+});
+it("retains a conflicting schedule draft and reloads explicitly", async () => {
+  const { data } = install(); data.inspections.schedule = null; data.inspections.ownerChoices = [{ id: "pm-a", name: "Assigned PM" }]; data.inspections.allowedActions.push("configure_schedule");
+  server.use(http.post(`${path}/inspection-schedule`, () => { data.inspections.sourceDigest = "new-source"; return HttpResponse.json({ error: { code: "CONFLICT", message: "Schedule was updated." } }, { status: 409 }); }));
+  const user = userEvent.setup(); const view = renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} /></MemoryRouter>);
+  const interval = await screen.findByRole("combobox", { name: "Inspection interval" });
+  expect(interval).not.toHaveFocus(); interval.focus(); await user.tab(); expect(screen.getByRole("textbox", { name: "Reason" })).toHaveFocus();
+  await user.type(screen.getByRole("textbox", { name: "Reason" }), "Retained inspection reason"); await user.tab(); expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus(); await user.tab(); expect(screen.getByRole("button", { name: "Save" })).toHaveFocus(); await user.keyboard("{Enter}");
+  expect(await screen.findByText("Schedule was updated.")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("Retained inspection reason"); expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Load current schedule" })); expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue(""); expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });

@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -357,4 +358,11 @@ describe("OperationalTaskQueue", () => {
     await waitFor(() => expect(writes).toEqual([{ version: 2, progress: 60 }]));
     expect(await screen.findByText("60% complete")).toBeVisible();
   });
+});
+
+it.each([undefined, "project-1"])("opens vendor-client scheduled inspections in PM quality (selected project: %s)", async selectedProjectId => {
+  server.use(http.get("/api/v1/workflow-tasks", () => HttpResponse.json({ data: [{ ...carpenterTask, id: "inspection-a", kind: "scheduled_inspection", completionAuthority: "vendor_client", assigneeRole: "site_manager", title: "Physical inspection", inspection: { dueDate: "2026-12-10", originalDueDate: "2026-12-10" } }] })));
+  renderWithQuery(<MemoryRouter><OperationalTaskQueue role="site_manager" selectedProjectId={selectedProjectId} /></MemoryRouter>);
+  expect(await screen.findByRole("link", { name: "Record inspection" })).toHaveAttribute("href", "/projects/project-1/execution?tab=quality&inspectionTask=inspection-a");
+  expect(screen.queryByRole("button", { name: /Update progress/ })).not.toBeInTheDocument();
 });
