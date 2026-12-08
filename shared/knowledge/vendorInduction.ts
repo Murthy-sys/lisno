@@ -16,7 +16,7 @@ export interface VendorActivation {
   };
 }
 
-export type VendorInductionAnswerType = "short_text" | "paragraph" | "number" | "yes_no" | "single_choice" | "multi_choice";
+export type VendorInductionAnswerType = "short_text" | "paragraph" | "number" | "yes_no" | "single_choice" | "multi_choice" | "email" | "phone" | "url" | "date" | "secure_text" | "declaration" | "file" | "files" | "multi_text";
 export interface VendorInductionOption { readonly id: string; readonly label: string }
 export interface VendorInductionCondition {
   /** Must refer to an earlier yes/no or choice question in this questionnaire. */
@@ -46,6 +46,8 @@ export interface VendorInductionQuestionnaire {
   readonly vendorType: VendorKpiVendorType;
   readonly questions: readonly VendorInductionQuestion[];
   readonly publishedAt: string;
+  readonly template?: "general_vendor_v1";
+  readonly terms?: { readonly version: string; readonly content: string };
 }
 export interface VendorInductionDraft {
   readonly version: number;
@@ -64,15 +66,17 @@ export interface VendorInductionSubmission {
   readonly questionnaire: VendorInductionQuestionnaire;
   readonly answers: readonly VendorInductionAnswer[];
   readonly submittedAt: string;
+  readonly attachments?: readonly VendorInductionAttachment[];
 }
 export interface VendorInductionReview {
   readonly id: string;
   readonly submissionId: string;
-  readonly decision: "approved" | "changes_requested" | "reopened";
+  readonly decision: "approved" | "changes_requested" | "rejected" | "reopened";
   readonly reason: string | null;
   readonly actorId: string;
   readonly reviewedAt: string;
   readonly version: number;
+  readonly verification?: Readonly<Record<string,string>>;
 }
 export type VendorInductionDeliveryStatus = "pending" | "sent" | "failed" | "expired" | "superseded" | "consumed";
 export interface VendorInductionRequestView {
@@ -92,6 +96,7 @@ export interface VendorInductionStaffDetail {
     readonly vendorType: VendorKpiVendorType | null;
     readonly emailAvailable: boolean;
   };
+  readonly verificationQuestions?: readonly { readonly key: string; readonly label: string; readonly required: boolean; readonly options: readonly string[] }[];
   readonly activation: VendorActivation;
   readonly draft: VendorInductionDraft | null;
   readonly published: VendorInductionQuestionnaire | null;
@@ -118,13 +123,15 @@ export interface VendorInductionPublishInput {
 export interface VendorInductionRequestInput {
   readonly expectedRequestVersion: number | null;
   readonly idempotencyKey: string;
+  readonly useStandardChecklist?: boolean;
 }
 export interface VendorInductionReviewInput {
   readonly submissionId: string;
-  readonly decision: "approved" | "changes_requested";
+  readonly decision: "approved" | "changes_requested" | "rejected";
   readonly reason: string | null;
   readonly expectedReviewVersion: number | null;
   readonly idempotencyKey: string;
+  readonly verification?: Readonly<Record<string,string>>;
 }
 export interface VendorInductionReopenInput {
   readonly reason: string;
@@ -187,3 +194,5 @@ export function vendorInductionStarterQuestions(vendorType: VendorKpiVendorType)
   ];
   return [...common, ...specific];
 }
+
+export interface VendorInductionAttachment { readonly id: string; readonly questionId: string; readonly filename: string; readonly mimeType: string; readonly sizeBytes: number }

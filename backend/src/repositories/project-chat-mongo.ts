@@ -1,3 +1,8 @@
+import { ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel } from "../models/ProcurementBasketTender.js";
+import { canReadPmcPaymentNotification, canReadPmcAwardNotification } from "../domain/pmc-payment-notification-access.js";
+import { PmcPaymentRequestModel } from "../models/PmcPaymentRequest.js";
+import { requireExecutionActor } from "../services/vendor-execution-access.js";
+import type { PublicUser } from "../services/auth.service.js";
 import { resolveProjectManagerAssignment } from "../services/project-manager-assignment.service.js";
 import { createMongoAssistantOperations } from "./project-assistant-mongo.js";
 import { ProjectChatActionTypeModel, ProjectChatExclusionModel } from "../models/ProjectChatAction.js";
@@ -11,6 +16,7 @@ import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
 import { LeadModel } from "../models/Lead.js";
 import { EstimateModel } from "../models/Estimate.js";
+import { EstimateExistingItemRevisionModel } from "../models/EstimateExistingItemRevision.js";
 import { TaskModel } from "../models/Task.js";
 import { ProjectWorkflowTaskModel } from "../models/ProjectWorkflowTask.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
@@ -22,6 +28,7 @@ import { createMongoRepository } from "./mongo.js";
 import type { AppRepository, ProjectRecord, UserRecord } from "./types.js";
 import type { ChatExclusion, ChatAttachmentRecord, ChatMessageScan, ChatSources, ChatStoredMessage, ChatTransaction, ChatTypingRecord, ChatTypingRateRecord, ProjectChatRepository } from "./project-chat.js";
 import { ApiError } from "../middleware/errors.js";
+import { canActOnEstimateRevisionTask } from "../services/estimate-existing-item-revision.service.js";
 export function createMongoProjectChatRepository(_repository?: AppRepository): ProjectChatRepository {
     const run = async <T>(write: boolean, operation: (tx: ChatTransaction) => Promise<T>): Promise<T> => {
         for (let attempt = 0; attempt < 4; attempt++) {
@@ -91,9 +98,57 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
             await ChatNotificationModel.updateOne({_id: prior._id}, {$set: {routing: row.routing, ...(resurface ? {readAt: null, email: row.email} : {})}}, {session, runValidators: true});
         },
         async notification(id, recipientId) { return record(await ChatNotificationModel.findOne({_id: id, recipientId}).session(session).lean()); },
-        async notificationProjectIds(recipientId) { return ChatNotificationModel.distinct("projectId", {recipientId}).session(session).exec(); },
-        async notificationPage(recipientId, projectIds, limit, offset) {
-            const filter = {recipientId, projectId: {$in: projectIds}};
+        async authorizedPmcNotificationIds(actor) {
+            if (!["client", "vendor", "procurement"].includes(actor.role)) return [];
+            const user = await UserModel.findOne({_id: actor.id, role: actor.role, active: true, deletedAt: null}).session(session).lean();
+            if (!user) return [];
+            let vendorActive = false;
+            if (actor.role === "vendor") {
+                try { await requireExecutionActor({...user, id: String(user._id)} as unknown as PublicUser, session); vendorActive = true; }
+                catch (error) { if (error instanceof ApiError && [401,403,404].includes(error.status)) return []; throw error; }
+            }
+            const alerts = await ChatNotificationModel.find({recipientId: actor.id, type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}}).session(session).lean();
+            const ids: string[] = [];
+            for (const alert of alerts) {
+                if (alert.type === "pmc.award.updated") {
+                    const context = alert.pmcAward;
+                    if (!context) continue;
+                    const award = await ProcurementBasketAwardModel.findOne({_id: context.awardId, projectId: alert.projectId}).session(session).lean();
+                    const proposal = award ? await ProcurementBasketAwardRevisionModel.findOne({_id: context.proposalRevisionId, awardId: award._id}).session(session).lean() : null;
+                    const project = award ? await ProjectModel.findById(alert.projectId).select({clientId: 1}).session(session).lean() : null;
+                    const tasks = actor.role === "procurement" ? await ProjectWorkflowTaskModel.find({projectId: alert.projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null}).select({assigneeUserId: 1}).limit(2).session(session).lean() : [];
+                    if (canReadPmcAwardNotification({actor, notification: alert as unknown as Parameters<typeof canReadPmcAwardNotification>[0]["notification"],
+                        award: award ? {id: String(award._id), projectId: String(award.projectId)} : null,
+                        proposal: proposal ? {id: String(proposal._id), awardId: String(proposal.awardId), approvalRoute: String(proposal.approvalRoute), clientId: String(proposal.clientId)} : null,
+                        projectClientId: project?.clientId ?? null, procurementOwnerIds: tasks.map(row => String(row.assigneeUserId))})) ids.push(String(alert._id));
+                    continue;
+                }
+                const request = alert.pmcPayment ? await PmcPaymentRequestModel.findOne({_id: alert.pmcPayment.requestId, projectId: alert.projectId}).session(session).lean() : null;
+                const project = request ? await ProjectModel.findById(request.projectId).select({clientId: 1}).session(session).lean() : null;
+                if (!project) continue;
+                const tasks = actor.role === "procurement" ? await ProjectWorkflowTaskModel.find({projectId: alert.projectId, kind: "procurement", assigneeRole: "procurement", supersededAt: null}).select({assigneeUserId: 1}).limit(2).session(session).lean() : [];
+                if (canReadPmcPaymentNotification({actor: {id: actor.id, role: actor.role, vendorId: user.vendorId},
+                    notification: alert as unknown as Parameters<typeof canReadPmcPaymentNotification>[0]["notification"],
+                    request: request ? {id: String(request._id), projectId: request.projectId, clientId: request.clientId, vendorId: request.vendorId} : null,
+                    projectClientId: project.clientId ?? null, procurementOwnerIds: tasks.map(row => String(row.assigneeUserId)), vendorActive})) ids.push(String(alert._id));
+            }
+            return ids;
+        },
+        async notificationProjectIds(recipientId, estimateRecipientRole, material) {
+            const filter = material ? {recipientId, type: "material.signoff.updated"} : estimateRecipientRole
+                ? {recipientId, type: "estimate.change.requested", estimateChangeRecipientRole: estimateRecipientRole}
+                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}};
+            return ChatNotificationModel.distinct("projectId", filter).session(session).exec();
+        },
+        async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds, pmcNotificationIds) {
+            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}, projectId: {$in: projectIds}}];
+            const filter = {recipientId, $or: [
+                ...audiences,
+                ...(pmcNotificationIds?.length ? [{type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}, _id: {$in: pmcNotificationIds}}] : []),
+                ...(estimateChanges ? [{type: "estimate.change.requested", projectId: {$in: estimateChanges.projectIds},
+                    estimateChangeRecipientRole: estimateChanges.recipientRole, "estimateChange.requestId": {$type: "string"}}] : []),
+                ...(materialProjectIds?.length ? [{type: "material.signoff.updated", projectId: {$in: materialProjectIds}}] : [])
+            ]};
             const total = await ChatNotificationModel.countDocuments(filter).session(session);
             const unreadCount = await ChatNotificationModel.countDocuments({...filter, readAt: null}).session(session);
             const rows = await ChatNotificationModel.aggregate([
@@ -102,6 +157,30 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
             ]).session(session);
             const items = rows.map(row => record<NotificationRecord>(row));
             return {items, total, unreadCount};
+        },
+        async actionableEstimateChangeNotifications(recipientId, role, records) {
+            const candidates = records.filter(row => row.type === "estimate.change.requested" &&
+                row.recipientId === recipientId && row.estimateChangeRecipientRole === role && row.estimateChange?.approverRole === role);
+            if (!candidates.length) return new Set();
+            const requests = await EstimateExistingItemRevisionModel.find({ _id: { $in: candidates.map(row => row.estimateChange!.requestId) },
+                approverRole: role, status: { $in: ["pending", "approved"] } }).session(session).lean();
+            if (!requests.length) return new Set();
+            const estimates = await EstimateModel.find({ _id: { $in: requests.map(row => row.estimateId) } })
+                .select({ projectId: 1, ownerId: 1, version: 1, estimation: 1, designPlanDesignerId: 1, status: 1 })
+                .session(session).lean();
+            const projects = await ProjectModel.find({ _id: { $in: requests.map(row => row.projectId) } })
+                .select({ assignedEstimatorId: 1, primaryDesignerId: 1, estimationWorkflowVersion: 1 }).session(session).lean();
+            const byRequest = new Map(requests.map(row => [String(row._id), row]));
+            const byEstimate = new Map(estimates.map(row => [String(row._id), row]));
+            const byProject = new Map(projects.map(row => [String(row._id), row]));
+            return new Set(candidates.flatMap(row => {
+                const request = byRequest.get(row.estimateChange!.requestId);
+                if (!request || request.projectId !== row.projectId) return [];
+                const estimate = byEstimate.get(request.estimateId);
+                const project = byProject.get(row.projectId);
+                return estimate?.projectId === row.projectId && project &&
+                    canActOnEstimateRevisionTask(request, estimate, project, { id: recipientId, role }) ? [row.id] : [];
+            }));
         },
         async readNotification(id, recipientId, now) { await ChatNotificationModel.updateOne({_id: id, recipientId, readAt: null}, {$set: {readAt: now}}, {session}); },
         async claimNotificationEmail(now, leaseExpiresAt, token) {

@@ -59,8 +59,11 @@ function approvedNet(order: CommitmentSourceRow, revision: CommitmentSourceRow |
     ids.add(line.id);
     net += BigInt(line.netPaise as number); gst += BigInt(line.gstPaise as number); total += BigInt(line.totalPaise as number);
   }
+  if (revision.financeRoutingResolved === false) return null;
+  const financeNet = revision.financeRoutingResolved === true ? revision.financeNetPaise : order.approvedNetPaise;
+  if (!isPaise(financeNet) || financeNet > order.approvedNetPaise) return null;
   return net === BigInt(revision.netPaise as number) && gst === BigInt(revision.gstPaise as number) &&
-    total === BigInt(revision.totalPaise as number) ? order.approvedNetPaise : null;
+    total === BigInt(revision.totalPaise as number) ? financeNet : null;
 }
 
 /** Read-only budget usage. No bid, payment, invoice or ledger record is manufactured. */

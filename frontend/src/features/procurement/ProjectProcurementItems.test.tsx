@@ -10,13 +10,14 @@ import type { PermissionCode } from "../../api/authorization-contract";
 import type { ProjectProcurementItem, ProcurementVendorOption } from "../../api/types";
 import { server } from "../../test/server";
 import { renderWithQuery } from "../../test/render";
+import { materialSignoffKeys, type MaterialSignoffView } from "../material-signoff/materialSignoffApi";
 import { ProjectProcurementItems } from "./ProjectProcurementItems";
 import { projectProcurementKeys } from "./projectProcurementApi";
 import { procurementKeys } from "./procurementApi";
 
 let permissions: PermissionCode[] = [];
 vi.mock("../../auth/AuthProvider", () => ({
-  useAuth: () => ({ authorization: { role: "procurement", permissions } })
+  useAuth: () => ({ user: { id: "assigned-procurement", role: "procurement" }, authorization: { role: "procurement", permissions } })
 }));
 
 const uom = { id: "uom-one", code: "sq ft", name: "Square feet", decimalScale: 2 };
@@ -62,6 +63,33 @@ beforeEach(() => {
 });
 
 describe("ProjectProcurementItems", () => {
+  it("keeps checklist-only material entries out of the procurement item editor", async () => {
+    permissions.push("material_signoff.read");
+    const handover: MaterialSignoffView = {
+      projectId: "project-one", source: { status: "available" }, ready: true,
+      items: [{ key: "checklist-only", sourceLineItemKey: "line-one", mainLineId: "main-one", materialItemId: "catalog-one",
+        materialRevisionId: "revision-one", description: "Checklist item", manual: true, requiredQuantity: "2",
+        unit: "sq ft", status: "approved_for_procurement",
+        proposal: { materialItemId: "catalog-one", description: "Checklist item", vendorId: "vendor-one",
+          vendorName: "Assigned vendor", quantity: "2", unitPricePaise: 12005, totalPaise: 24010, deliveryDate: "2026-12-07",
+          materialChanged: false, brandChanged: false, specificationChanged: false, priceReviewRequired: false } }]
+    };
+    const save = vi.fn(async ({ request }: { request: Request }) => {
+      expect(await request.json()).not.toHaveProperty("materialSignoffItemKey");
+      return HttpResponse.json({ data: item });
+    });
+    server.use(
+      http.get("/api/v1/projects/project-one/material-signoff", () => HttpResponse.json({ data: handover })),
+      http.patch("/api/v1/procurement/projects/project-one/items/:id", save)
+    );
+    const page = start();
+    const user = await edit();
+    await waitFor(() => expect(page.queryClient.getQueriesData({ queryKey: materialSignoffKeys.detail("project-one") })[0]?.[1]).toEqual(handover));
+    expect(screen.queryByRole("combobox", { name: "Approved material" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  });
+
   it("shows every requested field and restricts manage/read access without requesting unauthorized data", async () => {
     permissions = ["procurement.items.read"];
     const request = vi.fn(() => page([item]));

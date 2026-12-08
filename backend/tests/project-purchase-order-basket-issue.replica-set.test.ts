@@ -102,7 +102,7 @@ function useRecoveredSubVendorCost(): void {
 function sourceSnapshot(): ApprovedProcurementSnapshot {
   const line = { key: "line-a", sectionId: "basket-a", sectionLabel: "Painting", source: "configuration" as const,
     itemType: "main_line" as const, catalogueId: "main-a",
-    approvedPricingMode: basket.lines[0]!.mode?.executionPolicy?.intent === "execution" ? "sub_vendor" as const : "pmc" as const, roomId: "room-a", roomName: "Living",
+    approvedPricingMode: "sub_vendor" as const, roomId: "room-a", roomName: "Living",
     mainBasketId: "basket-a", mainBasketName: "Painting", subBasketId: "sub-a", subBasketName: "Walls",
     mainLineId: "main-a", mainLineName: "Paint", specification: "Paint", unit: "sq-ft", quantity: 10,
     included: true as const, amountPaise: 10_000_000 };
@@ -142,6 +142,11 @@ vi.mock("../src/services/procurement-basket-vendor-eligibility.service.js", () =
     name: vendorId === "vendor-b" ? "Vendor B" : "Vendor A",
     contactEmail: `${vendorId}@example.test`, kpiScoreBps: 8_000,
     city: null, cityVersion: 0, cityMatch: "unknown", eligible: true, blockers: [] }))
+}));
+// This suite mocks approved-source resolution; immutable PMC routing uses real review snapshots in pmc-client-payments.replica-set.test.ts.
+vi.mock("../src/services/pmc-client-payments/source.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/pmc-client-payments/source.js")>(),
+  buildIssuedPmcRouting: vi.fn(async () => undefined)
 }));
 // The issue transaction is the subject here; vendor allocation gates have their own integration coverage.
 vi.mock("../src/services/procurement-vendor-allocation.service.js", async importOriginal => ({
@@ -241,8 +246,16 @@ beforeEach(async () => {
 });
 afterAll(async () => { await replica?.stop(); });
 
-async function approvedAward(options: { unitPricePaise?: number; withChips?: boolean; materialEngineEnabled?: boolean;
+async function approvedAward(options: { pmc?: boolean; unitPricePaise?: number; withChips?: boolean; materialEngineEnabled?: boolean;
   legacyStored?: boolean; noLineTerms?: boolean; noTerms?: boolean } = {}) {
+  const client: PublicUser = { id: "pmc-client", name: "PMC Client", email: "pmc-client@example.test", role: "client" };
+  if (options.pmc) {
+    currentSource.allLineItems[0]!.approvedPricingMode = "pmc";
+    currentSource.lineItems[0]!.approvedPricingMode = "pmc";
+    await UserModel.create({ _id: client.id, name: client.name, email: client.email, emailNormalized: client.email,
+      passwordHash: "fixture", role: "client", active: true });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { clientId: client.id } });
+  }
   const scopedEnquiries = options.materialEngineEnabled ? testEnquiries(true) : enquiries;
   const enquiry = await scopedEnquiries.create(buyer, "project-a", "basket-a", {
     expectedPreparationDigest: digest, idempotencyKey: "create-enquiry-key",
@@ -299,9 +312,9 @@ async function approvedAward(options: { unitPricePaise?: number; withChips?: boo
       { expectedVersion: submitted.version, idempotencyKey: "issue-unapproved-award" }))
       .rejects.toMatchObject({ status: 409 });
   }
-  const decided = await awards.decide(buyer, award.id, { expectedVersion: submitted.version,
+  const decided = await awards.decide(options.pmc ? client : buyer, award.id, { expectedVersion: submitted.version,
     proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "approve-award-key",
-    slot: "procurement", decision: "approve", reason: null });
+    slot: options.pmc ? "client" : "procurement", decision: "approve", reason: null });
   expect(decided.status).toBe("ready_to_issue");
   return { enquiryId: sent.id, awardId: award.id, awardVersion: decided.version, publicBoq };
 }
@@ -752,7 +765,7 @@ describe("approved basket award issuance", () => {
     expect(await counts()).toEqual({ children: 1, orders: 1, revisions: 1, assignments: 1 });
   });
 
-  it("keeps the automatic award approved while it awaits induction, then releases with the matching proof", async () => {
+  it("blocks award approval while induction awaits review, then releases with the matching proof", async () => {
     const { submitted, awardId, enquiryId } = await autoAward();
     await ProjectWorkflowTaskModel.create({ _id: "procurement-task-a", dedupeKey: "estimate-a:procurement",
       projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1, kind: "procurement",
@@ -760,18 +773,17 @@ describe("approved basket award issuance", () => {
     await mongoose.connection.transaction(session => configureInspectionSchedule("project-a",
       { expectedVersion: 0, intervalDays: 2, ownerId: buyer.id, reason: "Schedule site visits" }, buyer.id, at, "Asia/Kolkata", session));
     const approval = await VendorInductionReviewModel.findOneAndDelete({ vendorId: "vendor-a" }).lean();
-    const decided = await autoAwards.decide(buyer, awardId, { expectedVersion: submitted.version,
+    const decision = { expectedVersion: submitted.version,
       proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "auto-induction-gate",
-      slot: "procurement", decision: "approve", reason: null });
-    expect(decided).toMatchObject({ status: "ready_to_issue", issueBlocker: { code: "WORK_ORDER_VENDOR_INDUCTION_REQUIRED" },
-      vendorInduction: [{ vendorId: "vendor-a", status: "submitted" }] });
-    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId })).toBe(1);
+      slot: "procurement" as const, decision: "approve" as const, reason: null };
+    await expect(autoAwards.decide(buyer, awardId, decision)).rejects.toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId })).toBe(0);
     expect(await counts()).toEqual({ children: 0, orders: 0, revisions: 0, assignments: 0 });
     expect(await ProcurementInspectionScheduleModel.findById("project-a").lean()).toMatchObject({ startedAt: null, nextTask: null });
     expect(committed).not.toHaveBeenCalled();
 
     await VendorInductionReviewModel.collection.insertOne(approval!);
-    const ready = await autoAwards.get(buyer, "project-a", "basket-a", enquiryId, awardId);
+    const ready = await awards.decide(buyer, awardId, decision);
     expect(ready).toMatchObject({ status: "ready_to_issue", issueBlocker: null, vendorInduction: [{ status: "approved" }] });
     const release = { expectedVersion: ready.version, idempotencyKey: "issue-after-induction" };
     const issued = await issue.issue(buyer, "project-a", "basket-a", enquiryId, awardId, release);
@@ -1142,3 +1154,16 @@ async function signedCollaborativeDesign() {
   await DesignPlanReviewRoundModel.collection.updateMany({ projectId: "project-a" }, { $set: { designScopeRevision: 1 } });
   await seedApprovedDesignSignoff("project-a", at);
 }
+
+
+it("issues an over-budget PMC award with Client approval alone after vendor induction", async () => {
+  const ready = await approvedAward({ pmc: true, unitPricePaise: 2_000_000 });
+  const proposal = await ProcurementBasketAwardRevisionModel.findOne({ awardId: ready.awardId }).lean();
+  expect(proposal).toMatchObject({ approvalRoute: "client", requiredSlots: ["client"], budgetOverrideRequired: false });
+  const result = await issue.issue(buyer, "project-a", "basket-a", ready.enquiryId, ready.awardId,
+    { expectedVersion: ready.awardVersion, idempotencyKey: "issue-pmc-client-only" });
+  expect(result.status).toBe("issued");
+  const approvals = await ProcurementBasketAwardApprovalModel.find({ awardId: ready.awardId }).lean();
+  expect(approvals).toHaveLength(1);
+  expect(approvals[0]).toMatchObject({ slot: "client", actorId: "pmc-client" });
+});

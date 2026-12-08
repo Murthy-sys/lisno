@@ -11,7 +11,7 @@ import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
 import { DesignerEstimateChangeDrawer } from "../designer/DesignerEstimateChangeDrawer";
 import { LeadEstimateWorkspace } from "./LeadEstimateWorkspace";
-import { leadKeys, type ConfiguredEstimateLine, type EstimateDraft, type EstimateDraftInput, type EstimateDraftSaveInput } from "./leadsApi";
+import { leadKeys, type ConfiguredEstimateLine, type DesignerPrivateDraft, type EstimateDraft, type EstimateDraftInput, type EstimateDraftSaveInput } from "./leadsApi";
 import type { EstimationCatalogue } from "./estimationCatalogueApi";
 import type { EstimateRequirementsDetail } from "../client/estimateRequirementsApi";
 const authState = vi.hoisted(() => ({ user: { id: "test-staff", role: "designer" }, authorization: { permissions: ["estimation.estimate.save", "estimation.estimate.submit", "estimation.estimate.send_client"] }, reviewSession: { id: "test-session" }, status: "authenticated" }));
@@ -34,14 +34,35 @@ const requirements: EstimateRequirementsDetail = { projectId: "project-one", req
   requirements: [], mainBaskets: [], rooms: [], indicativeTotalPaise: 2242000, pricingComplete: true };
 
 function setup(value: EstimateDraft = structuredClone(estimate), requests = structuredClone(requirements), catalogue?: EstimationCatalogue, workspaceProps?: React.ComponentProps<typeof LeadEstimateWorkspace>, showDrawer = false) {
-  const state = { estimate: value, requests }; let queryClient!: QueryClient;
+  const state = { estimate: value, requests, privateDrafts: { add: null, edit: null } as Record<DesignerPrivateDraft["mode"], DesignerPrivateDraft | null> }; let queryClient!: QueryClient;
   let saveGate: Promise<void> | undefined;
   let saveFailure: { status: number; commit: boolean } | null = null;
   function Capture() { queryClient = useQueryClient(); return null; }
-  const saves: unknown[] = []; const submits: unknown[] = [];
+  const saves: unknown[] = []; const submits: unknown[] = []; const privateSaves: unknown[] = [];
   server.use(
     http.get("/api/v1/leads/lead-one", () => HttpResponse.json({ data: { id: "lead-one", projectId: "project-one", clientName: "Sample client", projectName: "Sample project", location: "Sample city", propertyType: "2BHK", estimationWorkflowVersion: 2 } })),
     http.get("/api/v1/leads/lead-one/estimate", () => HttpResponse.json({ data: state.estimate })),
+    http.get("/api/v1/leads/lead-one/estimate/designer-draft", ({ request }) => {
+      const mode = new URL(request.url).searchParams.get("mode");
+      expect(["add", "edit"]).toContain(mode);
+      return HttpResponse.json({ data: state.privateDrafts[mode as DesignerPrivateDraft["mode"]] });
+    }),
+    http.put("/api/v1/leads/lead-one/estimate/designer-draft", async ({ request }) => {
+      const input = await request.json() as Pick<DesignerPrivateDraft, "sourceVersion" | "mode" | "reason" | "input">;
+      privateSaves.push(input);
+      state.privateDrafts[input.mode] = {
+        ...input, id: "private-draft", projectId: "project-one", estimateId: "estimate-one",
+        version: (state.privateDrafts[input.mode]?.version ?? 0) + 1, stale: false, updatedAt: "2026-12-05T11:00:00Z"
+      };
+      return HttpResponse.json({ data: state.privateDrafts[input.mode] });
+    }),
+    http.delete("/api/v1/leads/lead-one/estimate/designer-draft", async ({ request }) => {
+      const { mode, expectedDraftVersion } = await request.json() as { mode: DesignerPrivateDraft["mode"]; expectedDraftVersion: number };
+      expect(["add", "edit"]).toContain(mode);
+      expect(expectedDraftVersion).toEqual(state.privateDrafts[mode]?.version);
+      state.privateDrafts[mode] = null;
+      return HttpResponse.json({ data: null });
+    }),
     http.get("/api/v1/projects/project-one/estimate-requirements", () => HttpResponse.json({ data: state.requests })),
     http.get("/api/v1/projects/project-one/quotation/revision", () => HttpResponse.json({ data: { estimateId: state.estimate.id, estimateVersion: state.estimate.version, pricedRevision: state.estimate.estimation?.pricedRevision, status: state.estimate.status, phase: state.estimate.estimation?.phase } })),
     http.get("/api/v1/estimation/catalogue", () => HttpResponse.json({ data: { ...catalogue, pagination: { total: 1, hasMore: false, offset: 0, limit: 100 } } })),
@@ -53,7 +74,7 @@ function setup(value: EstimateDraft = structuredClone(estimate), requests = stru
       const body = await request.json() as EstimateDraftSaveInput; saves.push(body);
       await saveGate;
       if (saveFailure && !saveFailure.commit) return HttpResponse.json({ error: { code: "SAVE_REJECTED", message: "Review this estimate before saving." } }, { status: saveFailure.status });
-      const { designerDraftContext, ...draftInput } = body;
+      const { designerDraftContext, existingItemRevision: _existingItemRevision, ...draftInput } = body;
       const contextLine = designerDraftContext?.line;
       const lineId = contextLine && ("lineId" in contextLine ? contextLine.lineId : body.lineItems.find(line =>
         line.source === "configuration" && line.roomId === contextLine.roomId && line.mainLineId === contextLine.mainLineId
@@ -84,7 +105,7 @@ function setup(value: EstimateDraft = structuredClone(estimate), requests = stru
     </>;
   }
   const view = renderWithQuery(<MemoryRouter initialEntries={["/estimator-sales/leads/lead-one/estimate"]}><Capture /><Routes><Route path="/estimator-sales/leads/:leadId/estimate" element={showDrawer ? <DrawerHarness /> : <LeadEstimateWorkspace returnTo="/designer/design-plans" {...workspaceProps} />} /></Routes></MemoryRouter>);
-  return { state, saves, submits, unmount: view.unmount, getClient: () => queryClient, pauseSave: (gate: Promise<void>) => { saveGate = gate; },
+  return { state, saves, submits, privateSaves, unmount: view.unmount, getClient: () => queryClient, pauseSave: (gate: Promise<void>) => { saveGate = gate; },
     failSave: (status: number, commit = false) => { saveFailure = { status, commit }; }, allowSave: () => { saveFailure = null; } };
 }
 
@@ -178,7 +199,7 @@ describe("Designer estimate change drawer workspace", () => {
     const subBasket = catalogue.items[0].subBaskets[0];
     subBasket.mainLines.push({ ...subBasket.mainLines[0], id: "new-finish", mainLineId: "new-finish", name: "New finish", revisionId: "revision-new" });
     const { saves, submits, getClient } = setup(draft, structuredClone(requirements), catalogue, {
-      leadId: "lead-one", designerChange: { mode: "add", reason: "  Add the requested finish  ", estimateId: draft.id, projectId: draft.projectId! }
+      leadId: "lead-one", designerChange: { mode: "add", reason: "", estimateId: draft.id, projectId: draft.projectId! }
     });
     const user = userEvent.setup();
     await user.selectOptions(await screen.findByRole("combobox", { name: "Room" }), "living");
@@ -189,6 +210,7 @@ describe("Designer estimate change drawer workspace", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Main Line" }), "new-finish");
     await user.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByRole("spinbutton", { name: /Quantity.*New finish.*Living Room/ })).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "  Add the requested finish  ");
     const savedQuantities = screen.getAllByRole("spinbutton", { name: /Quantity.*Visible finish/ });
     expect(savedQuantities).toHaveLength(2);
     savedQuantities.forEach(quantity => expect(quantity).toBeDisabled());
@@ -350,13 +372,14 @@ describe("Designer estimate change drawer workspace", () => {
     draft.currentQuotationApproval = { kind: "initial_unchanged", ...draft.estimation!.preApproval! };
     draft.capabilities!.canPublishQuotation = false;
     const { getClient, state, saves, submits } = setup(draft, structuredClone(requirements), catalogue, {
-      designerChange: { mode: "edit", reason: "Set the finish quantities", estimateId: draft.id, projectId: draft.projectId! }
+      designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
     });
     const user = userEvent.setup();
     const picker = await screen.findByRole("combobox", { name: "Existing item" });
     await waitFor(() => expect(getClient().isFetching()).toBe(0));
     expect(screen.queryByRole("button", { name: "Review saved draft" })).not.toBeInTheDocument();
     await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Bedroom" }) as HTMLOptionElement);
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Set the finish quantities");
     const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
     await user.clear(quantity);
     await user.type(quantity, "4");
@@ -432,7 +455,7 @@ describe("Designer estimate change drawer workspace", () => {
     const { draft, catalogue } = configuredFixture();
     let requestExit: (() => Promise<boolean>) | null = null;
     const { saves, getClient } = setup(draft, structuredClone(requirements), catalogue, {
-      designerChange: { mode: "edit", reason: "Update the bedroom quantity" },
+      designerChange: { mode: "edit", reason: "" },
       onExitGuardChange: guard => { requestExit = guard; }
     });
     const user = userEvent.setup();
@@ -442,6 +465,7 @@ describe("Designer estimate change drawer workspace", () => {
     const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
     expect(quantity).toHaveValue(3);
     expect(screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ })).toBeDisabled();
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Update the bedroom quantity");
     await user.clear(quantity);
     await user.type(quantity, "8");
     let decision!: Promise<boolean>;
@@ -498,7 +522,7 @@ describe("Designer estimate change drawer workspace", () => {
     const { saves, submits, getClient } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Edit estimate" }));
-    expect(screen.getByRole("textbox", { name: "Reason for the change" })).toHaveValue("");
+    expect(screen.queryByRole("textbox", { name: /reason/i })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Resume draft" }));
     await screen.findByRole("combobox", { name: "Existing item" });
     if (change === "added") {
@@ -510,9 +534,9 @@ describe("Designer estimate change drawer workspace", () => {
     expect(screen.queryByRole("option", { name: /furniture measurement visit/i })).not.toBeInTheDocument();
     await waitFor(() => expect(getClient().isFetching()).toBe(0));
     await user.click(screen.getByRole("button", { name: "Send to Client" }));
-    await waitFor(() => expect(submits).toEqual([{ expectedVersion: 8, revisionReason: change === "added"
+    await waitFor(() => expect(submits).toEqual([{ expectedVersion: 7, revisionReason: change === "added"
       ? "Client requested Lisno furniture measurement assistance." : "Client withdrew Lisno furniture measurement assistance." }]));
-    expect((saves[0] as EstimateDraftInput).lineItems).toHaveLength(3);
+    expect(saves).toEqual([]);
   });
 
   it("opens a saved draft from the chooser without entering a change reason", async () => {
@@ -520,8 +544,8 @@ describe("Designer estimate change drawer workspace", () => {
     const { saves, submits } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Edit estimate" }));
-    expect(screen.getByRole("textbox", { name: "Reason for the change" })).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: /reason/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
     const reviewButton = await screen.findByRole("button", { name: "Review saved draft" });
     expect(reviewButton).toBeEnabled();
     await user.click(reviewButton);
@@ -535,30 +559,355 @@ describe("Designer estimate change drawer workspace", () => {
     expect(submits).toEqual([]);
   });
 
-  it("restores the saved item and reason when the Designer closes and reopens the drawer", async () => {
+  it("restores a private item and reason across drawer sessions without changing the shared estimate", async () => {
     const { draft, catalogue } = configuredFixture();
-    const { saves, getClient } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    draft.capabilities!.canRequestExistingItemRevision = true;
+    draft.existingItemRevisionBaseline = { lineItems: draft.lineItems };
+    const { state, saves, privateSaves, getClient } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Edit estimate" }));
     await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
-    await user.type(screen.getByRole("textbox", { name: "Reason for the change" }), "Confirm bedroom quantity");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const picker = await screen.findByRole("combobox", { name: "Existing item" });
     await waitFor(() => expect(getClient().isFetching()).toBe(0));
-    await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Bedroom" }) as HTMLOptionElement);
+    expect(screen.queryByRole("textbox", { name: "Reason for this item" })).not.toBeInTheDocument();
+    const livingRoom = screen.getByRole("option", { name: "Visible finish · Living Room" });
+    const bedroom = screen.getByRole("option", { name: "Visible finish · Bedroom" });
+    await user.selectOptions(picker, livingRoom);
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Confirm living room scope");
+    await user.selectOptions(picker, bedroom);
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("");
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Confirm bedroom quantity");
+    await user.selectOptions(picker, livingRoom);
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("Confirm living room scope");
+    await user.clear(screen.getByRole("textbox", { name: "Reason for this item" }));
+    await user.selectOptions(picker, bedroom);
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("Confirm bedroom quantity");
     const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
     await user.clear(quantity);
     await user.type(quantity, "9");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
-    await screen.findByText("Estimate draft saved.");
+    await screen.findByText("Private draft saved.");
     expect(quantity).toHaveValue(9);
     await user.click(within(screen.getByRole("dialog", { name: "Add / edit estimate items" }))
       .getByRole("button", { name: "Close add / edit estimate items" }));
     await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
     await user.click(await screen.findByRole("button", { name: "Resume draft" }));
     expect(await screen.findByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ })).toHaveValue(9);
-    expect(screen.getByText(/Confirm bedroom quantity/)).toBeInTheDocument();
-    expect(saves).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("Confirm bedroom quantity");
+    expect(privateSaves).toHaveLength(1);
+    expect(saves).toEqual([]);
+    expect(state.estimate.lineItems.find(line => line.id === "visible-bedroom")?.quantity).toBe(3);
+    expect(getClient().getQueryData<EstimateDraft>(leadKeys.estimate("lead-one"))?.lineItems.find(line => line.id === "visible-bedroom")?.quantity).toBe(3);
+    await user.click(screen.getByRole("button", { name: "Back to change options" }));
+    await user.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Discard this private draft?" })).getByRole("button", { name: "Discard saved draft" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Private saved draft" })).not.toBeInTheDocument());
+    expect(state.privateDrafts.edit).toBeNull();
+  });
+
+  it("previews a priced Add item and submits the reviewed proposal for internal approval", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.capabilities!.canRequestDesignerAdditionApproval = true;
+    const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const commands: EstimateDraftSaveInput[] = [];
+    const addedReason = "Add a priced bedroom finish";
+    server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+      const input = await request.json() as EstimateDraftSaveInput;
+      commands.push(input);
+      const proposed = (input.lineItems.find(line => line.source === "configuration" && line.roomId === "bedroom" && line.mainLineId === "internal")?.quantity ?? 0) * 2_000;
+      const approval = {
+        id: "add-request", changeKind: "add" as const, estimateId: draft.id, projectId: "project-one", lineId: "internal-bedroom",
+        reason: addedReason, approverRole: "super_admin" as const, originalSubtotalPaise: 12_000,
+        proposedSubtotalPaise: 12_000 + proposed, expectedVersion: 1,
+        originalLinePaise: 0, proposedLinePaise: proposed, proposalDigest: `add-${proposed}`
+      };
+      if (input.designerAdditionPreview) return HttpResponse.json({ data: { ...draft, existingItemRevision: { ...approval, status: "preview" } } });
+      data.state.estimate = { ...draft, existingItemRevision: { ...approval, status: "pending" } };
+      return HttpResponse.json({ data: data.state.estimate });
+    }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Room" }), "bedroom");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Basket" }), "basket");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sub Basket" }), "sub");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Line" }), "internal");
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.type(await screen.findByRole("textbox", { name: "Reason for this item" }), addedReason);
+    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Internal finish.*Bedroom/ });
+    const preview = screen.getByRole("button", { name: "Preview estimate change" });
+    await waitFor(() => expect(preview).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Send to Client" })).not.toBeInTheDocument();
+    await user.click(preview);
+    await screen.findByRole("button", { name: "Submit for approval" });
+    expect(data.privateSaves).toHaveLength(0);
+    await user.clear(quantity);
+    await user.type(quantity, "5");
+    expect(screen.queryByRole("button", { name: "Submit for approval" })).not.toBeInTheDocument();
+    await user.click(preview);
+    await user.click(await screen.findByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText("Awaiting internal approval")).toBeVisible();
+    expect(screen.getByText("Reviewer: Super Admin")).toBeVisible();
+    expect(commands).toHaveLength(3);
+    expect(commands[2]).toMatchObject({ designerAdditionProposalDigest: "add-10000",
+      designerDraftSubmission: { id: "private-draft", requestId: expect.any(String) } });
+    expect(data.state.estimate.lineItems).toHaveLength(3);
+    expect(data.submits).toHaveLength(0);
+  });
+
+  it("submits the saved costing version for internal approval", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.capabilities!.canPreviewCostedDesignerAddition = true;
+    const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const requests: unknown[] = [];
+    server.use(http.post("/api/v1/leads/lead-one/estimate/submit", async ({ request }) => {
+      const command = await request.json() as { designerAdditionPreview?: boolean };
+      requests.push(command);
+      const revision = {
+        id: "costed-add", changeKind: "add" as const, estimateId: draft.id, projectId: "project-one", lineId: "visible-living",
+        reason: "Designer costing approved", approverRole: "estimator_sales" as const, originalSubtotalPaise: 12_000,
+        proposedSubtotalPaise: 12_040, expectedVersion: 1, originalLinePaise: 0, proposedLinePaise: 40,
+        proposalDigest: "costed-digest", status: command.designerAdditionPreview ? "preview" as const : "pending" as const
+      };
+      if (revision.status === "pending") data.state.estimate = { ...draft, existingItemRevision: revision };
+      return HttpResponse.json({ data: { ...draft, existingItemRevision: revision } });
+    }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const preview = await screen.findByRole("button", { name: "Preview estimate change" });
+    await waitFor(() => expect(preview).toBeEnabled());
+    await user.click(preview);
+    await user.click(await screen.findByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByText("Reviewer: Sales")).toBeVisible();
+    expect(requests).toEqual([
+      { expectedVersion: draft.version, designerAdditionPreview: true },
+      { expectedVersion: draft.version, designerAdditionProposalDigest: "costed-digest" }
+    ]);
+    expect(data.privateSaves).toHaveLength(0);
+    expect(data.saves).toHaveLength(0);
+  });
+
+  it("discards only the identified saved addition after explicit confirmation", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.capabilities!.designerAdditionCostingPending = true;
+    draft.capabilities!.designerAdditionLineId = "visible-bedroom";
+    draft.existingItemRevisionInventory = { lineItems: draft.lineItems };
+    const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+      const input = await request.json() as EstimateDraftSaveInput;
+      data.saves.push(input);
+      data.state.estimate = { ...draft, version: draft.version! + 1,
+        lineItems: draft.lineItems.filter(line => line.id !== "visible-bedroom"),
+        capabilities: { ...draft.capabilities!, designerAdditionLineId: undefined, designerAdditionCostingPending: false, canRequestDesignerAdditionApproval: true } };
+      return HttpResponse.json({ data: data.state.estimate });
+    }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Discard saved addition" }));
+    expect(data.saves).toHaveLength(0);
+    const confirmation = within(screen.getByRole("dialog", { name: "Discard this saved addition?" }));
+    await user.click(confirmation.getByRole("button", { name: "Discard addition" }));
+    await screen.findByText("Saved addition discarded.");
+    const input = data.saves[0] as EstimateDraftSaveInput;
+    expect(input.lineItems.map(line => line.id)).toEqual(["visible-living", "internal-living"]);
+    expect(input.designerDraftContext).toBeUndefined();
+  });
+
+  it.each([false, true])("keeps a new line private until the Designer submits it, custom=%s", async custom => {
+    const { draft, catalogue } = configuredFixture();
+    const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Room" }), "bedroom");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Basket" }), "basket");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sub Basket" }), "sub");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Line" }), "internal");
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    const quantity = await screen.findByRole("spinbutton", { name: /Quantity.*Internal finish.*Bedroom/ });
+    if (custom) await user.click(screen.getByRole("radio", { name: /Custom item type.*Internal finish.*Bedroom/ }));
+    await user.clear(quantity);
+    await user.type(quantity, "5");
+    const saveDraft = screen.getByRole("button", { name: "Save draft" });
+    const reason = screen.getByRole("textbox", { name: "Reason for this item" });
+    await user.type(reason, "   ");
+    expect(saveDraft).toBeDisabled();
+    await user.clear(reason);
+    await user.type(reason, "Add a bedroom finish");
+    await waitFor(() => expect(saveDraft).toBeEnabled());
+    await user.click(saveDraft);
+    await screen.findByText("Private draft saved.");
+    expect(data.state.estimate.lineItems).toHaveLength(3);
+    expect(data.saves).toEqual([]);
+    expect(data.submits).toEqual([]);
+    await user.click(within(screen.getByRole("dialog", { name: "Add / edit estimate items" }))
+      .getByRole("button", { name: "Close add / edit estimate items" }));
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await user.click(await screen.findByRole("button", { name: "Resume draft" }));
+    expect(await screen.findByRole("spinbutton", { name: /Quantity.*Internal finish.*Bedroom/ })).toHaveValue(5);
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("Add a bedroom finish");
+    await waitFor(() => expect(data.getClient().isFetching()).toBe(0));
+    const submit = screen.getByRole("button", { name: custom ? "Submit for Designer costing" : "Send to Client" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+    await screen.findByText(custom ? "Item submitted for Designer costing. Open its costing controls to continue."
+      : "Submitted to the client portal for approval.");
+    expect(data.saves).toHaveLength(1);
+    expect(data.saves[0]).toMatchObject({ designerDraftSubmission: { id: "private-draft", requestId: expect.any(String) } });
+    expect((data.saves[0] as EstimateDraftSaveInput).lineItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ mainLineId: "internal", roomId: "bedroom", quantity: 5 })
+    ]));
+    expect(data.submits).toEqual(custom ? [] : [{ expectedVersion: 8, revisionReason: "Add a bedroom finish" }]);
+  });
+
+  it("keeps a saved addition separate while previewing, saving, and discarding an existing-item draft", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.capabilities!.canRequestExistingItemRevision = true;
+    draft.existingItemRevisionBaseline = { lineItems: draft.lineItems };
+    const { state, getClient, saves } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const previews: EstimateDraftSaveInput[] = [];
+    server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+      previews.push(await request.json() as EstimateDraftSaveInput);
+      return HttpResponse.json({ data: { ...draft, existingItemRevision: {
+        projectId: draft.projectId, estimateId: draft.id, lineId: "visible-bedroom", status: "preview",
+        reason: "Use the verified quantity", originalLinePaise: 6000, proposedLinePaise: 14000,
+        originalSubtotalPaise: 12000, proposedSubtotalPaise: 20000, approverRole: "super_admin",
+        expectedVersion: 1, proposalDigest: "test-preview-digest"
+      } } });
+    }));
+    const user = userEvent.setup();
+    const continueEditing = async () => {
+      const next = screen.getByRole("button", { name: "Continue" });
+      await waitFor(() => expect(next).toBeEnabled());
+      await user.click(next);
+    };
+    const itemReason = () => screen.getByRole("textbox", { name: "Reason for this item" });
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await continueEditing();
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Room" }), "bedroom");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Basket" }), "basket");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sub Basket" }), "sub");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Line" }), "internal");
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.type(itemReason(), "Add a private bedroom finish");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await screen.findByText("Private draft saved.");
+    await user.click(screen.getByRole("button", { name: "Back to change options" }));
+    await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
+    await continueEditing();
+    const picker = await screen.findByRole("combobox", { name: "Existing item" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(screen.queryByRole("option", { name: "Internal finish · Bedroom" })).not.toBeInTheDocument();
+    await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Bedroom" }));
+    expect(itemReason()).toHaveValue("");
+    await user.type(itemReason(), "Use the verified quantity");
+    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
+    await user.clear(quantity);
+    await user.type(quantity, "7");
+    expect(picker).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Preview estimate change" }));
+    await screen.findByRole("button", { name: "Submit for approval" });
+    expect(previews).toHaveLength(1);
+    expect(previews[0]?.existingItemRevision).toMatchObject({ action: "preview", lineId: "visible-bedroom", reason: "Use the verified quantity" });
+    expect(previews[0]?.lineItems).not.toEqual(expect.arrayContaining([expect.objectContaining({ mainLineId: "internal", roomId: "bedroom" })]));
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await screen.findByText("Private draft saved.");
+    expect(state.privateDrafts.edit?.reason).toBe("Use the verified quantity");
+    expect(state.privateDrafts.add?.reason).toBe("Add a private bedroom finish");
+    await user.click(screen.getByRole("button", { name: "Back to change options" }));
+    await user.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Discard this private draft?" })).getByRole("button", { name: "Discard saved draft" }));
+    await waitFor(() => expect(state.privateDrafts.edit).toBeNull());
+    await user.click(screen.getByRole("radio", { name: "Add new item" }));
+    const privateAdd = within(await screen.findByRole("region", { name: "Private saved draft" }));
+    await user.click(privateAdd.getByRole("button", { name: "Resume draft" }));
+    expect(await screen.findByRole("textbox", { name: "Reason for this item" })).toHaveValue("Add a private bedroom finish");
+    expect(getClient().getQueryData<EstimateDraft>(leadKeys.estimate("lead-one"))?.lineItems).toEqual(draft.lineItems);
+    expect(saves).toEqual([]);
+  });
+
+  it("allows initial selection when a stored bedroom count is normalized for a fixed property type", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.bedroomCount = 5;
+    draft.capabilities!.canRequestExistingItemRevision = true;
+    draft.existingItemRevisionBaseline = { lineItems: draft.lineItems };
+    const { getClient } = setup(draft, structuredClone(requirements), catalogue, {
+      designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
+    });
+    const user = userEvent.setup();
+    const picker = await screen.findByRole("combobox", { name: "Existing item" });
+    await waitFor(() => expect(getClient().isFetching()).toBe(0));
+    expect(picker).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Discard item changes" })).not.toBeInTheDocument();
+    await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Bedroom" }));
+    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
+    expect(quantity).toHaveValue(3);
+    await user.clear(quantity);
+    await user.type(quantity, "5");
+    expect(picker).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Discard item changes" }));
+    expect(picker).toBeEnabled();
+    expect(quantity).toHaveValue(3);
+  });
+
+  it("opens Edit after the Designer discards unsaved Add changes", async () => {
+    const { draft, catalogue } = configuredFixture();
+    draft.capabilities!.canRequestExistingItemRevision = true;
+    draft.existingItemRevisionBaseline = { lineItems: draft.lineItems };
+    const { privateSaves, saves } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    const next = screen.getByRole("button", { name: "Continue" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await user.click(next);
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Room" }), "bedroom");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Basket" }), "basket");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sub Basket" }), "sub");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Main Line" }), "internal");
+    await user.click(screen.getByRole("button", { name: "Add item" }));
+    await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "An unsaved addition");
+    await user.click(screen.getByRole("button", { name: "Back to change options" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard changes" }));
+    await user.click(await screen.findByRole("radio", { name: "Edit existing item" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const picker = await screen.findByRole("combobox", { name: "Existing item" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Bedroom" }));
+    expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue("");
+    expect(screen.queryByRole("option", { name: "Internal finish · Bedroom" })).not.toBeInTheDocument();
+    expect(privateSaves).toEqual([]);
+    expect(saves).toEqual([]);
+  });
+
+  it("hides a resumed draft immediately when the Designer loses access", async () => {
+    const { draft, catalogue } = configuredFixture();
+    const { state, getClient } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+    state.privateDrafts.edit = {
+      id: "private-draft", projectId: "project-one", estimateId: "estimate-one", version: 1, sourceVersion: 7,
+      mode: "edit", reason: "Private finish decision", stale: false, updatedAt: "2026-12-05T11:00:00Z",
+      input: { ...draft, lineItems: draft.lineItems, designerDraftContext: {
+        mode: "edit", reason: "Private finish decision", line: { lineId: "visible-bedroom" }
+      } }
+    };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+    await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
+    await user.click(await screen.findByRole("button", { name: "Resume draft" }));
+    expect(await screen.findByRole("textbox", { name: "Reason for this item" })).toHaveValue("Private finish decision");
+    server.use(http.get("/api/v1/leads/lead-one/estimate/designer-draft", () =>
+      HttpResponse.json({ error: { code: "ESTIMATE_NOT_FOUND", message: "Estimate not found." } }, { status: 404 })));
+    await act(async () => { await getClient().invalidateQueries({ queryKey: ["designer-estimate-draft"] }); });
+    expect(await screen.findByText("Your access to this Designer draft could not be verified.")).toBeVisible();
+    expect(screen.queryByDisplayValue("Private finish decision")).not.toBeInTheDocument();
   });
 
   it("stops a resumed draft when the server returns a newer version", async () => {
@@ -1438,7 +1787,7 @@ it("sends and withdraws a Sales change request for the Designer's selected exist
   draft.capabilities!.canRequestSalesEstimateRevision = true;
   const data = setup(draft, structuredClone(requirements), catalogue, {
     leadId: "lead-one",
-    designerChange: { mode: "edit", reason: "Confirm the ceiling quantity", estimateId: draft.id, projectId: draft.projectId! }
+    designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
   });
   const writes: unknown[] = [];
   server.use(
@@ -1458,6 +1807,7 @@ it("sends and withdraws a Sales change request for the Designer's selected exist
   const send = await screen.findByRole("button", { name: "Request change from Sales" });
   expect(send).toBeDisabled();
   await user.selectOptions(screen.getByLabelText("Existing item"), await screen.findByRole("option", { name: "Visible finish · Living Room" }));
+  await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Confirm the ceiling quantity");
   await waitFor(() => expect(send).toBeEnabled());
   await user.click(send);
   await screen.findByText("Sales change requested. Confirm the ceiling quantity");
@@ -1468,6 +1818,374 @@ it("sends and withdraws a Sales change request for the Designer's selected exist
   expect(writes).toEqual([{ expectedVersion: 7, lineId: "visible-living", reason: "Confirm the ceiling quantity" }, { expectedVersion: 8 }]);
   expect(data.saves).toEqual([]);
   expect(data.submits).toEqual([]);
+});
+
+it("prefills an approved line, previews the priced change and submits the reviewed proposal for approval", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  const originalQuantity = draft.lineItems.find(line => line.id === "visible-living")?.quantity;
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems.filter(line => line.id !== "visible-bedroom")) };
+  const workingItem = draft.lineItems.find(line => line.id === "visible-living");
+  if (!workingItem) throw new Error("The working item fixture is missing.");
+  workingItem.quantity = 9;
+  draft.quotationApprovalState = "initial_current";
+  draft.currentQuotationApproved = true;
+  draft.requiresClientReapproval = false;
+  draft.quotationApprovalSource = "initial_unchanged";
+  draft.currentQuotationApproval = { kind: "initial_unchanged", ...draft.estimation!.preApproval! };
+  const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+  const requests: EstimateDraftSaveInput[] = [];
+  const preview = {
+    projectId: draft.projectId, estimateId: draft.id, lineId: "visible-living",
+    reason: "Correct the approved quantity after measuring", status: "preview",
+    originalLinePaise: 20000, proposedLinePaise: 40000, originalSubtotalPaise: 80000,
+    proposedSubtotalPaise: 100000, approverRole: "super_admin", expectedVersion: 1, proposalDigest: "server-preview-digest"
+  };
+  server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+    const input = await request.json() as EstimateDraftSaveInput;
+    requests.push(input);
+    if (input.existingItemRevision?.action === "submit") {
+      data.state.estimate = {
+        ...draft,
+        existingItemRevision: { ...preview, projectId: draft.projectId!, status: "pending", approverRole: "super_admin", id: "revision-1" }
+      };
+      return HttpResponse.json({ data: data.state.estimate });
+    }
+    return HttpResponse.json({ data: { ...draft, existingItemRevision: preview } });
+  }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+  await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.selectOptions(await screen.findByLabelText("Existing item"), await screen.findByRole("option", { name: "Visible finish · Living Room" }));
+  expect(screen.getByRole("option", { name: "Visible finish · Bedroom" })).toHaveValue("visible-bedroom");
+  const quantity = await screen.findByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
+  expect(quantity).toHaveValue(originalQuantity);
+  expect(screen.queryByRole("button", { name: "Send to Client" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  await user.clear(quantity);
+  await user.type(quantity, "4");
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  const reason = screen.getByRole("textbox", { name: "Reason for this item" });
+  await user.type(reason, preview.reason);
+  await user.click(screen.getByRole("button", { name: "Preview estimate change" }));
+  expect(await screen.findByText("25.00%")).toBeVisible();
+  expect(screen.getByText("Super Admin")).toBeVisible();
+  await user.clear(quantity);
+  await user.type(quantity, "5");
+  expect(screen.queryByRole("button", { name: "Submit for approval" })).not.toBeInTheDocument();
+  await user.clear(quantity);
+  await user.type(quantity, "4");
+  await user.clear(reason);
+  await user.type(reason, preview.reason);
+  expect(screen.queryByRole("button", { name: "Submit for approval" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Preview estimate change" }));
+  await user.click(await screen.findByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByText("Awaiting internal approval")).toBeVisible();
+  expect(requests.map(input => input.existingItemRevision)).toEqual([
+    { action: "preview", lineId: "visible-living", reason: preview.reason },
+    { action: "preview", lineId: "visible-living", reason: preview.reason },
+    { action: "submit", lineId: "visible-living", reason: preview.reason, proposalDigest: preview.proposalDigest }
+  ]);
+  expect(requests.every(input => input.expectedVersion === 7)).toBe(true);
+  expect(requests[0]?.designerDraftSubmission).toBeUndefined();
+  expect(requests[1]?.designerDraftSubmission).toBeUndefined();
+  expect(requests.at(-1)?.designerDraftSubmission).toMatchObject({ id: "private-draft", expectedDraftVersion: 1, requestId: expect.any(String) });
+  expect(data.privateSaves).toHaveLength(1);
+  expect(requests.at(-1)?.lineItems.find(line => line.id === "visible-living")?.quantity).toBe(4);
+  expect(data.submits).toEqual([]);
+});
+
+it("converts a selected Standard item to Custom and submits the privately saved proposed rate", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
+  const data = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+  const requests: EstimateDraftSaveInput[] = [];
+  const why = "A custom finish is needed for the saved scope";
+  server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+    const input = await request.json() as EstimateDraftSaveInput;
+    requests.push(input);
+    const amountPaise = (input.existingItemRevision?.proposedCustomUnitRatePaise ?? 0) * 4;
+    const revision = {
+      projectId: draft.projectId!, estimateId: draft.id, lineId: "visible-living",
+      reason: why, originalLinePaise: 4000, proposedLinePaise: amountPaise,
+      originalSubtotalPaise: 12000, proposedSubtotalPaise: 8000 + amountPaise,
+      approverRole: "super_admin" as const, expectedVersion: 1,
+      proposalDigest: `price-${amountPaise}`
+    };
+    if (input.existingItemRevision?.action === "submit") {
+      data.state.estimate = { ...draft, existingItemRevision: { ...revision, status: "pending", id: "custom-revision" } };
+      return HttpResponse.json({ data: data.state.estimate });
+    }
+    return HttpResponse.json({ data: { ...draft, existingItemRevision: { ...revision, status: "preview" } } });
+  }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+  await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.selectOptions(await screen.findByLabelText("Existing item"), await screen.findByRole("option", { name: "Visible finish · Living Room" }));
+  const custom = screen.getByRole("radio", { name: /Custom item type.*Visible finish.*Living Room/ });
+  await waitFor(() => expect(custom).toBeEnabled());
+  await user.click(custom);
+  const rateLabel = /Proposed Custom selling rate before GST.*Visible finish.*Living Room/;
+  const rate = screen.getByRole("textbox", { name: rateLabel });
+  const reason = screen.getByRole("textbox", { name: "Reason for this item" });
+  await user.type(reason, why);
+  expect(screen.getByText("Enter a proposed Custom unit rate to calculate the total.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  await user.type(rate, "0");
+  expect(screen.getByText("Enter a positive unit rate with up to two decimal places.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  await user.clear(rate);
+  await user.type(rate, "30.25");
+  const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
+  await user.clear(quantity);
+  await user.type(quantity, "4");
+  expect(rate).toHaveValue("30.25");
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹142.78");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByText("Private draft saved.");
+  expect(data.state.estimate.lineItems.find(line => line.id === "visible-living")).toMatchObject({ quantity: 2, ratePaise: 2000 });
+  expect(data.privateSaves[0]).toMatchObject({
+    input: { lineItems: expect.arrayContaining([expect.objectContaining({
+      id: "visible-living", customizationType: "custom", quantity: 4, ratePaise: 3025
+    })]) }
+  });
+  await user.click(screen.getByRole("button", { name: "Back to change options" }));
+  await user.click(await screen.findByRole("button", { name: "Resume draft" }));
+  const restoredRate = await screen.findByRole("textbox", { name: rateLabel });
+  expect(restoredRate).toHaveValue("30.25");
+  expect(screen.getByRole("textbox", { name: "Reason for this item" })).toHaveValue(why);
+  const previewButton = screen.getByRole("button", { name: "Preview estimate change" });
+  await waitFor(() => expect(previewButton).toBeEnabled());
+  await user.click(previewButton);
+  await screen.findByRole("button", { name: "Submit for approval" });
+  await user.clear(restoredRate);
+  await user.type(restoredRate, "32");
+  expect(screen.queryByRole("button", { name: "Submit for approval" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Preview estimate change" }));
+  await user.click(await screen.findByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByText("Awaiting internal approval")).toBeVisible();
+  expect(requests.map(input => input.existingItemRevision)).toEqual([
+    { action: "preview", lineId: "visible-living", reason: why, proposedCustomUnitRatePaise: 3025 },
+    { action: "preview", lineId: "visible-living", reason: why, proposedCustomUnitRatePaise: 3200 },
+    { action: "submit", lineId: "visible-living", reason: why, proposedCustomUnitRatePaise: 3200, proposalDigest: "price-12800" }
+  ]);
+  expect(requests.at(-1)?.lineItems.find(line => line.id === "visible-living")).toMatchObject({
+    customizationType: "custom", quantity: 4, ratePaise: 3200
+  });
+  expect(data.submits).toEqual([]);
+});
+
+it("shows a valid Standard line total while another line's pricing is pending", async () => {
+  const { draft, catalogue } = configuredFixture();
+  const pending = draft.lineItems.find((line): line is ConfiguredEstimateLine =>
+    line.source === "configuration" && line.id === "internal-living");
+  if (!pending) throw new Error("The pending line fixture is missing.");
+  Object.assign(pending, { customizationType: "custom", ratePaise: null, rate: null, amountPaise: null });
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
+  const { getClient } = setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one",
+    designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  const user = userEvent.setup();
+  const picker = await screen.findByRole("combobox", { name: "Existing item" });
+  await waitFor(() => expect(getClient().isFetching()).toBe(0));
+  await user.selectOptions(picker, screen.getByRole("option", { name: "Visible finish · Living Room" }));
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent(/^₹47\.2$/);
+  await user.selectOptions(picker, screen.getByRole("option", { name: "Internal finish · Living Room" }));
+  expect(screen.getByLabelText(/Amount for.*Internal finish.*Living Room/)).toHaveTextContent("Pending");
+  expect(screen.getByRole("textbox", { name: /Proposed Custom.*rate/ })).toHaveValue("");
+});
+
+it("opens saved items by line ID and keeps excluded and unavailable items visible", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  const [living, bedroom, internal] = draft.lineItems as ConfiguredEstimateLine[];
+  const bedroomDraft = { ...bedroom!, customizationType: "custom" as const, quantity: 7, rate: 35, ratePaise: 3500, amount: 245, amountPaise: 24500 };
+  const unavailable = { ...internal!, id: "retired-bedroom", roomId: "bedroom", roomName: "Bedroom", mainLineId: "retired",
+    mainLineName: "Retired finish", catalogueId: "retired", revisionId: "revision-retired" };
+  draft.lineItems = [living!, bedroomDraft, { ...internal!, included: false }, unavailable];
+  draft.existingItemRevisionBaseline = { lineItems: [structuredClone(living!)] };
+  draft.existingItemRevisionInventory = { lineItems: structuredClone(draft.lineItems) };
+  const { privateSaves, saves } = setup(draft, structuredClone(requirements), catalogue, undefined, true);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Edit estimate" }));
+  await user.click(screen.getByRole("radio", { name: "Edit existing item" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  const picker = await screen.findByRole("combobox", { name: "Existing item" });
+  expect(within(picker).getByRole("option", { name: "Visible finish · Living Room · Standard" })).toHaveValue("visible-living");
+  expect(within(picker).getByRole("option", { name: "Visible finish · Bedroom · Custom" })).toHaveValue("visible-bedroom");
+  await user.selectOptions(picker, "internal-living");
+  expect(screen.getByText(/This saved item was excluded/)).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Reason for this item" })).not.toBeInTheDocument();
+  await user.selectOptions(picker, "retired-bedroom");
+  const details = screen.getByRole("region", { name: "Saved item details" });
+  expect(within(details).getByText("Retired finish")).toBeVisible();
+  expect(within(details).getByText("Bedroom · Standard · Sub-Vendor")).toBeVisible();
+  expect(await within(details).findByText(/Current Configuration is unavailable/)).toBeVisible();
+  await user.selectOptions(picker, "visible-bedroom");
+  expect(screen.getByText(/outside the approved scope/)).toBeVisible();
+  const quantity = await screen.findByRole("spinbutton", { name: /Quantity.*Visible finish.*Bedroom/ });
+  expect(quantity).toHaveValue(7);
+  const standard = screen.getByRole("radio", { name: /Standard item type.*Visible finish.*Bedroom/ });
+  await user.click(standard);
+  expect(standard).toBeChecked();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Bedroom/)).toHaveTextContent("₹165.2");
+  await user.click(screen.getByRole("radio", { name: /Custom item type.*Visible finish.*Bedroom/ }));
+  await user.type(screen.getByRole("textbox", { name: /Proposed Custom selling rate.*Visible finish.*Bedroom/ }), "40");
+  await user.click(screen.getByRole("button", { name: /Increase quantity for .*Visible finish.*Bedroom/ }));
+  await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Correct the recorded bedroom measurements");
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("Private draft saved.")).toBeVisible();
+  expect(privateSaves).toEqual([expect.objectContaining({ input: expect.objectContaining({
+    designerDraftContext: expect.objectContaining({ line: { lineId: "visible-bedroom" } }),
+    lineItems: expect.arrayContaining([
+      expect.objectContaining({ id: "visible-bedroom", customizationType: "custom", ratePaise: 4000, quantity: 8 }),
+      expect.objectContaining({ id: "internal-living", included: false }),
+      expect.objectContaining({ id: "retired-bedroom", revisionId: "revision-retired", ratePaise: 2000 })
+    ])
+  }) })]);
+  expect(saves).toEqual([]);
+});
+
+it("keeps a saved Custom amount before edits and reprices a Standard change through both PMC directions", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  const living = draft.lineItems[0] as ConfiguredEstimateLine;
+  Object.assign(living, { customizationType: "custom", rateSource: "designer_approved", rate: 31, ratePaise: 3100,
+    amount: 62, amountPaise: 6200, sourceItemVersion: 1, sourceRevisionVersion: 1,
+    customCostApproval: { decisionId: "decision-one", sourceFingerprint: "saved-custom-price" } });
+  const mainLine = catalogue.items[0]!.subBaskets[0]!.mainLines.find(line => line.mainLineId === "visible")!;
+  mainLine.applicableTiers = ["signature", "premium"];
+  mainLine.tierPricing = {
+    signature: { pmcPricing: pmcPricingFixture(2000), modeBaseRatesPaise: { pmc: 2000, sub_vendor: 2000, in_house: null } },
+    premium: { pmcPricing: pmcPricingFixture(3000), modeBaseRatesPaise: { pmc: 3000, sub_vendor: 4500, in_house: null } },
+  };
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
+  draft.existingItemRevisionInventory = { lineItems: structuredClone(draft.lineItems) };
+  const { getClient } = setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one", designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  const user = userEvent.setup();
+  const picker = await screen.findByRole("combobox", { name: "Existing item" });
+  await waitFor(() => expect(getClient().isFetching()).toBe(0));
+  await user.selectOptions(picker, "visible-living");
+  expect(screen.getByRole("textbox", { name: /Proposed Custom selling rate/ })).toHaveValue("31");
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹73.16");
+  expect(picker).toBeEnabled();
+  await user.click(screen.getByRole("radio", { name: /Standard item type.*Visible finish.*Living Room/ }));
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹47.2");
+  const pmc = screen.getByRole("switch", { name: /PMC pricing mode.*Visible finish.*Living Room/ });
+  await user.click(pmc);
+  expect(pmc).toBeChecked();
+  expect(screen.getByRole("radio", { name: /^Functional/ })).toBeDisabled();
+  await user.click(screen.getByRole("radio", { name: /^Premium/ }));
+  expect(screen.getByRole("radio", { name: /^Premium/ })).toBeChecked();
+  await user.click(pmc);
+  expect(pmc).not.toBeChecked();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹106.2");
+  expect(picker).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Discard item changes" }));
+  expect(picker).toBeEnabled();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹73.16");
+});
+
+it("previews only the selected edit when a different approved line has unavailable Configuration", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  const retired = draft.lineItems[2] as ConfiguredEstimateLine;
+  Object.assign(retired, { quantity: 13, rate: 77, ratePaise: 7700, amount: 1001, amountPaise: 100100 });
+  const otherLine = catalogue.items[0]!.subBaskets[0]!.mainLines.findIndex(line => line.mainLineId === retired.mainLineId);
+  catalogue.items[0]!.subBaskets[0]!.mainLines.splice(otherLine, 1);
+  const unselected = draft.lineItems[1] as ConfiguredEstimateLine;
+  Object.assign(unselected, { rate: 91, ratePaise: 9100, amount: 273, amountPaise: 27300 });
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
+  draft.existingItemRevisionInventory = { lineItems: structuredClone(draft.lineItems) };
+  const { getClient } = setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one", designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  const requests: EstimateDraftSaveInput[] = [];
+  server.use(http.put("/api/v1/leads/lead-one/estimate", async ({ request }) => {
+    requests.push(await request.json() as EstimateDraftSaveInput);
+    return HttpResponse.json({ data: { ...draft, existingItemRevision: {
+      projectId: draft.projectId, estimateId: draft.id, lineId: "visible-living",
+      reason: "Use the nonstandard finish approved for this room", status: "preview", originalLinePaise: 4000,
+      proposedLinePaise: 6000, originalSubtotalPaise: 131400, proposedSubtotalPaise: 133400,
+      approverRole: "super_admin", expectedVersion: 1, proposalDigest: "tested-scope"
+    } } });
+  }));
+  const user = userEvent.setup();
+  const picker = await screen.findByRole("combobox", { name: "Existing item" });
+  await waitFor(() => expect(getClient().isFetching()).toBe(0));
+  await user.selectOptions(picker, "visible-living");
+  await user.click(screen.getByRole("radio", { name: /Custom item type.*Visible finish.*Living Room/ }));
+  await user.type(screen.getByRole("textbox", { name: /Proposed Custom selling rate/ }), "30");
+  await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Use the nonstandard finish approved for this room");
+  const preview = screen.getByRole("button", { name: "Preview estimate change" });
+  expect(preview).toBeEnabled();
+  await user.click(preview);
+  await screen.findByRole("button", { name: "Submit for approval" });
+  expect(requests[0]?.lineItems).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "visible-living", customizationType: "custom", ratePaise: 3000 }),
+    expect.objectContaining({ id: "visible-bedroom", revisionId: unselected.revisionId, ratePaise: 9100 }),
+    expect.objectContaining({ id: "internal-living", revisionId: retired.revisionId, roomName: retired.roomName, ratePaise: 7700, quantity: 13 })
+  ]));
+});
+
+it("requires a new vendor base rate when the quantity of a saved Custom PMC item changes", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities!.canRequestExistingItemRevision = true;
+  Object.assign(draft.lineItems[0]!, { customizationType: "custom", pricingMode: "pmc", classification: "special",
+    rateSource: "designer_approved", rate: 3, ratePaise: 300, amount: 6, amountPaise: 600,
+    sourceItemVersion: 1, sourceRevisionVersion: 1,
+    customCostApproval: { decisionId: "decision-pmc", sourceFingerprint: "saved-pmc-price" } });
+  draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
+  draft.existingItemRevisionInventory = { lineItems: structuredClone(draft.lineItems) };
+  const { getClient } = setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one", designerChange: { mode: "edit", reason: "", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  const user = userEvent.setup();
+  const picker = await screen.findByRole("combobox", { name: "Existing item" });
+  await waitFor(() => expect(getClient().isFetching()).toBe(0));
+  await user.selectOptions(picker, "visible-living");
+  const vendorRate = screen.getByRole("textbox", { name: /Proposed Custom vendor rate before GST/ });
+  expect(vendorRate).toHaveValue("");
+  expect(screen.getByText(/Saved Lisno rate before GST ₹3 per units/)).toBeVisible();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹7.08");
+  await user.click(screen.getByRole("button", { name: /Increase quantity for .*Visible finish.*Living Room/ }));
+  await user.type(screen.getByRole("textbox", { name: "Reason for this item" }), "Add one more measured unit");
+  expect(vendorRate).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  await user.type(vendorRate, "28.55");
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeEnabled();
+});
+
+it("shows the quotation unlock action in the existing item editor when the approved estimate is locked", async () => {
+  const { draft, catalogue } = configuredFixture();
+  draft.capabilities = { ...draft.capabilities!, canUnlockQuotation: true, canRequestExistingItemRevision: false };
+  draft.estimation = {
+    ...draft.estimation!, status: "client_approved", editClosedAt: "2026-10-20T10:00:00Z",
+    finalApproval: {
+      reviewRoundId: "approved-review", estimateVersion: 6, approvedAt: "2026-10-20T10:00:00Z",
+      requirementsVersion: 3, designReviewRoundId: null, designPlanVersion: null, designScopeRevision: 2
+    }
+  };
+  setup(draft, structuredClone(requirements), catalogue, {
+    leadId: "lead-one",
+    designerChange: { mode: "edit", reason: "Update measurement", estimateId: draft.id, projectId: draft.projectId! }
+  });
+  expect(await screen.findByText("Open Actions and choose Unlock quotation to request an edit.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Preview estimate change" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Send to Client" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText("Actions", { selector: "summary" }));
+  expect(screen.getByRole("button", { name: "Unlock quotation" })).toBeEnabled();
 });
 
 it("opens the latest approved PDF for Sales while the Designer has an unsent draft", async () => {

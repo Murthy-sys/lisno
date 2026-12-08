@@ -11,9 +11,10 @@ import { createMongoRepository } from "../repositories/mongo.js";
 type Row = Record<string, any>;
 export interface BasketProjectApprover { id: string; name: string }
 export interface BasketApproverBlocker {
-  slot: "program_manager" | "designer"; code: string; message: string;
+  slot: "program_manager" | "designer" | "client"; code: string; message: string;
 }
 export interface BasketProjectApprovers {
+  assignedClient?: BasketProjectApprover | null;
   assignedSiteManager: BasketProjectApprover | null;
   assignedDesigner: BasketProjectApprover | null;
   approverBlockers: BasketApproverBlocker[];
@@ -32,6 +33,13 @@ export async function resolveBasketProjectApprovers(projectId: string, estimateI
   const block = (slot: BasketApproverBlocker["slot"], code: string, message: string) => {
     if (requiredSlots.includes(slot)) result.approverBlockers.push({ slot, code, message });
   };
+  if (requiredSlots.includes("client")) {
+    const client = project.clientId ? await UserModel.findOne({ _id: project.clientId, role: "client", active: true, deletedAt: null })
+      .select({ name: 1 }).session(session).lean() as Row | null : null;
+    if (!client) block("client", "PROCUREMENT_BASKET_CLIENT_REQUIRED", "Link an active Client to this project before submitting the award.");
+    result.assignedClient = client ? { id: String(client._id), name: String(client.name) } : null;
+    return result;
+  }
   const assignment = await resolveProjectManagerAssignment(projectId, session);
   if (assignment.state === "conflict") {
     block("program_manager", "PROCUREMENT_BASKET_SITE_MANAGER_AMBIGUOUS", "Reconcile the Project Manager assignment before submitting this award.");
@@ -84,7 +92,8 @@ export function requireBasketProjectApprovers(approvers: BasketProjectApprovers)
 
 export function assertBasketFrozenApprovers(proposal: Row, current: BasketProjectApprovers): void {
   requireBasketProjectApprovers(current);
-  if ((proposal.requiredSlots.includes("program_manager") && proposal.programManagerId !== current.assignedSiteManager?.id) ||
+  if ((proposal.requiredSlots.includes("client") && proposal.clientId !== current.assignedClient?.id) ||
+    (proposal.requiredSlots.includes("program_manager") && proposal.programManagerId !== current.assignedSiteManager?.id) ||
     (proposal.requiredSlots.includes("designer") && proposal.designerId !== current.assignedDesigner?.id))
     throw new ApiError(409, "PROCUREMENT_BASKET_PROPOSAL_STALE", "The project's assigned approver changed. Revise and resubmit this award.");
 }

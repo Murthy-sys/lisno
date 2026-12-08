@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   SALES_DESIGN_HANDOFF_SECTIONS,
@@ -74,19 +74,26 @@ interface Handoff {
   canAcknowledge: boolean;
 }
 
-type HandoffProps =
+type PanelCallbacks = {
+  initiallyOpen?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onBusyChange?: (busy: boolean) => void;
+  onSaved?: () => void;
+};
+
+type HandoffProps = PanelCallbacks & (
   | { projectId: string | null; estimateId: string; leadId: string; audience: "sales" }
-  | { projectId: string; audience: "designer" };
+  | { projectId: string; audience: "designer" });
 
 export function SalesDesignHandoff(props: HandoffProps) {
   const { user, reviewSession } = useAuth();
-  const identity = JSON.stringify([user?.id, user?.role, reviewSession?.id, props.projectId, props.audience === "sales" ? props.estimateId : null, props.audience]);
+  const identity = JSON.stringify([user?.id, user?.role, reviewSession?.id, props.projectId, props.audience === "sales" ? props.estimateId : null, props.audience === "sales" ? props.leadId : null, props.audience]);
   return <HandoffPanel key={identity} {...props} identity={identity} />;
 }
 
 function HandoffPanel(props: HandoffProps & { identity: string }) {
   const { audience, projectId, identity } = props;
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(props.initiallyOpen ?? false);
   const queryClient = useQueryClient();
   const queryKey = ["sales-design-handoff", projectId, identity] as const;
   const path = audience === "sales"
@@ -109,7 +116,7 @@ function HandoffPanel(props: HandoffProps & { identity: string }) {
   });
   const handoff = projectReadDenied(query.error) ? null : query.data;
 
-  return <details className={`sales-design-handoff ui-expansion-panel sales-design-handoff--${audience}`} onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+  return <details open={props.initiallyOpen || undefined} className={`sales-design-handoff ui-expansion-panel sales-design-handoff--${audience}`} onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
     <summary className="ui-expansion-trigger">Sales to Design handoff</summary>
     {opened ? <div className="sales-design-handoff__body">
       {query.isPending ? <p role="status">Loading handoff…</p> : null}
@@ -119,11 +126,14 @@ function HandoffPanel(props: HandoffProps & { identity: string }) {
       </div> : null}
       {handoff ? <HandoffForm
         audience={audience}
+        onDirtyChange={props.onDirtyChange}
+        onBusyChange={props.onBusyChange}
         handoff={handoff}
         unavailable={query.isError || query.isFetching}
         path={path}
         onSaved={updated => {
           queryClient.setQueryData(queryKey, updated);
+          props.onSaved?.();
           if (projectId) void queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.designWorkflow(projectId) });
           void queryClient.invalidateQueries({ queryKey: ["sales-design-handoff", projectId], predicate: entry => entry.queryKey[2] !== identity });
         }}
@@ -143,7 +153,7 @@ function answerText(value: Answer | undefined) {
   return value || "—";
 }
 
-function HandoffForm({ audience, handoff, unavailable, path, onSaved, onRefresh }: {
+function HandoffForm({ audience, handoff, unavailable, path, onSaved, onRefresh, onDirtyChange, onBusyChange }: Omit<PanelCallbacks, "onSaved"> & {
   audience: HandoffProps["audience"];
   handoff: Handoff;
   unavailable: boolean;
@@ -178,6 +188,14 @@ function HandoffForm({ audience, handoff, unavailable, path, onSaved, onRefresh 
       if (projectReadDenied(error) || error instanceof ApiError && error.status === 409) void onRefresh();
     }
   });
+  useEffect(() => {
+    onDirtyChange?.(changed);
+    return () => onDirtyChange?.(false);
+  }, [changed, onDirtyChange]);
+  useEffect(() => {
+    onBusyChange?.(mutation.isPending);
+    return () => onBusyChange?.(false);
+  }, [mutation.isPending, onBusyChange]);
   const blocked = unavailable || Boolean(stale) || mutation.isPending;
   const missing = SALES_DESIGN_HANDOFF_SECTIONS.flatMap(section => section.fields.filter(field => {
     if (field.kind === "messaging") return false;
@@ -187,6 +205,7 @@ function HandoffForm({ audience, handoff, unavailable, path, onSaved, onRefresh 
   const showAnswers = audience === "sales" || Boolean(handoff.salesAcknowledgement);
   const { header } = handoff;
   function change(key: string, value: Answer) {
+    onDirtyChange?.(true);
     setMessage("");
     setConfirmedVersion(undefined);
     const next = { ...answers, [key]: value };

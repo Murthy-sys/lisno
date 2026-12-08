@@ -20,7 +20,7 @@ export function validateVendorInductionQuestions(questions: readonly VendorInduc
     if (!question.section?.trim() || question.section.length > 120 || !question.prompt?.trim() || question.prompt.length > 500 ||
       question.helpText !== null && (typeof question.helpText !== "string" || question.helpText.length > 1000) ||
       typeof question.required !== "boolean" || typeof question.enabled !== "boolean") invalid("Question text or settings are invalid.", field);
-    if (!["short_text", "paragraph", "number", "yes_no", "single_choice", "multi_choice"].includes(question.type)) invalid("Choose a supported answer type.", field);
+    if (!["short_text", "paragraph", "number", "yes_no", "single_choice", "multi_choice", "email", "phone", "url", "date", "secure_text", "declaration", "file", "files", "multi_text"].includes(question.type)) invalid("Choose a supported answer type.", field);
     const choice = question.type === "single_choice" || question.type === "multi_choice";
     if (!Array.isArray(question.options) || choice && (question.options.length < 2 || question.options.length > 12) ||
       !choice && question.options.length) invalid("Choice questions need 2 to 12 options; other answer types have no options.", field);
@@ -80,9 +80,20 @@ export function validateVendorInductionAnswers(questions: readonly VendorInducti
       continue;
     }
     let clean: VendorInductionAnswer["value"] = value;
-    if (question.type === "short_text" || question.type === "paragraph") {
-      if (typeof value !== "string" || !value.trim() || value.length > (question.type === "short_text" ? 240 : 4000)) invalid("Enter a valid text answer.", `answers.${index}`);
+    if (["short_text", "paragraph", "email", "phone", "url", "date", "secure_text", "file"].includes(question.type)) {
+      if (typeof value !== "string" || !value.trim() || value.length > (question.type === "paragraph" ? 4000 : 320)) invalid("Enter a valid text answer.", `answers.${index}`);
       clean = (value as string).trim();
+      if (question.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(clean)) invalid("Enter a valid email address.", question.id);
+      if (question.type === "phone" && !/^\+?[0-9 ()-]{7,25}$/u.test(clean)) invalid("Enter a valid phone number.", question.id);
+      if (question.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/u.test(clean) || !Number.isFinite(Date.parse(clean)) || new Date(clean).toISOString().slice(0,10) !== clean)) invalid("Enter a valid date.", question.id);
+      if (question.type === "url") { try { if (!["https:", "http:"].includes(new URL(clean).protocol)) throw new Error(); } catch { invalid("Enter a valid website URL.", question.id); } }
+      if (question.type === "file" && !/^induction-file-[a-f0-9-]{36}$/u.test(clean)) invalid("Choose an uploaded document.", question.id);
+    } else if (question.type === "declaration") {
+      if (value !== true) invalid("Confirm this declaration.", question.id);
+    } else if (["files", "multi_text"].includes(question.type)) {
+      if (!Array.isArray(value) || !value.length || value.length > 12 || new Set(value).size !== value.length || value.some(item => typeof item !== "string" || !item.trim() || item.length > 128)) invalid("Enter valid selections.", question.id);
+      if (question.type === "files" && (value as string[]).some(item => !/^induction-file-[a-f0-9-]{36}$/u.test(item))) invalid("Choose uploaded documents.", question.id);
+      clean = (value as string[]).map(item => item.trim());
     } else if (question.type === "number") {
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || question.min !== null && value < question.min ||
         question.max !== null && value > question.max) invalid("Enter a number within the allowed range.", `answers.${index}`);

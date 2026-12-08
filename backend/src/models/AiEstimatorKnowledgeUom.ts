@@ -4,6 +4,7 @@ import {
   AI_ESTIMATOR_KNOWLEDGE_MAX_TEXT,
   normalizeKnowledgeIdentity
 } from "../domain/ai-estimator-knowledge.js";
+import { MATERIAL_UNIT_PURPOSES } from "../domain/ai-estimator-knowledge-material.js";
 import { model, models, Schema } from "./mongoose.js";
 
 const uomSchema = new Schema(
@@ -15,6 +16,10 @@ const uomSchema = new Schema(
     nameNormalized: { type: String, required: true, maxlength: AI_ESTIMATOR_KNOWLEDGE_MAX_SHORT_TEXT },
     description: { type: String, default: null, maxlength: AI_ESTIMATOR_KNOWLEDGE_MAX_TEXT },
     decimalScale: { type: Number, required: true, min: 0, max: 3, validate: Number.isSafeInteger },
+    purposes: { type: [String], enum: MATERIAL_UNIT_PURPOSES, default: undefined,
+      validate: { validator: (values: string[]) => values.length > 0 && new Set(values).size === values.length } },
+    dimension: { type: String, maxlength: 200 },
+    baseFactor: { type: String, maxlength: 64 },
     displayOrder: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
     status: { type: String, enum: AI_ESTIMATOR_KNOWLEDGE_MASTER_STATUSES, required: true, default: "active" },
     version: { type: Number, required: true, default: 1, min: 1, validate: Number.isSafeInteger },

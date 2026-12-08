@@ -45,6 +45,17 @@ describe("SubmittedEstimateBuilder", () => {
     expect(item.queryByText(/Component selling amounts|Finishes|Labour/)).not.toBeInTheDocument();
   });
 
+  it("shows a reviewed Custom item with its frozen unit rate even for a governed In-house line", () => {
+    setup([line({ customizationType: "custom", pricingMode: "in_house", inHouseUsage: "estimator", inHousePricingState: "ready",
+      rateSource: "designer_approved", customCostApproval: { decisionId: "reviewed-revision", sourceFingerprint: "saved-fingerprint" },
+      rate: 32, ratePaise: 3200, amount: 128, amountPaise: 12800, quantity: 4 })]);
+    const item = within(screen.getByRole("article", { name: "Submitted oak cabinet in Kitchen" }));
+    expect(item.getByText("Kitchen · Custom item")).toBeVisible();
+    expect(item.getByText("4 Unit")).toBeVisible();
+    expect(item.getByText("₹32.00")).toBeVisible();
+    expect(item.getByText("₹128.00")).toBeVisible();
+  });
+
   it("renders only frozen Client-visible included rows and saved paise without edit controls or current repricing", async () => {
     setup([line({ estimateNotes: ["Preserve the submitted finish"], dimensions: { length: "2", width: "1", height: "0" } }),
       line({ id: "bedroom", roomId: "bedroom", roomName: "Bedroom", mainLineName: "Submitted wardrobe", quantity: 7, amountPaise: 70875 }),

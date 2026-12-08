@@ -1,0 +1,12 @@
+# Standard and Custom for saved Temporary estimate items
+
+In **Design → Add / edit estimate items → Edit existing item**, let the assigned Designer choose **Standard** or **Custom** for a saved, configured Temporary item such as False Ceiling Lights in Kitchen.
+
+The previous change covered configured Main Lines. The row renderer and drawer hide the choice for Temporary items, and the estimate request validator rejects a customization type on them. The pricing and approval code also identifies Custom items by Main Line type. The fix needs to cover both the selector and the saved, reviewed price.
+
+- Keep Temporary as the catalogue identity and Standard or Custom as a separate estimate pricing choice. Treat existing Temporary rows without a saved choice as Standard. Preserve the item ID, room, tier, unit, and recommendation link to the parent item. A required item stays included while its pricing choice is edited.
+- When the Designer chooses Custom, allow the configured quantity and proposed rate with a reason for that item. Use the established pre-GST rate basis for the selected pricing mode. When the Designer switches back to Standard, use current Configuration pricing for the selected tier and mode. Show why pricing is unavailable when current Configuration cannot support the choice.
+- Save and resume the item privately. For an item in the Client-approved scope, the server prices only the selected change and routes it through the existing approval sequence. Below 0.50% routes to Sales, and 0.50% or above routes to Super Admin. Require the reviewer note and then Client approval of the exact revision. Keep the previously approved price active until the Client decides.
+- Preserve eligibility and quote locks. An included saved item outside approved scope may be privately prepared under the existing rules for new scope. Excluded or unavailable items retain their saved details. Keep the separate new-item flow and shared catalogue behavior as they are.
+
+Verify the normal drawer with a required Temporary item in a specific room. Check the default Standard state, both switch directions, private save and resume, the Custom amount, current Standard repricing, and the exact figures through internal and Client review. Verify that the item still resolves to the same Temporary catalogue entry in the approved estimate and Procurement and that unrelated lines keep their saved values. Existing records use the Standard default without a migration.

@@ -942,3 +942,17 @@ function specificationsPayload(): Array<Record<string, unknown>> {
 function brandsPayload(): Array<Record<string, unknown>> {
   return JSON.parse(screen.getByTestId("brands-payload").textContent ?? "[]") as Array<Record<string, unknown>>;
 }
+
+
+it("keeps legacy technical details opaque and does not copy them into new Configuration specifications", async () => {
+  const user = userEvent.setup();
+  const legacy = (savedSpecifications as Array<Record<string, KnowledgeJsonValue>>).map(entry => ({ ...entry, technicalDetails: { productModel: "LEGACY" } }));
+  render(<Harness initialValue={legacy} initialBrands={savedBrands} />);
+  await user.click(screen.getByRole("button", { name: "Edit Specification 1" }));
+  expect(screen.queryByText("Technical Specifications")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Product Model")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(specificationsPayload()[0]).toMatchObject({ technicalDetails: { productModel: "LEGACY" } });
+  await user.click(screen.getByRole("button", { name: "Add Specification" }));
+  expect(specificationsPayload().at(-1)?.technicalDetails).toBeUndefined();
+});

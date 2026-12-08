@@ -12,6 +12,7 @@ import {
   type KnowledgeTaxVersionInput
 } from "./knowledgeApi";
 import { syncKnowledgeMasterMutation } from "./knowledgeMutationSync";
+import type { MaterialUnitPurpose } from "../../../../shared/knowledge/materialDetails";
 import type { KnowledgeMaster, KnowledgeMasterType } from "./knowledgeTypes";
 
 interface KnowledgeMasterEditorDialogProps {
@@ -21,6 +22,7 @@ interface KnowledgeMasterEditorDialogProps {
   readonly usage?: "configuration" | "procurement";
   readonly onClose: () => void;
   readonly onSaved?: (master: KnowledgeMaster) => void;
+  readonly create?: (input: KnowledgeCreateMasterInput) => Promise<KnowledgeMaster>;
 }
 
 const MASTER_SINGULAR_LABELS = {
@@ -38,7 +40,8 @@ export function KnowledgeMasterEditorDialog({
   quickAdd = false,
   usage = "configuration",
   onClose,
-  onSaved
+  onSaved,
+  create
 }: KnowledgeMasterEditorDialogProps) {
   const formId = useId();
   const queryClient = useQueryClient();
@@ -50,6 +53,9 @@ export function KnowledgeMasterEditorDialog({
     existing?.status === "inactive" ? "inactive" : "active"
   );
   const [decimalScale, setDecimalScale] = useState(String(existing?.decimalScale ?? 0));
+  const [purposes, setPurposes] = useState<readonly MaterialUnitPurpose[]>(existing?.purposes ?? []);
+  const [dimension, setDimension] = useState(existing?.dimension ?? "");
+  const [baseFactor, setBaseFactor] = useState(existing?.baseFactor ?? "");
   const [includeTaxVersion, setIncludeTaxVersion] = useState(!existing && masterType === "taxes");
   const [taxRateBps, setTaxRateBps] = useState("");
   const [taxTreatment, setTaxTreatment] = useState<"exclusive" | "inclusive">("exclusive");
@@ -84,20 +90,27 @@ export function KnowledgeMasterEditorDialog({
         Number.isSafeInteger(Number(displayOrder)) &&
         Number(displayOrder) >= 0
       )) &&
-      (masterType !== "uoms" || [0, 1, 2, 3].includes(Number(decimalScale))) &&
+      (masterType !== "uoms" || ([0, 1, 2, 3].includes(Number(decimalScale)) &&
+        (!existing?.purposes?.length || purposes.length > 0) &&
+        (!baseFactor.trim() || (Boolean(dimension.trim()) && /^\d+(?:\.\d+)?$/u.test(baseFactor.trim()) && Number(baseFactor) > 0)))) &&
       (masterType !== "taxes" || !includeTaxVersion || (taxVersion && taxApplicability.trim()))
   );
 
   const mutation = useMutation({
     mutationFn: async () => {
       const common: KnowledgeCreateMasterInput = {
-        ...(masterType === "uoms" ? {} : { code: code.trim() }),
+        ...(code.trim() && (masterType !== "uoms" || code.trim() !== existing?.code) ? { code: code.trim() } : {}),
         name: name.trim(),
         description: description.trim() || null,
-        ...(masterType === "uoms" ? { decimalScale: Number(decimalScale) } : {}),
+        ...(masterType === "uoms" ? {
+          decimalScale: Number(decimalScale),
+          ...(purposes.length || existing?.purposes ? { purposes } : {}),
+          ...(dimension.trim() ? { dimension: dimension.trim() } : {}),
+          ...(baseFactor.trim() ? { baseFactor: baseFactor.trim() } : {})
+        } : {}),
         ...(taxVersion ? { taxVersion } : {})
       };
-      if (!existing) return createKnowledgeMaster(masterType, common);
+      if (!existing) return create ? create(common) : createKnowledgeMaster(masterType, common);
       return updateKnowledgeMaster(masterType, existing.id, {
         ...common,
         displayOrder: Number(displayOrder),
@@ -117,7 +130,9 @@ export function KnowledgeMasterEditorDialog({
     if (formValid) mutation.mutate();
   }
 
-  const dirty = (masterType !== "uoms" && code !== (existing?.code ?? ""))
+  const dirty = code !== (existing?.code ?? "")
+    || JSON.stringify(purposes) !== JSON.stringify(existing?.purposes ?? [])
+    || dimension !== (existing?.dimension ?? "") || baseFactor !== (existing?.baseFactor ?? "")
     || name !== (existing?.name ?? "")
     || description !== (existing?.description ?? "")
     || displayOrder !== String(existing?.displayOrder ?? "")
@@ -173,11 +188,28 @@ export function KnowledgeMasterEditorDialog({
                 {(props) => <Select {...props} value={status} onChange={(event) => setStatus(event.target.value as "active" | "inactive")}><option value="active">Active</option><option value="inactive">Inactive</option></Select>}
               </Field>
             ) : null}
-            {masterType === "uoms" ? (
+            {masterType === "uoms" ? <>
+              <Field id="master-symbol" label="Unit symbol" hint="Defaults to the generated code when omitted.">
+                {props => <Input {...props} value={code} maxLength={64} onChange={event => setCode(event.target.value)} />}
+              </Field>
               <Field id="master-decimal-scale" label="Quantity decimal places" required>
                 {(props) => <Select {...props} value={decimalScale} onChange={(event) => setDecimalScale(event.target.value)}>{[0, 1, 2, 3].map((value) => <option key={value} value={value}>{value}</option>)}</Select>}
               </Field>
-            ) : null}
+              <Field id="master-dimension" label="Unit category" hint="Use the same category for compatible units.">
+                {props => <Input {...props} value={dimension} maxLength={100} onChange={event => setDimension(event.target.value)} />}
+              </Field>
+              <Field id="master-base-factor" label="Conversion factor to base unit">
+                {props => <Input {...props} value={baseFactor} inputMode="decimal" onChange={event => setBaseFactor(event.target.value)} />}
+              </Field>
+              <fieldset className="knowledge-fieldset">
+                <legend>Applies to</legend>
+                {(["work", "material", "pack"] as const).map(purpose => <label key={purpose} className="knowledge-checkbox-row">
+                  <Checkbox checked={purposes.includes(purpose)} onChange={event =>
+                    setPurposes(event.target.checked ? [...purposes, purpose] : purposes.filter(value => value !== purpose))} />
+                  {purpose === "work" ? "Work" : purpose === "material" ? "Material" : "Pack"}
+                </label>)}
+              </fieldset>
+            </> : null}
           </div>
           <Field id="master-description" label="Description">
             {(props) => <Textarea {...props} value={description} maxLength={4000} onChange={(event) => setDescription(event.target.value)} />}

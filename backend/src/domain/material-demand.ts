@@ -1,3 +1,6 @@
+import type { z } from "zod";
+import type { materialItemDetailsSchema } from "./ai-estimator-knowledge-material.js";
+import type { MaterialVerificationRole } from "./material-verification.js";
 import { parseScaledDecimal } from "./ai-estimator-knowledge-calculation.js";
 
 export interface MaterialDemandInput {
@@ -12,7 +15,21 @@ export type MaterialDemandQuantity =
   | { readonly state: "ready"; readonly requiredQuantity: string; readonly orderPacks: string | null }
   | { readonly state: "unavailable"; readonly message: string };
 
+export interface MaterialUnitSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly code: string;
+  readonly decimalScale: number;
+  readonly dimension?: string;
+  readonly baseFactor?: string;
+}
+export type MaterialQualitySnapshot = NonNullable<z.infer<typeof materialItemDetailsSchema>["quality"]>;
+
 export interface MaterialDemandSnapshot {
+  readonly materialSignoffItemKey?: string;
+  readonly approvedMaterialDeliveryDate?: string;
+  readonly approvedMaterialVendorId?: string;
+  readonly approvedMaterialUnitPricePaise?: number;
   readonly materialItemId: string;
   readonly revisionId: string;
   readonly specificationDefinitionId: string | null;
@@ -27,9 +44,15 @@ export interface MaterialDemandSnapshot {
   readonly requiredQuantity: string;
   readonly packSize: string | null;
   readonly packQuantity: string | null;
+  readonly materialUnitSnapshot?: MaterialUnitSnapshot;
+  readonly packUnitSnapshot?: MaterialUnitSnapshot;
+  readonly qualityRequirements?: MaterialQualitySnapshot;
   readonly orderPacks: string | null;
   readonly verificationBeforeDelivery: boolean;
   readonly verificationAfterDelivery: boolean;
+  readonly verificationPolicyVersion?: 1;
+  readonly beforeDeliveryResponsibleRoles?: readonly MaterialVerificationRole[];
+  readonly afterDeliveryResponsibleRoles?: readonly MaterialVerificationRole[];
 }
 
 export interface MaterialDemandProjection {
@@ -73,10 +96,11 @@ export function calculateMaterialDemand(input: MaterialDemandInput): MaterialDem
 }
 
 export type VendorMaterialRequirement = Pick<MaterialDemandSnapshot,
-  "description" | "brandName" | "materialTypeName" | "specification" | "requiredQuantity" | "materialUnit" | "packSize" | "orderPacks" | "verificationBeforeDelivery" | "verificationAfterDelivery">;
+  "description" | "brandName" | "materialTypeName" | "specification" | "requiredQuantity" | "materialUnit" | "packSize" | "orderPacks" | "verificationBeforeDelivery" | "verificationAfterDelivery"> & { quoteKey?: string };
 
 export function vendorMaterialRequirements(snapshots: readonly MaterialDemandSnapshot[] | undefined): VendorMaterialRequirement[] | undefined {
   return snapshots?.map(snapshot => ({
+    ...(snapshot.materialSignoffItemKey ? { quoteKey: snapshot.materialSignoffItemKey } : {}),
     description: snapshot.description,
     ...(snapshot.brandName ? { brandName: snapshot.brandName } : {}),
     ...(snapshot.materialTypeName ? { materialTypeName: snapshot.materialTypeName } : {}),

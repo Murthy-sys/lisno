@@ -1,3 +1,4 @@
+import type { WorkbookMasterOverlay } from "./material-workbook-masters.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { KnowledgeMaterialConfiguration, KnowledgeMaterialOption, KnowledgeMaterialOptionKind,
@@ -55,7 +56,7 @@ export async function ensureMaterialOption(input: { kind: KnowledgeMaterialOptio
   if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Enter a valid Material option.");
   const { kind, name } = parsed.data;
   const normalizedName = normalizeKnowledgeIdentity(name);
-  const existing = await AiEstimatorKnowledgeMaterialOptionModel.findOne({ kind, normalizedName }).session(session).lean().exec();
+  const existing = await AiEstimatorKnowledgeMaterialOptionModel.findOne({ kind, normalizedName, ...(kind === "material_type" ? { categoryId: null } : {}) }).session(session).lean().exec();
   if (existing) return dto(existing);
   const [created] = await AiEstimatorKnowledgeMaterialOptionModel.create([{
     _id: `material-option-${randomUUID()}`, kind, name, normalizedName, createdById: actorId, createdAt: now, updatedAt: now
@@ -71,12 +72,16 @@ export async function createMaterialOption(actor: PublicUser, input: { kind: Kno
   try {
     return await mongoose.connection.transaction(async session => {
       const authorized = await guard.requireMutationActor(actor, session);
+      if (input.kind === "material_category" && authorized.role !== "super_admin") {
+        throw new ApiError(403, "FORBIDDEN", "Only Super Admin can manage Material Categories.");
+      }
       return ensureMaterialOption(input, authorized.id, session, audit, now());
     });
   } catch (error) {
     if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) throw error;
     await guard.requireReadActor(actor);
-    const existing = await AiEstimatorKnowledgeMaterialOptionModel.findOne({ kind: input.kind, normalizedName: normalizeKnowledgeIdentity(input.name) }).lean().exec();
+    const existing = await AiEstimatorKnowledgeMaterialOptionModel.findOne({ kind: input.kind, normalizedName: normalizeKnowledgeIdentity(input.name),
+      ...(input.kind === "material_type" ? { categoryId: null } : {}) }).lean().exec();
     if (!existing) throw error;
     return dto(existing);
   }
@@ -99,7 +104,8 @@ export async function updateMaterialTypeLabel(actor: PublicUser, materialTypeId:
       const occurredAt = now();
       const updated = await AiEstimatorKnowledgeMaterialOptionModel.findOneAndUpdate(
         { ...identity, name: expectedName },
-        { $set: { name: newName, normalizedName: normalizeKnowledgeIdentity(newName), updatedAt: occurredAt } },
+        { $set: { name: newName, normalizedName: normalizeKnowledgeIdentity(newName), updatedAt: occurredAt, updatedById: actorId,
+          version: Number(current.version ?? 1) + 1 } },
         { session, runValidators: true, returnDocument: "after", timestamps: false }
       ).lean().exec() as Row | null;
       if (!updated) throw conflict();
@@ -112,7 +118,7 @@ export async function updateMaterialTypeLabel(actor: PublicUser, materialTypeId:
     });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === 11000) {
-      throw new ApiError(409, "MATERIAL_OPTION_NAME_IN_USE", "Another Material type already uses that label.",
+      throw new ApiError(409, "MATERIAL_OPTION_NAME_IN_USE", "Another Material type in this category already uses that label.",
         { newName: "Choose a distinct Material type label." });
     }
     throw error;
@@ -120,12 +126,12 @@ export async function updateMaterialTypeLabel(actor: PublicUser, materialTypeId:
 }
 
 export async function validateMaterialReferences(material: KnowledgeMaterialConfiguration | null | undefined,
-  mainLineId: string, session: ClientSession): Promise<void> {
+  mainLineId: string, session: ClientSession, overlay: WorkbookMasterOverlay = []): Promise<void> {
   for (const [key, kind] of [["brandId", "brand"], ["materialTypeId", "material_type"]] as const) {
     const id = material?.[key];
     if (id === undefined) continue;
     const exists = await AiEstimatorKnowledgeMaterialOptionModel.exists({ _id: id, kind }).session(session);
-    if (exists || kind === "brand" && (await currentWorkBrands(mainLineId, session)).some(option => option.id === id)) continue;
+    if (exists || overlay.some(master => master.id === id && master.kind === kind) || kind === "brand" && (await currentWorkBrands(mainLineId, session)).some(option => option.id === id)) continue;
     throw new ApiError(422, "INVALID_MATERIAL_REFERENCE", "Choose an available Material option.", { [key]: "Option is unavailable." });
   }
 }

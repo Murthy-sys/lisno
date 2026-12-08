@@ -48,6 +48,7 @@ const schema = new Schema({
   vendorName: { type: String, required: true, immutable: true },
   terms: { type: String, default: null, maxlength: 4_000, immutable: true },
   lines: { type: [lineSchema], required: true, validate: (value: unknown[]) => value.length > 0 && value.length <= 100, immutable: true },
+  pmcPaymentRouting: { type: Schema.Types.Mixed, default: undefined, immutable: true },
   netPaise: paise,
   gstPaise: paise,
   totalPaise: paise,

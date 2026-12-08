@@ -1,3 +1,5 @@
+import { Workbook } from "exceljs";
+import { MATERIAL_WORKBOOK_TECHNICAL_HEADERS } from "../../../../shared/knowledge/materialConfigurationWorkbook";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,6 +7,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialSpecificationDefinition } from "../../../../shared/knowledge/materialConfigurationEngine";
 import { ApiError, apiClient } from "../../api/client";
+import { createMaterialCatalogueBuffer } from "./materialWorkbook";
 import { ProcurementMaterialConfigurationPage } from "./ProcurementMaterialConfigurationPage";
 import { procurementMaterialKeys } from "./procurementMaterialConfigurationApi";
 
@@ -39,6 +42,7 @@ const material = {
 const specificationPath = `${apiPrefix}/material-types/${material.materialTypeId}/specifications`;
 let specifications: readonly MaterialSpecificationDefinition[];
 let materialTypeName: string;
+let materialWorkbookEnabled: boolean;
 const list = (...items: unknown[]) => ({ items, pagination: { offset: 0, limit: 30, total: items.length, hasMore: false } });
 
 function setup(initialEntry = apiPrefix, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
@@ -53,10 +57,23 @@ async function openLine(user: ReturnType<typeof setup>, name: string) {
   await user.click(await screen.findByRole("button", { name }));
 }
 
+async function chooseType(user: ReturnType<typeof setup>, editor: HTMLElement, name = "Type One") {
+  const fields = within(editor);
+  const category = fields.getByRole("combobox", { name: "Material Category" });
+  if ((category as HTMLInputElement).value !== "Board materials") {
+    await user.click(category);
+    await user.click(await fields.findByRole("option", { name: "Board materials" }));
+  }
+  const type = fields.getByRole("combobox", { name: "Type of material" });
+  if ((type as HTMLInputElement).value !== name) {
+    await user.click(type);
+    await user.click(await fields.findByRole("option", { name }));
+  }
+}
+
 async function fillMaterial(user: ReturnType<typeof setup>, editor: HTMLElement) {
   const fields = within(editor);
-  await fields.findByRole("option", { name: "Type One" });
-  await user.selectOptions(fields.getByRole("combobox", { name: "Type of material" }), material.materialTypeId);
+  await chooseType(user, editor);
   await user.click(fields.getByLabelText("Brands", { selector: "summary" }));
   await user.click(fields.getByRole("checkbox", { name: "Brand One" }));
   await user.keyboard("{Escape}");
@@ -70,13 +87,19 @@ beforeEach(() => {
   auth.role = "procurement";
   specifications = [];
   materialTypeName = "Type One";
+  materialWorkbookEnabled = false;
   vi.resetAllMocks();
   vi.mocked(apiClient.get).mockImplementation(async path => {
     const url = new URL(path, "http://test");
     const route = url.pathname.replace(apiPrefix, "");
     if (url.pathname === specificationPath) return { items: specifications };
     if (route.endsWith("/vendor-prices")) return { items: [] };
-    if (route === "/baskets") return list(basket);
+    if (route === "/material-names") return { items: [{ id: "material-board", name: "Acoustic board", categoryId: "option-material_category", materialTypeId: material.materialTypeId }] };
+    if (route === "/units") return { items: [
+      { id: "unit-sqft", name: "Square foot", code: "SQFT", decimalScale: 2, purposes: ["work"] },
+      { id: "unit-box", name: "Box", code: "BOX", decimalScale: 0 }
+    ] };
+    if (route === "/baskets") return { ...list(basket), materialWorkbookEnabled };
     if (route === `/baskets/${basket.id}/sub-baskets`) return list(subBasket);
     if (route === `/baskets/${basket.id}/main-lines`) {
       return url.searchParams.get("subBasketId") === subBasket.id ? list(line, other) : list();
@@ -85,15 +108,61 @@ beforeEach(() => {
       const id = route.split("/").at(-1)!;
       return item(id);
     }
+    if (route === "/workbook") return { lines: [], hierarchy: [{ mainBasket: basket.name, mainBasketId: basket.id, subBasket: subBasket.name, subBasketId: subBasket.id, mainLine: line.name, mainLineId: line.id, revisionId: "r1", expectedVersion: 1 }] };
+    if (route === "/master-options") {
+      const kind = url.searchParams.get("kind");
+      const categoryId = url.searchParams.get("categoryId");
+      const selectedId = url.searchParams.get("selectedId");
+      const category = { id: "option-material_category", kind: "material_category", name: "Board materials", active: true, displayOrder: 0, version: 1 };
+      const type = { id: material.materialTypeId, kind: "material_type", name: materialTypeName, categoryId: category.id, active: true, displayOrder: 0, version: 1 };
+      const metal = { ...category, id: "metal", name: "Metal" };
+      const options = kind === "material_category" ? [category] : categoryId === category.id ? [type] : [];
+      return { items: options, nextOffset: null, selected: [category, type, metal].find(option => option.id === selectedId) };
+    }
     if (route === "/material-options") {
       const kind = url.searchParams.get("kind");
-      return { items: [{ id: `option-${kind}`, kind, name: kind === "brand" ? "Brand One" : materialTypeName }] };
+      return { items: [{ id: `option-${kind}`, kind, name: kind === "brand" ? "Brand One" : kind === "material_category" ? "Board materials" : materialTypeName }] };
     }
     throw new Error(`Unexpected route ${route}`);
   });
 });
 
 describe("Procurement Material Configuration", () => {
+  it("previews and applies the catalogue workbook above the Main Baskets for Procurement", async () => {
+    materialWorkbookEnabled = true;
+    vi.mocked(apiClient.post).mockResolvedValueOnce({ issues: [], previewToken: "reviewed",
+      rows: [{ row: 6, operation: "update", description: material.description }] })
+      .mockResolvedValueOnce({ appliedCount: 1 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = setup(apiPrefix, client);
+    const basketButton = await screen.findByRole("button", { name: basket.name });
+    for (const name of ["Download template", "Export saved items", "Upload workbook"]) {
+      const action = screen.getByRole("button", { name });
+      expect(action).toBeVisible();
+      expect(action.compareDocumentPosition(basketButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    const buffer = await createMaterialCatalogueBuffer({ lines: [{ mainBasket: basket.name, subBasket: subBasket.name,
+      mainLine: line.name, revisionId: "revision-1", expectedVersion: 1, items: [material] }] });
+    const file = new File([buffer], "catalogue.xlsx");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => buffer });
+    await user.upload(screen.getByLabelText("Choose material workbook"), file);
+    expect(await screen.findByText("catalogue.xlsx")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText("1 material row applied.")).toBeVisible();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["procurement-material-master-options"] }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["material-specification-masters"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["procurement-material-configuration", "catalogue"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["ai-estimator-knowledge", "masters"] });
+    expect(apiClient.post).toHaveBeenNthCalledWith(1, `${apiPrefix}/workbook/preview`, {
+      rows: [expect.objectContaining({ mainBasket: basket.name, subBasket: subBasket.name, mainLine: line.name })]
+    }, expect.anything());
+    expect(apiClient.post).toHaveBeenNthCalledWith(2, `${apiPrefix}/workbook/apply`, expect.objectContaining({
+      previewToken: "reviewed", idempotencyKey: expect.any(String)
+    }), expect.anything());
+  });
+
   it("shows workbook actions between the Main Line heading and the material editor for Super Admin", async () => {
     auth.role = "super_admin";
     setup(`${adminPage}?mainLineId=${line.id}`);
@@ -106,6 +175,107 @@ describe("Procurement Material Configuration", () => {
       expect(heading.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(action.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+
+  it("keeps keyboard focus on category and type while dependent material fields reset", async () => {
+    const user = setup();
+    await openLine(user, line.name);
+    const editor = await screen.findByRole("region", { name: "Material Mode" });
+    const fields = within(editor);
+    const category = fields.getByRole("combobox", { name: "Material Category" });
+    await user.click(category);
+    await fields.findByRole("option", { name: "Board materials" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(category).toHaveValue("Board materials"));
+    expect(fields.getByRole("combobox", { name: "Material Category" })).toBe(category);
+    expect(category).toHaveFocus();
+    const type = fields.getByRole("combobox", { name: "Type of material" });
+    await user.click(type);
+    await fields.findByRole("option", { name: "Type One" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(type).toHaveValue("Type One"));
+    expect(fields.getByRole("combobox", { name: "Type of material" })).toBe(type);
+    expect(type).toHaveFocus();
+  });
+
+  it("uses the same active Configuration units in both dropdowns and offers inline master creation", async () => {
+    auth.role = "super_admin";
+    let unitCreated = false;
+    const newUnit = { id: "unit-roll", name: "Roll", code: "ROLL", decimalScale: 0 };
+    const existingGet = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation(async (...args) => {
+      const result = await existingGet(...args);
+      return args[0] === `${apiPrefix}/units` && unitCreated
+        ? { items: [...(result as { items: unknown[] }).items, newUnit] } : result;
+    });
+    vi.mocked(apiClient.post).mockImplementation(async path => {
+      if (path.endsWith("/units")) { unitCreated = true; return newUnit; }
+      if (path.endsWith("/master-options")) return { id: "metal", kind: "material_category", name: "Metal", active: true, displayOrder: 0, version: 1 };
+      throw new Error(`Unexpected route ${path}`);
+    });
+    const user = setup(`${adminPage}?mainLineId=${line.id}`);
+    const editor = await screen.findByRole("region", { name: "Material Mode" });
+    const category = within(editor).getByRole("combobox", { name: "Material Category" });
+    await user.click(category);
+    await user.click(await within(editor).findByRole("button", { name: "Add material category" }));
+    await user.type(within(editor).getByRole("textbox", { name: "New material category" }), "Metal");
+    await user.click(within(editor).getByRole("button", { name: "Save material category" }));
+    await waitFor(() => expect(within(editor).getByRole("combobox", { name: "Material Category" })).toHaveValue("Metal"));
+    expect(within(editor).queryByText(/Commercial Details|Quality & Inspection|Delivery instructions and storage/)).not.toBeInTheDocument();
+
+    const materialUnit = within(editor).getByRole<HTMLSelectElement>("combobox", { name: "Material Unit" });
+    const packUnit = within(editor).getByRole<HTMLSelectElement>("combobox", { name: "Pack Unit" });
+    for (const select of [materialUnit, packUnit]) {
+      expect(select.options[0]?.text).toBe("Add unit");
+      expect(within(select).getByRole("option", { name: /Square foot/ })).toBeInTheDocument();
+      expect(within(select).getByRole("option", { name: /Box/ })).toBeInTheDocument();
+    }
+    await user.selectOptions(packUnit, packUnit.options[0]!);
+    const addUnit = within(await screen.findByRole("dialog", { name: "Quick add UOM" }));
+    await user.type(addUnit.getByRole("textbox", { name: "Name" }), "Roll");
+    await user.click(addUnit.getByRole("button", { name: "Add UOM" }));
+    await waitFor(() => expect(packUnit).toHaveValue("unit-roll"));
+    expect(within(materialUnit).getByRole("option", { name: /Roll/ })).toBeInTheDocument();
+  });
+
+  it("saves distinct material and pack units with independently assigned delivery verifier roles", async () => {
+    const user = setup();
+    vi.mocked(apiClient.put).mockResolvedValue({ ...item(line.id), version: 8 });
+    await openLine(user, line.name);
+    const editor = await screen.findByRole("region", { name: "Material Mode" });
+    const fields = within(editor);
+    await chooseType(user, editor);
+    const names = fields.getByRole("combobox", { name: "Material Name" });
+    await user.type(names, "Acoustic");
+    await user.click(await fields.findByRole("option", { name: "Acoustic board" }));
+    await fillMaterial(user, editor);
+    await user.selectOptions(fields.getByRole("combobox", { name: "Material Unit" }), "unit-sqft");
+    await user.selectOptions(fields.getByRole("combobox", { name: "Pack Unit" }), "unit-box");
+    await user.type(fields.getByRole("textbox", { name: "Pack quantity" }), "16");
+    await user.type(fields.getByRole("textbox", { name: "Lead time (days)" }), "4");
+    await user.click(within(fields.getByRole("group", { name: "Physical verification before delivery" })).getByRole("radio", { name: "Yes" }));
+    await user.click(within(fields.getByRole("group", { name: "Physical verification after delivery" })).getByRole("radio", { name: "Yes" }));
+    await user.click(fields.getByRole("button", { name: "Add item" }));
+    expect(await fields.findByText("Select at least one before-delivery verifier.")).toBeVisible();
+    expect(await fields.findByText("Select at least one after-delivery verifier.")).toBeVisible();
+    expect(apiClient.put).not.toHaveBeenCalled();
+    const before = within(fields.getByRole("group", { name: "Before-delivery verification responsibilities" }));
+    await user.click(before.getByRole("checkbox", { name: "Designer" }));
+    await user.click(before.getByRole("checkbox", { name: "Procurement" }));
+    const after = within(fields.getByRole("group", { name: "After-delivery verification responsibilities" }));
+    await user.click(after.getByRole("checkbox", { name: "Project Manager" }));
+    await user.click(within(fields.getByRole("group", { name: "Physical verification after delivery" })).getByRole("radio", { name: "No" }));
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Turn off delivery verification?" }));
+    await user.click(confirmation.getByRole("button", { name: "Keep verification" }));
+    expect(after.getByRole("checkbox", { name: "Project Manager" })).toBeChecked();
+    await user.click(fields.getByRole("button", { name: "Add item" }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      itemChange: expect.objectContaining({ operation: "add", value: expect.objectContaining({
+        beforeDeliveryResponsibleRoles: ["designer", "procurement"], afterDeliveryResponsibleRoles: ["site_manager"],
+        packQuantity: { quantity: "16", unit: "Square foot" },
+        details: expect.objectContaining({ materialId: "material-board", materialUnitId: "unit-sqft", packUnitId: "unit-box", leadTimeDays: 4 })
+      }) })
+    })));
   });
 
   it("saves typed specification values and optional pack quantities with the selected type", async () => {
@@ -128,10 +298,10 @@ describe("Procurement Material Configuration", () => {
     expect(thickness).toHaveAttribute("aria-invalid", "true");
     expect(apiClient.put).not.toHaveBeenCalled();
     await user.type(thickness, "01.2500");
-    await user.selectOptions(editor.getByRole("combobox", { name: "Finish" }), "matte");
+    await user.selectOptions(editor.getAllByRole("combobox", { name: "Finish" }).find(element => element.tagName === "SELECT")!, "matte");
     await user.selectOptions(editor.getByRole("combobox", { name: "Sealed" }), "false");
     await user.type(editor.getByRole("textbox", { name: "Pack quantity" }), "12.0");
-    await user.type(editor.getByRole("textbox", { name: "Pack unit" }), "sheets");
+    await user.type(editor.getByRole("textbox", { name: "Pack contents unit" }), "sheets");
     await user.click(editor.getByRole("button", { name: "Add item" }));
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith(expect.any(String), {
       category: "material", expectedVersion: 7,
@@ -141,7 +311,73 @@ describe("Procurement Material Configuration", () => {
       }) }
     }));
     expect(screen.queryByRole("button", { name: "Manage specifications" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Upload workbook" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload workbook" })).toBeVisible();
+  });
+
+  it("confirms a material type change and carries over technical values with matching field rules", async () => {
+    const original = vi.mocked(apiClient.get).getMockImplementation()!;
+    const categoryId = "option-material_category";
+    const firstFields = [
+      { id: "finish", label: "Current finish", kind: "text" as const, required: false },
+      { id: "thickness", label: "Original thickness", kind: "decimal" as const, required: false, unit: "mm" }
+    ];
+    const first = {
+      id: "spec-first", materialTypeId: material.materialTypeId, categoryId, revisionNumber: 1, version: 1,
+      status: "active" as const, updatedAt: "2026-12-04", fields: firstFields
+    };
+    specifications = [first];
+    vi.mocked(apiClient.get).mockImplementation(async (path, options) => {
+      if (path === `${apiPrefix}/material-types/type-two/specifications`) return { items: [{
+        ...first, id: "spec-second", materialTypeId: "type-two", fields: [
+          { ...firstFields[0], label: "New finish" }, { ...firstFields[1], label: "New thickness", unit: "cm" }
+        ]
+      }] } as never;
+      const result = await original(path, options);
+      if (path.includes("master-options?kind=material_type")) {
+        const type = { id: "type-two", name: "Type Two", kind: "material_type", categoryId, active: true, displayOrder: 0, version: 1 };
+        const page = result as { items: readonly unknown[]; selected?: unknown };
+        if (path.includes("selectedId=type-two")) return { ...page, selected: type } as never;
+        if (path.includes("categoryId=")) return { ...page, items: [...page.items, type] } as never;
+      }
+      return result;
+    });
+    const user = setup();
+    await openLine(user, line.name);
+    const editor = screen.getByRole("region", { name: "Material Mode" });
+    await chooseType(user, editor);
+    const fields = within(editor);
+    await user.type(await fields.findByRole("textbox", { name: "Current finish" }), "Satiny");
+    await user.type(fields.getByRole("textbox", { name: "Original thickness (mm)" }), "12.5");
+    await chooseType(user, editor, "Type Two");
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Change material category or type?" }));
+    await user.click(confirmation.getByRole("button", { name: "Keep current selection" }));
+    expect(fields.getByRole("textbox", { name: "Current finish" })).toHaveValue("Satiny");
+    await chooseType(user, editor, "Type Two");
+    await user.click(await screen.findByRole("button", { name: "Change and review specifications" }));
+    expect(await fields.findByText("Review these specification values for the selected type: Original thickness.")).toBeVisible();
+    expect(fields.getByRole("textbox", { name: "New finish" })).toHaveValue("Satiny");
+    expect(fields.getByRole("textbox", { name: "New thickness (cm)" })).toHaveValue("");
+  });
+
+  it("initializes specification defaults and preserves a deliberate clear while editing other fields", async () => {
+    specifications = [{
+      id: "spec-defaults", materialTypeId: material.materialTypeId, revisionNumber: 1, version: 1, status: "active",
+      updatedAt: "2026-12-04", fields: [
+        { id: "finish", label: "Default finish", kind: "text", required: false, defaultValue: "Matte" },
+        { id: "sealed", label: "Sealed by default", kind: "boolean", required: true, defaultValue: false }
+      ]
+    }];
+    const user = setup();
+    await openLine(user, line.name);
+    const editor = screen.getByRole("region", { name: "Material Mode" });
+    await chooseType(user, editor);
+    const finish = await within(editor).findByRole("textbox", { name: "Default finish" });
+    const sealed = within(editor).getByRole("combobox", { name: "Sealed by default" });
+    expect(finish).toHaveValue("Matte");
+    expect(sealed).toHaveValue("false");
+    await user.clear(finish);
+    await user.selectOptions(sealed, "true");
+    expect(finish).toHaveValue("");
   });
 
   it("shows active type fields before a brand is selected and identifies saved items with no values", async () => {
@@ -156,8 +392,8 @@ describe("Procurement Material Configuration", () => {
       path === `${apiPrefix}/main-lines/${line.id}` ? Promise.resolve(saved as never) : original(path, options));
     const user = setup();
     await openLine(user, line.name);
-    await screen.findByRole("option", { name: "Type One" });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Type of material" }), material.materialTypeId);
+    await screen.findByRole("combobox", { name: "Type of material" });
+    await chooseType(user, screen.getByRole("region", { name: "Material Mode" }));
     const typeSpecifications = within(await screen.findByRole("region", { name: "Material type specifications" }));
     expect(await typeSpecifications.findByText("Active specification · Version 1")).toBeVisible();
     expect(typeSpecifications.getByText("Thickness (mm)")).toBeVisible();
@@ -234,12 +470,13 @@ describe("Procurement Material Configuration", () => {
     }));
   });
 
-  it("adds a variant against the selected saved row and excludes brands from its group", async () => {
+  it("deletes only the selected saved row through the existing confirmation", async () => {
     const current = item(line.id);
     const groupId = "group-one";
+    const details = { categoryId: "option-material_category" };
     const saved = { ...current, activeRevision: { ...current.activeRevision, materialItems: [
-      { ...material, materialGroupId: groupId },
-      { ...material, id: "sibling", description: "Sibling", brandId: "brand-two", materialGroupId: groupId },
+      { ...material, details, materialGroupId: groupId },
+      { ...material, details, id: "sibling", description: "Sibling", brandId: "brand-two", materialGroupId: groupId },
       { ...material, id: "unrelated", description: "Independent item", brandId: "brand-three" }
     ] } };
     const original = vi.mocked(apiClient.get).getMockImplementation()!;
@@ -254,27 +491,36 @@ describe("Procurement Material Configuration", () => {
     vi.mocked(apiClient.put).mockResolvedValue({ ...saved, version: 8 });
     const user = setup();
     await openLine(user, line.name);
-    await user.click(await screen.findByRole("button", { name: /Add variant for Waterproof laminate/ }));
-    expect(screen.getByRole("combobox", { name: "Type of material" })).toBeDisabled();
-    const brands = screen.getByRole("combobox", { name: "Brand" });
-    expect(brands).toHaveValue("");
-    expect(within(brands).queryByRole("option", { name: "Brand One" })).not.toBeInTheDocument();
-    expect(within(brands).queryByRole("option", { name: "Brand Two" })).not.toBeInTheDocument();
-    await user.selectOptions(brands, "brand-three");
-    await user.click(screen.getByRole("button", { name: "Save variant" }));
+    expect(screen.queryByRole("button", { name: /Add variant/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Delete Waterproof laminate/ }));
+    const confirmation = within(await screen.findByRole("alertdialog", { name: "Remove material item?" }));
+    expect(apiClient.put).not.toHaveBeenCalled();
+    await user.click(confirmation.getByRole("button", { name: "Remove item" }));
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith(expect.any(String), {
       category: "material", expectedVersion: 7,
-      itemChange: { operation: "add", id: expect.any(String), variantOfId: material.id, value: {
-        description: material.description, brandId: "brand-three", packSize: material.packSize,
-        minimumOrderQuantity: material.minimumOrderQuantity, materialTypeId: material.materialTypeId
-      } }
+      itemChange: { operation: "remove", id: material.id }
     }));
+  });
+
+  it("opens a saved legacy material directly for editing without exposing Add variant", async () => {
+    const current = item(line.id);
+    const saved = { ...current, activeRevision: { ...current.activeRevision, materialItems: [material] } };
+    const original = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation((path, options) =>
+      path === `${apiPrefix}/main-lines/${line.id}` ? Promise.resolve(saved as never) : original(path, options));
+    const user = setup();
+    await openLine(user, line.name);
+    expect(screen.queryByRole("button", { name: /Add variant/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Edit Waterproof laminate/ }));
+    expect(screen.getByRole("heading", { name: "Edit Material" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Material Category" })).toBeEnabled();
+    expect(apiClient.put).not.toHaveBeenCalled();
   });
 
   it("lets Super Admin rename a type, activate its definition, and see its history", async () => {
     auth.role = "super_admin";
     const draft: MaterialSpecificationDefinition = {
-      id: "spec-v1", materialTypeId: material.materialTypeId, revisionNumber: 1, version: 1, status: "draft", updatedAt: "2026-12-04",
+      id: "spec-v1", materialTypeId: material.materialTypeId, categoryId: "option-material_category", revisionNumber: 1, version: 1, status: "draft", updatedAt: "2026-12-04",
       fields: [{ id: "new-field", label: "Finish", kind: "text", required: false }]
     };
     vi.mocked(apiClient.post).mockImplementation(async (_path, command) => {
@@ -286,8 +532,8 @@ describe("Procurement Material Configuration", () => {
       return { id: material.materialTypeId, kind: "material_type", name: materialTypeName } as never;
     });
     const user = setup(`${adminPage}?mainLineId=${line.id}`);
-    await screen.findByRole("option", { name: "Type One" });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Type of material" }), material.materialTypeId);
+    await screen.findByRole("combobox", { name: "Type of material" });
+    await chooseType(user, screen.getByRole("region", { name: "Material Mode" }));
     const summary = within(await screen.findByRole("region", { name: "Material type specifications" }));
     const trigger = await summary.findByRole("button", { name: "Add specification" });
     expect(summary.getByText("No active specification for this type.")).toBeVisible();
@@ -302,7 +548,7 @@ describe("Procurement Material Configuration", () => {
     await user.click(dialog.getByRole("button", { name: "Add specification field" }));
     await user.type(dialog.getByRole("textbox", { name: "Field label" }), "Finish");
     await user.click(dialog.getByRole("button", { name: "Save specification draft" }));
-    expect(apiClient.post).toHaveBeenCalledWith(specificationPath, { action: "save_draft", expectedVersion: 0, fields: [
+    expect(apiClient.post).toHaveBeenCalledWith(specificationPath, { action: "save_draft", categoryId: "option-material_category", expectedVersion: 0, fields: [
       { id: expect.any(String), label: "Finish", kind: "text", required: false }
     ] });
     await dialog.findByRole("button", { name: "Activate version 1" });
@@ -316,7 +562,7 @@ describe("Procurement Material Configuration", () => {
     expect(within(reopened.getByRole("region", { name: "Active specification · Version 1" })).getByText("Finish")).toBeVisible();
     await user.click(reopened.getByRole("button", { name: "Close specifications" }));
     await waitFor(() => expect(trigger).toHaveFocus());
-    expect(screen.getByRole("combobox", { name: "Type of material" })).toHaveValue(material.materialTypeId);
+    expect(screen.getByRole("combobox", { name: "Type of material" })).toHaveValue(materialTypeName);
     expect(summary.getByText("Finish")).toBeVisible();
     expect(summary.getByRole("button", { name: "Manage specifications" })).toBeVisible();
   });
@@ -401,6 +647,18 @@ describe("Procurement Material Configuration", () => {
     });
     await openLine(user, line.name);
     const editor = await screen.findByRole("region", { name: "Material Mode" });
+    expect(within(editor).getByRole("heading", { name: "Add Material" })).toBeInTheDocument();
+    expect(within(editor).queryByRole("heading", { name: "Mode" })).not.toBeInTheDocument();
+    expect(editor).toHaveClass("knowledge-material-mode--compact");
+    const information = within(editor).getByRole("combobox", { name: "Material Category" }).closest("fieldset");
+    expect(information).toHaveClass("material-information-grid");
+    expect(within(information!).getByRole("combobox", { name: "Type of material" })).toBeInTheDocument();
+    expect(within(information!).getByRole("combobox", { name: "Material Name" })).toBeInTheDocument();
+    expect(within(information!).getByLabelText("Material Image")).toBeInTheDocument();
+    const technical = within(editor).getByText("Technical Specifications").closest("details")!;
+    expect(technical.open).toBe(false);
+    await user.click(within(editor).getByText("Technical Specifications"));
+    expect(technical.open).toBe(true);
     expect(within(editor).queryByRole("textbox", { name: /Price .* per pack/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
     await fillMaterial(user, editor);
@@ -410,7 +668,7 @@ describe("Procurement Material Configuration", () => {
       category: "material", expectedVersion: 7,
       itemChange: { operation: "add", id: expect.any(String), value: {
         description: "Waterproof laminate", brandId: "option-brand", materialTypeId: "option-material_type",
-        packSize: "Box of 12", minimumOrderQuantity: 3
+        packSize: "Box of 12", minimumOrderQuantity: 3, details: { categoryId: "option-material_category" }
       } }
     });
     await user.click(screen.getByRole("button", { name: "Back to Main Lines" }));
@@ -463,7 +721,7 @@ describe("Procurement Material Configuration", () => {
       category: "material", expectedVersion: 7,
       itemChange: { operation: "add", id: expect.any(String), value: {
         description: material.description, brandId: material.brandId, materialTypeId: material.materialTypeId,
-        packSize: material.packSize, minimumOrderQuantity: material.minimumOrderQuantity
+        packSize: material.packSize, minimumOrderQuantity: material.minimumOrderQuantity, details: { categoryId: "option-material_category" }
       } }
     });
     const edit = within(row).getByRole("button", { name: /^Edit Waterproof laminate/ });
@@ -534,4 +792,129 @@ describe("Procurement Material Configuration", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await within(editor).findByRole("textbox", { name: "Description" })).toHaveValue("Retain this finish");
   });
+});
+
+it("expands the 12 material technical fields without product controls and preserves values when collapsed", async () => {
+  auth.role = "super_admin";
+  const user = setup(`${adminPage}?mainLineId=${line.id}`);
+  const editor = await screen.findByRole("region", { name: "Material Mode" });
+  const fields = within(editor);
+  const toggle = fields.getByText("Technical Specifications", { selector: "summary" });
+  const panel = toggle.closest("details")!;
+  expect(panel).not.toHaveAttribute("open");
+  await user.click(toggle);
+  expect(panel).toHaveAttribute("open");
+  for (const label of ["Length", "Width", "Height", "Thickness", "Diameter", "Weight", "Colour", "Finish", "Material Grade", "Material Composition", "Technical Rating", "Warranty Period"]) {
+    expect(fields.getByLabelText(label, { exact: true })).toBeVisible();
+  }
+  expect(fields.queryByLabelText("Product Model")).not.toBeInTheDocument();
+  expect(fields.queryByLabelText("Product Code")).not.toBeInTheDocument();
+  expect(fields.queryByLabelText("Technical Datasheet")).not.toBeInTheDocument();
+  expect(fields.queryByText(/Select a brand to enter its model/)).not.toBeInTheDocument();
+  await fillMaterial(user, editor);
+  fireEvent.change(fields.getByLabelText("Length", { exact: true }), { target: { value: "0" } });
+  fireEvent.change(fields.getByLabelText("Length unit"), { target: { value: "mm" } });
+  expect(fields.queryByText(/Product details for|Technical product details for/)).not.toBeInTheDocument();
+  expect(fields.queryByLabelText("Product Model")).not.toBeInTheDocument();
+  await user.click(toggle);
+  expect(panel).not.toHaveAttribute("open");
+  await user.click(toggle);
+  expect(fields.getByLabelText("Length", { exact: true })).toHaveValue(0);
+  vi.mocked(apiClient.put).mockResolvedValue({ ...item(line.id), version: 8 });
+  await user.click(fields.getByRole("button", { name: "Add item" }));
+  await waitFor(() => expect(apiClient.put).toHaveBeenCalled());
+  expect(JSON.stringify(vi.mocked(apiClient.put).mock.calls[0]?.[1])).toContain('"technicalDetails":{"length":{"value":0,"unit":"mm"}}');
+});
+
+it("reveals invalid technical values when saving a collapsed panel", async () => {
+  auth.role = "super_admin";
+  const user = setup(`${adminPage}?mainLineId=${line.id}`);
+  const editor = await screen.findByRole("region", { name: "Material Mode" });
+  const fields = within(editor);
+  await fillMaterial(user, editor);
+  const toggle = fields.getByText("Technical Specifications", { selector: "summary" });
+  const panel = toggle.closest("details")!;
+  await user.click(toggle);
+  fireEvent.change(fields.getByLabelText("Length", { exact: true }), { target: { value: "-1" } });
+  fireEvent.change(fields.getByLabelText("Length unit"), { target: { value: "mm" } });
+  await user.click(toggle);
+  expect(panel).not.toHaveAttribute("open");
+  await user.click(fields.getByRole("button", { name: "Add item" }));
+  expect(panel).toHaveAttribute("open");
+  expect(fields.getByLabelText("Length", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  expect(apiClient.put).not.toHaveBeenCalled();
+});
+
+it("omits both product sections for multiple brands and preserves saved product data on an unrelated edit", async () => {
+  auth.role = "super_admin";
+  const product = { model: "MODEL-A", code: "CODE-A", datasheetId: "saved-pdf", catalogueId: "saved-catalogue",
+    warrantyMonths: 36, sizes: ["1200 x 600"], finishes: ["Matte"], variants: ["Warm grey"] };
+  const current = item(line.id);
+  const saved = { ...current, activeRevision: { ...current.activeRevision, materialItems: [
+    { ...material, materialGroupId: "group-one", details: { categoryId: "option-material_category", product } },
+    { ...material, id: "material-two", brandId: "brand-two", materialGroupId: "group-one",
+      details: { categoryId: "option-material_category", product: { model: "MODEL-B", code: "CODE-B" } } }
+  ] } };
+  const original = vi.mocked(apiClient.get).getMockImplementation()!;
+  vi.mocked(apiClient.get).mockImplementation((path, options) => {
+    if (path === `${apiPrefix}/main-lines/${line.id}`) return Promise.resolve(saved as never);
+    if (path.includes("/material-options?kind=brand")) return Promise.resolve({ items: [
+      { id: material.brandId, kind: "brand", name: "Brand One" }, { id: "brand-two", kind: "brand", name: "Brand Two" }
+    ] } as never);
+    return original(path, options);
+  });
+  vi.mocked(apiClient.put).mockResolvedValue({ ...saved, version: 8 });
+  const user = setup(`${adminPage}?mainLineId=${line.id}`);
+  const editor = await screen.findByRole("region", { name: "Material Mode" });
+  const fields = within(editor);
+  await user.click((await fields.findAllByRole("button", { name: /^Edit Waterproof laminate/ }))[0]!);
+  await user.click(fields.getByText("Technical Specifications", { selector: "summary" }));
+  await user.click(fields.getByLabelText("Brands", { selector: "summary" }));
+  expect(fields.getByRole("checkbox", { name: "Brand One" })).toBeChecked();
+  expect(fields.getByRole("checkbox", { name: "Brand Two" })).toBeChecked();
+  await user.keyboard("{Escape}");
+  for (const label of ["Product Model", "Product Code", "Technical Datasheet", "Available sizes", "Available finishes", "Available variants", "Product catalogue", "Product warranty (months)"]) {
+    expect(fields.queryByLabelText(label)).not.toBeInTheDocument();
+  }
+  expect(fields.queryByText(/Product details for|Technical product details for/)).not.toBeInTheDocument();
+  fireEvent.change(fields.getByRole("textbox", { name: "Description" }), { target: { value: "Updated laminate description" } });
+  await user.click(fields.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(apiClient.put).toHaveBeenCalledOnce());
+  expect(apiClient.put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+    itemChange: expect.objectContaining({ operation: "update", id: material.id,
+      value: expect.objectContaining({ description: "Updated laminate description", details: expect.objectContaining({ product }) }) })
+  }));
+});
+
+
+it("downloads catalogue template XLSX with every technical field in the main worksheet", async () => {
+  materialWorkbookEnabled = true;
+  const createObjectURL = vi.fn((_blob: Blob) => "blob:catalogue-template");
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+  const anchor = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function(this: HTMLAnchorElement) {
+    expect(this.download).toBe("Lisno-material-catalogue-template.xlsx");
+  });
+  try {
+    const user = setup();
+    await user.click(await screen.findByRole("button", { name: "Download template" }));
+    expect(await screen.findByText("Material template downloaded.")).toBeVisible();
+    expect(anchor).toHaveBeenCalledOnce();
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(createObjectURL.mock.calls[0]![0]);
+    });
+    const book = new Workbook();
+    await book.xlsx.load(bytes);
+    const main = book.getWorksheet("Material Configuration")!;
+    const headers = main.getRow(5).values as unknown[];
+    expect(headers.slice(headers.indexOf("Length"), headers.indexOf("Length") + 20)).toEqual(MATERIAL_WORKBOOK_TECHNICAL_HEADERS);
+    for (const header of ["leadTime", "Specification", "clearFields", "Brand Products", "packQuantity"]) expect(headers).not.toContain(header);
+    for (const header of ["Lead Time Days", "Pack Unit", "Pack Quantity"]) expect(headers.filter(value => value === header)).toHaveLength(1);
+    expect(book.getWorksheet("Material Specifications")!.rowCount).toBe(1);
+  } finally {
+    anchor.mockRestore();
+  }
 });

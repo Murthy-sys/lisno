@@ -17,7 +17,7 @@ import {
 } from "./authorization-contract";
 import { ROUTE_REGISTRY } from "../app/routeRegistry";
 
-const historicalPermissionCodes = PERMISSION_CODES.filter(permission => !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") && !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage");
+const historicalPermissionCodes = PERMISSION_CODES.filter(permission => permission !== "notifications.read" && !permission.startsWith("pmc.") && !permission.startsWith("vendor.payments.") && !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") && !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage");
 
 const expectedRoles = [
   "super_admin",
@@ -100,7 +100,10 @@ const materialConfigurationPermissions = [
   "procurement.material_configuration.workbook.apply"
 ] as const;
 const procurementPermissions = [
-  ...materialConfigurationPermissions,
+  materialConfigurationPermissions[0],
+  "procurement.material_verification.read",
+  "procurement.material_verification.record",
+  ...materialConfigurationPermissions.slice(1),
   "procurement.dashboard.read",
   "procurement.workspace.read",
   "procurement.expense.create",
@@ -132,14 +135,14 @@ describe("frontend authorization contract", () => {
       "execution"
     ]);
     expect(AUTHORIZATION_POLICY_VERSION).toBe(
-      "2026-11-28.custom-costing.v1"
+      "2026-12-07.vendor-payment-checks.v1"
     );
   });
 
-  it("publishes all 269 unique permissions in canonical order", () => {
-    expect(PERMISSION_CODES).toHaveLength(269);
-    expect(new Set(PERMISSION_CODES)).toHaveLength(269);
-    expect(PERMISSION_CODES.slice(0, 4)).toEqual([
+  it("publishes all 285 unique permissions in canonical order", () => {
+    expect(PERMISSION_CODES).toHaveLength(285);
+    expect(new Set(PERMISSION_CODES)).toHaveLength(285);
+    expect(PERMISSION_CODES.slice(8, 12)).toEqual([
       "estimation.custom_costing.read", "estimation.custom_costing.manage",
       "design.custom_costing.read", "design.custom_costing.decide"
     ]);
@@ -185,6 +188,7 @@ describe("frontend authorization contract", () => {
       "admin.dashboard.read",
       "chat.read", "chat.send", "chat.issue", "chat.read_state", "chat.participants.manage",
       "chat.action_types.manage", "chat.project_name.manage",
+      "material_signoff.read", "material_signoff.manage", "material_signoff.queue", "material_signoff.templates.manage",
       "procurement.items.read", "procurement.items.manage",
       "procurement.purchase_orders.read", "procurement.purchase_orders.manage", "procurement.purchase_orders.approve",
       "procurement.work_order_approval.read", "procurement.work_order_approval.decide", "procurement.vendor_city.manage",
@@ -214,7 +218,7 @@ describe("frontend authorization contract", () => {
     ];
     expect(historicalPermissionCodes.slice(-canonicalSuffix.length)).toEqual(canonicalSuffix);
     expect(PERMISSION_CODES.at(-1)).toBe(
-      "procurement.vendor_induction.review"
+      "vendor.payments.acknowledge"
     );
     expect(
       PERMISSION_CODES.filter((permission) =>
@@ -243,8 +247,8 @@ describe("frontend authorization contract", () => {
       .toEqual(materialConfigurationPermissions);
   });
 
-  it("keeps the protected frontend registry at exactly 56 routes", () => {
-    expect(ROUTE_REGISTRY).toHaveLength(56);
+  it("keeps the protected frontend registry at exactly 57 routes", () => {
+    expect(ROUTE_REGISTRY).toHaveLength(57);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).toEqual(
       expect.arrayContaining([
         "/execution", "/projects/:projectId/execution",

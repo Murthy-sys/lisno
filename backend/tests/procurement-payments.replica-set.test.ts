@@ -1,3 +1,5 @@
+import { readOrderPayments } from "../src/services/procurement-payments/projection.js";
+import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { seedLifecycleFixture, lifecycleActor, lifecycleAt } from "./fixtures/procurement-lifecycle.js";
@@ -40,8 +42,12 @@ afterAll(async () => { await replica?.stop(); });
 
 async function fixture(suffix = "a", total = 60000, legacy = false) {
   const f = await seedLifecycleFixture(suffix);
+  // This suite exercises the internal Finance route, with complete immutable issued lineage.
+  await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${f.projectId}-review` }, { $set: { "estimateSnapshot.lineItems.$[].pricingMode": "sub_vendor" } });
+  const issued = await ProjectPurchaseOrderRevisionModel.collection.findOne({ _id: f.revisionId });
+  await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: { lines: issued!.lines.map((line: any, index: number) => ({ ...line, estimateId: `${f.projectId}-estimate`, estimateVersion: 1, estimateReviewRoundId: `${f.projectId}-review`, netPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)), gstPaise: 0, totalPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)) })) } });
   const awardId = `${f.orderId}-award`, proposalId = `${awardId}-proposal`, assessmentId = `${f.orderId}-assessment`, assessmentRevisionId = `${assessmentId}-revision`;
-  const milestones = [{ id: "advance", name: "Advance", amountPaise: total / 2, reviewerSlots: ["procurement"] }, { id: "final", name: "Final", amountPaise: total / 2, reviewerSlots: ["procurement"] }, { id: "zero", name: "Zero milestone", amountPaise: 0, reviewerSlots: [] }];
+  const milestones = [{ id: "advance", name: "Advance", basisPoints: 5000, amountPaise: total / 2, reviewerSlots: ["procurement"] }, { id: "final", name: "Final", basisPoints: 5000, amountPaise: total / 2, reviewerSlots: ["procurement"] }, { id: "zero", name: "Zero milestone", basisPoints: 0, amountPaise: 0, reviewerSlots: [] }];
   await ProjectPurchaseOrderModel.collection.updateOne({ _id: f.orderId }, { $set: { tenderAwardId: awardId, approvedTotalPaise: total, version: 1 } });
   await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: { tenderAwardId: awardId, totalPaise: total } });
   await ProcurementBasketAwardModel.collection.insertOne({ _id: awardId, projectId: f.projectId, status: "issued", issuedPurchaseOrderId: f.orderId, currentProposalRevisionId: proposalId } as any);
@@ -287,4 +293,17 @@ describe("procurement external payment integrity", () => {
     expect(await ProcurementPaymentReconciliationModel.countDocuments()).toBe(0);
   });
 
+});
+
+
+it("routes pure PMC away from Finance actions and alerts without writing internal payments", async () => {
+  const f = await fixture("client-route");
+  const split = { version: 2, marginBps: 1000, vendorAmountPaise: 10000, lisnoAmountPaise: 1000, estimatedValuePaise: 11000, vendorPayablePaise: 10000, lisnoPayablePaise: 1000, totalPayablePaise: 11000, taxBasis: { subtotalPaise: 11000, gstPaise: 0 } };
+  await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${f.projectId}-review` }, { $set: { "estimateSnapshot.lineItems.$[].pricingMode": "pmc", "estimateSnapshot.lineItems.$[].pmcVendorPayable": true, "estimateSnapshot.lineItems.$[].pmcPaymentSplit": split } });
+  expect((await service.list(f.finance, f.projectId)).items).toEqual([]);
+  expect(await lcTransaction(session => listPaymentAlertSources(f.projectId, session, lifecycleAt))).toEqual([]);
+  const current = await lcTransaction(session => readOrderPayments(f.projectId, f.orderId, session, lifecycleAt));
+  await expect(service.command(f.finance, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: "forbidden-pmc-finance", action: "confirm_dates", dates: [{ milestoneId: "advance", dueDate: "2026-11-26" }], reason: "Attempt internal route" })).rejects.toMatchObject({ status: 409 });
+  expect(await ProcurementPaymentAccountModel.countDocuments({ projectId: f.projectId })).toBe(0);
+  expect(await ProcurementPaymentTransactionModel.countDocuments({ projectId: f.projectId })).toBe(0);
 });

@@ -19,7 +19,19 @@ export type SignoffReceipt = {
   decidedAt: string | null;
   reason: string | null;
 };
+export type SignoffPaymentBreakdown = {
+  available: boolean;
+  hasPmc: boolean | null;
+  pmcLisnoPayablePaise: number | null;
+  pmcVendorPayablePaise: number | null;
+  nonPmcLisnoPayablePaise: number | null;
+  roundOffPaise: number | null;
+  additionalLisnoPayablePaise: number | null;
+  lisnoTotalPayablePaise: number | null;
+  estimateReviewRoundId: string | null;
+};
 export type SignoffPayments = {
+  paymentBreakdown?: SignoffPaymentBreakdown;
   sourceDigest: string | null;
   receiptSubmitted: boolean;
   totalPaise: number | null;

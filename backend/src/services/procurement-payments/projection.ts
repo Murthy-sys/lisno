@@ -1,3 +1,5 @@
+import { readPmcOrderPaymentReadiness } from "../pmc-client-payments/readiness.js";
+import { resolvePmcOrderRouting } from "../pmc-client-payments/source.js";
 import type { ClientSession } from "mongoose";
 import type { LifecycleReadiness } from "../../contracts/procurement-lifecycle.js";
 import type { PaymentAlertSource, PaymentMilestone, PaymentOrder, ProcurementPaymentAction } from "../../contracts/procurement-payments.js";
@@ -39,12 +41,13 @@ export function retentionRemaining(rows: PaymentRows, grant: LifecycleRow): numb
 }
 export function authorizationCurrent(source: PaymentSource, rows: PaymentRows): boolean {
   const auth = rows.authorization;
-  return Boolean(auth && source.available && auth.orderRevisionId === source.order.approvedRevisionId && auth.proposalRevisionId === source.proposal?._id &&
+  return Boolean(auth && source.available && auth.allocations.every((part: LifecycleRow) => part.grossPaise <= (source.milestones.find(row => row.id === part.milestoneId)?.amountPaise ?? -1)) && auth.orderRevisionId === source.order.approvedRevisionId && auth.proposalRevisionId === source.proposal?._id &&
     (auth.basis === "invoice" ? auth.assessmentRevisionId === source.assessment?._id : !source.assessment));
 }
 export function paymentActions(role: string | undefined, closed: boolean, source: PaymentOrder): ProcurementPaymentAction[] {
   if (!role) return [];
   if (source.designSignoff && !source.designSignoff.procurementAllowed) return [];
+  if (!source.sourceAvailable) return role === "procurement" ? ["request_correction"] : ["finance_head", "super_admin"].includes(role) ? ["reverse", "resolve_correction", ...(source.openingReconciliation ? ["reconcile" as const] : [])] : [];
   if (role === "procurement") return closed ? source.milestones.some(row => row.readiness === "ready" && row.retention?.acknowledgedAt && row.retention.remainingPaise > 0 && (row.remainingPaise ?? 0) > 0) ? ["record"] : [] : ["propose_dates", ...(source.openingConfirmed && source.sourceAvailable ? ["record" as const] : []), "request_correction"];
   const openingCorrection: ProcurementPaymentAction[] = closed && source.openingReconciliation ? ["reconcile"] : [];
   if (role === "finance_head") return [...(!closed ? ["confirm_dates", "authorize", "reconcile", "approve_retention"] as const : openingCorrection), "record", "reverse", "resolve_correction"];
@@ -91,7 +94,7 @@ export async function projectPaymentOrder(source: PaymentSource, rows: PaymentRo
   const net = allocated ? lcSum(allocated.map(row => row.netPaise)) : null;
   const knownMilestones = new Set(source.milestones.map(row => row.id));
   if (rows.payments.some(row => row.allocations.some((part: LifecycleRow) => !knownMilestones.has(part.milestoneId)))) blockers.push(paymentBlocker("PAYMENT_HISTORICAL_ALLOCATION", "A recorded payment refers to a superseded milestone. Finance reconciliation is required.", orderId));
-  return { id: orderId, projectId, vendorId: source.order.vendorId, vendorName: source.order.vendorName, orderNumber: source.order.orderNumber, orderRevisionId: source.order.approvedRevisionId ?? null, version: rows.account?.version ?? 0, sourceDigest: source.digest, sourceAvailable: source.available, openingConfirmed, openingReconciliation: rows.account?.openingReconciliationId ? { id: String(rows.account.openingReconciliationId), balances: (rows.account.openingBalances ?? []).map((row: LifecycleRow) => ({ milestoneId: row.milestoneId, amountPaise: row.amountPaise })) } : null, timezone, contractGrossPaise: Number(source.order.approvedTotalPaise ?? 0), authorizedGrossPaise: allocated ? lcSum(allocated.map(row => row.grossPaise)) : null, withholdingPaise: allocated ? lcSum(allocated.map(row => row.withholdingPaise)) : null, authorizedNetPaise: net, paidPaise, remainingPaise: net !== null && paidPaise !== null ? net - paidPaise : null, authorizationId: rows.authorization?._id ?? null, authorizationBasis: rows.authorization?.basis ?? null, assessment: source.assessment ? { revisionId: String(source.assessment._id), invoiceTotalPaise: source.assessment.invoiceTotalPaise, tdsPaise: source.assessment.tdsPaise, netPayablePaise: source.assessment.netPayablePaise } : null, milestones, blockers, corrections: rows.corrections.filter(row => row.kind === "request").map(row => {
+  return { id: orderId, projectId, vendorId: source.order.vendorId, vendorName: source.order.vendorName, orderNumber: source.order.orderNumber, orderRevisionId: source.order.approvedRevisionId ?? null, version: rows.account?.version ?? 0, sourceDigest: source.digest, sourceAvailable: source.available, openingConfirmed, openingReconciliation: rows.account?.openingReconciliationId ? { id: String(rows.account.openingReconciliationId), balances: (rows.account.openingBalances ?? []).map((row: LifecycleRow) => ({ milestoneId: row.milestoneId, amountPaise: row.amountPaise })) } : null, timezone, contractGrossPaise: source.routing.available ? source.routing.financeTotalPaise : Number(source.order.approvedTotalPaise ?? 0), authorizedGrossPaise: allocated ? lcSum(allocated.map(row => row.grossPaise)) : null, withholdingPaise: allocated ? lcSum(allocated.map(row => row.withholdingPaise)) : null, authorizedNetPaise: net, paidPaise, remainingPaise: net !== null && paidPaise !== null ? net - paidPaise : null, authorizationId: rows.authorization?._id ?? null, authorizationBasis: rows.authorization?.basis ?? null, assessment: source.assessment ? { revisionId: String(source.assessment._id), invoiceTotalPaise: source.assessment.invoiceTotalPaise, tdsPaise: source.assessment.tdsPaise, netPayablePaise: source.assessment.netPayablePaise } : null, milestones, blockers, corrections: rows.corrections.filter(row => row.kind === "request").map(row => {
     const decision = rows.corrections.find(item => item.requestId === row._id);
     return { id: String(row._id), transactionId: row.transactionId, reason: row.reason, requestedAt: new Date(row.occurredAt).toISOString(), requestedById: row.actorId, status: decision ? decision.kind as "resolved" | "rejected" : "pending" as const, resolution: decision ? { reason: decision.reason, actorId: decision.actorId, at: new Date(decision.occurredAt).toISOString() } : null };
   }), allowedActions: [] };
@@ -105,8 +108,13 @@ export async function paymentOrderIds(projectId: string, session: ClientSession)
 }
 export async function readPaymentReadiness(projectId: string, session: ClientSession, at = new Date()): Promise<LifecycleReadiness> {
   const orders: PaymentOrder[] = [];
-  for (const id of await paymentOrderIds(projectId, session)) orders.push(await readOrderPayments(projectId, id, session, at));
-  const blockers = orders.flatMap(order => order.blockers);
+  const pmc = [];
+  for (const id of await paymentOrderIds(projectId, session)) {
+    const routing = await resolvePmcOrderRouting(projectId, id, session);
+    pmc.push(await readPmcOrderPaymentReadiness(projectId, id, session));
+    if (!routing.available || routing.financeTotalPaise > 0) orders.push(await readOrderPayments(projectId, id, session, at));
+  }
+  const blockers = [...orders.flatMap(order => order.blockers), ...pmc.flatMap(row => row.blockers.map(blocker => paymentBlocker(blocker.code, blocker.message)))];
   for (const order of orders) {
     if (order.authorizationBasis === "advance") blockers.push(paymentBlocker("PAYMENT_INVOICE_RECONCILIATION", "Reconcile the advance against a Finance invoice assessment before signoff.", order.id));
     const today = lcLocalDate(at, order.timezone);
@@ -117,11 +125,13 @@ export async function readPaymentReadiness(projectId: string, session: ClientSes
     }
   }
   const accounts = await ProcurementPaymentAccountModel.find({ projectId, openingReconciliationId: { $type: "string" } }).select({ openingReconciliationId: 1 }).session(session).lean();
-  return { ready: blockers.length === 0, sourceDigest: lcDigest(orders.map(order => ({ id: order.id, version: order.version, source: order.sourceDigest, remaining: order.remainingPaise }))), blockers, references: { paymentReconciliationIds: accounts.map(row => String(row.openingReconciliationId)), paymentRetentionIds: orders.flatMap(order => order.milestones.flatMap(row => row.retention?.acknowledgedAt ? [row.retention.id] : [])), paymentAuthorizationIds: orders.flatMap(row => row.authorizationId ? [row.authorizationId] : []), paymentOrderVersions: orders.map(row => `${row.id}:${row.version}`) } };
+  return { ready: blockers.length === 0, sourceDigest: lcDigest({ pmc, orders: orders.map(order => ({ id: order.id, version: order.version, source: order.sourceDigest, remaining: order.remainingPaise })) }), blockers, references: { paymentReconciliationIds: accounts.map(row => String(row.openingReconciliationId)), paymentRetentionIds: orders.flatMap(order => order.milestones.flatMap(row => row.retention?.acknowledgedAt ? [row.retention.id] : [])), paymentAuthorizationIds: orders.flatMap(row => row.authorizationId ? [row.authorizationId] : []), paymentOrderVersions: orders.map(row => `${row.id}:${row.version}`) } };
 }
 export async function listPaymentAlertSources(projectId: string, session: ClientSession, at = new Date()): Promise<PaymentAlertSource[]> {
   const result: PaymentAlertSource[] = [];
   for (const id of await paymentOrderIds(projectId, session)) {
+    const routing = await resolvePmcOrderRouting(projectId, id, session);
+    if (routing.classificationAvailable && routing.hasPmc && routing.financeTotalPaise === 0) continue;
     const order = await readOrderPayments(projectId, id, session, at);
     if (order.blockers.length) result.push({ id: `payment-setup:${id}`, projectId, orderId: id, milestoneId: null, vendorId: order.vendorId, vendorName: order.vendorName, title: `${order.vendorName}: payment setup or review required`, dueDate: null, remainingPaise: order.remainingPaise, timezone: order.timezone, kind: order.blockers.some(row => row.code === "PAYMENT_CORRECTION_PENDING") ? "payment_correction" : "payment_setup", blockers: order.blockers });
     for (const milestone of order.milestones) if (milestone.contractGrossPaise > 0 && milestone.remainingPaise !== 0 && milestone.dueDate) result.push({ id: `payment:${id}:${milestone.id}`, projectId, orderId: id, milestoneId: milestone.id, vendorId: order.vendorId, vendorName: order.vendorName, title: `${order.vendorName}: ${milestone.name}`, dueDate: milestone.dueDate, remainingPaise: milestone.remainingPaise, timezone: order.timezone, kind: "payment", blockers: milestone.blockers });

@@ -1,0 +1,25 @@
+- generic [ref=e2]:
+  - main [ref=e3]:
+    - heading "Execution payments" [level=1] [ref=e4]
+    - group [ref=e5]:
+      - generic "PMC Vendor approvals and direct payments" [ref=e6]
+      - generic [ref=e7]:
+        - generic [ref=e8]:
+          - paragraph [ref=e9]: Pay each awarded vendor against the matching order below. PMC fees payable to Lisno are included in the Non-PMC panel’s Lisno payment breakdown.
+          - button "Refresh PMC details" [ref=e10] [cursor=pointer]
+        - group [ref=e14]:
+          - generic "Ceiling Same vendor" [ref=e15] [cursor=pointer]:
+            - strong [ref=e16]: Ceiling
+            - generic [ref=e17]: Same vendor
+          - region "Payments for PO-a, Same vendor" [ref=e19]:
+            - heading "PO-a · Payable to Same vendor" [level=4] [ref=e20]
+            - status [ref=e21]: Loading order payments…
+        - group [ref=e22]:
+          - generic "Painting Same vendor" [ref=e23] [cursor=pointer]:
+            - strong [ref=e24]: Painting
+            - generic [ref=e25]: Same vendor
+          - region "Payments for PO-b, Same vendor" [ref=e27]:
+            - heading "PO-b · Payable to Same vendor" [level=4] [ref=e28]
+            - status [ref=e29]: Loading order payments…
+  - status "Application announcements" [ref=e30]
+  - region "Notifications"

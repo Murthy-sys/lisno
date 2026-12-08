@@ -1,5 +1,5 @@
 import { model, models, Schema } from "./mongoose.js";
-const origin = new Schema({ kind: { type: String, required: true, enum: ["handover", "inspection", "urgent"] }, entityId: { type: String, required: true }, checkId: { type: String } }, { _id: false, strict: "throw" });
+const origin = new Schema({ kind: { type: String, required: true, enum: ["handover", "inspection", "urgent", "material_verification"] }, entityId: { type: String, required: true }, checkId: { type: String } }, { _id: false, strict: "throw" });
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true }, projectId: { type: String, required: true, immutable: true },
   snagId: { type: String, required: true, immutable: true }, sourceDigest: { type: String, required: true, immutable: true },

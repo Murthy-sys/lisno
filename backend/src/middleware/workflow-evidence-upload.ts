@@ -54,7 +54,7 @@ async function readProof(storage: TemporaryUploadStorage, reference: string, siz
   return bytes;
 }
 
-async function consumeEvidence(request: Request, maxProofBytes: number, storage: TemporaryUploadStorage, signal: AbortSignal, touch: () => void) {
+async function consumeEvidence(request: Request, maxProofBytes: number, storage: TemporaryUploadStorage, signal: AbortSignal, touch: () => void, allowedFields: ReadonlySet<string>) {
   let parser: ReturnType<typeof Busboy>;
   try {
     // A tiny file-stream watermark pauses Busboy at the next queued part. Each
@@ -82,7 +82,7 @@ async function consumeEvidence(request: Request, maxProofBytes: number, storage:
       };
       parser.on("field", (name, value, info) => {
         touch();
-        if (!FIELDS.has(name) || Object.hasOwn(fields, name) || info.nameTruncated || info.valueTruncated) { fail(invalid()); return; }
+        if (!allowedFields.has(name) || Object.hasOwn(fields, name) || info.nameTruncated || info.valueTruncated) { fail(invalid()); return; }
         fields[name] = value;
       });
       parser.on("file", (field, source, info) => {
@@ -141,7 +141,8 @@ async function consumeEvidence(request: Request, maxProofBytes: number, storage:
   }
 }
 
-export function uploadWorkflowEvidence(maxProofBytes: number, options: { createStorage?: () => Promise<TemporaryUploadStorage>; inactivityMs?: number; admit?: (actor: string) => () => void } = {}): RequestHandler {
+export function uploadWorkflowEvidence(maxProofBytes: number, options: { createStorage?: () => Promise<TemporaryUploadStorage>; inactivityMs?: number; admit?: (actor: string) => () => void; allowedFields?: readonly string[] } = {}): RequestHandler {
+  const allowedFields = options.allowedFields ? new Set(options.allowedFields) : FIELDS;
   return async (request, response, next) => {
     if (!request.is("multipart/form-data")) { next(); return; }
     let releaseAdmission: () => void;
@@ -181,7 +182,7 @@ export function uploadWorkflowEvidence(maxProofBytes: number, options: { createS
     try {
       storage = await (options.createStorage ?? createTemporaryUploadStorage)();
       controller.signal.throwIfAborted();
-      const { fields, proof, media } = await consumeEvidence(request, maxProofBytes, storage, controller.signal, touch);
+      const { fields, proof, media } = await consumeEvidence(request, maxProofBytes, storage, controller.signal, touch, allowedFields);
       // Stop the network inactivity clock after the complete request arrives.
       clearTimeout(timeout);
       request.body = fields; request.validatedUpload = proof; request.validatedWorkflowMedia = media;

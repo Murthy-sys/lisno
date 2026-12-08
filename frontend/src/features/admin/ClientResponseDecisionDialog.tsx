@@ -92,6 +92,7 @@ export function ClientResponseDecisionDialog({
         queryClient.invalidateQueries({ queryKey: projectStatusKeys.all }),
         queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
         queryClient.invalidateQueries({ queryKey: projectFinanceKeys.projects }),
+        queryClient.invalidateQueries({ queryKey: ["signoff-payments", ...(task.project ? [task.project.id] : [])] }),
         ...(decision === "approve"
           ? [queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all })]
           : []),

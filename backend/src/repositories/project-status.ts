@@ -99,6 +99,7 @@ export interface ProjectStatusEstimateEvidence {
     estimateSnapshot?: Record<string, unknown>;
     submittedById?: string | null;
     salesRevisionRequest?: import("../services/sales-estimate-revision.service.js").SalesEstimateRevisionRequest;
+    existingItemRevisionEvidence?: Record<string, unknown>;
     salesApproval?: import("../domain/estimation-lifecycle.js").SalesQuotationApproval | null;
     requirementsVersion?: number | null; designReviewRoundId?: string | null;
     designPlanVersion?: number | null; designScopeRevision?: number | null;
@@ -125,7 +126,7 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
   if (session) estimateQuery.session(session);
   const estimates = await estimateQuery.lean();
   const roundQuery = EstimateClientReviewRoundModel.find({ $or: [{ projectId }, { estimateId: { $in: estimates.map(row => row._id) } }] })
-    .select("estimateId leadId projectId estimateVersion sendGeneration status decision decisionSource decidedById decidedAt createdAt phase workflowVersion requirementsVersion pricedRevision sourceDigest submittedById salesRevisionRequest salesApproval estimateSnapshot designReviewRoundId designPlanVersion designScopeRevision");
+    .select("estimateId leadId projectId estimateVersion sendGeneration status decision decisionSource decidedById decidedAt createdAt phase workflowVersion requirementsVersion pricedRevision sourceDigest submittedById salesRevisionRequest existingItemRevisionEvidence salesApproval estimateSnapshot designReviewRoundId designPlanVersion designScopeRevision");
   const financeQuery = ProjectFinanceBucketModel.findOne({ projectId }).select("estimateId estimateVersion estimateReviewRoundId effectiveBaseline");
   if (session) { roundQuery.session(session); financeQuery.session(session); }
   const rounds = await roundQuery.lean();
@@ -144,7 +145,8 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
       decidedAt: timestamp(row.decidedAt), createdAt: timestamp(row.createdAt), phase: row.phase ?? null,
       workflowVersion: row.workflowVersion ?? null, requirementsVersion: row.requirementsVersion ?? null,
       pricedRevision: row.pricedRevision ?? null, sourceDigest: row.sourceDigest ?? null,
-      submittedById: row.submittedById ?? null, salesRevisionRequest: row.salesRevisionRequest, salesApproval: row.salesApproval ?? null,
+      submittedById: row.submittedById ?? null, salesRevisionRequest: row.salesRevisionRequest,
+      existingItemRevisionEvidence: row.existingItemRevisionEvidence, salesApproval: row.salesApproval ?? null,
       estimateSnapshot: row.estimateSnapshot,
       designReviewRoundId: row.designReviewRoundId ?? null, designPlanVersion: row.designPlanVersion ?? null,
       designScopeRevision: row.designScopeRevision ?? null,

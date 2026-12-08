@@ -95,6 +95,23 @@ describe("ClientProject", () => {
     expect(screen.getByText("Work progress will appear here once the project is released for execution.")).toBeVisible();
     expect(fetch.mock.calls.some(([input]) => /vendor-work-reviews|site-completion/.test(String(input)))).toBe(false);
   });
+  it("keeps the approved payable visible while the revised quotation awaits Client approval", async () => {
+    const workflow = kickoffWorkflow();
+    workflow.designerHandoff = { initialEstimateApproved: true, executionAvailable: false, state: "awaiting_designer",
+      designer: null, assignmentRevision: null, appointment: null, canSchedule: false, blockers: [] };
+    const quotationProject = { ...project, estimationWorkflowVersion: 3 as const };
+    installKickoffApi(() => workflow, undefined, undefined, quotationProject, undefined, () =>
+      Response.json({ data: { sourceDigest: null, receiptSubmitted: false, totalPaise: 1000000, paidPaise: 300000,
+        pendingPaise: 0, outstandingPaise: 700000, canSubmit: false, canReview: false, needsAgreement: false, methods: [], items: [] } }));
+    renderApp(["/client/projects/project-villa"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Execution" }));
+    const payments = within(await screen.findByRole("region", { name: "Payment details" }));
+    expect(payments.getByText("₹10,000.00")).toBeVisible();
+    expect(payments.getByText("₹3,000.00")).toBeVisible();
+    expect(payments.getByText("₹7,000.00")).toBeVisible();
+    expect(payments.queryByRole("button", { name: "Submit payment receipt" })).not.toBeInTheDocument();
+  });
+
   it("signs off the current approved design before Procurement release and reuses an uncertain command", async () => {
     const workflow = kickoffWorkflow();
     workflow.designerHandoff = {

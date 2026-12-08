@@ -445,6 +445,26 @@ describe("ProjectWorkflowPanel", () => {
     expect(payload).toMatchObject({ stageId: "furniture", action: "furniture_choice", expectedVersion: 11, data: { hasFurniture: false } });
   });
 
+  it("shows the Designer only the pending Client furniture status until the Client reviews the revised estimate", async () => {
+    authState.user.role = "designer";
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
+    const base = workflow.projectStages![0]!;
+    let pending = true;
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => HttpResponse.json({ data: { ...workflow, projectStages: [
+      { ...base, id: "kickoff", type: "client_kickoff", name: "Client Kick off",
+        operational: { ...base.operational!, status: "completed", availableActions: [] } },
+      { ...base, id: "furniture", type: "existing_furniture_dimensions", name: "Existing furniture",
+        operational: { ...base.operational!, workflowVersion: 3, availableActions: [],
+          ...(pending ? { furnitureReview: { status: "confirm_saved", approvedScopeRevision: 4, affectedRoomIds: [] } } : {}) } }
+    ] } })));
+    const query = setup("designer");
+    expect(await screen.findByText("Awaiting Client furniture confirmation", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm saved details" })).not.toBeInTheDocument();
+    pending = false;
+    await act(async () => { await query.invalidateQueries({ queryKey: projectWorkflowKeys.designWorkflow("project-ui") }); });
+    await waitFor(() => expect(screen.queryByText("Awaiting Client furniture confirmation", { exact: true })).not.toBeInTheDocument());
+  });
+
   it("mounts stage navigation and its countdown in the Designer’s external timeline", async () => {
     authState.user.role = "designer";
     authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);

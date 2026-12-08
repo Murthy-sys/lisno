@@ -1,3 +1,4 @@
+import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import { enrollIssuedExecutionDeadlines, listUnissuedPriorityDeadlines } from "./execution-priority-deadlines.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
@@ -40,6 +41,8 @@ export async function currentExecutionVerification(assignment: Row, session: Cli
   return { assignmentId: String(assignment._id), verificationId: state.verificationId, executionRound: state.executionRound, submissionVersion: review.submissionVersion, imageIds: [...review.imageIds] };
 }
 export async function assertExecutionEditable(assignment: Row, session: ClientSession): Promise<void> {
+  const payment = await readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey);
+  if (!payment.ready) throw new ApiError(409, "PMC_ADVANCE_ACKNOWLEDGEMENT_REQUIRED", payment.blockers[0]?.message ?? "The vendor must acknowledge the client advance before execution starts.");
   const state = await VendorExecutionStateModel.findById(assignment._id).session(session).lean() as Row | null;
   if (state && (!editableExecutionStates.includes(state.status) || state.hold)) throw new ApiError(409, "EXECUTION_LOCKED", "This execution round is on hold or already submitted for review.");
 }
@@ -49,6 +52,8 @@ export async function assertExecutionVerified(assignment: Row, session: ClientSe
     if (["submitted_for_client", "client_approved"].includes(assignment.status)) return;
     throw new ApiError(409, "EXECUTION_SETUP_REQUIRED", "Set up execution tracking and complete Site Manager verification first.");
   }
+  const payment = await readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey);
+  if (!payment.ready) throw new ApiError(409, "PMC_ADVANCE_ACKNOWLEDGEMENT_REQUIRED", payment.blockers[0]?.message ?? "The vendor must acknowledge the client advance before execution starts.");
   if (!(await currentExecutionVerification(assignment, session))) throw new ApiError(409, "EXECUTION_VERIFICATION_REQUIRED", "The assigned Site Manager must verify the current completion submission first.");
 }
 export async function assertNoExecutionActivityForAmendment(assignmentIds: string[], session: ClientSession): Promise<void> {

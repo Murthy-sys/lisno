@@ -121,7 +121,7 @@ export type DesignWorkflowActionId =
   | "measurement_assign" | "measurement_access_block" | "measurement_access_restore"
   | "measurement_complete" | "furniture_scope" | "furniture_accept"
   | "furniture_upload" | "furniture_proceed" | "furniture_scope_return"
-  | "furniture_request" | "furniture_choice" | "furniture_fee_confirm"
+  | "furniture_request" | "furniture_choice" | "furniture_fee_confirm" | "furniture_scope_review"
   | "furniture_dimensions_approve" | "furniture_dimensions_return" | "space_planning_complete";
 
 export type DesignWorkflowHistoricalActionId = DesignWorkflowActionId | "client_kickoff_not_required";
@@ -223,6 +223,13 @@ export interface DesignStageOperational {
     respondedById?: string;
     respondedAt?: string;
     responseEventId?: string;
+  };
+  furnitureReview?: {
+    status: "confirm_saved" | "update_details" | "source_issue";
+    approvedScopeRevision?: number;
+    affectedRoomIds: string[];
+    currentRooms?: Array<{ id: string; name: string }>;
+    reason?: string;
   };
   status: TaskStatus;
   version: number;

@@ -90,15 +90,32 @@ const materialRequirementDetails = {
   brandName: { type: "string" }, materialTypeName: { type: "string" },
   specification: { type: "array", items: object({ label: { type: "string" }, value: { type: "string" }, unit: { type: "string" } }, ["label", "value"]) }
 };
+const materialUnitSnapshotFields = {
+  id, name: { type: "string" }, code: { type: "string" }, decimalScale: { type: "integer", minimum: 0, maximum: 3 },
+  dimension: { type: "string" }, baseFactor: { type: "string" }
+};
+const materialVerificationRoles = { type: "array", uniqueItems: true, maxItems: 4,
+  items: { type: "string", enum: ["designer", "procurement", "site_manager", "super_admin"] } };
+const materialQualityFields = {
+  sampleRequired: { type: "boolean" }, sampleApprovalRequired: { type: "boolean" }, inspectionRequired: { type: "boolean" },
+  inspectionParameters: { type: "array", items: { type: "string" } }, acceptanceCriteria: { type: "string" },
+  tolerance: { type: "string" }, warrantyRequired: { type: "boolean" }, warrantyMonths: { type: "integer", minimum: 1 },
+  replacementPolicy: { type: "string" }, requiredDocuments: { type: "array", items: { type: "string" } }
+};
 const requiredMaterialFields = Object.keys(materialRequirementFields);
 const materialSnapshotList = { type: "array", items: ref("MaterialDemandSnapshot") };
 
 export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
-  VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails }, requiredMaterialFields),
+  VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails, quoteKey: digest }, requiredMaterialFields),
   MaterialDemandSnapshot: object({ ...materialRequirementFields, ...materialRequirementDetails, materialItemId: id, revisionId: id,
     specificationDefinitionId: { ...id, nullable: true }, approvedWorkQuantity: { type: "string" },
-    workUomId: id, unitsPerWorkUnit: { type: "string" }, packQuantity: { type: "string", nullable: true } },
+    workUomId: id, unitsPerWorkUnit: { type: "string" }, packQuantity: { type: "string", nullable: true },
+    materialUnitSnapshot: ref("MaterialDemandUnitSnapshot"), packUnitSnapshot: ref("MaterialDemandUnitSnapshot"),
+    qualityRequirements: ref("MaterialDemandQualityRequirements"), verificationPolicyVersion: { type: "integer", enum: [1] },
+    beforeDeliveryResponsibleRoles: materialVerificationRoles, afterDeliveryResponsibleRoles: materialVerificationRoles },
     [...requiredMaterialFields, "materialItemId", "revisionId", "specificationDefinitionId", "approvedWorkQuantity", "workUomId", "unitsPerWorkUnit", "packQuantity"]),
+  MaterialDemandUnitSnapshot: object(materialUnitSnapshotFields, ["id", "name", "code", "decimalScale"]),
+  MaterialDemandQualityRequirements: { type: "object", additionalProperties: false, properties: materialQualityFields },
   MaterialDemandProjection: object({ snapshots: materialSnapshotList, issues: { type: "array", items: { type: "string" } } }),
   ProcurementInHouseComponentBreakdown: object({ complete: { type: "boolean" },
     visibleComponentsOnly: { type: "boolean" },
@@ -224,7 +241,8 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       "approvedQuantity", "approvedUnit", "approvedQuoteAmountPaise"]) } }),
   ProcurementBasketPublicSubmitInput: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
     idempotencyKey: key, lines: { type: "array", minItems: 1, maxItems: 100,
-      items: object({ boqLineId: id, unitPricePaise: { ...paise, minimum: 1 }, gstBasisPoints: bps }) } }),
+      items: object({ boqLineId: id, unitPricePaise: { ...paise, minimum: 1 }, gstBasisPoints: bps,
+        materialQuotes: { type: "array", maxItems: 100, items: object({ key: digest, unitPricePaise: paise }) } }, ["boqLineId", "unitPricePaise", "gstBasisPoints"]) } }),
   ProcurementBasketBidReceipt: object({ bidId: id, submittedAt: { type: "string", format: "date-time" }, totals }),
   ProcurementBasketComparison: { type: "object", additionalProperties: true,
     required: ["enquiryId", "boqRevisionId", "boqDigest", "comparisonDigest", "rows", "averageBidNetPaise",
@@ -246,12 +264,15 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
     designerId: { ...id, nullable: true }, milestoneReviewers }, ["bidId", "advanceBasisPoints"]),
   ProcurementBasketAwardPreview: { type: "object", additionalProperties: true,
     required: ["bidId", "vendorId", "vendorName", "totals", "milestones", "requiredSlots", "budgetOverrideRequired", "designerOptions", "assignedSiteManager", "assignedDesigner", "approverBlockers"],
-    properties: { bidId: id, vendorId: id, vendorName: { type: "string" }, totals,
+    properties: { approvalRoute: {type: "string", enum: ["client", "internal"]}, clientId: {...id, nullable: true}, bidId: id, vendorId: id, vendorName: { type: "string" }, totals,
       milestones: { type: "array", items: milestone },
+      vendorInduction: { type: "object", additionalProperties: true },
+      approvalBlocker: { ...object({ code: { type: "string" }, message: { type: "string" } }), nullable: true },
       requiredSlots: { type: "array", items: { type: "string" } }, budgetOverrideRequired: { type: "boolean" },
+      assignedClient: { ...object({ id, name: { type: "string" } }), nullable: true },
       assignedSiteManager: { ...object({ id, name: { type: "string" } }), nullable: true },
       assignedDesigner: { ...object({ id, name: { type: "string" } }), nullable: true },
-      approverBlockers: { type: "array", items: object({ slot: { type: "string", enum: ["program_manager", "designer"] },
+      approverBlockers: { type: "array", items: object({ slot: { type: "string", enum: ["program_manager", "designer", "client"] },
         code: { type: "string" }, message: { type: "string" } }) },
       designerOptions: { type: "array", items: object({ id, name: { type: "string" } }) } } },
   ProcurementBasketAwardCreate: object({ expectedVersion: version, idempotencyKey: key, bidId: id,
@@ -260,20 +281,20 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       scopeType: { type: "string", enum: ["supply", "execution", "supply_and_execution"] },
       targetDate: date, deliveryLocation: { type: "string", minLength: 1, maxLength: 500 } }, ["boqLineId"]) },
     designerId: { ...id, nullable: true }, nonRecommendedReason: { type: "string", minLength: 10, maxLength: 2_000, nullable: true } },
-    ["expectedVersion", "idempotencyKey", "bidId", "advanceBasisPoints", "milestoneReviewers"]),
+    ["expectedVersion", "idempotencyKey", "bidId", "advanceBasisPoints"]),
   ProcurementBasketAwardUpdate: object({ expectedVersion: version, idempotencyKey: key,
     bidId: id, advanceBasisPoints: bps, milestoneReviewers, terms: { type: "string", minLength: 1, maxLength: 4_000 },
     lineTerms: { type: "array", maxItems: 100, items: object({ boqLineId: id,
       scopeType: { type: "string", enum: ["supply", "execution", "supply_and_execution"] },
       targetDate: date, deliveryLocation: { type: "string", minLength: 1, maxLength: 500 } }, ["boqLineId"]) },
     designerId: { ...id, nullable: true }, nonRecommendedReason: { type: "string", minLength: 10, maxLength: 2_000, nullable: true } },
-    ["expectedVersion", "idempotencyKey", "advanceBasisPoints", "milestoneReviewers"]),
+    ["expectedVersion", "idempotencyKey", "advanceBasisPoints"]),
   ProcurementBasketAwardSubmit: object({ expectedVersion: version, idempotencyKey: key,
     autoIssueOnApproval: { type: "boolean" } }),
   ProcurementBasketAwardWithdraw: object({ expectedVersion: version, idempotencyKey: key,
     reason: { type: "string", minLength: 10, maxLength: 2_000 } }),
   ProcurementBasketAwardDecision: object({ expectedVersion: version, proposalRevisionId: id, idempotencyKey: key,
-    slot: { type: "string", enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override"] },
+    slot: { type: "string", enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override", "client"] },
     decision: { type: "string", enum: ["approve", "reject"] },
     reason: { type: "string", maxLength: 2_000, nullable: true } },
     ["expectedVersion", "proposalRevisionId", "idempotencyKey", "slot", "decision"]),

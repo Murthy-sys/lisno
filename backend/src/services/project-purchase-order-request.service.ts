@@ -1,3 +1,4 @@
+import { assertSignedOrderItems } from "./material-signoff-order.service.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
@@ -165,6 +166,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
     assertRecoveredSnapshotsCurrent(recoveredSnapshots, preparation as ProjectPurchaseOrderPreparationDto);
     const lines = revision.lines as PurchaseOrderRequestLine[];
     await assertDesignRequirementsPoAllowed(String(request.projectId), lines.map(line => line.sourceLineItemKey), session);
+    await assertSignedOrderItems(String(request.projectId), lines, session, undefined, {});
     const manual = await manualOrderItems(String(request.projectId), session);
     if (manual.open.size || lines.some(line => manual.approved.has(line.procurementItemId))) throw new ApiError(409, "PURCHASE_ORDER_MANUAL_OVERLAP", "An individual purchase order now overlaps this project request.");
     const eligibleIds = (preparation.sections as Row[]).flatMap(section => (section.items as Row[]).map(item => String(item.id))).filter(id => !manual.approved.has(id));
@@ -364,6 +366,11 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
         if (vendorTerms.size !== vendorIds.size || [...vendorTerms.keys()].some(id => !vendorIds.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "Vendor terms must match the selected vendors exactly.", { vendorTerms: "Remove unmatched vendor terms." });
         for (const vendorId of [...vendorIds].sort()) await requireActiveVendor(vendorId, session);
         await assertDesignRequirementsPoAllowed(projectId, lines.map(line => line.sourceLineItemKey), session);
+        const signedMaterials = await assertSignedOrderItems(projectId, lines, session);
+        for (const line of lines) {
+          const signed = signedMaterials.get(line.procurementItemId);
+          if (signed) line.materialRequirements = [signed];
+        }
         const totals = calculatePurchaseOrderTotals(lines);
         const modeSnapshots = buildModeSnapshots(preparation as ProjectPurchaseOrderPreparationDto, lines, fields.lines, referenceAsOf);
         const sectionTotals = groupSectionTotals(lines, preparation.sections as Row[]);

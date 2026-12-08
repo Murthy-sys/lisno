@@ -1,0 +1,44 @@
+.material-signoff, .material-signoff__form, .material-signoff__item, .material-signoff__items, .material-signoff__fields, .material-signoff__admin {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+.material-signoff { margin-block: 1rem; }
+#material-signoff { scroll-margin-top: 1rem; }
+.material-signoff h2, .material-signoff h3, .material-signoff p { margin: 0; }
+.material-signoff__row { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.material-signoff__items .ui-expansion-trigger { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.material-signoff__items .ui-expansion-trigger small { display: block; }
+.material-signoff__item { padding: .85rem; }
+.material-signoff fieldset, .material-signoff__form fieldset, .material-signoff__admin fieldset { min-inline-size: 0; margin: 0; }
+.material-signoff__item > fieldset, .material-signoff__form > fieldset { display: grid; gap: 1rem; border: 0; padding: 0; }
+.material-signoff__checklist, .material-signoff__checklist-choice { border: 0; padding: 0; }
+.material-signoff .material-signoff__checklist-context { padding: .75rem .8rem 0; overflow-wrap: anywhere; }
+.material-signoff__checklist-answers { overflow-wrap: anywhere; }
+.material-signoff__checklist-answers dt { font-weight: 600; }
+.material-signoff__checklist-answers dd { margin: 0; }
+.material-signoff__checklist :is(.ui-radio, .ui-checkbox) { accent-color: var(--color-success-strong); }
+.design-signoff.ui-surface .material-signoff__checklist,
+.design-signoff.ui-surface .material-signoff__checklist-actions { --radius-control: .5rem; }
+.design-signoff.ui-surface .client-kickoff-checklist__section .material-signoff__checklist :is(.ui-control, .ui-button),
+.ui-app-shell[data-role] .design-signoff.ui-surface .material-signoff__checklist-actions .ui-button {
+  border-radius: var(--radius-control);
+}
+.design-signoff.ui-surface .client-kickoff-checklist__section .material-signoff__checklist textarea { background: var(--color-surface); }
+.material-signoff__choice { display: flex; flex-wrap: wrap; gap: .65rem 1rem; border: 0; padding: 0; }
+.material-signoff__choice legend { margin-bottom: .4rem; font-weight: 600; }
+.material-signoff__choice p { flex-basis: 100%; }
+.material-signoff__answers { margin: .75rem 0; display: grid; gap: .5rem; }
+.material-signoff__answers > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .6rem; overflow-wrap: anywhere; }
+.material-signoff__answers dd { margin: 0; }
+.material-signoff__history { display: grid; gap: .65rem; padding-inline-start: 1.25rem; }
+.material-signoff__admin .ui-expansion-panel { padding: .65rem; }
+.material-signoff__admin fieldset { display: grid; gap: .75rem; }
+.material-signoff__catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
+.material-signoff__condition { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.material-signoff__condition > .ui-field { flex: 1 0 min(100%, 12rem); }
+.material-signoff__queue { max-height: 31rem; overflow: auto; }
+@media (max-width: 600px) {
+  .material-signoff__answers > div { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+  .material-signoff__row > .ui-button { min-height: 2.5rem; }
+}

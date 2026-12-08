@@ -62,7 +62,7 @@ export function SignoffReceiptForm({ projectId, sourceDigest, payments, disabled
     return <p role="status">{payments.receiptSubmitted ? "Payment receipt submitted." : "Receipt submission is unavailable. Refresh or contact your project team."}</p>;
   }
   return <section className="signoff-evidence__payment" aria-labelledby={id}>
-    <h4 id={id}>Submit a payment</h4>
+    <h4 id={id}>Submit a payment to Lisno</h4>
     <form ref={form} className="signoff-evidence__form signoff-evidence__receipt-form" onSubmit={event => {
       event.preventDefault();
       if (busy || !selected) return;
@@ -125,7 +125,20 @@ export function DesignerSignoffReceiptStatus({ projectId }: { projectId: string 
   return canRead && !query.isError && query.data?.receiptSubmitted ? <p role="status">Payment receipt received.</p> : null;
 }
 
-export function SignoffPaymentHistory({ projectId, enabled = true, staff = false }: { projectId: string; enabled?: boolean; staff?: boolean }) {
+export function PmcEstimatedVendorAmount({ projectId }: { projectId: string }) {
+  const { authorization } = useAuth();
+  const canRead = hasFrontendPermission(authorization, "projects.signoff_payments.read");
+  const query = useSignoffPayments(projectId, canRead);
+  if (!canRead) return null;
+  if (query.isPending) return <p role="status">Loading estimated vendor amount…</p>;
+  if (query.isError) return <p role="status">Estimated direct vendor amount unavailable. <Button variant="secondary" size="compact" onClick={() => void query.refetch()}>Retry estimated amount</Button></p>;
+  const breakdown = query.data && "paymentBreakdown" in query.data ? query.data.paymentBreakdown : undefined;
+  if (!breakdown?.available) return <p role="status">Estimated direct vendor amount unavailable.</p>;
+  if (!breakdown.hasPmc) return null;
+  return <section aria-label="PMC estimated vendor amount"><dl className="signoff-evidence__totals"><div><dt>Estimated direct vendor amount</dt><dd>{amount(breakdown.pmcVendorPayablePaise)}</dd></div></dl><p>From the approved estimation. Actual payments follow each approved vendor order below.</p></section>;
+}
+
+export function SignoffPaymentHistory({ projectId, enabled = true, staff = false, lisnoCollection = false }: { projectId: string; enabled?: boolean; staff?: boolean; lisnoCollection?: boolean }) {
   const { authorization } = useAuth();
   const canRead = enabled && hasFrontendPermission(authorization, "projects.signoff_payments.read");
   const canSubmit = hasFrontendPermission(authorization, "projects.signoff_payments.submit");
@@ -139,23 +152,49 @@ export function SignoffPaymentHistory({ projectId, enabled = true, staff = false
     if (staff && query.error instanceof ApiError && [403, 404].includes(query.error.status)) return null;
     return <div role="status"><p>Payment details could not be loaded.</p><Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry payment details</Button></div>;
   }
+  const recipientKnown = data.paymentBreakdown?.hasPmc != null;
   return <section className="signoff-evidence" aria-label="Payment details">
     <h3>Payment details</h3>
+    <PaymentBreakdown data={data.paymentBreakdown} lisnoOnly={lisnoCollection} />
     <dl className="signoff-evidence__totals">
-      <div><dt>Total payable</dt><dd>{amount(data.totalPaise)}</dd></div>
-      <div><dt>Paid and verified</dt><dd>{amount(data.paidPaise)}</dd></div>
-      <div><dt>Outstanding</dt><dd>{amount(data.outstandingPaise)}</dd></div>
+      <div><dt>{recipientKnown ? "Total payable to Lisno" : "Total payable"}</dt><dd>{amount(data.totalPaise)}</dd></div>
+      <div><dt>{recipientKnown ? "Paid to Lisno and verified" : "Paid and verified"}</dt><dd>{amount(data.paidPaise)}</dd></div>
+      <div><dt>{recipientKnown ? "Outstanding to Lisno" : "Outstanding"}</dt><dd>{amount(data.outstandingPaise)}</dd></div>
     </dl>
     {!staff && canAccept && data.needsAgreement && data.sourceDigest ? <ExecutionAgreement key={data.sourceDigest}
       projectId={projectId} sourceDigest={data.sourceDigest} disabled={query.isFetching} /> : null}
     {!staff && canSubmit && data.canSubmit && data.sourceDigest ? <SignoffReceiptForm key={data.sourceDigest} projectId={projectId}
       sourceDigest={data.sourceDigest} payments={data} disabled={query.isFetching} /> : null}
-    <h4>Transaction history</h4>
+    <h4>Payments to Lisno · Transaction history</h4>
     {data.items.length ? <ul className="signoff-evidence__transactions">
       {data.items.map(receipt => <ReceiptRow key={receipt.id} projectId={projectId} receipt={receipt}
         canReview={staff && canReview && data.canReview && !query.isFetching} />)}
     </ul> : <p>No payment receipts submitted yet.</p>}
   </section>;
+}
+
+function PaymentBreakdown({ data, lisnoOnly = false }: { data: SignoffPayments["paymentBreakdown"]; lisnoOnly?: boolean }) {
+  if (!data?.available) return <p role="status">PMC / Non-PMC breakdown unavailable.</p>;
+  return <div className="signoff-evidence__breakdown">
+    <p className="signoff-evidence__breakdown-note">Based on your approved estimation.{data.hasPmc ? " Direct vendor payment requests show the approved vendor order amounts." : ""}</p>
+    {data.hasPmc ? <section aria-label="PMC payment breakdown">
+      <h4>{lisnoOnly ? "PMC fees payable to Lisno" : "PMC"}</h4>
+      <dl className="signoff-evidence__totals">
+        <div><dt>Payable to Lisno</dt><dd>{amount(data.pmcLisnoPayablePaise)}</dd></div>
+        {!lisnoOnly ? <div><dt>Payable directly to vendor</dt><dd>{amount(data.pmcVendorPayablePaise)}</dd></div> : null}
+      </dl>
+    </section> : null}
+    <section aria-label="Non-PMC payment breakdown">
+      <h4>Non-PMC</h4>
+      <dl className="signoff-evidence__totals">
+        <div><dt>Payable to Lisno</dt><dd>{amount(data.nonPmcLisnoPayablePaise)}</dd></div>
+      </dl>
+    </section>
+    {Boolean(data.roundOffPaise || data.additionalLisnoPayablePaise) ? <dl className="signoff-evidence__totals">
+      {data.roundOffPaise ? <div><dt>Approved round-off</dt><dd>{amount(data.roundOffPaise)}</dd></div> : null}
+      {data.additionalLisnoPayablePaise ? <div><dt>Approved additional amount payable to Lisno</dt><dd>{amount(data.additionalLisnoPayablePaise)}</dd></div> : null}
+    </dl> : null}
+  </div>;
 }
 
 function ExecutionAgreement({ projectId, sourceDigest, disabled }: { projectId: string; sourceDigest: string; disabled: boolean }) {

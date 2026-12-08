@@ -1,3 +1,4 @@
+import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EstimateModel } from "../src/models/Estimate.js";
@@ -39,10 +40,11 @@ async function project(id: string, subtotalPaise = 9_000, materialized = false) 
 
 async function order(projectId: string, id = "order-one", netPaise = 5_000, overrides: Record<string, unknown> = {}) {
   const revisionId = `revision-${id}`;
-  const source = { projectId, vendorId: `vendor-${id}`, estimateId: `estimate-${projectId}`, estimateVersion: 1, estimateReviewRoundId: null, tenderAwardId: `award-${id}` };
+  const source = { projectId, vendorId: `vendor-${id}`, estimateId: `issued-estimate-${id}`, estimateVersion: 1, estimateReviewRoundId: `round-${id}`, tenderAwardId: `award-${id}` };
+  await EstimateClientReviewRoundModel.collection.insertOne({ _id: `round-${id}`, projectId, estimateId: source.estimateId, estimateVersion: 1, status: "approved", decision: "approve", estimateSnapshot: { lineItems: [{ id: `source-${id}`, included: true, pricingMode: "sub_vendor" }] } } as never);
   await ProjectPurchaseOrderRevisionModel.collection.insertOne({ _id: revisionId, orderId: id, ...source, revision: 1,
     netPaise, gstPaise: netPaise / 2, totalPaise: netPaise * 1.5,
-    lines: [{ id: `line-${id}`, netPaise, gstPaise: netPaise / 2, totalPaise: netPaise * 1.5 }] } as never);
+    lines: [{ id: `line-${id}`, estimateId: source.estimateId, estimateVersion: 1, estimateReviewRoundId: source.estimateReviewRoundId, sourceLineItemKey: `source-${id}`, netPaise, gstPaise: netPaise / 2, totalPaise: netPaise * 1.5 }] } as never);
   await ProjectPurchaseOrderModel.collection.insertOne({ _id: id, ...source, status: "approved", approvedRevisionId: revisionId,
     approvedRevision: 1, approvedNetPaise: netPaise, approvedGstPaise: netPaise / 2, approvedTotalPaise: netPaise * 1.5,
     cancelledAt: null, ...overrides } as never);
@@ -239,7 +241,7 @@ describe("finance approved vendor commitments", () => {
         const previous = await ProjectPurchaseOrderRevisionModel.findById("revision-order-one").session(session).lean();
         await ProjectPurchaseOrderRevisionModel.collection.insertOne({ ...previous, _id: "approved-revision-two", revision: 2,
           netPaise: 7_000, gstPaise: 1_260, totalPaise: 8_260,
-          lines: [{ id: "line-two", netPaise: 7_000, gstPaise: 1_260, totalPaise: 8_260 }] } as never, { session });
+          lines: [{ ...previous!.lines[0], id: "line-two", netPaise: 7_000, gstPaise: 1_260, totalPaise: 8_260 }] } as never, { session });
         await ProjectPurchaseOrderModel.collection.updateOne({ _id: "order-one" }, { $set: { approvedRevisionId: "approved-revision-two",
           approvedRevision: 2, approvedNetPaise: 7_000, approvedGstPaise: 1_260, approvedTotalPaise: 8_260 } }, { session });
       });
@@ -254,4 +256,17 @@ describe("finance approved vendor commitments", () => {
     expect(after).toMatchObject({ recordedCostPaise: 3_000, commitmentBudget: { status: "ready", approvedVendorNetPaise: 7_000,
       outstandingVendorCommitmentPaise: 4_000, budgetUsedPaise: 7_000, availableBudgetPaise: 200 } });
   });
+});
+
+it("excludes immutable PMC vendor commitments from detail and unequal-project portfolio", async () => {
+  await project("project-one", 9000, true);
+  await project("project-two", 20000, true);
+  await order("project-one");
+  await order("project-two", "order-two", 15000);
+  const split = { version: 2, marginBps: 1000, vendorAmountPaise: 5000, lisnoAmountPaise: 500, estimatedValuePaise: 5500, vendorPayablePaise: 5000, lisnoPayablePaise: 500, totalPayablePaise: 5500, taxBasis: { subtotalPaise: 5500, gstPaise: 0 } };
+  await EstimateClientReviewRoundModel.collection.updateOne({ _id: "round-order-one" }, { $set: { "estimateSnapshot.lineItems.0.pricingMode": "pmc", "estimateSnapshot.lineItems.0.pmcVendorPayable": true, "estimateSnapshot.lineItems.0.pmcPaymentSplit": split } });
+  const service = createProjectFinanceService({ now: () => NOW });
+  expect((await service.getBucket(actor, "project-one")).commitmentBudget).toMatchObject({ status: "ready", approvedVendorNetPaise: 0, budgetUsedPaise: 0 });
+  expect((await service.getBucket(actor, "project-two")).commitmentBudget).toMatchObject({ status: "ready", approvedVendorNetPaise: 15000 });
+  expect((await service.listProjects(actor, { limit: 1, offset: 0 })).summary.commitmentBudget).toMatchObject({ status: "ready", approvedVendorNetPaise: 15000, budgetUsedPaise: 15000 });
 });

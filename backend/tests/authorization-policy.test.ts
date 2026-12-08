@@ -98,7 +98,10 @@ const PROJECT_FINANCE_PERMISSIONS = [
 const MATERIAL_ENGINE_ADMIN_PERMISSIONS = [
   "procurement.material_configuration.specifications.manage",
   "procurement.material_configuration.consumption.manage",
-  "procurement.material_configuration.vendor_prices.manage",
+  "procurement.material_configuration.vendor_prices.manage"
+] as const;
+
+const MATERIAL_WORKBOOK_PERMISSIONS = [
   "procurement.material_configuration.workbook.preview",
   "procurement.material_configuration.workbook.apply",
   "procurement.material_configuration.workbook.export"
@@ -240,6 +243,14 @@ describe("authorization policy", () => {
     expect(hasPermission(role, action)).toBe(false);
   });
 
+  it("grants material verification operations only to eligible project staff roles", () => {
+    for (const role of ROLE_CODES) {
+      const allowed = ["designer", "procurement", "site_manager", "super_admin"].includes(role);
+      expect(hasPermission(role, "procurement.material_verification.read"), role).toBe(allowed);
+      expect(hasPermission(role, "procurement.material_verification.record"), role).toBe(allowed);
+    }
+  });
+
   it("permits status reads for every role subject to project participant scope", () => {
     for (const role of ROLE_CODES) expect(hasPermission(role, "projects.status.read")).toBe(role !== "program_manager");
   });
@@ -249,10 +260,10 @@ describe("authorization policy", () => {
       if (role === "super_admin") continue;
       if (role === "program_manager") { expect(ROLE_PERMISSIONS[role]).toEqual([]); continue; }
       const historicalPermissions = ROLE_PERMISSIONS[role].filter(
-        (permission) =>
+        (permission) => !permission.startsWith("procurement.material_verification.") &&
           !permission.startsWith("projects.initiation_defaults.") && !permission.startsWith("projects.client_invitation.") && !permission.startsWith("estimation.requirements.") && !permission.startsWith("estimation.tiers.") && !permission.startsWith("estimation.dimensions.") && !["identity.project_invitation.accept", "estimation.review.withdraw", "estimation.preparation.release"].includes(permission) &&
           !(role === "designer" && ["estimation.lead.read", "estimation.estimate.read", "estimation.estimate.save", "estimation.estimate.submit", "estimation.estimate.send_client"].includes(permission)) &&
-          permission !== "ask_lisno.request" && !permission.startsWith("chat.") && !permission.startsWith("execution.") && !permission.startsWith("procurement.vendor_access.") &&
+          !permission.startsWith("material_signoff.") && !permission.startsWith("projects.signoff_") && permission !== "notifications.read" && !permission.startsWith("pmc.") && !permission.startsWith("vendor.payments.") && permission !== "ask_lisno.request" && !permission.startsWith("chat.") && !permission.startsWith("execution.") && !permission.startsWith("procurement.vendor_access.") &&
           permission !== "projects.design_requirements.act" &&
           permission !== "projects.status.read" &&
           !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") &&
@@ -278,7 +289,7 @@ describe("authorization policy", () => {
           !ESTIMATE_CLIENT_RESPONSE_PERMISSIONS.includes(permission as never) &&
           !PROJECT_WORKFLOW_PERMISSIONS.includes(permission as never) &&
           !PROCUREMENT_PERMISSIONS.includes(permission as never) &&
-          permission !== "procurement.material_configuration.specifications.read" &&
+          !permission.startsWith("procurement.material_configuration.") &&
           !PROJECT_FINANCE_PERMISSIONS.includes(permission as never)
       );
       if (role === "admin") {
@@ -299,9 +310,24 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(253);
-    expect(new Set(PERMISSION_CODES).size).toBe(253);
+    expect(PERMISSION_CODES).toHaveLength(285);
+    expect(new Set(PERMISSION_CODES).size).toBe(285);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
+  });
+
+  it("keeps vendor payment checks personal to vendors", () => {
+    for (const role of ROLE_CODES) {
+      for (const permission of ["vendor.payments.read", "vendor.payments.acknowledge"] as const) {
+        expect(hasPermission(role, permission)).toBe(role === "vendor" || role === "super_admin");
+      }
+    }
+    const operations = HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor/payment-checks"));
+    expect(operations).toHaveLength(3);
+    for (const operation of operations) {
+      expect(operation.operationClass).toBe("personal");
+      expect(operation.superAdminBehavior).toBe("deny_personal");
+    }
+    expect(AUDIT_ACTIONS).toContain("vendor_payment.acknowledged");
   });
 
   it("restricts custom costing requests and personal decisions to their participating roles", () => {
@@ -494,7 +520,7 @@ describe("authorization policy", () => {
   it("gives all worker trades identical identity and workflow-task permissions", () => {
     for (const role of WORKER_ROLES) {
       expect(ROLE_PERMISSIONS[role]).toEqual([
-        "projects.status.read", "chat.read", "chat.assistant.read", "chat.send", "chat.issue", "chat.read_state",
+        "projects.status.read", "notifications.read", "chat.read", "chat.assistant.read", "chat.send", "chat.issue", "chat.read_state",
         "identity.self.read",
         "identity.self.profile_photo.manage",
         // Workers share the Designer KPI over their own record.
@@ -556,7 +582,7 @@ describe("authorization policy", () => {
 
   it("grants procurement workspace, expense, and document operations only to Procurement and Super Admin", () => {
     const firstFinanceIndex = PERMISSION_CODES.indexOf("finance.bucket.read");
-    expect(PERMISSION_CODES.slice(firstFinanceIndex - 3, firstFinanceIndex)).toEqual(
+    expect(PERMISSION_CODES.slice(firstFinanceIndex - PROCUREMENT_PERMISSIONS.length, firstFinanceIndex)).toEqual(
       PROCUREMENT_PERMISSIONS
     );
     for (const role of ROLE_CODES) {
@@ -572,12 +598,15 @@ describe("authorization policy", () => {
     }
   });
 
-  it("grants the material engine's protected operations only to Super Admin", () => {
+  it("protects Super Admin operations while granting the workbook to Procurement", () => {
     for (const role of ROLE_CODES) {
       expect(hasPermission(role, "procurement.material_configuration.specifications.read"), role)
         .toBe(role === "super_admin" || role === "procurement");
       for (const permission of MATERIAL_ENGINE_ADMIN_PERMISSIONS) {
         expect(hasPermission(role, permission), `${role}: ${permission}`).toBe(role === "super_admin");
+      }
+      for (const permission of MATERIAL_WORKBOOK_PERMISSIONS) {
+        expect(hasPermission(role, permission), `${role}: ${permission}`).toBe(role === "super_admin" || role === "procurement");
       }
     }
   });
@@ -591,7 +620,7 @@ describe("authorization policy", () => {
   });
 
   it("grants all six scoped vendor-directory capabilities only to Procurement and Super Admin", () => {
-    expect(PERMISSION_CODES.slice(-(VENDOR_DIRECTORY_PERMISSIONS.length + VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length),
+    expect(PERMISSION_CODES.slice(0, -2).slice(-(VENDOR_DIRECTORY_PERMISSIONS.length + VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length),
       -(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length))).toEqual(VENDOR_DIRECTORY_PERMISSIONS);
     for (const role of ROLE_CODES) {
       for (const permission of VENDOR_DIRECTORY_PERMISSIONS) {
@@ -603,7 +632,7 @@ describe("authorization policy", () => {
     }
   });
   it("grants only Procurement and Super Admins the three vendor KPI operations", () => {
-    expect(PERMISSION_CODES.slice(-(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length), -VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_KPI_PERMISSIONS);
+    expect(PERMISSION_CODES.slice(0, -2).slice(-(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length), -VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_KPI_PERMISSIONS);
     for (const role of ROLE_CODES) for (const permission of VENDOR_KPI_PERMISSIONS)
       expect(hasPermission(role, permission), `${role} ${permission}`).toBe(role === "procurement" || role === "super_admin");
     expect(HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor-kpis/")).map(operation => [operation.key, operation.permission])).toEqual([
@@ -613,10 +642,12 @@ describe("authorization policy", () => {
     ]);
   });
   it("grants vendor induction authoring and review only to Procurement and Super Admin", () => {
-    expect(PERMISSION_CODES.slice(-VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_INDUCTION_PERMISSIONS);
+    expect(PERMISSION_CODES.slice(0, -2).slice(-VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_INDUCTION_PERMISSIONS);
     for (const role of ROLE_CODES) for (const permission of VENDOR_INDUCTION_PERMISSIONS)
       expect(hasPermission(role, permission), `${role} ${permission}`).toBe(role === "procurement" || role === "super_admin");
-    expect(HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor-inductions/"))).toHaveLength(6);
+    expect(HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor-inductions/"))).toHaveLength(8);
+    expect(HUMAN_JWT_OPERATION_LIST.find(operation => operation.key.endsWith("/submissions/:submissionId/banking"))?.permission).toBe("procurement.vendor_induction.review");
+    expect(HUMAN_JWT_OPERATION_LIST.find(operation => operation.key === "GET /procurement/vendor-inductions/:vendorId/attachments/:attachmentId")?.permission).toBe("procurement.vendor_induction.read");
   });
   it("limits project vendor suggestions to assigned manager writes and three-role reads", () => {
     for (const role of ROLE_CODES) {
@@ -668,6 +699,7 @@ describe("authorization policy", () => {
       "vendor_kpi.procurement_saved", "vendor_kpi.requested", "vendor_kpi.delivery_sent", "vendor_kpi.delivery_failed", "vendor_kpi.self_submitted",
       "vendor_induction.draft_saved", "vendor_induction.published", "vendor_induction.requested", "vendor_induction.delivery_sent",
       "vendor_induction.delivery_failed", "vendor_induction.submitted", "vendor_induction.approved",
+      "vendor_induction.rejected", "vendor_induction.banking_viewed", "vendor_induction.attachment_viewed", "vendor_induction.attachment_uploaded",
       "vendor_induction.changes_requested", "vendor_induction.reopened",
       "procurement_vendor_allocation_baseline_recorded",
       "procurement_vendor_photo_updated", "procurement_vendor_photo_removed",
@@ -698,6 +730,8 @@ describe("authorization policy", () => {
 
   it("registers only bounded AI Estimator Knowledge audit action names", () => {
     expect(AI_ESTIMATOR_KNOWLEDGE_AUDIT_ACTIONS).toEqual([
+      "ai_estimator_knowledge_material_configuration_updated",
+      "ai_estimator_knowledge_material_option_created",
       "vendor_basket_request_created",
       "vendor_basket_proposal_created",
       "vendor_basket_proposal_saved",

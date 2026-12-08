@@ -1,8 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import mongoose from "mongoose";
 
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { ChatNotificationModel } from "../src/models/ChatNotification.js";
+import { EstimateModel } from "../src/models/Estimate.js";
+import { EstimateExistingItemRevisionModel } from "../src/models/EstimateExistingItemRevision.js";
 import { ProjectAccessGrantModel } from "../src/models/ProjectAccessGrant.js";
+import { ProjectModel } from "../src/models/Project.js";
+import { ProjectChatExclusionModel } from "../src/models/ProjectChatAction.js";
+import { UserModel } from "../src/models/User.js";
 import {
   ProjectChatEventModel,
   ProjectChatMessageModel,
@@ -12,9 +18,10 @@ import {
 import type { NotificationEmail, NotificationRecord } from "../src/repositories/notifications.js";
 import { createMongoProjectChatRepository } from "../src/repositories/project-chat-mongo.js";
 import { createNotificationService } from "../src/services/notifications.service.js";
+import { recordEstimateChangeNotifications } from "../src/services/estimate-change-notifications.service.js";
 import { createProjectChatService } from "../src/services/project-chat.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
-import { CHAT_NOW, chatSend } from "./helpers/project-chat.js";
+import { CHAT_NOW, chatSend, chatUser } from "./helpers/project-chat.js";
 import { chatModels, insertChatMongoFixture } from "./helpers/project-chat-mongo.js";
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
@@ -47,6 +54,89 @@ function sentEmail(row: NotificationRecord, deliveredAt: string): NotificationEm
 }
 
 describe("chat notification Mongo transactions", () => {
+  it("notifies only assigned Sales and active Super Admins and derives each estimate alert action from its current request", async () => {
+    const f = await insertChatMongoFixture();
+    const addUser = async (id: string, role: "super_admin" | "estimator_sales", active = true) => {
+      const { id: _id, ...user } = chatUser(id, role);
+      await UserModel.create({ _id, ...user, active, ...(role === "super_admin" ? { superAdminSeat: 2 } : {}) });
+      return { ...f.actor("super"), id, role };
+    };
+    const secondAdmin = await addUser("second-super", "super_admin");
+    await addUser("inactive-super", "super_admin", false);
+    const unrelatedSales = await addUser("sales-b", "estimator_sales");
+    await ProjectModel.updateOne({ _id: "a" }, { $set: { estimationWorkflowVersion: 3, primaryDesignerId: "designer-a" } });
+    await EstimateModel.updateOne({ _id: "estimate-a" }, { $set: {
+      estimation: { workflowVersion: 3, phase: "post", status: "draft", requirementsVersion: 2,
+        preApproval: { reviewRoundId: "baseline-a", estimateVersion: 3, approvedAt: CHAT_NOW } }
+    } });
+    const sentChat = await f.service.send(f.actor("client-a"), "a", taggedMessage("sales-a", "sales-a", "sales-mention"));
+    const chatInboxRow = await ChatNotificationModel.findOne({ messageId: sentChat.id, recipientId: "sales-a" }).lean();
+    expect(chatInboxRow).toBeTruthy();
+    // Chat membership is deliberately removed without changing estimate responsibility.
+    await ProjectChatExclusionModel.create({
+      _id: "sales-chat-exclusion", projectId: "a", userId: "sales-a",
+      person: { id: "sales-a", name: "sales-a", role: "estimator_sales" }, active: true, version: 1, history: []
+    });
+
+    const recipients = { projectId: "a", salesId: "sales-a", actorId: "designer-a" };
+    const edit = { ...recipients, requestId: "edit-request", approverRole: "estimator_sales" as const, changeKind: "edit" as const };
+    const add = { ...recipients, requestId: "add-request", approverRole: "super_admin" as const, changeKind: "add" as const };
+    await mongoose.connection.transaction(async session => {
+      // Insert only the request fields consumed by the reviewer eligibility check.
+      await EstimateExistingItemRevisionModel.collection.insertMany([edit, add].map(request => ({
+        _id: request.requestId as never, projectId: "a", estimateId: "estimate-a", designerId: "designer-a", salesId: "sales-a",
+        approverRole: request.approverRole, status: "pending", estimateVersion: 4, baselineRoundId: "baseline-a",
+        baselineVersion: 3, requirementsVersion: 2
+      })), { session });
+      await recordEstimateChangeNotifications(edit, session);
+      await recordEstimateChangeNotifications(edit, session);
+      await recordEstimateChangeNotifications(add, session);
+    });
+    await expect(mongoose.connection.transaction(async session => {
+      await recordEstimateChangeNotifications({ ...add, requestId: "rolled-back" }, session);
+      throw new Error("request transaction rolled back");
+    })).rejects.toThrow("request transaction rolled back");
+
+    const notifications = createNotificationService({ repository: f.chatRepository, clock: f.clock });
+    const query = { limit: 20, offset: 0 };
+    const sales = f.actor("sales-a");
+    const salesPage = await notifications.list(sales, query);
+    expect(salesPage).toMatchObject({ unreadCount: 2, pagination: { total: 2 } });
+    const secondPage = await notifications.list(sales, { limit: 1, offset: 1 });
+    expect(secondPage).toMatchObject({ unreadCount: 2, pagination: { total: 2, hasMore: false },
+      items: [{ id: salesPage.items[1]!.id }] });
+    const salesEdit = salesPage.items.find(row => row.messageId === edit.requestId)!;
+    expect(salesEdit).toMatchObject({ type: "estimate.change.requested", actor: { id: "designer-a", name: "Designer A" },
+      estimateChange: { requestId: edit.requestId, approverRole: "estimator_sales", changeKind: "edit", actionable: true } });
+    expect(salesEdit).not.toHaveProperty("estimateChangeRecipientRole");
+    expect(salesPage.items.find(row => row.messageId === add.requestId)?.estimateChange?.actionable).toBe(false);
+    for (const admin of [f.actor("super"), secondAdmin]) {
+      const page = await notifications.list(admin, query);
+      expect(page.items.find(row => row.messageId === edit.requestId)?.estimateChange?.actionable).toBe(false);
+      expect(page.items.find(row => row.messageId === add.requestId)?.estimateChange).toEqual({
+        requestId: add.requestId, changeKind: "add", approverRole: "super_admin", actionable: true
+      });
+    }
+    expect((await notifications.list(unrelatedSales, query)).items).toEqual([]);
+    await expect(notifications.read(f.actor("super"), salesEdit.id)).rejects.toMatchObject({ status: 404 });
+    await expect(notifications.read(sales, String(chatInboxRow!._id))).rejects.toMatchObject({ status: 404 });
+    const savedAlerts = await ChatNotificationModel.find({ type: "estimate.change.requested" }).sort({ recipientId: 1 }).lean();
+    expect(savedAlerts.map(row => row.recipientId)).toEqual(["sales-a", "sales-a", "second-super", "second-super", "super", "super"]);
+    expect(savedAlerts.every(row => row.email.status === "disabled")).toBe(true);
+
+    await EstimateExistingItemRevisionModel.updateOne({ _id: edit.requestId }, { $set: { status: "returned" } });
+    expect(await notifications.read(sales, salesEdit.id)).toMatchObject({ readAt: CHAT_NOW, estimateChange: { actionable: false } });
+    await notifications.deliver(sales, page => {
+      expect(page).toMatchObject({ unreadCount: 1 });
+      expect(page.items.find(row => row.id === salesEdit.id)?.estimateChange?.actionable).toBe(false);
+    });
+
+    await ProjectModel.updateOne({ _id: "a" }, { $set: { assignedEstimatorId: "sales-b" } });
+    expect(await notifications.list(sales, query)).toMatchObject({ unreadCount: 0, pagination: { total: 0 }, items: [] });
+    await expect(notifications.read(sales, salesEdit.id)).rejects.toMatchObject({ status: 404 });
+    expect((await notifications.list(f.actor("super"), query)).items.find(row => row.messageId === add.requestId)?.estimateChange?.actionable).toBe(false);
+  }, 30_000);
+
   it("deduplicates concurrent sends and repeated tags, and enforces the recipient/message index", async () => {
     const f = await insertChatMongoFixture();
     const second = createProjectChatService({

@@ -9,12 +9,12 @@ export const WORK_ORDER_VENDOR_INDUCTION_REQUIRED = "WORK_ORDER_VENDOR_INDUCTION
 export interface WorkOrderVendorInduction {
   vendorId: string;
   vendorName: string;
-  status: "awaiting_vendor" | "submitted" | "approved" | "reopened" | "changes_requested" | "unavailable";
+  status: "awaiting_vendor" | "submitted" | "approved" | "reopened" | "changes_requested" | "rejected" | "unavailable";
   submittedAt: string | null;
   reviewedAt: string | null;
 }
 
-interface VendorInductionProof {
+export interface VendorInductionProof {
   vendorId: string;
   submissionId: string;
   reviewId: string;
@@ -58,7 +58,7 @@ async function resolveWorkOrderVendorInduction(vendorId: string, vendorName: str
   if (review.vendorType !== vendorType || !(review.reviewedAt instanceof Date) ||
     !Number.isFinite(review.reviewedAt.getTime()) || review.reviewedAt < submission.submittedAt) return { view };
   view.reviewedAt = review.reviewedAt.toISOString();
-  if (review.decision === "reopened" || review.decision === "changes_requested") {
+  if (review.decision === "reopened" || review.decision === "changes_requested" || review.decision === "rejected") {
     view.status = review.decision;
     return { view };
   }
@@ -115,4 +115,20 @@ export async function vendorInductionApprovals(
     result.set(String(vendor._id), !!row && row.decision === "approved" && row.vendorType === vendor.procurementProfile?.vendorType);
   }
   return result;
+}
+
+/** The award gate uses the same vendor write fence as induction review/reopen and issuance. */
+export const VENDOR_AWARD_INDUCTION_REQUIRED = "VENDOR_AWARD_INDUCTION_REQUIRED";
+export function vendorAwardInductionBlocker(vendor: Pick<WorkOrderVendorInduction, "vendorName">): string {
+  return `Complete vendor induction and Procurement verification for ${vendor.vendorName} before award approval.`;
+}
+export async function fenceAndRequireAwardVendorInduction(vendorId: string, vendorName: string,
+  session: ClientSession): Promise<VendorInductionProof> {
+  try {
+    return await fenceAndRequireWorkOrderVendorInduction(vendorId, vendorName, session);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== WORK_ORDER_VENDOR_INDUCTION_REQUIRED) throw error;
+    throw new ApiError(409, VENDOR_AWARD_INDUCTION_REQUIRED,
+      vendorAwardInductionBlocker({ vendorName }));
+  }
 }

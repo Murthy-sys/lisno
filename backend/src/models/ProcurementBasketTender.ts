@@ -120,6 +120,7 @@ whatsAppAccessSchema.index({ invitationId: 1, requestedAt: -1 });
 export const ProcurementBasketWhatsAppAccessModel = models.ProcurementBasketWhatsAppAccess ?? model("ProcurementBasketWhatsAppAccess", whatsAppAccessSchema);
 
 const bidLineSchema = new Schema({ boqLineId: requiredId, unitPricePaise: positivePaise, gstBasisPoints: basisPoints,
+  materialQuotes: { type: [{ _id: false, key: requiredId, unitPricePaise: nonnegativePaise }], default: undefined },
   netPaise: positivePaise, gstPaise: nonnegativePaise, totalPaise: positivePaise }, { _id: false, strict: "throw" });
 const totalSchema = new Schema({ netPaise: positivePaise, gstPaise: nonnegativePaise, totalPaise: positivePaise }, { _id: false, strict: "throw" });
 const bidSchema = new Schema({
@@ -197,7 +198,9 @@ const proposalSchema = new Schema({
     validate: (value: unknown[] | undefined) => value === undefined || value.length <= 100 },
   advanceBasisPoints: basisPoints,
   milestones: { type: [milestoneSchema], required: true, validate: (value: unknown[]) => value.length === 5 },
-  requiredSlots: { type: [{ type: String, enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override"] }], required: true },
+  approvalRoute: { type: String, enum: ["internal", "client"], default: undefined },
+  clientId: { type: String, default: undefined },
+  requiredSlots: { type: [{ type: String, enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override", "client"] }], required: true },
   budgetOverrideRequired: { type: Boolean, required: true },
   programManagerId: { type: String, default: null }, designerId: { type: String, default: null },
   proposalDigest: { type: String, required: true, match: /^[a-f0-9]{64}$/u },
@@ -213,9 +216,10 @@ proposalSchema.index({ awardId: 1, withdrawalIdempotencyKey: 1 }, { unique: true
 export const ProcurementBasketAwardRevisionModel = models.ProcurementBasketAwardRevision ?? model("ProcurementBasketAwardRevision", proposalSchema);
 
 const approvalSchema = new Schema({ _id: requiredId, awardId: requiredId, proposalRevisionId: requiredId,
-  projectId: requiredId, slot: { type: String, required: true, enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override"] },
+  projectId: requiredId, slot: { type: String, required: true, enum: ["program_manager", "designer", "procurement", "finance_head", "budget_override", "client"] },
   actorId: requiredId, decision: { type: String, required: true, enum: ["approve", "reject"] },
   reason: { type: String, default: null, maxlength: 2_000 }, proposalDigest: { type: String, required: true, match: /^[a-f0-9]{64}$/u },
+  inductionProof: { type: new Schema({ vendorId: requiredId, submissionId: requiredId, reviewId: requiredId }, { _id: false, strict: "throw" }), default: undefined, immutable: true },
   decidedAt: { type: Date, required: true }, idempotencyKey: requiredId
 }, { collection: "procurementBasketAwardApprovals", strict: "throw", versionKey: false, timestamps: false });
 approvalSchema.index({ awardId: 1, proposalRevisionId: 1, slot: 1 }, { unique: true });

@@ -1,5 +1,7 @@
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
+import { readSharedEstimateWithoutDesignerDraft } from "./estimate-designer-draft-visibility.js";
+import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
 import { z } from "zod";
 import { KNOWLEDGE_MODE_TIERS, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { ESTIMATE_PRICING_MODES } from "../domain/estimate-mode-pricing.js";
@@ -106,8 +108,10 @@ async function compare(actor: PublicUser, estimate: Row | null, project: Row | n
           try {
             const scoped = { ...prior, quantity, dimensions: requested.dimensions ?? prior.dimensions,
               selectedInHouseComponentIds: requested.selectedInHouseComponentIds ?? prior.selectedInHouseComponentIds };
-            const pricing = await customCostPricingContext(String(estimate._id), scoped, source);
-            const approved = await approvedCustomCostSelling(String(estimate._id), scoped, pricing);
+            const estimateId = String(estimate._id);
+            const approved = revisionCustomApprovalId(scoped)
+              ? await approvedRevisionCustomSelling(estimateId, scoped, source)
+              : await approvedCustomCostSelling(estimateId, scoped, await customCostPricingContext(estimateId, scoped, source));
             if (approved) { ratePaise = approved.ratePaise; amountPaise = approved.amountPaise; unavailableReason = null; }
           } catch (error) { if (!(error instanceof ApiError)) throw error; }
         }
@@ -149,7 +153,7 @@ export async function compareProjectEstimateTiers(actor: PublicUser, projectId: 
 export async function compareLeadEstimateTiers(actor: PublicUser, leadId: string, command: unknown, leads: LeadService) {
   const input = estimateTierComparisonSchema.parse(command);
   const lead = await leads.get(actor, leadId);
-  const estimate = await EstimateModel.findOne({ leadId }).lean() as Row | null;
+  const estimate = await EstimateModel.findOne({ leadId }).select("+designerDraftContext").lean() as Row | null;
   if (estimate) {
     if (!canStaffEditEstimate(actor, estimate)) return missing();
     await requireEstimateStaffActor(actor.id, estimate, undefined, actor.role);
@@ -158,7 +162,8 @@ export async function compareLeadEstimateTiers(actor: PublicUser, leadId: string
     if (!current || actor.role !== "estimator_sales" || lead.ownerId !== actor.id) return missing();
   }
   const project = estimate?.projectId ? await ProjectModel.findById(estimate.projectId).lean() as Row | null : null;
-  return compare(actor, estimate, project, input, false);
+  const sharedEstimate = estimate ? await readSharedEstimateWithoutDesignerDraft(estimate) : null;
+  return compare(actor, sharedEstimate, project, input, false);
 }
 
 function drawComparisonCommercial(pdf: ComparisonPdf, comparison: EstimateTierComparison): void {

@@ -23,6 +23,10 @@ function harness() {
       representativeName: "Synthetic representative", representativePosition: "Owner" },
       questionnaire: { id: "q1", version: 1, vendorType: "execution", questions: [question], publishedAt: "2026-09-28T00:00:00.000Z" },
       changeNote: null, expiresAt: "2026-09-29T00:00:00.000Z" })),
+    upload: vi.fn(async () => ({id:"induction-file-a",questionId:"pan_card",filename:"proof.png",mimeType:"image/png",sizeBytes:8})),
+    download:vi.fn(async()=>({data:Buffer.from("proof"),filename:"proof.pdf",mimeType:"application/pdf"})),
+    downloadPublic:vi.fn(async()=>({data:Buffer.from("proof"),filename:"proof.pdf",mimeType:"application/pdf"})),
+    reveal:vi.fn(async()=>({accountNumber:"000012345678"})),
     submit: vi.fn(async () => ({ submittedAt: "2026-09-28T00:00:00.000Z" })) } as unknown as VendorInductionService;
   const auth = { authenticate: vi.fn(async (role: string) => ({ ...actor, role })) } as unknown as AuthService;
   const publicHeaders: unknown[] = [];
@@ -75,4 +79,35 @@ describe("Vendor induction HTTP boundary", () => {
     await request(app).post("/api/v1/vendor-induction/submit").send({ token: "synthetic-token", idempotencyKey: "submit-001", answers: [], procurementApproved: true }).expect(400);
     expect(service.saveDraft).not.toHaveBeenCalled(); expect(service.submit).not.toHaveBeenCalled();
   });
+});
+
+
+describe("induction documents and secure banking HTTP boundary",()=>{
+ it("requires staff authorization for documents and banking reveal",async()=>{
+  const {app,service}=harness();
+  for(const role of ["client","vendor","designer","finance_head"]) {
+   await request(app).get(`${path}/attachments/attachment-a`).set("Authorization",`Bearer ${role}`).expect(403);
+   await request(app).post(`${path}/submissions/submission-a/banking`).set("Authorization",`Bearer ${role}`).send({}).expect(403);
+  }
+  expect(service.download).not.toHaveBeenCalled();expect(service.reveal).not.toHaveBeenCalled();
+  const file=await request(app).get(`${path}/attachments/attachment-a`).set("Authorization","Bearer procurement").expect(200);
+  expect(file.headers["cache-control"]).toBe("private, no-store");expect(file.headers["x-content-type-options"]).toBe("nosniff");
+  const banking=await request(app).post(`${path}/submissions/submission-a/banking`).set("Authorization","Bearer procurement").send({}).expect(200);
+  expect(banking.headers["cache-control"]).toBe("private, no-store");
+ });
+ it("rejects forged uploads before storage and strips credentials from token downloads",async()=>{
+  const {app,service,publicHeaders}=harness();
+  await request(app).post("/api/v1/vendor-induction/attachments").field("token","synthetic-token").field("questionId","pan_card").attach("file",Buffer.from("not a real PDF"),{filename:"proof.pdf",contentType:"application/pdf"}).expect(415);
+  expect(service.upload).not.toHaveBeenCalled();
+  const download=await request(app).post("/api/v1/vendor-induction/attachments/attachment-a/download").set("Authorization","Bearer forged").set("Cookie","forged=value").send({token:"synthetic-token"}).expect(200);
+  expect(download.headers["cache-control"]).toBe("no-store");expect(publicHeaders.at(-1)).toEqual({authorization:undefined,cookie:undefined});
+ });
+ it("accepts standard requests and typed verification but rejects forged public verification",async()=>{
+  const {app,service}=harness();
+  const input={expectedRequestVersion:null,idempotencyKey:"standard-request-001",useStandardChecklist:true};
+  await request(app).post(`${path}/requests`).set("Authorization","Bearer procurement").send(input).expect(200);
+  expect(service.request).toHaveBeenCalledWith(actor,"vendor-a",input);
+  await request(app).post("/api/v1/vendor-induction/submit").send({token:"synthetic-token",idempotencyKey:"submit-001",answers:[],verification:{pan:"verified"}}).expect(400);
+  expect(service.submit).not.toHaveBeenCalled();
+ });
 });

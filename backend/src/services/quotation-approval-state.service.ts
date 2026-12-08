@@ -1,4 +1,5 @@
 import { validSalesRevisionSubmitter } from "./sales-estimate-revision.service.js";
+import { validExistingRevisionSubmitter } from "./estimate-existing-item-revision.service.js";
 import { estimatePmcPaymentsAreValid } from "../domain/estimate-pmc-payment-split.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
 import type mongoose from "mongoose";
@@ -185,7 +186,9 @@ function validPendingRound(round: Row | undefined, estimate: Row, project: Quota
     String(round.estimateId) === String(estimate._id ?? estimate.id) && String(round.projectId) === String(estimate.projectId) &&
     Number(round.estimateVersion) === Number(estimate.version) && round.workflowVersion === 3 && round.phase === "post" && round.status === "pending" &&
     round.decision === null && round.decisionSource == null && round.decidedById == null && round.decidedAt == null && round.salesApproval == null &&
-    (round.salesRevisionRequest ? validSalesRevisionSubmitter(round, estimate, project) : validPendingPostSubmitter(round, project.primaryDesignerId)) && Number(round.requirementsVersion) === lifecycle.requirementsVersion &&
+    (round.existingItemRevisionEvidence ? validExistingRevisionSubmitter(round, estimate, project)
+      : round.salesRevisionRequest ? validSalesRevisionSubmitter(round, estimate, project)
+      : validPendingPostSubmitter(round, project.primaryDesignerId)) && Number(round.requirementsVersion) === lifecycle.requirementsVersion &&
     Number(round.pricedRevision) === lifecycle.pricedRevision && Number(round.designScopeRevision) === lifecycle.designScopeRevision &&
     validRoundSource(round) && roundMatchesCurrentContent(round, estimate));
 }
@@ -277,8 +280,7 @@ export function resolveQuotationApprovalFromRounds(estimate: Row, rounds: readon
   return revisionState(lifecycle);
 }
 
-export async function resolveCurrentQuotationApproval(estimate: Row, session?: mongoose.ClientSession): Promise<QuotationApprovalResolution> {
-  if (!isQuotationEstimate(estimate)) return sourceIssue();
+async function readQuotationApprovalEvidence(estimate: Row, session?: mongoose.ClientSession) {
   const ids = [estimate.estimation.preApproval?.reviewRoundId, estimate.estimation.finalApproval?.reviewRoundId,
     estimate.estimation.pendingReviewRoundId].filter((value): value is string => typeof value === "string" && value.length > 0);
   const query = EstimateClientReviewRoundModel.find({ _id: { $in: ids }, estimateId: estimate._id ?? estimate.id,
@@ -295,7 +297,7 @@ export async function resolveCurrentQuotationApproval(estimate: Row, session?: m
     .select("reviewRoundId estimateId uploadedById uploadedAt originalFilename mimeType byteSize sha256 +storageReference");
   if (session) proofQuery.session(session);
   const proofs = adminRoundIds.length ? await proofQuery.lean() : [];
-  if (!project) return sourceIssue();
+  if (!project) return null;
   const enriched = rounds.map(round => {
     const matching = proofs.filter(proof => String(proof.reviewRoundId) === String(round._id));
     const proof = matching.length === 1 ? matching[0] : null;
@@ -306,11 +308,43 @@ export async function resolveCurrentQuotationApproval(estimate: Row, session?: m
       Number.isSafeInteger(proof.byteSize) && proof.byteSize > 0 && /^[a-f0-9]{64}$/.test(String(proof.sha256)));
     return { ...round, proofValid };
   });
-  return resolveQuotationApprovalFromRounds(estimate, enriched, {
+  return { rounds: enriched, context: {
     clientId: project.clientId == null ? null : String(project.clientId),
     primaryDesignerId: project.primaryDesignerId == null ? null : String(project.primaryDesignerId),
     assignedEstimatorId: project.assignedEstimatorId ?? null
-  });
+  } };
+}
+
+export async function resolveCurrentQuotationApproval(estimate: Row, session?: mongoose.ClientSession): Promise<QuotationApprovalResolution> {
+  if (!isQuotationEstimate(estimate)) return sourceIssue();
+  const evidence = await readQuotationApprovalEvidence(estimate, session);
+  return evidence ? resolveQuotationApprovalFromRounds(estimate, evidence.rounds, evidence.context) : sourceIssue();
+}
+
+/** A candidate for paid and outstanding projections still needs verified approval evidence. */
+export const approvedMoneyEstimateFilter = {
+  $or: [
+    { status: "client_approved" },
+    { status: { $in: ["draft", "sent_to_client", "client_changes_requested", "designer_changes_requested"] },
+      "estimation.workflowVersion": 3, "estimation.phase": "post", "estimation.preApproval.reviewRoundId": { $type: "string" } }
+  ]
+};
+
+/** Commercial reads retain the verified prior payable while its replacement awaits Client approval. */
+export async function resolveQuotationPaymentApproval(estimate: Row, session?: mongoose.ClientSession): Promise<{
+  resolution: QuotationApprovalResolution;
+  approval: Pick<CurrentQuotationApproval, "reviewRoundId" | "estimateVersion"> | null;
+}> {
+  if (!isQuotationEstimate(estimate)) return { resolution: sourceIssue(), approval: null };
+  const evidence = await readQuotationApprovalEvidence(estimate, session);
+  if (!evidence) return { resolution: sourceIssue(), approval: null };
+  const resolution = resolveQuotationApprovalFromRounds(estimate, evidence.rounds, evidence.context);
+  const reference = estimate.estimation.finalApproval ?? estimate.estimation.preApproval;
+  if (resolution.quotationApprovalState === "source_issue" || !reference) return { resolution, approval: null };
+  const round = evidence.rounds.find(candidate => candidate._id === reference.reviewRoundId &&
+    typeof estimate.leadId === "string" && estimate.leadId.length > 0 && candidate.leadId === estimate.leadId);
+  if (!round) return { resolution: sourceIssue(), approval: null };
+  return { resolution, approval: { reviewRoundId: reference.reviewRoundId, estimateVersion: reference.estimateVersion } };
 }
 
 /** Return stable working-copy identities absent from the validated approved scope, including draft exclusions that can be re-added. */

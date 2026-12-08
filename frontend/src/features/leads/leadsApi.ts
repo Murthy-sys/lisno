@@ -141,7 +141,60 @@ export interface EstimateDraftInput {
   lineItems: EstimateLineInput[];
 }
 export interface EstimateDraftSaveInput extends EstimateDraftInput {
+  designerAdditionPreview?: true;
+  designerAdditionProposalDigest?: string;
   designerDraftContext?: { mode: "add" | "edit"; reason: string; line: { roomId: string; mainLineId: string } | { lineId: string } };
+  designerDraftSubmission?: { id: string; expectedDraftVersion: number; requestId: string };
+  existingItemRevision?: {
+    action: "preview" | "submit";
+    lineId: string;
+    reason: string;
+    proposalDigest?: string;
+    proposedCustomUnitRatePaise?: number;
+  };
+}
+export type DesignerDraftInput = Omit<EstimateDraftSaveInput, "designerDraftSubmission" | "existingItemRevision" | "designerAdditionPreview" | "designerAdditionProposalDigest">;
+export interface DesignerPrivateDraft {
+  id: string;
+  projectId: string;
+  estimateId: string;
+  version: number;
+  sourceVersion: number;
+  mode: "add" | "edit";
+  reason: string;
+  input: DesignerDraftInput | null;
+  stale: boolean;
+  updatedAt: string;
+  legacyRecoveryRequired?: boolean;
+  legacyRecoveryItem?: { lineId: string; name: string; quantity: number; unit: string };
+}
+export interface ExistingItemRevisionAmounts {
+  originalLinePaise: number;
+  proposedLinePaise: number;
+  originalSubtotalPaise: number;
+  proposedSubtotalPaise: number;
+  originalTotalPaise?: number;
+  proposedTotalPaise?: number;
+  approverRole: "estimator_sales" | "super_admin";
+}
+export interface ExistingItemRevision extends ExistingItemRevisionAmounts {
+  id?: string;
+  changeKind?: "add" | "edit";
+  projectId: string;
+  estimateId: string;
+  lineId: string;
+  status: "preview" | "pending" | "returned" | "approved" | "awaiting_client" | "client_approved" | "client_changes_requested" | "stale";
+  reason: string;
+  expectedVersion: number;
+  reviewerNote?: string;
+  proposalDigest?: string;
+  changes?: Array<{ label: string; approved: string; proposed: string }>;
+}
+export interface ExistingItemRevisionTask extends ExistingItemRevision {
+  id: string;
+  projectName: string;
+  itemName: string;
+  leadId: string;
 }
 export type EstimateStatus = "draft" | "pending_manager_assignment" | "pending_designer_approval" | "designer_changes_requested" | "ready_for_client" | "sent_to_client" | "client_changes_requested" | "client_approved";
 export interface EstimationLifecycle {
@@ -167,10 +220,25 @@ export interface EstimateDraft extends Omit<EstimateDraftInput, "lineItems"> {
   currentFurnitureVisitQuote?: { sourceReviewRoundId: string; estimateVersion: number; snapshot: EstimateClientReviewSnapshot };
   designerRemovableLineIds?: string[];
   salesRevisionRequest?: { lineId: string; reason: string };
+  existingItemRevision?: ExistingItemRevision;
+  existingItemRevisionBaseline?: { lineItems: EstimateLine[] };
+  existingItemRevisionInventory?: { lineItems: EstimateLine[] };
   designerDraftContext?: { mode: "add" | "edit"; reason: string; lineId: string };
   pmcPaymentSummary?: EstimatePmcPaymentSummary;
   readonly projectNumber?: string | null;
-  capabilities?: { canUnlockQuotation: boolean; canPublishQuotation?: boolean; canPrepareQuotationSubmission?: boolean; canChangePricingMode?: boolean; canRequestSalesEstimateRevision?: boolean; canSaveEstimateDraft?: boolean };
+  capabilities?: {
+    canUnlockQuotation: boolean;
+    canPublishQuotation?: boolean;
+    canPrepareQuotationSubmission?: boolean;
+    canChangePricingMode?: boolean;
+    canRequestSalesEstimateRevision?: boolean;
+    canRequestExistingItemRevision?: boolean;
+    canSaveEstimateDraft?: boolean;
+    canRequestDesignerAdditionApproval?: boolean;
+    canPreviewCostedDesignerAddition?: boolean;
+    designerAdditionCostingPending?: boolean;
+    designerAdditionLineId?: string;
+  };
   id: string;
   version?: number;
   lineItems: EstimateLine[];
@@ -203,13 +271,30 @@ export interface SavedEstimate extends EstimateDraft {
   lead: Pick<Lead, "id" | "projectNumber" | "clientName" | "clientEmail" | "clientMobile" | "projectName" | "propertyType" | "location"> | null;
 }
 export const getLeadEstimate = (id: string) => apiClient.get<EstimateDraft | null>(`/leads/${encodeURIComponent(id)}/estimate`);
+const designerDraftPath = (id: string) => `/leads/${encodeURIComponent(id)}/estimate/designer-draft`;
+export const designerDraftKey = (actorId: string, sessionId: string | undefined, leadId: string, projectId?: string, estimateId?: string, mode?: DesignerPrivateDraft["mode"]) =>
+  ["designer-estimate-draft", actorId, sessionId, leadId, projectId, estimateId, mode] as const;
+export const getDesignerDraft = (id: string, mode: DesignerPrivateDraft["mode"], signal?: AbortSignal) =>
+  apiClient.get<DesignerPrivateDraft | null>(`${designerDraftPath(id)}?mode=${mode}`, { signal, showGlobalLoader: false });
+export const saveDesignerDraft = (id: string, input: {
+  expectedDraftVersion: number | null; sourceVersion: number;
+  mode: DesignerPrivateDraft["mode"]; reason: string; input: DesignerDraftInput;
+}) => apiClient.put<DesignerPrivateDraft>(designerDraftPath(id), input);
+export const discardDesignerDraft = (id: string, mode: DesignerPrivateDraft["mode"], expectedDraftVersion: number) =>
+  apiClient.delete<null>(designerDraftPath(id), { mode, expectedDraftVersion });
 export const requestSalesEstimateRevision = (id: string, input: { expectedVersion: number; lineId: string; reason: string }) =>
   apiClient.post<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/sales-revision-request`, input);
 export const withdrawSalesEstimateRevision = (id: string, expectedVersion: number) =>
   apiClient.delete<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/sales-revision-request`, { expectedVersion });
 export const getSavedEstimates = () => apiClient.get<SavedEstimate[]>("/estimates");
 export const saveLeadEstimate = (id: string, input: EstimateDraftSaveInput) => apiClient.put<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate`, input);
+export const estimateRevisionApprovalKey = ["estimate-revision-approvals"] as const;
+export const getEstimateRevisionApprovals = () => apiClient.get<ExistingItemRevisionTask[]>("/estimate-revision-approvals", { showGlobalLoader: false });
+export const decideEstimateRevision = (id: string, input: { expectedVersion: number; decision: "approve" | "return"; note: string }) =>
+  apiClient.post<ExistingItemRevision>(`/estimate-revision-approvals/${encodeURIComponent(id)}/decision`, input);
 export const submitLeadEstimate = (id: string, expectedVersion?: number, approveSales = false, revisionReason?: string) => apiClient.post<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/submit`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}), ...(revisionReason ? { revisionReason } : {}) });
+export const requestCostedDesignerAdditionApproval = (id: string, expectedVersion: number, command: { designerAdditionPreview: true } | { designerAdditionProposalDigest: string }) =>
+  apiClient.post<EstimateDraft>(`/leads/${encodeURIComponent(id)}/estimate/submit`, { expectedVersion, ...command });
 export const sendEstimateToClient = (estimateId: string, expectedVersion?: number, approveSales = false, revisionReason?: string) => apiClient.post<EstimateDraft>(`/estimates/${encodeURIComponent(estimateId)}/send-client`, { ...(expectedVersion === undefined ? {} : { expectedVersion }), ...(approveSales ? { approveSales: true } : {}), ...(revisionReason ? { revisionReason } : {}) });
 export const retryEstimateClientEmail = (
   estimateId: string,

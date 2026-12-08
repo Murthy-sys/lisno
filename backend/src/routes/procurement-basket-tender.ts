@@ -1,7 +1,7 @@
 import { procurementBasketReconciliationSchema } from "../services/procurement-basket-reconciliation.service.js";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import { procurementBasketAwardCreateSchema, procurementBasketAwardDecisionSchema, procurementBasketAwardPreviewSchema,
+import { procurementBasketClientAwardDecisionSchema, procurementBasketAwardCreateSchema, procurementBasketAwardDecisionSchema, procurementBasketAwardPreviewSchema,
   procurementBasketAwardSubmitSchema, procurementBasketAwardUpdateSchema,
   procurementBasketAwardWithdrawSchema, procurementBasketCounterofferSchema,
   procurementBasketDispatchSchema, procurementBasketEnquiryCreateSchema, procurementBasketEnquiryUpdateSchema,
@@ -167,6 +167,20 @@ export function createProcurementBasketTenderRouter(auth: AuthService, basket: P
     validateBody(issueSchema), async (request, response, next) => {
       try { response.json({ data: await issue.issue(request.authenticatedUser!, String(request.params.projectId),
         String(request.params.basketId), String(request.params.enquiryId), String(request.params.awardId), request.body) }); }
+      catch (error) { next(error); }
+    });
+  router.get("/client/projects/:projectId/pmc-awards", authenticate(auth),
+    requireOperation("GET /client/projects/:projectId/pmc-awards"), privatePolicy,
+    async (request, response, next) => { try { response.json({ data: await award.clientList(request.authenticatedUser!, String(request.params.projectId)) }); }
+      catch (error) { next(error); } });
+  router.get("/client/projects/:projectId/pmc-awards/:awardId", authenticate(auth),
+    requireOperation("GET /client/projects/:projectId/pmc-awards/:awardId"), privatePolicy,
+    async (request, response, next) => { try { response.json({ data: await award.clientDetail(request.authenticatedUser!, String(request.params.projectId), String(request.params.awardId)) }); }
+      catch (error) { next(error); } });
+  router.post("/client/projects/:projectId/pmc-awards/:awardId/decision", authenticate(auth),
+    requireOperation("POST /client/projects/:projectId/pmc-awards/:awardId/decision"), privatePolicy,
+    validateBody(procurementBasketClientAwardDecisionSchema), async (request, response, next) => {
+      try { response.json({ data: await award.clientDecide(request.authenticatedUser!, String(request.params.projectId), String(request.params.awardId), request.body) }); }
       catch (error) { next(error); }
     });
   router.get("/work-order-approvals", authenticate(auth), requireOperation("GET /work-order-approvals"), privatePolicy,

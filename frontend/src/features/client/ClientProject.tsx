@@ -1,3 +1,4 @@
+import { ClientPaymentPanels } from "./ClientPaymentPanels";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -27,7 +28,6 @@ import { ClientProjectPhasePanel } from "./ClientProjectPhasePanel";
 import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 import { useDesignWorkflowQuery } from "../workflow/useDesignWorkflowQuery";
 import { ClientDesignSignoffSection, useClientDesignSignoff } from "../workflow/ClientDesignSignoffSection";
-import { SignoffPaymentHistory } from "../workflow/SignoffPaymentPanel";
 import "./clientWorkflow.css";
 
 export function ClientProject() {
@@ -98,7 +98,7 @@ function ProjectContent() {
     {versionsQuery.isError ? <div className="client-project-secondary-state" role="status"><p>Approved documents could not be {versions.length ? "refreshed. Saved documents are available below." : "loaded."}</p><button className="secondary-button" type="button" disabled={versionsQuery.isFetching} onClick={() => void versionsQuery.refetch()}>Retry approved documents</button></div> : null}
     {versions.length ? <ApprovedDocuments key={`documents-${projectId}`} versions={versions} /> : null}
     </ClientProjectPhasePanel>
-    <ClientProjectPhasePanel key={`execution-phase-${projectId}`} title="Execution" enabled={initialApproved} revealKey={signedOff ? projectId : undefined}>
+    <ClientProjectPhasePanel key={`execution-phase-${projectId}`} title="Execution" enabled={initialApproved} revealKey={["#pmc-payments", "#pmc-awards"].includes(location.hash) ? location.key : signedOff ? projectId : undefined}>
       {initialApproved ? <><section aria-labelledby="client-work-progress-title">
         <h3 id="client-work-progress-title">Work Progress</h3>
         {handoff?.executionAvailable ? <>
@@ -111,7 +111,7 @@ function ProjectContent() {
           : signedOff ? "Awaiting release for execution."
           : "Work progress will appear here once the project is released for execution."}</p>}
       </section>
-      {signedOff || handoff?.executionAvailable ? <SignoffPaymentHistory projectId={projectId} /> : null}
+      <ClientPaymentPanels projectId={projectId} showLisno={Boolean(sharedEstimation || signedOff || handoff?.executionAvailable)} />
       </> : null}
     </ClientProjectPhasePanel>
   </section>;

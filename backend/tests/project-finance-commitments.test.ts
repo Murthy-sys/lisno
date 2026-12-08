@@ -206,3 +206,26 @@ describe("commitment portfolio aggregation", () => {
       unresolvedProjectCount: 0, overBudgetProjectCount: 0 });
   });
 });
+
+
+describe("PMC commitment routing", () => {
+  it("excludes direct client vendor commitments and keeps the unequal internal allocation", () => {
+    const first = approval();
+    const second = approval("internal", 2300, 414);
+    const result = calculate({ orders: [first.order, second.order], revisions: [
+      { ...first.revision, financeRoutingResolved: true, financeNetPaise: 0 },
+      { ...second.revision, financeRoutingResolved: true, financeNetPaise: 2300 }
+    ] });
+    expect(result).toMatchObject({ status: "ready", approvedVendorNetPaise: 2300, outstandingVendorCommitmentPaise: 2300, budgetUsedPaise: 2300 });
+  });
+  it("uses only the immutable internal allocation for mixed scope", () => {
+    const { order, revision } = approval();
+    expect(calculate({ orders: [order], revisions: [{ ...revision, financeRoutingResolved: true, financeNetPaise: 1700 }] }))
+      .toMatchObject({ status: "ready", approvedVendorNetPaise: 1700 });
+  });
+  it.each([{ financeRoutingResolved: false }, { financeRoutingResolved: true, financeNetPaise: 5001 }])("does not silently classify unavailable or invalid routing", routing => {
+    const { order, revision } = approval();
+    expect(calculate({ orders: [order], revisions: [{ ...revision, ...routing }] }))
+      .toMatchObject({ status: "needs_reconciliation", approvedVendorNetPaise: null });
+  });
+});

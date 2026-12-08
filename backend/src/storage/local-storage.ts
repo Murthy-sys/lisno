@@ -14,7 +14,7 @@ import type {
 } from "./storage.js";
 
 const safeReference =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:pdf|png|jpg|webp|tif|heic|gif|mp4|mov|webm)$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:pdf|png|jpg|webp|tif|heic|gif|mp4|mov|webm|docx|xlsx|pptx|txt|csv)$/i;
 
 export function createLocalStorage(rootDirectory: string, options: { capacityGuard?: StorageWriteGuard } = {}): FileStorage & ManagedStorageCapability {
   const root = path.resolve(rootDirectory);

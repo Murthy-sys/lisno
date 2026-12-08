@@ -1,5 +1,5 @@
 import { ProjectId } from "../../components/projects/ProjectId";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { ROLE_LABELS } from "../../api/authorization-contract";
@@ -15,14 +15,14 @@ import "./projectStatus.css";
 const denied = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
 
 /** Header chips stay current; list buttons retain their on-demand behavior. */
-export function ProjectStatusButton({ projectId, participant, projectName, presentation = "button", showTaskCount = false }: { projectId: string; participant?: boolean; projectName?: string; presentation?: "button" | "chip"; showTaskCount?: boolean }) {
+export function ProjectStatusButton({ projectId, participant, projectName, presentation = "button", showTaskCount = false, icon }: { projectId: string; participant?: boolean; projectName?: string; presentation?: "button" | "chip"; showTaskCount?: boolean; icon?: ReactNode }) {
   const { user, status, authorization, reviewSession } = useAuth();
   if (participant === false || !projectId || !user || status !== "authenticated" || !hasFrontendPermission(authorization, "projects.status.read")) return null;
   const identity = `${user.id}:${user.role}${reviewSession?.id ? `:${reviewSession.id}` : ""}`;
-  return <StatusControl key={`${projectId}:${identity}`} projectId={projectId} identity={identity} participant={participant} projectName={projectName} presentation={presentation} showTaskCount={showTaskCount} />;
+  return <StatusControl key={`${projectId}:${identity}`} projectId={projectId} identity={identity} participant={participant} projectName={projectName} presentation={presentation} showTaskCount={showTaskCount} icon={icon} />;
 }
 
-function StatusControl({ projectId, identity, participant, projectName, presentation, showTaskCount }: { projectId: string; identity: string; participant?: boolean; projectName?: string; presentation: "button" | "chip"; showTaskCount: boolean }) {
+function StatusControl({ projectId, identity, participant, projectName, presentation, showTaskCount, icon }: { projectId: string; identity: string; participant?: boolean; projectName?: string; presentation: "button" | "chip"; showTaskCount: boolean; icon?: ReactNode }) {
   const chip = presentation === "chip";
   const controlId = useId();
   const [open, setOpen] = useState(false);
@@ -63,7 +63,7 @@ function StatusControl({ projectId, identity, participant, projectName, presenta
   const stale = Boolean(summary && status.isError);
   return <>
     <Button ref={trigger} variant="secondary" className={`project-status-button${chip ? " project-status-chip" : ""}`} aria-label={projectName ? `Project status for ${projectName}` : "Project status"} aria-describedby={chip ? `${controlId}-summary` : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => { setOpen(true); if (chip || participant === undefined) void status.refetch(); }}>
-      {chip ? <><span className="project-status-chip__stage">{chipLabel}</span>{chipSummary?.owner ? <span className="project-status-chip__owner">{chipSummary.owner}</span> : null}{additional ? <span className="project-status-chip__more">{additional}</span> : null}{stale ? <span className="project-status-chip__notice">Out of date</span> : !loading && !summary ? <span className="project-status-chip__notice">Open to retry</span> : null}</> : "Project status"}
+      {chip ? <>{icon ? <span className="procurement-owner-icon">{icon}</span> : null}<span className="project-status-chip__stage">{chipLabel}</span>{chipSummary?.owner ? <span className="project-status-chip__owner">{chipSummary.owner}</span> : null}{additional ? <span className="project-status-chip__more">{additional}</span> : null}{stale ? <span className="project-status-chip__notice">Out of date</span> : !loading && !summary ? <span className="project-status-chip__notice">Open to retry</span> : null}</> : "Project status"}
     </Button>
     {chip ? <span id={`${controlId}-summary`} className="sr-only">{chipSummary?.description ?? chipLabel}{stale ? ". Out of date. Open project status to refresh." : ". Open project status for details."}</span> : null}
     <Drawer id={`project-status-${projectId}-${controlId}`} open={open} title="Project status" eyebrow="Project overview" description={summary?.projectName} variant="contextual" width="medium" className="project-status-drawer" onClose={() => setOpen(false)} returnFocusRef={trigger}>

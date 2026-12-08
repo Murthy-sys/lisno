@@ -46,13 +46,70 @@ import { EXPECTED_PROFILE_PHOTO_OPERATIONS } from "./fixtures/profile-photo-rout
 const ORIGINAL_RENDER_OPERATIONS = [
   { key: "POST /estimates/:estimateId/design-renders/send", permission: "estimation.drawing.submit", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /estimate-design-uploads/:uploadId/render-pdf", permission: "estimation.design_upload.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "GET /design-render-rounds/:roundId/pdf", permission: "estimation.design_upload.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /client/estimates/:estimateId/design-render", permission: "estimation.client_drawings.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
   { key: "GET /client/design-render-rounds/:roundId/pdf", permission: "estimation.client_drawings.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
   { key: "POST /client/design-render-rounds/:roundId/decision", permission: "estimation.client_drawing_decision", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
 ] as const;
 
+const EXPECTED_ESTIMATE_REVISION_OPERATIONS = [
+  { key: "GET /estimate-revision-approvals", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "POST /estimate-revision-approvals/:requestId/decision", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" }
+] as const;
+
+const EXPECTED_PRIVATE_DESIGNER_DRAFT_OPERATIONS = [
+  { key: "GET /leads/:leadId/estimate/designer-draft", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "PUT /leads/:leadId/estimate/designer-draft", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "DELETE /leads/:leadId/estimate/designer-draft", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" }
+] as const;
+
+const EXPECTED_MATERIAL_SIGNOFF_OPERATIONS = [
+  { key: "GET /projects/:projectId/material-signoff", permission: "material_signoff.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /projects/:projectId/material-signoff/items/:itemKey/history", permission: "material_signoff.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "POST /projects/:projectId/material-signoff/actions", permission: "material_signoff.manage", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "POST /projects/:projectId/material-signoff/attachments", permission: "material_signoff.manage", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /projects/:projectId/material-signoff/attachments/:attachmentId", permission: "material_signoff.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /procurement/material-signoffs", permission: "material_signoff.queue", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /material-signoff/templates", permission: "material_signoff.templates.manage", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
+  { key: "PUT /material-signoff/templates", permission: "material_signoff.templates.manage", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
+  { key: "POST /material-signoff/templates/publish", permission: "material_signoff.templates.manage", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
+] as const;
+
+const EXPECTED_SALES_REVISION_REQUEST_OPERATIONS = [
+  { key: "POST /leads/:leadId/estimate/sales-revision-request", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "DELETE /leads/:leadId/estimate/sales-revision-request", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+] as const;
+
+const EXPECTED_PMC_PAYMENT_OPERATIONS = [
+  { key: "GET /client/projects/:projectId/pmc-awards", permission: "pmc.awards.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /client/projects/:projectId/pmc-awards/:awardId", permission: "pmc.awards.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /client/projects/:projectId/pmc-awards/:awardId/decision", permission: "pmc.awards.approve", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /client/projects/:projectId/pmc-payments/requests/:requestId/decision", permission: "pmc.payments.approve", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /procurement/projects/:projectId/pmc-payments", permission: "pmc.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /procurement/projects/:projectId/pmc-payments/requests", permission: "pmc.payments.request", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /client/projects/:projectId/pmc-payments", permission: "pmc.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /client/projects/:projectId/pmc-payments/requests/:requestId/receipts", permission: "pmc.payments.submit", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /client/projects/:projectId/pmc-payments/orders/:orderId/receipts", permission: "pmc.payments.submit", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/payment-checks", permission: "vendor.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /vendor/payment-checks/:transactionId/acknowledge", permission: "vendor.payments.acknowledge", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/payment-checks/:transactionId/evidence/:evidenceId/file", permission: "vendor.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/pmc-payments", permission: "pmc.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /vendor/pmc-payments/receipts/:receiptId/acknowledge", permission: "pmc.payments.acknowledge", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /projects/:projectId/pmc-payments/receipts/:receiptId/file", permission: "pmc.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "global_read", availability: "project_workflow" },
+] as const;
+
 const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
+  ...EXPECTED_PMC_PAYMENT_OPERATIONS,
+  ...EXPECTED_MATERIAL_SIGNOFF_OPERATIONS,
+  ...EXPECTED_SALES_REVISION_REQUEST_OPERATIONS,
+  { key: "GET /sales-design-handoffs", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /estimates/:estimateId/sales-design-handoff", permission: "estimation.estimate.read", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "PUT /estimates/:estimateId/sales-design-handoff", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "GET /projects/:projectId/sales-design-handoff", permission: "projects.design_workflow.read", scope: { kind: "project", module: "projects" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
+  { key: "POST /projects/:projectId/sales-design-handoff", permission: "projects.design_workflow.act", scope: { kind: "project", module: "projects" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   ...ORIGINAL_RENDER_OPERATIONS,
+  ...EXPECTED_ESTIMATE_REVISION_OPERATIONS,
+  ...EXPECTED_PRIVATE_DESIGNER_DRAFT_OPERATIONS,
   ...EXPECTED_CUSTOM_COSTING_OPERATIONS,
   ...EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS,
   { key: "PATCH /estimate-design-uploads/:uploadId/layout-type", permission: "estimation.design_upload.create", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
@@ -119,6 +176,8 @@ const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
   { key: "GET /procurement/vendor-kpis/:vendorId", permission: "procurement.vendor_kpi.read", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "read", superAdminBehavior: "global_read", availability: "ai_estimator_knowledge" },
   { key: "PUT /procurement/vendor-kpis/:vendorId/procurement", permission: "procurement.vendor_kpi.rate", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "ai_estimator_knowledge" },
   { key: "POST /procurement/vendor-kpis/:vendorId/requests", permission: "procurement.vendor_kpi.request", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "ai_estimator_knowledge" },
+  { key: "GET /procurement/vendor-inductions/:vendorId/attachments/:attachmentId", permission: "procurement.vendor_induction.read", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "read", superAdminBehavior: "global_read", availability: "ai_estimator_knowledge" },
+  { key: "POST /procurement/vendor-inductions/:vendorId/submissions/:submissionId/banking", permission: "procurement.vendor_induction.review", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "read", superAdminBehavior: "global_read", availability: "ai_estimator_knowledge" },
   { key: "GET /procurement/vendor-inductions/:vendorId", permission: "procurement.vendor_induction.read", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "read", superAdminBehavior: "global_read", availability: "ai_estimator_knowledge" },
   { key: "PUT /procurement/vendor-inductions/:vendorId/draft", permission: "procurement.vendor_induction.manage", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "ai_estimator_knowledge" },
   { key: "POST /procurement/vendor-inductions/:vendorId/publish", permission: "procurement.vendor_induction.manage", scope: { kind: "non_project", namespace: "ai_estimator_knowledge" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "ai_estimator_knowledge" },
@@ -302,9 +361,9 @@ describe("human JWT operation registry", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => expected.some((row) => row.key === key))).toEqual(expected);
   });
 
-  it("matches all 635 normative operation rows", () => {
+  it("matches the normative operation rows", () => {
     expect(Object.values(HUMAN_JWT_OPERATIONS).sort((a, b) => a.key.localeCompare(b.key))).toEqual([...EXPECTED_ALL_HUMAN_JWT_OPERATIONS].sort((a, b) => a.key.localeCompare(b.key)));
-    expect(Object.keys(HUMAN_JWT_OPERATIONS)).toHaveLength(635);
+    expect(Object.keys(HUMAN_JWT_OPERATIONS)).toHaveLength(EXPECTED_ALL_HUMAN_JWT_OPERATIONS.length);
   });
 
   it("mounts rows 2 through 23 as exact router groups with one ordered marker pair", () => {
@@ -408,12 +467,37 @@ describe("human JWT operation registry", () => {
       router.routes.some(({ key }) => ESTIMATE_EXPECTED_ROUTES.includes(key as never))
     );
     expect(matches).toHaveLength(1);
-    expect(matches[0]!.routes.map(({ key }) => key).sort()).toEqual([...ESTIMATE_EXPECTED_ROUTES, "POST /leads/:leadId/estimate/tier-comparison", "POST /leads/:leadId/estimate/tier-comparison/pdf", "POST /leads/:leadId/estimate/in-house-preview", "GET /estimates/:estimateId/revisions", "GET /estimates/:estimateId/revisions/:revisionId", "GET /estimates/:estimateId/revisions/:revisionId/pdf"].sort());
+    expect(matches[0]!.routes.map(({ key }) => key).sort()).toEqual([...ESTIMATE_EXPECTED_ROUTES, ...EXPECTED_ESTIMATE_REVISION_OPERATIONS.map(({ key }) => key), ...EXPECTED_SALES_REVISION_REQUEST_OPERATIONS.map(({ key }) => key), ...EXPECTED_PRIVATE_DESIGNER_DRAFT_OPERATIONS.map(({ key }) => key), "POST /leads/:leadId/estimate/tier-comparison", "POST /leads/:leadId/estimate/tier-comparison/pdf", "POST /leads/:leadId/estimate/in-house-preview", "GET /estimates/:estimateId/revisions", "GET /estimates/:estimateId/revisions/:revisionId", "GET /estimates/:estimateId/revisions/:revisionId/pdf"].sort());
     for (const route of matches[0]!.routes) {
       expect(route.authenticationIndices, `${route.key} authentication markers`).toHaveLength(1);
       expect(route.operationMarkers, `${route.key} operation markers`).toHaveLength(1);
       expect(route.operationMarkers[0]?.key, `${route.key} operation key`).toBe(route.key);
       expect(route.operationMarkers[0]!.index, `${route.key} middleware order`).toBeGreaterThan(route.authenticationIndices[0]!);
+    }
+  });
+
+  it("mounts both estimate revision review operations after authentication", () => {
+    const allRoutes = mountedHumanRouters().flatMap(({ routes }) => routes);
+    for (const operation of EXPECTED_ESTIMATE_REVISION_OPERATIONS) {
+      expect(HUMAN_JWT_OPERATIONS[operation.key]).toEqual(operation);
+      const routes = allRoutes.filter(({ key }) => key === operation.key);
+      expect(routes).toHaveLength(1);
+      expect(routes[0]!.authenticationIndices).toHaveLength(1);
+      expect(routes[0]!.operationMarkers).toHaveLength(1);
+      expect(routes[0]!.operationMarkers[0]!.key).toBe(operation.key);
+      expect(routes[0]!.operationMarkers[0]!.index).toBeGreaterThan(routes[0]!.authenticationIndices[0]!);
+    }
+  });
+
+  it("mounts private Designer draft operations after authentication with no Super Admin override", () => {
+    const allRoutes = mountedHumanRouters().flatMap(({ routes }) => routes);
+    for (const operation of EXPECTED_PRIVATE_DESIGNER_DRAFT_OPERATIONS) {
+      expect(HUMAN_JWT_OPERATIONS[operation.key]).toEqual(operation);
+      const routes = allRoutes.filter(({ key }) => key === operation.key);
+      expect(routes).toHaveLength(1);
+      const [route] = routes;
+      expect(route!.authenticationIndices).toHaveLength(1);
+      expect(route!.operationMarkers).toEqual([{ index: route!.authenticationIndices[0]! + 1, key: operation.key }]);
     }
   });
 
@@ -497,7 +581,7 @@ describe("human JWT operation registry", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => EXPECTED_PROJECT_WORKFLOW_OPERATIONS.some((row) => row.key === key))).toEqual(EXPECTED_PROJECT_WORKFLOW_OPERATIONS);
     expect(
       HUMAN_JWT_OPERATION_LIST.filter(
-        ({ availability, key, permission }) => availability === "project_workflow" && !EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS.some(row => row.key === key) && !permission.startsWith("pm.") && !EXPECTED_ESTIMATE_COLLABORATION_OPERATIONS.some(row => row.key === key) && !EXPECTED_VENDOR_EXECUTION_OPERATIONS.some((row) => row.key === key) && !permission.startsWith("procurement.items.") && !permission.startsWith("procurement.vendors.") && !permission.startsWith("procurement.vendor_suggestions.") && !EXPECTED_PROJECT_PROCUREMENT_FULFILLMENT_OPERATIONS.some((row) => row.key === key) && !EXPECTED_PROCUREMENT_BASKET_OPERATIONS.some((row) => row.key === key)
+        ({ availability, key, permission }) => availability === "project_workflow" && !permission.startsWith("vendor.payments.") && !permission.startsWith("pmc.") && !EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS.some(row => row.key === key) && !permission.startsWith("pm.") && !EXPECTED_ESTIMATE_COLLABORATION_OPERATIONS.some(row => row.key === key) && !EXPECTED_VENDOR_EXECUTION_OPERATIONS.some((row) => row.key === key) && !permission.startsWith("procurement.items.") && !permission.startsWith("procurement.vendors.") && !permission.startsWith("procurement.vendor_suggestions.") && !EXPECTED_PROJECT_PROCUREMENT_FULFILLMENT_OPERATIONS.some((row) => row.key === key) && !EXPECTED_PROCUREMENT_BASKET_OPERATIONS.some((row) => row.key === key)
       )
     ).toEqual(EXPECTED_PROJECT_WORKFLOW_OPERATIONS);
   });
@@ -556,7 +640,7 @@ describe("human JWT operation registry", () => {
 
   it("appends AI Estimator Knowledge, Vendor KPI and induction operations with one closed namespace", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS.some((row) => row.key === key))).toEqual(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS);
-    expect(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS).toHaveLength(97);
+    expect(EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS).toHaveLength(115);
     expect(HUMAN_JWT_OPERATION_LIST.filter(
       ({ availability, key }) => availability === "ai_estimator_knowledge" && !EXPECTED_VENDOR_BASKET_PROPOSAL_OPERATIONS.some(row => row.key === key)
     )).toEqual([...EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS, ...EXPECTED_VENDOR_OPERATIONS]);
@@ -608,7 +692,7 @@ describe("human JWT operation registry", () => {
     }
   });
 
-  it("mounts the exact 635-operation manifest with one ordered marker pair each", () => {
+  it("mounts the exact operation manifest with one ordered marker pair each", () => {
     const expectedKeys = EXPECTED_ALL_HUMAN_JWT_OPERATIONS.map(
       ({ key }) => key
     ).sort();
@@ -618,8 +702,8 @@ describe("human JWT operation registry", () => {
     const mountedOperations = mountedRoutes.map(({ key }) => key);
 
     expect([...mountedOperations].sort()).toEqual(expectedKeys);
-    expect(expectedKeys).toHaveLength(635);
-    expect(new Set(expectedKeys).size).toBe(635);
+    expect(expectedKeys).toHaveLength(EXPECTED_ALL_HUMAN_JWT_OPERATIONS.length);
+    expect(new Set(expectedKeys).size).toBe(expectedKeys.length);
     expect(mountedOperations).toContain(
       "POST /execution/worker-assignments/override"
     );
@@ -666,9 +750,9 @@ describe("human JWT operation registry", () => {
     expect(() => assertTaskSixRouteMounts(routers)).toThrow();
   });
 
-  it("has 635 unique keys and exactly 266 routed permissions", () => {
-    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ key }) => key)).size).toBe(635);
-    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(266);
+  it("has unique operation keys and exactly 283 routed permissions", () => {
+    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ key }) => key)).size).toBe(HUMAN_JWT_OPERATION_LIST.length);
+    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(283);
     expect(HUMAN_JWT_OPERATION_LIST.every(({ permission }) =>
       (PERMISSION_CODES as readonly string[]).includes(permission)
     )).toBe(true);

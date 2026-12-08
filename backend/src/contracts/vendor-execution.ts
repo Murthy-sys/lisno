@@ -1,3 +1,4 @@
+import type { PmcExecutionPaymentReadiness } from "./pmc-client-payments.js";
 import type { VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { ExecutionPriority } from "../domain/execution-priority-targets.js";
 /** Execution status is separate from the existing immutable Client review lifecycle. */
@@ -55,6 +56,7 @@ export interface ExecutionProjectMetadata {
   completionAuthority: "legacy_staff" | "vendor_client";
 }
 export interface ExecutionWork {
+  paymentReadiness?: PmcExecutionPaymentReadiness;
   materialRequirements?: readonly VendorMaterialRequirement[];
   readonly projectNumber?: string | null;
 

@@ -1,3 +1,5 @@
+import { resolvePmcOrderRouting } from "./pmc-client-payments/source.js";
+import { paymentRows } from "./procurement-payments/projection.js";
 import { UserModel } from "../models/User.js";
 import type { Role } from "../domain/roles.js";
 import type { PaymentHistoryPage, PaymentOrdersPage, ProcurementPaymentAction } from "../contracts/procurement-payments.js";
@@ -30,27 +32,25 @@ export function createProcurementPaymentsService(deps: LifecycleDependencies) {
         const filter = { projectId, approvedRevisionId: { $type: "string" }, ...(page.vendorId ? { vendorId: page.vendorId } : {}), ...(page.orderId ? { _id: page.orderId } : {}) };
         const at = now(), items = [];
         let total = 0;
-        if (page.status) {
-          // Status is derived from current certification, authorization and cash.
-          // Walk bounded source batches rather than filtering one visible page.
-          let after: string | undefined;
-          for (;;) {
-            const rows = await ProjectPurchaseOrderModel.find({ ...filter, ...(after ? { _id: { $gt: after, ...(page.orderId ? { $eq: page.orderId } : {}) } } : {}) }).select({ _id: 1 }).sort({ _id: 1 }).limit(50).session(session).lean();
-            if (!rows.length) break;
-            for (const row of rows) {
-              const dto = await readOrderPayments(projectId, String(row._id), session, at);
-              const matches = page.status === "setup_required" ? dto.blockers.length > 0 : page.status === "paid" ? dto.remainingPaise === 0 : dto.milestones.some(milestone => milestone.timing === page.status);
-              if (!matches) continue;
-              if (total >= page.offset && items.length < page.limit) { dto.designSignoff = designSignoff; dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
-              total++;
+        let after: string | undefined;
+        for (;;) {
+          const rows = await ProjectPurchaseOrderModel.find({ ...filter, ...(after ? { _id: { $gt: after, ...(page.orderId ? { $eq: page.orderId } : {}) } } : {}) }).select({ _id: 1 }).sort({ _id: 1 }).limit(50).session(session).lean();
+          if (!rows.length) break;
+          for (const row of rows) {
+            const orderId = String(row._id);
+            const routing = await resolvePmcOrderRouting(projectId, orderId, session);
+            if (routing.classificationAvailable && routing.hasPmc && routing.financeTotalPaise === 0) {
+              const history = await paymentRows(projectId, orderId, session);
+              if (!history.account && !history.payments.length && !history.authorization && !history.corrections.length) continue;
             }
-            after = String(rows.at(-1)!._id);
-            if (rows.length < 50) break;
+            const dto = await readOrderPayments(projectId, orderId, session, at);
+            const matches = !page.status || (page.status === "setup_required" ? dto.blockers.length > 0 : page.status === "paid" ? dto.remainingPaise === 0 : dto.milestones.some(milestone => milestone.timing === page.status));
+            if (!matches) continue;
+            if (total >= page.offset && items.length < page.limit) { dto.designSignoff = designSignoff; dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
+            total++;
           }
-        } else {
-          const rows = await ProjectPurchaseOrderModel.find(filter).select({ _id: 1 }).sort({ _id: 1 }).skip(page.offset).limit(page.limit).session(session).lean();
-          total = await ProjectPurchaseOrderModel.countDocuments(filter).session(session);
-          for (const row of rows) { const dto = await readOrderPayments(projectId, String(row._id), session, at); dto.designSignoff = designSignoff; dto.allowedActions = paymentActions(actor.role, project.status === "completed", dto); items.push(dto); }
+          after = String(rows.at(-1)!._id);
+          if (rows.length < 50) break;
         }
         const vendorRows = await ProjectPurchaseOrderModel.aggregate([{ $match: { projectId, approvedRevisionId: { $type: "string" } } }, { $sort: { approvedAt: -1, _id: 1 } }, { $group: { _id: "$vendorId", name: { $first: "$vendorName" } } }, { $sort: { name: 1, _id: 1 } }]).session(session);
         return { projectId, designSignoff, serverNow: at.toISOString(), items, total, limit: page.limit, offset: page.offset, availableVendors: vendorRows.map(row => ({ id: String(row._id), name: String(row.name) })) };

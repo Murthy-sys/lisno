@@ -1,3 +1,6 @@
+import { buildIssuedPmcRouting } from "./pmc-client-payments/source.js";
+import { basketBidMatchesMaterialSignoff } from "../domain/procurement-basket-tender.js";
+import { assertSignedBasketMaterials } from "./material-signoff-order.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
 import { assertProjectWorkOrderIssueEligible } from "./project-work-order-eligibility.service.js";
@@ -102,6 +105,10 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           basket.estimateSource.estimateReviewRoundId !== source.estimateReviewRoundId)
           conflict("The basket does not match the current approved estimate source.");
         await assertBasketActionReady(basket, boq, session);
+        await assertSignedBasketMaterials(projectId, boq.lines as ProcurementBasketBoqLine[], String(award.vendorId), session);
+        if (!basketBidMatchesMaterialSignoff(boq.lines as ProcurementBasketBoqLine[], bid.lines, String(award.vendorId))) {
+          conflict("The vendor quote does not match the material rates approved in material sign-off.");
+        }
         const basketLines = preparation.estimateLines.filter(line => line.mainBasketId === basketId && line.included && line.amountPaise !== null && line.amountPaise > 0);
         const bySourceKey = new Map(basketLines.map(line => [line.key, line]));
         if (!boq.lines.length || new Set(boq.lines.map((line: Row) => String(line.sourceLineItemKey))).size !== boq.lines.length ||
@@ -126,8 +133,10 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
         if (!Number.isSafeInteger(gross) || gross <= 0 || gross > MAX_FINANCE_AMOUNT_PAISE ||
           gross !== proposal.totals?.totalPaise || bid.totals.netPaise !== proposal.totals?.netPaise)
           conflict("The selected quote totals are inconsistent.");
-        const required = requiredProcurementBasketApprovalSlots(gross);
+        const clientApproval = proposal.approvalRoute === "client";
+        const required = clientApproval ? ["client"] : requiredProcurementBasketApprovalSlots(gross);
         const proposalSlots = new Set((proposal.requiredSlots as string[]) ?? []);
+        if (clientApproval && (proposalSlots.size !== 1 || !proposalSlots.has("client"))) conflict("The Client approval route is invalid.");
         if (required.some(slot => !proposalSlots.has(slot))) conflict("The award approval route is incomplete.");
         const approvals = await ProcurementBasketAwardApprovalModel.find({ awardId, proposalRevisionId: proposal._id })
           .session(session).lean() as Row[];
@@ -148,14 +157,15 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
             : decision.slot === "program_manager" ? "site_manager" : decision.slot;
           if (approverById.get(String(decision.actorId))?.role !== expectedRole ||
             (decision.slot === "program_manager" && decision.actorId !== proposal.programManagerId) ||
-            (decision.slot === "designer" && decision.actorId !== proposal.designerId))
+            (decision.slot === "designer" && decision.actorId !== proposal.designerId) ||
+            (decision.slot === "client" && decision.actorId !== proposal.clientId))
             conflict("An assigned approver is no longer active or eligible.");
         }
         const approvedBudget = source.lineItems.reduce((sum, line) => sum + BigInt(line.amountPaise), 0n);
         const priorOrders = await ProjectPurchaseOrderModel.find({ projectId, approvedRevisionId: { $ne: null }, cancelledAt: null })
           .select({ approvedNetPaise: 1 }).session(session).lean() as Row[];
         const committed = priorOrders.reduce((sum, row) => sum + BigInt(row.approvedNetPaise), BigInt(bid.totals.netPaise));
-        const needsOverride = gross >= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE && committed > approvedBudget;
+        const needsOverride = !clientApproval && gross >= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE && committed > approvedBudget;
         if (needsOverride && (!proposal.budgetOverrideRequired || !proposalSlots.has("budget_override")))
           conflict("The basket now exceeds the approved estimate. Refresh the award for Super Admin approval.");
         const override = approvals.find(row => row.slot === "budget_override" && row.decision === "approve" &&
@@ -192,6 +202,11 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           if (!vendor) conflict("The selected vendor is unavailable.");
           const itemId = `procurement-item-${randomUUID()}`;
           const itemName = String(boqLine.description).slice(0, 200);
+          const materialDeliveryDate = (boqLine.materialRequirements as ProcurementBasketBoqLine["materialRequirements"] ?? [])
+            .flatMap(material => material.approvedMaterialDeliveryDate ? [material.approvedMaterialDeliveryDate] : []).sort().at(-1);
+          if (materialDeliveryDate && lineTerms?.targetDate && lineTerms.targetDate !== materialDeliveryDate) {
+            conflict("Use the delivery date approved in material sign-off before issuing the order.");
+          }
           const brand = "Awarded BOQ";
           await ProjectProcurementItemModel.create([{ _id: itemId, projectId,
             estimateId: source.estimateId, estimateVersion: source.estimateVersion,
@@ -216,7 +231,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
             gstBasisPoints: quote.gstBasisPoints, description: boqLine.description,
             ...(boqLine.materialRequirements?.length ? { materialRequirements: boqLine.materialRequirements } : {}),
             ...(lineTerms?.scopeType ? { scopeType: lineTerms.scopeType } : {}),
-            ...(lineTerms?.targetDate ? { targetDate: lineTerms.targetDate } : {}),
+            ...(materialDeliveryDate ? { targetDate: materialDeliveryDate } : lineTerms?.targetDate ? { targetDate: lineTerms.targetDate } : {}),
             ...(lineTerms?.deliveryLocation ? { deliveryLocation: lineTerms.deliveryLocation } : {}), ...amount });
         }
         const totals = calculatePurchaseOrderTotals(approvedLines);
@@ -228,12 +243,13 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           { $inc: { purchaseOrderApprovalEpoch: 1 } }, { session, returnDocument: "after", runValidators: true, timestamps: false }).lean() as Row | null;
         if (!fence) conflict("This project is no longer active.");
         await cutOverProjectAuthority(projectId, actor.id, timestamp, input.audit, session);
+        const pmcPaymentRouting = await buildIssuedPmcRouting(projectId, approvedLines, proposal.milestones, session);
         const generatedKey = digest({ awardId, proposalRevisionId: proposal._id, orderId });
         const orderRevision = new ProjectPurchaseOrderRevisionModel({ _id: revisionId, orderId, projectId,
           tenderAwardId: awardId, vendorId: candidate.vendorId, orderNumber, revision: 1,
           estimateId: source.estimateId, estimateVersion: source.estimateVersion,
           estimateReviewRoundId: source.estimateReviewRoundId, vendorCode: candidate.code, vendorName: candidate.name,
-          terms: proposal.terms ?? null, lines: approvedLines, ...totals, submittedAt: timestamp, submittedById: actor.id,
+          terms: proposal.terms ?? null, lines: approvedLines, ...(pmcPaymentRouting ? { pmcPaymentRouting } : {}), ...totals, submittedAt: timestamp, submittedById: actor.id,
           idempotencyKey: generatedKey, requestDigest });
         await orderRevision.validate();
         await ProjectPurchaseOrderRevisionModel.collection.insertOne(orderRevision.toObject(), { session });

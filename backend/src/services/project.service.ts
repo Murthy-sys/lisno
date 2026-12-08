@@ -4,7 +4,7 @@ import { resolveProjectManagerDefault } from "./project-initiation-default-resol
 import { projectExecutionChoice } from "../domain/project-execution-choice.js";
 import type { ExecutionChoiceView } from "../contracts/project-execution-choice.js";
 import type { WorkflowSpacePlanningSource } from "../domain/workflow-space-planning.js";
-import type { WorkflowEstimateRoom } from "../domain/workflow-estimate-items.js";
+import type { WorkflowEstimateRoom, WorkflowEstimateRoomContext } from "../domain/workflow-estimate-items.js";
 import { RepositoryConflictError } from "../repositories/types.js";
 import { instructionsForStage, type DesignStageInstructions } from "../domain/design-workflow-instructions.js";
 import { emptyDesignWorkflowState, workflowClientKickoffCompleted, workflowStageHistoricalPrerequisiteBlockers, workflowStageStartAt, workflowIsPaused, workflowDesignStartAt, workflowKickoffFurnitureBlocker } from "../domain/design-workflow-state.js";
@@ -308,16 +308,17 @@ export function createProjectService(
       const measurementDesigners = savedStages && project.estimationWorkflowVersion !== 3 && capabilities.designer ? (await Promise.all(hierarchy.assignedDesignerIds.map((id) => repository.findUserById(id)))).flatMap((user) => user?.active && user.role === "designer" ? [{ id: user.id, name: user.name }] : []) : undefined;
       const measurementAssigneeId = operationalState?.stages.site_measurement?.assignedDesignerId;
       const measurementAssigneeName = measurementAssigneeId ? (await repository.findUserById(measurementAssigneeId))?.name : undefined;
+      let furnitureRoomSource: WorkflowEstimateRoomContext | null | undefined;
       let furnitureRooms: WorkflowEstimateRoom[] | undefined;
       let furnitureScopeIssue: string | undefined;
       let kickoffFurnitureSourceIssue: string | undefined;
       if (savedStages && (capabilities.designer || capabilities.client)) {
         try {
-          const source = await repository.findDesignWorkflowRoomContext(projectId, true);
-          furnitureRooms = source?.rooms ?? [];
+          furnitureRoomSource = await repository.findDesignWorkflowRoomContext(projectId, true);
+          furnitureRooms = furnitureRoomSource?.rooms ?? [];
           const furniture = operationalState?.stages.existing_furniture_dimensions;
           if (operationalState?.estimationWorkflowVersion === 3 && furniture?.acceptedAt &&
-              (!source || furniture.scopeEstimateId !== source.estimateId || furniture.scopeEstimateVersion !== source.estimateVersion)) {
+              (!furnitureRoomSource || furniture.scopeEstimateId !== furnitureRoomSource.estimateId || furniture.scopeEstimateVersion !== furnitureRoomSource.estimateVersion)) {
             kickoffFurnitureSourceIssue = "The approved estimate no longer matches this furniture confirmation. Reconcile the project approved source before continuing.";
           }
         }
@@ -387,7 +388,15 @@ export function createProjectService(
           projectStages: ordered(savedStages).map((stage) => {
             const sources = linkedStages.filter(({ stage: actual }) => actual.workflowStageId === stage.id);
             const view = stageView({ ...stage, dependencyStageIds: [] }, sources.flatMap(({ stage: actual, floor }) => actual.tasks.map((task) => ({ ...task, floorName: floor.name }))));
-            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, { salesDesignHandoffRequired, clientKickoffDesigner, designerHandoffSource, spacePlanning, spacePlanningIssue, projectClientId: project.clientId ?? undefined, paymentStatus: initialPayment!.status, projectId: hierarchy.id, internalKickoffStageId: savedStages.find((configured) => configured.type === "internal_kickoff")?.id, furnitureStageId, kickoffFurnitureSourceIssue, measurementStageId: savedStages.find((configured) => configured.type === "site_measurement")?.id, measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project) });
+            const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, {
+              salesDesignHandoffRequired, clientKickoffDesigner, designerHandoffSource, spacePlanning, spacePlanningIssue,
+              projectClientId: project.clientId ?? undefined, paymentStatus: initialPayment!.status, projectId: hierarchy.id,
+              internalKickoffStageId: savedStages.find(configured => configured.type === "internal_kickoff")?.id,
+              furnitureStageId, kickoffFurnitureSourceIssue, furnitureRoomSource,
+              furnitureRoomSourceIssue: Boolean(furnitureScopeIssue) || workflowSourceIssue,
+              measurementStageId: savedStages.find(configured => configured.type === "site_measurement")?.id,
+              measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project)
+            });
             const instructions = instructionsForStage(stage.type, hierarchy.estimationWorkflowVersion);
             // Review-backed plans complete when the Designer submits the current renders.
             // Legacy floor-only projects keep their established task-derived progress.

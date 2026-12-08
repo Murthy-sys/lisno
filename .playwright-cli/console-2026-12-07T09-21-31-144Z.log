@@ -1,0 +1,16 @@
+[      35ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[     385ms] The requested module '/.induction-qa/auth.ts' does not provide an export named 'AuthProvider'
+[   24259ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[   24384ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:5198/vendor-induction:0
+[   24384ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:5198/vendor-induction:0
+[   24591ms] The requested module '/.induction-qa/auth.ts' does not provide an export named 'AuthProvider'
+[   42434ms] [LOG] [vite] server connection lost. Polling for restart... @ http://127.0.0.1:5198/@vite/client:963
+[   42435ms] [ERROR] WebSocket connection to 'ws://127.0.0.1:5198/' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:5198/@vite/client:1034
+[   43438ms] [ERROR] WebSocket connection to 'ws://127.0.0.1:5198/' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:5198/@vite/client:1034
+[   48807ms] The requested module '/.induction-qa/auth.ts' does not provide an export named 'AuthProvider'
+[   57781ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[   57908ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:5198/vendor-induction:0
+[   57909ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:5198/vendor-induction:0
+[   76692ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[   94836ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102
+[   94914ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5198/node_modules/.vite/deps/react-dom_client.js?v=826c5e99:20102

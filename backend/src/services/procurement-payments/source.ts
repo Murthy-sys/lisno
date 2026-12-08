@@ -1,3 +1,4 @@
+import { resolvePmcOrderRouting, type PmcOrderRouting } from "../pmc-client-payments/source.js";
 import type { ClientSession } from "mongoose";
 import type { LifecycleBlocker } from "../../contracts/procurement-lifecycle.js";
 import { lcConflict, lcDigest, lcMissing, lcSum } from "../../domain/procurement-lifecycle.js";
@@ -12,7 +13,7 @@ import { readPaymentCertificationSource } from "../project-manager/vendors.js";
 import type { LifecycleRow } from "../procurement-lifecycle/access.js";
 
 export interface PaymentSourceMilestone { id: string; name: string; amountPaise: number; token: string | null; certificationId: string | null; certificationStatus: string; certified: boolean; issue: string | null; }
-export interface PaymentSource { order: LifecycleRow; proposal: LifecycleRow | null; assessment: LifecycleRow | null; milestones: PaymentSourceMilestone[]; available: boolean; digest: string; blockers: LifecycleBlocker[]; }
+export interface PaymentSource { routing: PmcOrderRouting; order: LifecycleRow; proposal: LifecycleRow | null; assessment: LifecycleRow | null; milestones: PaymentSourceMilestone[]; available: boolean; digest: string; blockers: LifecycleBlocker[]; }
 const validMoney = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= MAX_FINANCE_AMOUNT_PAISE;
 export const paymentBlocker = (code: string, message: string, entityId?: string): LifecycleBlocker => ({ code, message, tab: "payments", ...(entityId ? { entityId } : {}) });
 
@@ -24,7 +25,8 @@ export async function readPaymentSource(projectId: string, orderId: string, sess
     const fenced = await ProjectPurchaseOrderModel.updateOne({ _id: orderId, projectId, approvedRevisionId: order.approvedRevisionId, version: order.version }, { $inc: { accessAuthorityEpoch: 1 } }, { session, timestamps: false });
     if (!fenced.matchedCount) lcConflict();
   }
-  const blockers: LifecycleBlocker[] = [];
+  const routing = await resolvePmcOrderRouting(projectId, orderId, session);
+  const blockers: LifecycleBlocker[] = routing.blockers.map(row => paymentBlocker(row.code, row.message, orderId));
   const revision = order.approvedRevisionId ? await ProjectPurchaseOrderRevisionModel.findOne({ _id: order.approvedRevisionId, projectId, orderId, vendorId: order.vendorId, revision: order.approvedRevision }).session(session).lean() as LifecycleRow | null : null;
   const award = order.tenderAwardId ? await ProcurementBasketAwardModel.findOne({ _id: order.tenderAwardId, projectId, status: "issued", issuedPurchaseOrderId: orderId }).session(session).lean() as LifecycleRow | null : null;
   const proposal = award ? await ProcurementBasketAwardRevisionModel.findOne({ _id: award.currentProposalRevisionId, awardId: award._id, projectId, vendorId: order.vendorId }).session(session).lean() as LifecycleRow | null : null;
@@ -65,6 +67,14 @@ export async function readPaymentSource(projectId: string, orderId: string, sess
   if (assessmentPointer && (!assessment || !validMoney(assessment.invoiceTotalPaise) || !validMoney(assessment.tdsPaise) || !validMoney(assessment.netPayablePaise) || assessment.netPayablePaise !== assessment.invoiceTotalPaise - assessment.tdsPaise || assessment.invoiceTotalPaise > order.approvedTotalPaise)) {
     blockers.push(paymentBlocker("PAYMENT_ASSESSMENT_UNAVAILABLE", "The Finance assessment needs reconciliation.", orderId)); assessment = null;
   }
+  if (routing.available && routing.hasPmc) {
+    for (const milestone of milestones) milestone.amountPaise = routing.milestones.find(row => row.id === milestone.id)?.financeAmountPaise ?? 0;
+    if (routing.financeTotalPaise === 0) blockers.push(paymentBlocker("PMC_CLIENT_PAYMENT_REQUIRED", "The client pays this vendor directly. Finance payment actions are unavailable.", orderId));
+    if (assessment && assessment.invoiceTotalPaise > routing.financeTotalPaise) {
+      blockers.push(paymentBlocker("PAYMENT_ASSESSMENT_ALLOCATION_REQUIRED", "The invoice assessment must identify only the Lisno payable allocation before Finance can authorize payment.", orderId));
+      assessment = null;
+    }
+  }
   const digest = lcDigest({ projectId, orderId, orderRevisionId: order.approvedRevisionId, status: order.status, cancelledAt: order.cancelledAt, vendorId: order.vendorId, proposalRevisionId: proposal?._id, milestones, assessment: assessment ? { id: assessment._id, gross: assessment.invoiceTotalPaise, withholding: assessment.tdsPaise, net: assessment.netPayablePaise } : null, blockers });
-  return { order, proposal, assessment, milestones, available: blockers.length === 0, digest, blockers };
+  return { routing, order, proposal, assessment, milestones, available: blockers.length === 0, digest, blockers };
 }

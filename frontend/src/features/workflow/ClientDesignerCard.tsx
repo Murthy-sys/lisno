@@ -70,13 +70,6 @@ export function ClientDesignerCard({ handoff, now, showTimer, schedule }: {
       </div>
       <div className="client-designer-card__collection-details">{body}</div>
     </div>
-    {handoff.blockers.length > 0 ? <div className="client-designer-card__section client-designer-card__blockers">
-      <h4>Before key collection</h4>
-      <div className="client-designer-card__blocker-details">
-        <ul>{handoff.blockers.map((blocker, index) => <li key={`${index}:${blocker}`}>{blocker}</li>)}</ul>
-        {scheduledValid ? <p className="client-designer-card__note">The deadline keeps running while these are open.</p> : null}
-      </div>
-    </div> : null}
     {schedule}
   </section>;
 }

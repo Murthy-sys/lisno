@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { tokenStorage } from "../../api/client";
-import { notificationApi } from "./notificationApi";
+import { notificationApi, notificationPath, type ProjectNotification } from "./notificationApi";
 
 describe("notification acknowledgement contract", () => {
+  it.each([
+    ["client", "/client/projects/project-a#pmc-payments"],
+    ["vendor", "/vendor#pmc-payments"],
+    ["procurement", "/procurement/projects/project-a#pmc-payments"]
+  ] as const)("routes %s payment alerts to the payment panel", (recipientRole, path) => {
+    const alert = { type: "pmc.payment.updated", projectId: "project-a", pmcPayment: { requestId: "request-a", vendorId: "vendor-a", recipientRole } } as ProjectNotification;
+    expect(notificationPath(alert)).toBe(path);
+  });
+  it.each([
+    ["client", "/client/projects/project-a#pmc-awards"],
+    ["procurement", "/procurement/projects/project-a"]
+  ] as const)("routes %s award alerts to the award workspace", (recipientRole, path) => {
+    const alert = {type: "pmc.award.updated", projectId: "project-a", pmcAward: {awardId: "award-a", proposalRevisionId: "revision-a", clientId: "client-a", recipientRole}} as ProjectNotification;
+    expect(notificationPath(alert)).toBe(path);
+  });
   it.each([undefined, 7])("sends the displayed routing version %s without changing legacy reads", async version => {
     tokenStorage.set("synthetic-notification-contract-session");
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: { id: "notification/a" } }));

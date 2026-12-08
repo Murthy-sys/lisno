@@ -187,6 +187,7 @@ describe("LeadDashboard", () => {
     tokenStorage.set("sales-token");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role) });
       if (url.startsWith("/api/v1/leads?")) {
@@ -203,7 +204,8 @@ describe("LeadDashboard", () => {
     renderApp(["/estimator-sales"]);
 
     expect(await screen.findByRole("heading", { name: "Lead workspace" })).toBeVisible();
-    const overview = screen.getByRole("region", { name: "Pipeline overview" });
+    expect(screen.getByRole("heading", { name: "Sales tasks" })).toBeVisible();
+    const overview = await screen.findByRole("region", { name: "Pipeline overview" });
     expect(within(overview).getByText("Visible leads")).toBeVisible();
     expect(within(within(overview).getByText("Visible leads").parentElement!).getByText("2", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("2 shown of 42")).toBeVisible();
@@ -382,6 +384,7 @@ describe("LeadDashboard", () => {
     tokenStorage.set("sales-token");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role) });
       if (url.startsWith("/api/v1/leads?")) {
@@ -406,10 +409,8 @@ describe("LeadDashboard", () => {
     expect(
       await screen.findByRole("heading", { name: "Aurora Villa", level: 3 })
     ).toBeVisible();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Saved estimates are unavailable."
-    );
-    const overview = screen.getByRole("region", { name: "Pipeline overview" });
+    expect(screen.getByText(/Saved estimates are unavailable/)).toHaveAttribute("role", "alert");
+    const overview = await screen.findByRole("region", { name: "Pipeline overview" });
     for (const label of ["Saved estimates", "Draft estimates", "Saved value"]) {
       const metric = within(overview).getByText(label).parentElement!;
       expect(within(metric).getByText("—", { selector: "dd" })).toBeVisible();
@@ -424,6 +425,7 @@ describe("LeadDashboard", () => {
     const authorization = authorizationFor(salesUser.role);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") return Response.json({ data: {
         ...authorization,
@@ -455,6 +457,7 @@ describe("LeadDashboard", () => {
     const detailReads: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       const method = init?.method ?? "GET";
       if (method !== "GET") writes.push({ url, method });
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
@@ -570,6 +573,7 @@ describe("LeadDashboard", () => {
     const writes: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       if (init?.method && init.method !== "GET") writes.push(url);
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role) });
@@ -606,6 +610,7 @@ describe("LeadDashboard", () => {
     const requests: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       requests.push(url);
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role, [
@@ -654,6 +659,7 @@ describe("LeadDashboard", () => {
     const requests: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
       requests.push(url);
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
       if (url === "/api/v1/auth/authorization") {

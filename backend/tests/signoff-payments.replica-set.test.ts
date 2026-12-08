@@ -1,3 +1,5 @@
+import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-split.js";
+import { PmcPaymentReceiptModel } from "../src/models/PmcPaymentReceipt.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ValidatedUpload } from "../src/middleware/upload.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
@@ -89,7 +91,7 @@ describe("Client signoff incoming payment receipts", () => {
 
   it("uses the approved quote before Finance materializes its bucket and credits a verified payment once", async () => {
     expect(await ProjectFinanceBucketModel.exists({ projectId })).toBeNull();
-    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: 11_800, outstandingPaise: 11_800, canSubmit: true });
+    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: 11_800, outstandingPaise: 11_800, canSubmit: true, paymentBreakdown: { available: false, hasPmc: null } });
     const input = command("BANK 123");
     const bytes = receiptFile("first receipt");
     const [first, second] = await Promise.all([
@@ -136,7 +138,7 @@ describe("Client signoff incoming payment receipts", () => {
       designPlanStatus: "approved", designPlanVersion: 1, designLifecycleVersion: 1, designPlanDesignerId: designer.id });
     await EstimateClientReviewRoundModel.collection.insertOne({ _id: "separate-quotation", estimateId: otherEstimateId, projectId: otherProjectId,
       estimateVersion: 1, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: outsider.id, decidedAt: timestamp,
-      estimateSnapshot: { subtotal: 200, gst: 36, total: 236, subtotalPaise: 20_000, gstPaise: 3_600, totalPaise: 23_600 } });
+      estimateSnapshot: { subtotal: 200, gst: 36, total: 236, subtotalPaise: 20_000, gstPaise: 3_600, totalPaise: 23_600, lineItems: [{ included: true, pricingMode: "in_house", amountPaise: 20000 }] } });
     await DesignPlanReviewRoundModel.collection.insertOne({ _id: "separate-design", estimateId: otherEstimateId, projectId: otherProjectId,
       designPlanVersion: 1, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: outsider.id, decidedAt: timestamp,
       submittedRevisionIds: ["separate-revision"], attachments: [{ uploadId: "separate-upload", sha256: "b".repeat(64) }] });
@@ -154,7 +156,7 @@ describe("Client signoff incoming payment receipts", () => {
     for (const viewer of [client, finance, admin]) {
       expect(await service.read(viewer, projectId)).toMatchObject({ paidPaise: 4_000, outstandingPaise: 7_800, items: [{ id: receipt.id, status: "verified" }] });
     }
-    expect(await service.read(outsider, otherProjectId)).toMatchObject({ totalPaise: 23_600, paidPaise: 0, outstandingPaise: 23_600, items: [] });
+    expect(await service.read(outsider, otherProjectId)).toMatchObject({ totalPaise: 23_600, paidPaise: 0, outstandingPaise: 23_600, items: [], paymentBreakdown: { available: true, hasPmc: false, nonPmcLisnoPayablePaise: 23600 } });
 
     await ProjectModel.updateOne({ _id: projectId }, { $inc: { estimateRequirementsVersion: 1 } });
     await expect(service.submit(client, projectId, command("STALE"), receiptFile("stale screenshot")))
@@ -209,4 +211,68 @@ describe("Client signoff incoming payment receipts", () => {
     });
     expect(await service.read(designer, projectId)).toEqual({ receiptSubmitted: true });
   });
+  it("uses the saved PMC split for Lisno limits and excludes direct vendor receipts", async () => {
+    const totals = { subtotalPaise: 22000, gstPaise: 3960, totalPaise: 26000, roundOffPaise: 40 };
+    const split = buildEstimatePmcPayments([
+      { included: true, pricingMode: "pmc", pmcVendorPayable: true, amountPaise: 2000,
+        pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2000, vendorAmountPaise: 10000 } },
+      { included: true, pricingMode: "in_house", amountPaise: 20000 }
+    ], totals);
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "quotation-round" }, { $set: {
+      estimateSnapshot: { ...totals, ...split, subtotal: 220, gst: 39.6, total: 260 }
+    } });
+    // A working copy and direct vendor receipt must not alter the approved Lisno balance.
+    await EstimateModel.collection.updateOne({ _id: "receipt-estimate" }, { $set: { totalPaise: 999999 } });
+    await PmcPaymentReceiptModel.collection.insertOne({ _id: "direct-vendor-proof", projectId, amountPaise: 10000, acknowledgedAt: timestamp });
+    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: 26000, paidPaise: 0, outstandingPaise: 26000,
+      paymentBreakdown: { available: true, hasPmc: true, pmcLisnoPayablePaise: 2360, pmcVendorPayablePaise: 10000,
+        nonPmcLisnoPayablePaise: 23600, lisnoTotalPayablePaise: 26000, estimateReviewRoundId: "quotation-round" } });
+    await expect(service.submit(client, projectId, command("OVER-PMC", 26001), receiptFile("too much")))
+      .rejects.toMatchObject({ code: "PAYMENT_EXCEEDS_OUTSTANDING" });
+    const receipt = await service.submit(client, projectId, command("LISNO-PMC", 4000), receiptFile("Lisno payment"));
+    await service.decide(finance, projectId, receipt.id, { decision: "verify" });
+    expect(await service.read(client, projectId)).toMatchObject({ paidPaise: 4000, outstandingPaise: 22000,
+      paymentBreakdown: { lisnoTotalPayablePaise: 26000 } });
+  });
+
+  it("blocks collecting or verifying against a legacy PMC total that does not reconcile", async () => {
+    const receipt = await service.submit(client, projectId, command("LEGACY-PENDING"), receiptFile("pending historical payment"));
+    const totals = { subtotalPaise: 10000, gstPaise: 1800, totalPaise: 11800, roundOffPaise: 0 };
+    const split = buildEstimatePmcPayments([{ included: true, pricingMode: "pmc", pmcVendorPayable: true, amountPaise: 10000,
+      pmcMarginSnapshot: { pmcMarginBps: 2000, pmcMarginAmountPaise: 2500 } }], totals, 1);
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "quotation-round" }, { $set: {
+      estimateSnapshot: { ...totals, ...split, subtotal: 100, gst: 18, total: 118 }
+    } });
+    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: null, outstandingPaise: null, canSubmit: false,
+      pendingPaise: 4000, paymentBreakdown: { available: false, hasPmc: true, lisnoTotalPayablePaise: null } });
+    await expect(service.submit(client, projectId, command("LEGACY-NEW"), receiptFile("new legacy money")))
+      .rejects.toMatchObject({ code: "SIGNOFF_PAYMENT_SOURCE_CHANGED" });
+    await expect(service.decide(finance, projectId, receipt.id, { decision: "verify" }))
+      .rejects.toMatchObject({ code: "SIGNOFF_PAYMENT_SOURCE_CHANGED" });
+    expect(await ClientSignoffPaymentReceiptModel.findById(receipt.id).lean()).toMatchObject({ status: "pending", amountPaise: 4000 });
+  });
+
+  it("uses the newer immutable approved round instead of the working estimate", async () => {
+    await EstimateModel.collection.updateOne({ _id: "receipt-estimate" }, { $set: { version: 3, totalPaise: 999999 } });
+    await EstimateClientReviewRoundModel.collection.insertOne({ _id: "new-quotation-round", estimateId: "receipt-estimate", projectId, estimateVersion: 2,
+      status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: client.id, decidedAt: timestamp,
+      estimateSnapshot: { subtotal: 300, gst: 54, total: 354, subtotalPaise: 30000, gstPaise: 5400, totalPaise: 35400,
+        lineItems: [{ included: true, pricingMode: "sub_vendor", amountPaise: 30000 }] } });
+    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: 35400,
+      paymentBreakdown: { available: true, hasPmc: false, estimateReviewRoundId: "new-quotation-round", nonPmcLisnoPayablePaise: 35400 } });
+  });
+
+  it("blocks a known Non-PMC snapshot that conflicts with its materialized Finance total", async () => {
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "quotation-round" }, { $set: {
+      "estimateSnapshot.lineItems": [{ included: true, pricingMode: "in_house", amountPaise: 10000 }]
+    } });
+    await ProjectFinanceBucketModel.collection.insertOne({ _id: "conflicting-finance-bucket", projectId, estimateId: "receipt-estimate",
+      estimateVersion: 1, estimateReviewRoundId: "quotation-round", approvedContractTotalPaise: 12000 });
+    expect(await service.read(client, projectId)).toMatchObject({ totalPaise: null, outstandingPaise: null, canSubmit: false,
+      paymentBreakdown: { available: false, hasPmc: false, lisnoTotalPayablePaise: null } });
+    await expect(service.submit(client, projectId, command("CONFLICTING-NON-PMC"), receiptFile("inconsistent total")))
+      .rejects.toMatchObject({ code: "SIGNOFF_PAYMENT_SOURCE_CHANGED" });
+    expect(await ProjectFinanceBucketModel.findById("conflicting-finance-bucket").lean()).toMatchObject({ approvedContractTotalPaise: 12000 });
+  });
+
 });

@@ -27,6 +27,7 @@ import { procurementError, rupeesToPaise } from "./procurementPresentation";
 import { ProcurementVendorField } from "./ProcurementVendorField";
 import { procurementKeys } from "./procurementApi";
 import { purchaseOrderKeys } from "./purchaseOrderApi";
+import { useMaterialSignoff } from "../material-signoff/MaterialSignoffSection";
 
 interface Props {
   projectId: string;
@@ -45,6 +46,7 @@ interface Props {
 
 function draftFor(item: ProjectProcurementItem | null) {
   return {
+    materialSignoffItemKey: item?.materialSignoffItemKey ?? "",
     itemName: item?.itemName ?? "",
     brand: item?.brand ?? "",
     uomId: item?.uom.id ?? "",
@@ -86,6 +88,11 @@ export function ProjectProcurementItemEditor({ projectId, projectName, item, onC
     queryFn: getProcurementUomOptions,
     staleTime: 60_000
   });
+  const estimateLineKey = (source ?? assignment ?? baseItem?.estimateSource)?.sourceLineItemKey;
+  const materials = useMaterialSignoff(projectId, Boolean(estimateLineKey));
+  const signOffItems = materials.data?.items.filter(row => !row.manual && row.sourceLineItemKey === estimateLineKey) ?? [];
+  const approvedMaterials = signOffItems.flatMap(row => row.status === "approved_for_procurement" && row.proposal
+    ? [{ key: row.key, unit: row.unit, proposal: row.proposal }] : []);
   const save = useMutation({
     mutationFn: (input: ProjectProcurementItemInput & Partial<ProcurementParentSource>) => baseItem
       ? updateProjectProcurementItem(projectId, baseItem.id, { ...input, expectedVersion: baseItem.version })
@@ -168,6 +175,7 @@ export function ProjectProcurementItemEditor({ projectId, projectName, item, onC
     if (vendor && !allocationUnchanged && (allocatedWorkPaise === null || allocatedWorkPaise > MAX_PROCUREMENT_ITEM_PRICE_PAISE)) nextErrors.allocatedWorkPaise = "Enter a positive allocated work amount with up to two decimal places.";
     const selectedSource = source ?? assignment ?? (zeroValueSource ? null : baseItem?.estimateSource);
     if ((!baseItem || zeroValueSource || assignment) && !selectedSource) nextErrors.estimateSource = "Choose an approved estimate item with a positive value.";
+    if (signOffItems.length && !approvedMaterials.some(row => row.key === draft.materialSignoffItemKey)) nextErrors.materialSignoffItemKey = "Choose an approved material for this estimate item.";
     if (!itemName || itemName.length > 200) nextErrors.itemName = "Enter an item name of up to 200 characters.";
     if (!brand || brand.length > 200) nextErrors.brand = "Enter a brand of up to 200 characters.";
     if (!draft.uomId || (!unchangedUom && !hasSelectedActiveUom)) nextErrors.uomId = "Choose an available unit of measure.";
@@ -181,7 +189,7 @@ export function ProjectProcurementItemEditor({ projectId, projectName, item, onC
       requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
     }
-    save.mutate({ itemName, brand, uomId: draft.uomId, vendorId: vendor?.id ?? null, pricePaise: pricePaise!, plannedOrderQuantityMilliUnits: plannedOrderQuantityMilliUnits!,
+    save.mutate({ ...(draft.materialSignoffItemKey ? { materialSignoffItemKey: draft.materialSignoffItemKey } : {}), itemName, brand, uomId: draft.uomId, vendorId: vendor?.id ?? null, pricePaise: pricePaise!, plannedOrderQuantityMilliUnits: plannedOrderQuantityMilliUnits!,
       ...(!vendor || allocationUnchanged ? {} : { allocatedWorkPaise: allocatedWorkPaise! }),
       ...(selectedSource ? { estimateId: selectedSource.estimateId, estimateVersion: selectedSource.estimateVersion, sourceLineItemKey: selectedSource.sourceLineItemKey } : {}) });
   }
@@ -228,6 +236,23 @@ export function ProjectProcurementItemEditor({ projectId, projectName, item, onC
             {(props) => <Select {...props} value={assignment?.sourceLineItemKey ?? ""} onChange={(event) => setAssignment(assignmentOptions.find((option) => option.sourceLineItemKey === event.target.value) ?? null)}>
               <option value="">{zeroValueSource ? "Choose an eligible estimate item" : "Keep unassigned"}</option>
               {assignmentOptions.map((option) => <option key={option.sourceLineItemKey} value={option.sourceLineItemKey}>{option.label}</option>)}
+            </Select>}
+          </Field> : null}
+          {signOffItems.length ? <Field id="procurement-material-signoff-item" label="Approved material" required error={errors.materialSignoffItemKey}>
+            {props => <Select {...props} value={draft.materialSignoffItemKey} onChange={event => {
+              const key = event.target.value;
+              const chosen = approvedMaterials.find(row => row.key === key);
+              if (!chosen) { change("materialSignoffItemKey", ""); return; }
+              const proposal = chosen.proposal;
+              const unit = uoms.data?.find(row => [row.code, row.name].some(label => label.toLowerCase() === chosen.unit.toLowerCase()));
+              setDraft(previous => ({ ...previous, materialSignoffItemKey: key, itemName: proposal.description,
+                brand: proposal.brandName ?? "", price: (proposal.unitPricePaise / 100).toFixed(2),
+                quantity: String(proposal.quantity), uomId: unit?.id ?? "" }));
+              setErrors(previous => ({ ...previous, materialSignoffItemKey: "" }));
+              if (vendor?.id !== proposal.vendorId) setVendor(null);
+            }}>
+              <option value="">Select approved material</option>
+              {approvedMaterials.map(row => <option key={row.key} value={row.key}>{row.proposal.description} · {row.proposal.brandName} · {row.proposal.vendorName}</option>)}
             </Select>}
           </Field> : null}
           <Field id="procurement-item-name" label="Item name" required error={errors.itemName}>

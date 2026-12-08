@@ -12,6 +12,8 @@ import { Button } from "../../components/ui/Button";
 import { DownloadButton } from "../../components/ui/DownloadButton";
 import { Field, Input } from "../../components/ui/Field";
 import { LeadQuickReview } from "./LeadQuickReview";
+import { SalesHandoffTasks } from "./SalesHandoffTasks";
+import { EstimateRevisionApprovals } from "./EstimateRevisionApprovals";
 import { AdminProjectInitiationDialog } from "../admin/AdminProjectInitiationDialog";
 import "../../styles/estimator-dashboard.css";
 import "./lead-workspace.css";
@@ -79,10 +81,8 @@ export function LeadDashboard() {
   const savedValue = savedEstimates.reduce((total, estimate) => total + estimate.total, 0);
   const estimateByLead = new Map(savedEstimates.map((estimate) => [estimate.leadId, estimate]));
 
-  if (query.isPending) return <AsyncState state="loading" message="Loading your leads…" />;
-  if (query.isError) return <AsyncState state="error" message="We couldn't load your leads." actionLabel="Try again" onAction={() => void query.refetch()} />;
 
-  const visibleLeads = query.isPlaceholderData ? [] : query.data.items;
+  const visibleLeads = query.isPlaceholderData ? [] : (query.data?.items ?? []);
   const filtered = search.trim().length > 0 || stage !== "all";
 
   return <section className="lead-page estimator-dashboard lead-workspace" aria-labelledby="lead-title">
@@ -90,6 +90,10 @@ export function LeadDashboard() {
       <Button onClick={() => setInitiationOpen(true)}>Initiate project</Button>
     ) : undefined} />
 
+    <EstimateRevisionApprovals />
+    <SalesHandoffTasks />
+    {query.isPending ? <AsyncState state="loading" message="Loading your leads…" />
+      : query.isError ? <AsyncState state="error" message="We couldn't load your leads." actionLabel="Try again" onAction={() => void query.refetch()} /> : <>
     <section className="estimator-dashboard__overview lead-workspace__overview" aria-label="Pipeline overview">
       <dl>
         <div className="lead-workspace__metric lead-workspace__metric--leads">
@@ -134,7 +138,7 @@ export function LeadDashboard() {
     <section className="estimator-dashboard__section lead-workspace__list-section" aria-labelledby="leads-title" aria-busy={query.isFetching}>
       <header className="estimator-dashboard__section-heading lead-workspace__section-heading">
         <div><p className="eyebrow">Opportunity pipeline</p><h2 id="leads-title">Leads</h2></div>
-        <span>{query.isPlaceholderData ? "Updating results" : `${visibleLeads.length} shown${query.data.pagination.hasMore ? ` of ${query.data.pagination.total}` : ""}`}</span>
+        <span>{query.isPlaceholderData ? "Updating results" : `${visibleLeads.length} shown${query.data?.pagination.hasMore ? ` of ${query.data?.pagination.total}` : ""}`}</span>
       </header>
       {query.isFetching ? <p className="lead-workspace__refresh" role="status">Updating leads…</p> : null}
       {query.isPlaceholderData ? null : visibleLeads.length ? <>
@@ -158,6 +162,7 @@ export function LeadDashboard() {
         <p>{filtered ? "Try a different search or stage." : canInitiate ? "Initiate a project to create your first lead." : "Assigned project leads appear here."}</p>
       </div>}
     </section>
+    </>}
     {reviewLeadId && canReview ? <LeadQuickReview key={reviewLeadId} leadId={reviewLeadId} onClose={() => setReviewLeadId(null)} /> : null}
     {initiationOpen && canInitiate && auth.user ? (
       <AdminProjectInitiationDialog

@@ -13,7 +13,7 @@ type SelectedAction = { action: string; label: string; item?: PMItem };
 function ProcurementOriginEvidence({ projectId, item }: { projectId: string; item: PMItem }) {
   const auth = useAuth(); const [busy, setBusy] = useState<string | null>(null); const [error, setError] = useState<unknown>(null);
   if (!item.procurementOrigin || auth.user?.role !== "site_manager" || !hasFrontendPermission(auth.authorization, "pm.evidence.read")) return null;
-  return <div className="pm-evidence-links" aria-label="Procurement finding evidence"><span>Reported through Procurement {item.procurementOrigin.kind === "urgent" ? "urgent report" : item.procurementOrigin.kind}</span>
+  return <div className="pm-evidence-links" aria-label="Procurement finding evidence"><span>Reported through Procurement {item.procurementOrigin.kind === "urgent" ? "urgent report" : item.procurementOrigin.kind.replaceAll("_", " ")}</span>
     {item.procurementOrigin.evidence.map(file => <Button key={file.id} size="compact" variant="quiet" busy={busy === file.id} disabled={busy !== null} onClick={async () => {
       setBusy(file.id); setError(null);
       try {

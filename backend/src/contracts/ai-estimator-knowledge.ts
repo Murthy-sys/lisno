@@ -1,3 +1,5 @@
+import type { knowledgeMaterialSchema } from "../domain/ai-estimator-knowledge-material.js";
+import type { z } from "zod";
 import type { KnowledgeModeConfigurationScope, KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 export type { DesignRules, DesignRuleKey } from "../domain/main-line-design-rules.js";
 import type {
@@ -91,6 +93,9 @@ export interface KnowledgeMaster extends KnowledgeVersionedResource {
 }
 
 export interface KnowledgeUom extends KnowledgeMaster {
+  purposes?: ("work" | "material" | "pack")[];
+  dimension?: string;
+  baseFactor?: string;
   decimalScale: 0 | 1 | 2 | 3;
 }
 
@@ -174,22 +179,7 @@ export interface KnowledgeItemListItem extends KnowledgeVersionedResource {
   allowedActions: string[];
 }
 
-export interface KnowledgeMaterialConfiguration {
-  description?: string;
-  brandId?: KnowledgeStableId;
-  packSize?: string;
-  minimumOrderQuantity?: number;
-  verificationBeforeDelivery?: boolean;
-  verificationAfterDelivery?: boolean;
-  leadTime?: "under_1_day" | "under_3_days" | "under_7_days" | "15_days";
-  stockCheckRequired?: boolean;
-  materialTypeId?: KnowledgeStableId;
-  pricePaise?: KnowledgePaise;
-  specification?: { definitionId: KnowledgeStableId; values: Record<string, string | boolean> };
-  packQuantity?: { quantity: string; unit: string };
-  materialGroupId?: KnowledgeStableId;
-  consumption?: { workUomId: KnowledgeStableId; unitsPerWorkUnit: string; materialUnit: string };
-}
+export type KnowledgeMaterialConfiguration = z.infer<typeof knowledgeMaterialSchema>;
 
 export interface KnowledgeMaterialItem extends KnowledgeMaterialConfiguration {
   id: KnowledgeStableId;

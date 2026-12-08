@@ -5,17 +5,41 @@ import { ApiError, errorHandler } from "../src/middleware/errors.js";
 import { createEstimateDesignsRouter } from "../src/routes/estimate-designs.js";
 
 const body = { layoutType: "layout_3d", expectedDesignPlanVersion: 0, idempotencyKey: "layout-route-command" };
+const submittedPdf = Buffer.from("%PDF-1.7\nsynthetic render fixture");
 function setup(role = "designer") {
   const actor = { id: "actor", role, name: "Actor", email: "actor@example.test" };
   const classifyLayoutType = vi.fn(async (_actor, id, command) => ({ id, layoutType: command.layoutType, canClassifyLayoutType: false }));
   const startRenders = vi.fn(async (_actor, _estimateId, version) => ({ designPlanVersion: version }));
   const upload = vi.fn(async (_actor, estimateId, _file, layoutType) => ({ id: "new-upload", estimateId, layoutType }));
+  const designerSubmittedRenderPdf = vi.fn(async () => ({ filename: "render.pdf", bytes: submittedPdf }));
   const app = express(); app.use(express.json());
-  app.use(createEstimateDesignsRouter({ authenticate: vi.fn(async () => actor) } as never, { classifyLayoutType, startRenders, upload } as never, 10_000));
-  app.use(errorHandler); return { app, actor, classifyLayoutType, startRenders, upload };
+  app.use(createEstimateDesignsRouter({ authenticate: vi.fn(async () => actor) } as never,
+    { classifyLayoutType, startRenders, upload, designerSubmittedRenderPdf } as never, 10_000));
+  app.use(errorHandler); return { app, actor, classifyLayoutType, startRenders, upload, designerSubmittedRenderPdf };
 }
 
 describe("layout HTTP contracts", () => {
+  it("serves a submitted render as a private inline PDF only after authentication and authorization", async () => {
+    const path = "/design-render-rounds/submitted-round/pdf";
+    const { app, actor, designerSubmittedRenderPdf } = setup();
+    await request(app).get(path).expect(401);
+    expect(designerSubmittedRenderPdf).not.toHaveBeenCalled();
+
+    for (const role of ["client", "super_admin"]) {
+      const unauthorized = setup(role);
+      await request(unauthorized.app).get(path).set("Authorization", "Bearer test").expect(403);
+      expect(unauthorized.designerSubmittedRenderPdf).not.toHaveBeenCalled();
+    }
+
+    const response = await request(app).get(path).set("Authorization", "Bearer test").expect(200)
+      .expect("Content-Type", "application/pdf")
+      .expect("Cache-Control", "private, no-store")
+      .expect("Content-Disposition", "inline")
+      .expect("X-Content-Type-Options", "nosniff");
+    expect(response.body).toEqual(submittedPdf);
+    expect(designerSubmittedRenderPdf).toHaveBeenCalledWith(actor, "submitted-round");
+  });
+
   it("starts render preparation under the authenticated Designer with the expected layout version", async () => {
     const { app, actor, startRenders } = setup();
     const start = (payload: unknown) => request(app).post("/estimates/estimate/design-renders/start").set("Authorization", "Bearer test").send(payload as object);

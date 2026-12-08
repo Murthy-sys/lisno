@@ -1,72 +1,21 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { Button } from "../../components/ui/Button";
-import { Checkbox, Field, Input, Textarea } from "../../components/ui/Field";
 import { InlineMessage } from "../../components/ui/InlineMessage";
 import { PageState } from "../../components/ui/PageState";
-import type { VendorInductionAnswer, VendorInductionPublicInspection, VendorInductionPublicSubmitInput, VendorInductionQuestion, VendorInductionSubmissionReceipt } from "../../../../shared/knowledge/vendorInduction";
+import type { VendorInductionAttachment, VendorInductionPublicInspection, VendorInductionPublicSubmitInput, VendorInductionSubmissionReceipt } from "../../../../shared/knowledge/vendorInduction";
 import { vendorInductionQuestionVisible } from "../../../../shared/knowledge/vendorInduction";
 import { procurementRequestKey } from "./procurementPresentation";
 import { inspectPublicVendorInduction, submitPublicVendorInduction } from "./vendorInductionApi";
 import { consumeVendorInductionToken, releaseVendorInductionToken } from "./vendorInductionTokenVault";
+import { inductionAnswers, inductionQuestionError, inductionAnswerText, VendorInductionQuestionField, type InductionValues } from "./VendorInductionFields";
 import "./vendorKpi.css";
 import "./vendorInduction.css";
 
 const CLAIMANT = Symbol("vendor-induction-public-page");
 type Inspection = { state: "checking" } | { state: "unavailable" } | { state: "ready"; detail: VendorInductionPublicInspection };
-type Values = Record<string, string | readonly string[]>;
 const unavailableError = (error: unknown) => error instanceof ApiError && [400, 401, 403, 404, 409, 410].includes(error.status);
 const recorded = (value: string) => value.trim() || "Not recorded";
-
-function answersFromValues(questions: readonly VendorInductionQuestion[], values: Values): VendorInductionAnswer[] {
-  const answers: VendorInductionAnswer[] = [];
-  for (const question of questions) {
-    if (!question.enabled || !vendorInductionQuestionVisible(question, answers)) continue;
-    const value = values[question.id];
-    if (value === undefined || typeof value === "string" && !value.trim() || Array.isArray(value) && value.length === 0) continue;
-    if (question.type === "yes_no") answers.push({ questionId: question.id, value: value === "yes" });
-    else if (question.type === "number") {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) answers.push({ questionId: question.id, value: parsed });
-    } else if (question.type === "multi_choice" && Array.isArray(value)) answers.push({ questionId: question.id, value });
-    else if (typeof value === "string") answers.push({ questionId: question.id, value: value.trim() });
-  }
-  return answers;
-}
-
-function questionError(question: VendorInductionQuestion, value: Values[string] | undefined): string | null {
-  const empty = value === undefined || typeof value === "string" && !value.trim() || Array.isArray(value) && value.length === 0;
-  if (empty) return question.required ? "Answer this question before continuing." : null;
-  if (question.type === "number") {
-    const number = Number(value);
-    if (!Number.isFinite(number) || number < 0) return "Enter a non-negative number.";
-    if (question.min !== null && number < question.min) return `Enter at least ${question.min}.`;
-    if (question.max !== null && number > question.max) return `Enter no more than ${question.max}.`;
-  }
-  if (question.type === "single_choice" && !question.options.some((option) => option.id === value)) return "Select a listed option.";
-  if (question.type === "multi_choice" && (!Array.isArray(value) || value.some((id) => !question.options.some((option) => option.id === id)))) return "Select listed options only.";
-  return null;
-}
-
-function QuestionInput({ question, value, error, onChange }: { question: VendorInductionQuestion; value: Values[string] | undefined; error?: string; onChange: (value: Values[string]) => void }) {
-  const id = useId();
-  const text = typeof value === "string" ? value : "";
-  const selected = Array.isArray(value) ? value : [];
-  const hint = question.helpText || (question.type === "number" ? [question.min !== null ? `Minimum ${question.min}` : null, question.max !== null ? `Maximum ${question.max}` : null, question.unit].filter(Boolean).join(" · ") : undefined);
-  if (question.type === "yes_no" || question.type === "single_choice" || question.type === "multi_choice") {
-    const options = question.type === "yes_no" ? [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] : question.options;
-    return <fieldset className="vendor-induction__answer-field" aria-invalid={Boolean(error) || undefined} aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}><legend>{question.prompt}{question.required ? <span aria-hidden="true"> *</span> : null}</legend>{hint ? <p id={`${id}-hint`}>{hint}</p> : null}<div className="vendor-induction__choices">{options.map((option) => <label key={option.id}>{question.type === "multi_choice" ? <Checkbox checked={selected.includes(option.id)} onChange={(event) => onChange(event.target.checked ? [...selected, option.id] : selected.filter((entry) => entry !== option.id))} /> : <input type="radio" name={id} value={option.id} checked={text === option.id} onChange={() => onChange(option.id)} />}{option.label}</label>)}</div>{error ? <p className="vendor-induction__field-error" id={`${id}-error`}>{error}</p> : null}</fieldset>;
-  }
-  return <Field id={id} label={question.prompt} hint={hint} required={question.required} error={error}>{(props) => question.type === "paragraph" ? <Textarea {...props} rows={4} maxLength={4000} value={text} onChange={(event) => onChange(event.target.value)} /> : <Input {...props} type={question.type === "number" ? "number" : "text"} min={question.type === "number" ? 0 : undefined} step={question.type === "number" ? "any" : undefined} maxLength={question.type === "short_text" ? 240 : undefined} value={text} onChange={(event) => onChange(event.target.value)} />}</Field>;
-}
-
-function answerText(question: VendorInductionQuestion, answer: VendorInductionAnswer): string {
-  if (typeof answer.value === "boolean") return answer.value ? "Yes" : "No";
-  if (typeof answer.value === "number") return `${answer.value}${question.unit ? ` ${question.unit}` : ""}`;
-  if (Array.isArray(answer.value)) return answer.value.map((id) => question.options.find((option) => option.id === id)?.label ?? "Unavailable option").join(", ");
-  if (question.type === "single_choice") return question.options.find((option) => option.id === answer.value)?.label ?? "Unavailable option";
-  return String(answer.value);
-}
 
 export function VendorInductionPublicPage() {
   const claimed = useRef(false);
@@ -76,7 +25,10 @@ export function VendorInductionPublicPage() {
   const command = useRef<VendorInductionPublicSubmitInput | null>(null);
   const [inspection, setInspection] = useState<Inspection>({ state: "checking" });
   const [receipt, setReceipt] = useState<VendorInductionSubmissionReceipt | null>(null);
-  const [values, setValues] = useState<Values>({});
+  const [values, setValues] = useState<InductionValues>({});
+  const [attachments, setAttachments] = useState<VendorInductionAttachment[]>([]);
+  const [uploadsBusy, setUploadsBusy] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
   const [reviewing, setReviewing] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -102,19 +54,22 @@ export function VendorInductionPublicPage() {
   }, []);
 
   const questions = inspection.state === "ready" ? inspection.detail.questionnaire.questions.filter((question) => question.enabled) : [];
-  const answers = answersFromValues(questions, values);
+  const answers = inductionAnswers(questions, values);
   const visible = questions.filter((question) => vendorInductionQuestionVisible(question, answers));
-  const invalid = visible.find((question) => questionError(question, values[question.id]));
+  const fieldError = (question: typeof questions[number]) => question.id === "confirm_account_number" && values[question.id] !== values.account_number ? "Account numbers must match." : inductionQuestionError(question, values[question.id]);
+  const invalid = visible.find(question => fieldError(question));
+  const sections = [...new Set(visible.map(question => question.section))];
 
   async function submit() {
-    if (inspection.state !== "ready" || !token.current || busy || invalid) return;
+    if (inspection.state !== "ready" || !token.current || busy || uploadsBusy > 0 || invalid) return;
     if (!command.current || JSON.stringify(command.current.answers) !== JSON.stringify(answers)) command.current = { token: token.current, idempotencyKey: procurementRequestKey(), answers };
     setBusy(true); setError("");
     try {
       const saved = await submitPublicVendorInduction(command.current);
-      token.current = null; command.current = null; setReceipt(saved);
+      token.current = null; command.current = null; setValues({}); setAttachments([]); setReceipt(saved);
     } catch (cause) {
-      if (unavailableError(cause)) { token.current = null; command.current = null; setInspection({ state: "unavailable" }); }
+      if (cause instanceof ApiError && cause.status === 400) { setReviewing(false); setAttempted(true); setError(cause.message); }
+      else if (unavailableError(cause)) { token.current = null; command.current = null; setInspection({ state: "unavailable" }); }
       else setError("Your answers could not be confirmed. Retry to check or complete this submission.");
     } finally { setBusy(false); }
   }
@@ -126,10 +81,14 @@ export function VendorInductionPublicPage() {
       {inspection.detail.changeNote ? <InlineMessage tone="warning">Procurement requested changes: {inspection.detail.changeNote}</InlineMessage> : null}
       <p className="vendor-kpi__meta">Questionnaire version {inspection.detail.questionnaire.version}. This link expires {new Date(inspection.detail.expiresAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} and can be used once.</p>
       {error ? <InlineMessage tone="error">{error}</InlineMessage> : null}
-      {reviewing ? <section className="vendor-induction__review" aria-label="Review answers"><h2>Review your answers</h2><p>Submit when the answers are complete. Procurement will review them before induction is approved.</p><dl>{visible.map((question) => <div key={question.id}><dt>{question.prompt}</dt><dd>{answers.find((answer) => answer.questionId === question.id) ? answerText(question, answers.find((answer) => answer.questionId === question.id)!) : "Not answered"}</dd></div>)}</dl><div className="vendor-induction__actions"><Button variant="secondary" disabled={busy} onClick={() => setReviewing(false)}>Edit answers</Button><Button busy={busy} onClick={() => void submit()}>Submit answers</Button></div></section> : <form className="vendor-induction__form" aria-label="Vendor induction questions" onSubmit={(event) => { event.preventDefault(); setAttempted(true); if (!invalid) { setReviewing(true); setError(""); } }} noValidate>
-        {visible.map((question, index) => <section className="vendor-induction__public-question" key={question.id}><span className="vendor-induction__question-number">{index + 1} / {visible.length} · {question.section}</span><QuestionInput question={question} value={values[question.id]} error={attempted ? questionError(question, values[question.id]) ?? undefined : undefined} onChange={(value) => setValues((current) => ({ ...current, [question.id]: value }))} /></section>)}
+      {reviewing ? <section className="vendor-induction__review" aria-label="Review answers"><h2>Review your answers</h2><p>Submit when the answers are complete. Procurement will review them before induction is approved.</p><dl>{visible.map((question) => <div key={question.id}><dt>{question.prompt}</dt><dd>{answers.find((answer) => answer.questionId === question.id) ? inductionAnswerText(question, answers.find((answer) => answer.questionId === question.id)!, attachments) : "Not answered"}</dd></div>)}</dl><div className="vendor-induction__actions"><Button variant="secondary" disabled={busy} onClick={() => setReviewing(false)}>Edit answers</Button><Button busy={busy} onClick={() => void submit()}>Submit answers</Button></div></section> : <form ref={formRef} className="vendor-induction__form" aria-label="Vendor induction questions" onSubmit={(event) => { event.preventDefault(); setAttempted(true); if (!invalid && !uploadsBusy) { setReviewing(true); setError(""); } else if (invalid) { requestAnimationFrame(() => { const field = document.getElementById(`induction-question-${invalid.id}`); const panel = field?.closest("details"); if (panel) panel.open = true; field?.querySelector<HTMLElement>("input,select,textarea")?.focus(); }); } }} noValidate>
+        {sections.map((section, index) => <details key={section} className="vendor-induction__checklist-section" open={inspection.detail.questionnaire.template !== "general_vendor_v1" || index === 0 || attempted}>
+          <summary>{section}</summary><div className="vendor-induction__checklist-grid">{visible.filter(question => question.section === section).map(question => <div id={`induction-question-${question.id}`} key={question.id} className={question.type === "paragraph" || question.type === "declaration" ? "vendor-induction__checklist-wide" : undefined}>
+            <VendorInductionQuestionField question={question} value={values[question.id]} error={attempted ? fieldError(question) ?? undefined : undefined} token={token.current} attachments={attachments} onAttachment={file => setAttachments(current => [...current, file])} onUploadBusy={uploading => setUploadsBusy(current => Math.max(0, current + (uploading ? 1 : -1)))} terms={inspection.detail.questionnaire.terms} onChange={value => setValues(current => ({ ...current, [question.id]: value }))} />
+          </div>)}</div>
+        </details>)}
         {attempted && invalid ? <InlineMessage tone="error">Please complete the highlighted questions before reviewing your answers.</InlineMessage> : null}
-        <Button type="submit">Review answers</Button>
+        <Button type="submit" disabled={uploadsBusy > 0}>Review answers</Button>
       </form>}
     </>}
   </main>;

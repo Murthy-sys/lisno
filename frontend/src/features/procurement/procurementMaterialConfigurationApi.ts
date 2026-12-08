@@ -1,7 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../api/client";
+import type { MaterialNameOption, MaterialUnitOption } from "../../../../shared/knowledge/materialDetails";
+import type { MaterialDetailsDataSource } from "../ai-estimator-knowledge/KnowledgeMaterialDetails";
 import type { MaterialModeDataSource, MaterialModeItem } from "../ai-estimator-knowledge/KnowledgeMaterialModePanel";
-import type { KnowledgeBasketListResponse, KnowledgeMainLine, KnowledgeMainLineListResponse, KnowledgeSubBasketListResponse } from "../ai-estimator-knowledge/knowledgeTypes";
+import type { KnowledgeBasketListResponse, KnowledgeMaster, KnowledgeMainLine, KnowledgeMainLineListResponse, KnowledgeSubBasketListResponse } from "../ai-estimator-knowledge/knowledgeTypes";
 import type { KnowledgeMaterialOptionListResponse } from "../../../../shared/knowledge/knowledgeTypes";
 import type { MaterialConsumptionRule, MaterialSpecificationList } from "../../../../shared/knowledge/materialConfigurationEngine";
 import type { MaterialVendorPriceList, MaterialVendorPriceUpsert } from "../../../../shared/knowledge/materialVendorPricing";
@@ -21,6 +23,7 @@ export const procurementMaterialKeys = {
   subBaskets: (id: string) => [...keys, "sub-baskets", id] as const,
   mainLines: (basketId: string, subBasketId: string | null) =>
     [...keys, "main-lines", basketId, subBasketId] as const,
+  items: [...keys, "main-line"] as const,
   item: itemKey,
   vendorPrices: (id: string, itemId: string) => [...keys, "vendor-prices", id, itemId] as const
 };
@@ -39,7 +42,7 @@ export async function invalidateMaterialDemandConsumers(client: QueryClient) {
 }
 
 export const procurementMaterialApi = {
-  baskets: (offset: number) => apiClient.get<KnowledgeBasketListResponse>(`${prefix}/baskets?${query(offset, { status: "active" })}`),
+  baskets: (offset: number) => apiClient.get<KnowledgeBasketListResponse & { materialWorkbookEnabled?: boolean }>(`${prefix}/baskets?${query(offset, { status: "active" })}`),
   subBaskets: (id: string, offset: number) => apiClient.get<KnowledgeSubBasketListResponse>(
     `${prefix}/baskets/${segment(id)}/sub-baskets?${query(offset)}`
   ),
@@ -65,8 +68,28 @@ export interface ProcurementMaterialDetail extends MaterialModeItem, Pick<Knowle
   readonly draftRevision: ProcurementMaterialRevision | null;
 }
 
+export const procurementMaterialDetailsDataSource: MaterialDetailsDataSource = {
+  key: [...keys, "catalogue"],
+  names: (filters = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    const suffix = query.size ? `?${query}` : "";
+    return apiClient.get<{ items: readonly MaterialNameOption[] }>(`${prefix}/material-names${suffix}`);
+  },
+  units: () => apiClient.get<{ items: readonly MaterialUnitOption[] }>(`${prefix}/units`),
+  createUnit: input => apiClient.post<KnowledgeMaster>(`${prefix}/units`, input),
+  createName: input => apiClient.post<MaterialNameOption>(`${prefix}/material-names`, input),
+  upload: (id, file) => {
+    const payload = new FormData();
+    payload.append("file", file);
+    return apiClient.postMultipart(`${itemPath(id)}/attachments`, payload, { showGlobalLoader: false });
+  },
+  download: (id, attachmentId) => apiClient.getBlob(`${itemPath(id)}/attachments/${segment(attachmentId)}`, { showGlobalLoader: false })
+};
+
 export const procurementMaterialDataSource = {
   itemKey,
+  details: procurementMaterialDetailsDataSource,
   getItem: id => apiClient.get<ProcurementMaterialDetail>(itemPath(id)),
   save: (id, revisionId, input) => apiClient.put<ProcurementMaterialDetail>(`${itemPath(id)}/revisions/${segment(revisionId)}/material-configuration`, input),
   listOptions: ({ kind, mainLineId }) => apiClient.get<KnowledgeMaterialOptionListResponse>(

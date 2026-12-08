@@ -17,6 +17,7 @@ import { EstimateCustomCostingModel } from "../models/EstimateCustomCosting.js";
 import { EstimateCustomCostDecisionModel } from "../models/EstimateCustomCostDecision.js";
 import { calculateEstimateComponentPricing, resolveEstimateInHouseSelection } from "./estimate-component-pricing.service.js";
 import { estimatorCatalogueTierPricing, fenceEstimateInHouseComponentReferences, resolveEstimatorCatalogueLines, type EstimatorCatalogueLine } from "./estimator-catalogue.service.js";
+import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
 
 type Row = Record<string, any>;
 export type CustomCostSource = { line: EstimatorCatalogueLine; mainBasketName: string; subBasketName: string | null };
@@ -125,6 +126,7 @@ export function calculateCustomCostSelling(line: Row, context: CustomCostPricing
 
 export async function approvedCustomCostSelling(estimateId: string, line: Row, context: CustomCostPricingContext,
   session?: ClientSession): Promise<Row | null> {
+  if (revisionCustomApprovalId(line)) return approvedRevisionCustomSelling(estimateId, line, context.source, session);
   const reference = line.customCostApproval;
   if (!reference?.decisionId || reference.sourceFingerprint !== context.fingerprint) return null;
   const [decision, state] = await Promise.all([
@@ -144,8 +146,10 @@ export async function normalizeCustomCostLine(estimateId: string | null, line: R
   const next = clearCustomCostSelling(line);
   if (!estimateId || !prior?.customCostApproval || prior.id !== line.id) return next;
   try {
-    const context = await customCostPricingContext(estimateId, line, source, session);
-    const selling = await approvedCustomCostSelling(estimateId, { ...line, customCostApproval: prior.customCostApproval }, context, session);
+    const candidate = { ...line, customCostApproval: prior.customCostApproval };
+    const selling = revisionCustomApprovalId(candidate)
+      ? await approvedRevisionCustomSelling(estimateId, candidate, source, session)
+      : await approvedCustomCostSelling(estimateId, candidate, await customCostPricingContext(estimateId, line, source, session), session);
     return selling ? { ...next, ...selling, amountPaise: line.included ? selling.amountPaise : 0, amount: line.included ? selling.amount : 0 } : next;
   } catch (error) { if (error instanceof ApiError) return next; throw error; }
 }
@@ -159,8 +163,9 @@ export async function assertEstimateCustomCostingReady(estimate: Row, session?: 
   for (const line of lines) {
     const source = sources.get(line.mainLineId);
     if (!source) throw unavailable();
-    const context = await customCostPricingContext(estimateId, line, source, session, !!session);
-    const approved = await approvedCustomCostSelling(estimateId, line, context, session);
+    const approved = revisionCustomApprovalId(line)
+      ? await approvedRevisionCustomSelling(estimateId, line, source, session)
+      : await approvedCustomCostSelling(estimateId, line, await customCostPricingContext(estimateId, line, source, session, !!session), session);
     if (!approved || line.rateSource !== "designer_approved" || line.ratePaise !== approved.ratePaise || line.amountPaise !== approved.amountPaise ||
       line.pricingMode === "pmc" && (line.pmcPaymentSplit?.version !== 2 || line.pmcPaymentSplit?.vendorAmountPaise !== approved.pmcMarginSnapshot.vendorAmountPaise ||
         line.pmcPaymentSplit?.marginBps !== approved.pmcMarginSnapshot.pmcMarginBps || line.pmcPaymentSplit?.lisnoAmountPaise !== approved.pmcMarginSnapshot.pmcMarginAmountPaise))

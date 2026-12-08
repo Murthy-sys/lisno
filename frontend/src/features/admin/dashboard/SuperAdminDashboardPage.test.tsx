@@ -9,6 +9,7 @@ import { apiClient } from "../../../api/client";
 import { useAuth } from "../../../auth/AuthProvider";
 import { authorizationFor } from "../../../test/authFixtures";
 import { LoadingProvider } from "../../../components/ui/GlobalRequestLoader";
+import * as procurementNotifications from "../../notifications/ProcurementNotifications";
 import {
   superAdminDashboardOverviewFixture,
   superAdminDashboardProjectsPageFixture,
@@ -92,6 +93,7 @@ function installDashboardApi({
     if (path.startsWith("/admin/dashboard/projects?")) return projects as never;
     if (path.startsWith("/admin/dashboard/workforce?")) return superAdminDashboardWorkforcePageFixture as never;
     if (path === "/design-workflow/payment-confirmations") return [] as never;
+    if (path === "/estimate-revision-approvals") return [] as never;
     if (path.startsWith("/admin/ai-estimator-knowledge/basket-requests?")) return { items: [], pagination: { total: 7, limit: 1, offset: 0, hasMore: true } } as never;
     throw new Error(`Unexpected dashboard request: ${path}`);
   });
@@ -129,6 +131,19 @@ function deferred<T>() {
 }
 
 describe("Super Admin dashboard page", () => {
+  it("keeps estimate revision approvals on Overview and omits the inline Procurement attention list", async () => {
+    vi.mocked(useAuth).mockReturnValue({ status: "authenticated", user: { id: "super-admin-one", role: "super_admin" },
+      authorization: authorizationFor("super_admin", ["estimation.estimate.read", "procurement.lifecycle.notifications.read"]) } as ReturnType<typeof useAuth>);
+    vi.spyOn(procurementNotifications, "useProcurementNotifications").mockReturnValue({
+      enabled: true, denied: false, active: true, unread: 1, loading: false, error: false,
+      offset: 0, setOffset: vi.fn(), refresh: vi.fn(), reading: null, readError: null, read: vi.fn()
+    });
+    installDashboardApi();
+    renderDashboard();
+    expect(await screen.findByText("No estimate revision approvals are assigned to you.")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Procurement attention" })).not.toBeInTheDocument();
+  });
+
   it("shows a permission-gated vendor approval queue and refreshes its count with the dashboard", async () => {
     vi.mocked(useAuth).mockReturnValue({ user: { id: "super-admin-one", role: "super_admin" }, authorization: authorizationFor("super_admin", ["ai_estimator_knowledge.configuration.read"]) } as ReturnType<typeof useAuth>);
     const read = installDashboardApi();

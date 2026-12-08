@@ -1,3 +1,4 @@
+import { classifyIssuedLines } from "./pmc-client-payments/source.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -49,7 +50,9 @@ import { UserModel } from "../models/User.js";
 import type { FileStorage } from "../storage/storage.js";
 import type { PublicUser } from "./auth.service.js";
 import {
+  approvedMoneyEstimateFilter,
   resolveCurrentQuotationApproval,
+  resolveQuotationPaymentApproval,
   type CurrentQuotationApproval
 } from "./quotation-approval-state.service.js";
 
@@ -83,6 +86,7 @@ export interface ProjectFinanceFilterOptions {
 }
 
 export interface ProjectFinanceBucketDto {
+  quotationReplacementPending?: true;
   commitmentBudget: ProjectFinanceCommitmentBudget;
   readonly projectNumber: string | null;
   baselinePhase?: "pre" | "post";
@@ -296,7 +300,7 @@ export async function readProjectFinancePortfolioReport(
   observedAt: Date
 ): Promise<Omit<ProjectFinancePortfolioSummary, "commitmentBudget">> {
   return financeSnapshotRead(async (session) => {
-    const approvedEstimates = await approvedFinanceEstimates(null, session);
+    const approvedEstimates = await approvedFinanceEstimates(null, session, "approved_money");
     const approvedProjectIds = [
       ...new Set(approvedEstimates.map((estimate) => String(estimate.projectId)))
     ];
@@ -353,7 +357,7 @@ export async function readProjectFinanceDashboardProjects(
     throw new TypeError("Dashboard Finance projection supports at most 50 Projects per read.");
   }
   return financeSnapshotRead(async (session) => {
-    const approvedEstimates = await approvedFinanceEstimates(boundedProjectIds, session);
+    const approvedEstimates = await approvedFinanceEstimates(boundedProjectIds, session, "approved_money");
     const approvedByProject = groupEstimatesByProject(approvedEstimates);
     const materializedBuckets = await ProjectFinanceBucketModel.find({
       projectId: { $in: boundedProjectIds }
@@ -451,7 +455,7 @@ export async function readProjectFinanceExpenseActivity(
     const projectIds = [...new Set(entries.map((entry) => String(entry._id.projectId)))];
     const bucketIds = [...new Set(entries.map((entry) => String(entry._id.bucketId)))];
     /* MongoDB transactions do not support parallel operations on one session. */
-    const approvedEstimates = await approvedFinanceEstimates(projectIds, session);
+    const approvedEstimates = await approvedFinanceEstimates(projectIds, session, "approved_money");
     const materializedBuckets = await ProjectFinanceBucketModel.find({
       _id: { $in: bucketIds }
     }).session(session).lean();
@@ -576,7 +580,8 @@ export function createProjectFinanceService(input: {
          */
         const approvedEstimates = await approvedFinanceEstimates(
           projectIds,
-          session
+          session,
+          "approved_money"
         );
         const approvedProjectIds = [
           ...new Set(approvedEstimates.map((estimate) => String(estimate.projectId)))
@@ -638,7 +643,7 @@ export function createProjectFinanceService(input: {
           .session(session)
           .lean();
         await input.afterSnapshotEstablished?.();
-        const estimates = await approvedFinanceEstimates([projectId], session);
+        const estimates = await approvedFinanceEstimates([projectId], session, "approved_money");
         if (estimates.length === 0) notFound();
         const estimate = canonicalApprovedEstimate(estimates);
         const bucket = financeBucketForRead(estimate, materialized);
@@ -664,7 +669,7 @@ export function createProjectFinanceService(input: {
         const bucket = await ProjectFinanceBucketModel.findOne({ projectId })
           .session(session)
           .lean();
-        const estimates = await approvedFinanceEstimates([projectId], session);
+        const estimates = await approvedFinanceEstimates([projectId], session, "approved_money");
         if (estimates.length === 0) notFound();
         const approvedSource = canonicalApprovedEstimate(estimates);
         if (!bucket) return { items: [], total: 0 };
@@ -899,7 +904,7 @@ export function createProjectFinanceService(input: {
         const bucket = await ProjectFinanceBucketModel.findOne({ projectId })
           .session(session)
           .lean();
-        const estimates = await approvedFinanceEstimates([projectId], session);
+        const estimates = await approvedFinanceEstimates([projectId], session, "approved_money");
         if (!bucket || estimates.length === 0) notFound();
         requireMatchingApprovedSource(
           bucket,
@@ -1258,7 +1263,8 @@ async function financeWorkflowProjectIds(session?: ClientSession): Promise<strin
 
 async function approvedFinanceEstimates(
   projectIds: readonly string[] | null,
-  session: ClientSession
+  session: ClientSession,
+  purpose: "current" | "approved_money" = "current"
 ): Promise<Row[]> {
   const leadFilter = projectIds === null
     ? { projectId: { $type: "string", $ne: "" } }
@@ -1277,15 +1283,14 @@ async function approvedFinanceEstimates(
   if (leads.length > 0) {
     linkFilters.push({ leadId: { $in: leads.map((lead) => String(lead._id)) } });
   }
-  const estimates = await EstimateModel.find({
-    status: "client_approved",
-    $or: linkFilters
-  })
+  const estimateStatus = purpose === "approved_money" ? approvedMoneyEstimateFilter : { status: "client_approved" };
+  const estimates = await EstimateModel.find({ $and: [estimateStatus, { $or: linkFilters }] })
     .select({
       _id: 1,
       leadId: 1,
       projectId: 1,
       version: 1,
+      status: 1,
       estimation: 1,
       propertyType: 1,
       bedroomCount: 1,
@@ -1365,14 +1370,18 @@ async function approvedFinanceEstimates(
       currentSources.push(estimate);
       continue;
     }
-    const resolution = await resolveCurrentQuotationApproval(estimate, session);
+    const { resolution, approval } = purpose === "approved_money"
+      ? await resolveQuotationPaymentApproval(estimate, session)
+      : await resolveCurrentQuotationApproval(estimate, session).then(resolution => ({
+        resolution, approval: resolution.currentQuotationApproval
+      }));
     if (resolution.quotationApprovalState === "source_issue") {
       financeSourceConflict("The current quotation approval source is invalid.");
     }
-    // Draft and pending revisions are valid workflow states, but they cannot
-    // authorize current Finance actions until that exact version is approved.
-    if (!resolution.currentQuotationApproved || !resolution.currentQuotationApproval) continue;
-    currentSources.push({ ...estimate, _currentQuotationApproval: resolution.currentQuotationApproval });
+    if (approval) currentSources.push({
+      ...estimate, _currentQuotationApproval: approval,
+      ...(!resolution.currentQuotationApproved || estimate.status !== "client_approved" ? { _quotationReplacementPending: true } : {})
+    });
   }
   if (currentSources.length === 0) return currentSources;
 
@@ -1459,8 +1468,10 @@ function syntheticFinanceBucket(estimate: Row): Row {
 }
 
 function financeBucketForRead(estimate: Row, materialized?: Row | null): Row {
-  if (!materialized) return syntheticFinanceBucket(estimate);
+  const readState = estimate._quotationReplacementPending === true ? { quotationReplacementPending: true } : {};
+  if (!materialized) return { ...syntheticFinanceBucket(estimate), ...readState };
   materialized = { ...effectiveProjectFinanceBucket(materialized),
+    ...readState,
     budgetApprovedAt: approvedEstimateLineage(estimate).occurredAt };
   requireMatchingApprovedSource(materialized, estimate);
   const designApproval = approvedDesignApproval(estimate);
@@ -1502,8 +1513,8 @@ export interface FinanceDesignApproval {
 }
 
 export interface FinanceApprovalLineageOptions {
-  /** Strict backend-authoritative source for an operational workflow-v3 read. */
-  currentApproval?: CurrentQuotationApproval;
+  /** Backend-verified approval identity, scoped by the caller to current or display use. */
+  currentApproval?: Pick<CurrentQuotationApproval, "reviewRoundId" | "estimateVersion">;
   /** Explicitly permit immutable historical presentation; never use for gates. */
   allowHistorical?: boolean;
 }
@@ -1956,6 +1967,7 @@ function bucketDto(
     : costBudgetPaise === 0 ? "no_budget"
       : financeRisk.some((factor) => factor.level === "yellow") ? "at_risk" : "within_budget";
   return {
+    ...(bucket.quotationReplacementPending === true ? { quotationReplacementPending: true as const } : {}),
     ...(bucket.effectiveBaseline ? { baselinePhase: bucket.effectiveBaseline.phase, originalApprovedContractTotalPaise: Number(bucket.originalApprovedContractTotalPaise) } : [2, 3].includes(bucket.estimationWorkflowVersion) ? { baselinePhase: "pre" as const } : {}),
     id: String(bucket._id),
     projectId: String(bucket.projectId),
@@ -2099,7 +2111,7 @@ async function loadFinanceEnrichments(
   const approvedRevisionIds = [...new Set(orders.flatMap(order => typeof order.approvedRevisionId === "string" ? [order.approvedRevisionId] : []))];
   const revisionQuery = ProjectPurchaseOrderRevisionModel.find({ projectId: { $in: uniqueIds }, _id: { $in: approvedRevisionIds } }).select({
     _id: 1, projectId: 1, orderId: 1, vendorId: 1, tenderAwardId: 1, revision: 1, estimateId: 1, estimateVersion: 1,
-    netPaise: 1, gstPaise: 1, totalPaise: 1, "lines.id": 1, "lines.netPaise": 1, "lines.gstPaise": 1, "lines.totalPaise": 1
+    netPaise: 1, gstPaise: 1, totalPaise: 1, lines: 1
   }).lean();
   if (session) revisionQuery.session(session);
   const revisions = await revisionQuery.exec();
@@ -2109,7 +2121,18 @@ async function loadFinanceEnrichments(
   if (session) entryQuery.session(session);
   const commitmentEntries = await entryQuery.exec();
   for (const order of orders) result.get(String(order.projectId))!.commitmentSources.orders.push(order);
-  for (const revision of revisions) result.get(String(revision.projectId))!.commitmentSources.revisions.push(revision);
+  for (const revision of revisions) {
+    let financeRoutingResolved = false, financeNetPaise = 0;
+    try {
+      const lines = await classifyIssuedLines(String(revision.projectId), revision.lines, session);
+      financeNetPaise = lines.filter(line => line.route === "lisno_finance").reduce((sum, line) => sum + line.netPaise, 0);
+      financeRoutingResolved = Number.isSafeInteger(financeNetPaise);
+    } catch (error) {
+      // Preserve storage failures; only unavailable immutable scope becomes reconciliation.
+      if (!(error instanceof Error) || error.name !== "Error") throw error;
+    }
+    result.get(String(revision.projectId))!.commitmentSources.revisions.push({ ...revision, financeRoutingResolved, financeNetPaise });
+  }
   for (const entry of commitmentEntries) result.get(String(entry.projectId))!.commitmentSources.entries.push(entry);
   for (const row of spendingRows) {
     const projectId = String(row._id);

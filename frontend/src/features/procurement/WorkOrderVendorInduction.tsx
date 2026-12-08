@@ -1,9 +1,12 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { VendorInductionStaffDetail } from "../../../../shared/knowledge/vendorInduction";
+import { getVendorInduction, vendorInductionKeys } from "./vendorInductionApi";
+import { procurementError } from "./procurementPresentation";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
 import type { WorkOrderVendorInductionState } from "./workOrderVendorInductionApi";
-import { ReadState, useLifecycleQuery } from "./lifecycle/LifecycleShared";
-import { lifecycleApi } from "./lifecycle/lifecycleApi";
 
 const labels: Record<WorkOrderVendorInductionState["status"], string> = {
   awaiting_vendor: "Awaiting vendor acknowledgement",
@@ -11,6 +14,7 @@ const labels: Record<WorkOrderVendorInductionState["status"], string> = {
   approved: "Approved",
   reopened: "Reopened",
   changes_requested: "Changes requested",
+  rejected: "Rejected",
   unavailable: "Induction status unavailable"
 };
 const dateTime = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
@@ -51,18 +55,78 @@ export function WorkOrderVendorInduction({ vendors }: { vendors: readonly WorkOr
   </section>;
 }
 
+interface BiddingInductionSelection {
+  projectId: string;
+  basketId: string;
+  enquiryId: string;
+  vendorId: string;
+  vendorName: string;
+}
+const BiddingInductionContext = createContext<{
+  selection: BiddingInductionSelection | null;
+  setSelection: React.Dispatch<React.SetStateAction<BiddingInductionSelection | null>>;
+} | null>(null);
+
+export function BiddingInductionProvider({ children }: { children: ReactNode }) {
+  const [selection, setSelection] = useState<BiddingInductionSelection | null>(null);
+  return <BiddingInductionContext.Provider value={{ selection, setSelection }}>{children}</BiddingInductionContext.Provider>;
+}
+
+// Selection is owned by the mounted enquiry, rather than persisted across projects or baskets.
+export function useBiddingInductionSelection(selection: BiddingInductionSelection | null) {
+  const setSelection = useContext(BiddingInductionContext)?.setSelection;
+  const { projectId, basketId, enquiryId, vendorId, vendorName } = selection ?? {};
+  useEffect(() => {
+    if (!setSelection) return;
+    const current = projectId && basketId && enquiryId && vendorId && vendorName
+      ? { projectId, basketId, enquiryId, vendorId, vendorName } : null;
+    setSelection(current);
+    return () => setSelection(previous => previous === current ? null : previous);
+  }, [setSelection, projectId, basketId, enquiryId, vendorId, vendorName]);
+}
+
+function inductionLabel(detail: VendorInductionStaffDetail): string {
+  if (detail.activation.gates.inductionApproved && detail.review?.decision === "approved"
+    && detail.review.submissionId === detail.submission?.id
+    && detail.submission.questionnaire.vendorType === detail.vendor.vendorType) return "Approved";
+  if (detail.requestEligibility === "awaiting_review") return "Submitted for review";
+  const requestAfterReview = detail.request && (!detail.review ||
+    Date.parse(detail.request.requestedAt) > Date.parse(detail.review.reviewedAt));
+  if (requestAfterReview || !detail.review) {
+    if (detail.request?.status === "sent") return "Awaiting vendor acknowledgement";
+    if (detail.request?.status === "pending") return "Sending induction request";
+    if (detail.request?.status === "failed") return "Induction request delivery failed";
+    if (detail.request?.status === "expired") return "Induction link expired";
+  }
+  if (detail.review?.decision === "reopened") return "Reopened";
+  if (detail.review?.submissionId === detail.submission?.id) {
+    if (detail.review?.decision === "changes_requested") return "Changes requested";
+    if (detail.review?.decision === "rejected") return "Rejected";
+  }
+  return detail.request ? "Induction not approved" : "Induction not requested";
+}
+
 export function ProjectVendorInduction({ projectId, actorId }: { projectId: string; actorId: string }) {
-  const { canRead, canReadDirectory, basePath } = useVendorInductionDestination();
-  const summary = useLifecycleQuery({ projectId, actorId }, "summary", () => lifecycleApi(projectId).summary());
-  return <div className="lc-panel">
-    <p>Review induction against each award in Bidding &amp; awards before issuing its work order.</p>
-    <ReadState query={summary}>{data => {
-      if (data.projectId !== projectId) return <p role="alert">The project vendor records do not match this project.</p>;
-      const appointed = [...new Map(data.source.orders.map(order => [order.vendorId, order.vendorName])).entries()];
-      return canRead && appointed.length ? <ul className="lc-history" aria-label="Induction links for issued vendors">
-        {appointed.map(([vendorId, vendorName]) => <li key={vendorId}><VendorInductionLink basePath={basePath} vendorId={vendorId} vendorName={vendorName} /></li>)}
-      </ul> : null;
-    }}</ReadState>
-    {canReadDirectory ? <p><Link to={basePath}>Open vendor directory</Link></p> : null}
+  const { canRead, basePath } = useVendorInductionDestination();
+  const selection = useContext(BiddingInductionContext)?.selection;
+  const selected = selection?.projectId === projectId ? selection : null;
+  const vendorId = selected?.vendorId ?? "";
+  const query = useQuery({ queryKey: vendorInductionKeys.detail(actorId, vendorId),
+    queryFn: ({ signal }) => getVendorInduction(vendorId, signal), enabled: canRead && Boolean(vendorId && actorId),
+    gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always" });
+  if (!selected) return <p>Select a vendor in Bidding &amp; awards to view their induction status.</p>;
+  if (!canRead) return <p>You do not have permission to view vendor induction.</p>;
+  const detail = query.data?.vendor.id === vendorId ? query.data : null;
+  return <div className="lc-panel" aria-label="Selected vendor induction" aria-busy={query.isFetching}>
+    <div className="procurement-basket__section-head">
+      <div><strong>{selected.vendorName}</strong>
+        {query.isFetching || query.isPending ? <p role="status">Loading induction status…</p>
+          : query.isError ? <p role="alert">{procurementError(query.error, "Induction status could not be loaded.")}</p>
+          : !detail ? <p role="alert">Induction records do not match the selected vendor.</p>
+          : <p role="status">{inductionLabel(detail)}</p>}
+      </div>
+      <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh induction status</button>
+    </div>
+    <VendorInductionLink basePath={basePath} vendorId={vendorId} vendorName={selected.vendorName} />
   </div>;
 }

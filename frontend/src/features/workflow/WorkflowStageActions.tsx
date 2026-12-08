@@ -51,6 +51,7 @@ const actionNames: Record<DesignWorkflowHistoricalActionId, string> = {
   furniture_scope: "Furniture dimensions requirement recorded",
   furniture_request: "Furniture collection requested from Client",
   furniture_choice: "Client furniture preference saved",
+  furniture_scope_review: "Client furniture scope reviewed",
   furniture_fee_confirm: "Furniture visit fee acknowledged",
   furniture_accept: "Furniture dimensions request accepted",
   furniture_upload: "Furniture dimensions submitted for Client approval",

@@ -1,3 +1,4 @@
+import { materialDemandSnapshotList } from "./MaterialDemandSnapshot.js";
 import { MAX_FINANCE_AMOUNT_PAISE } from "../domain/project-finance.js";
 import { model, models, Schema } from "./mongoose.js";
 
@@ -32,6 +33,7 @@ const lineSchema = new Schema({
   description: { type: String, required: true, maxlength: 2_000, immutable: true },
   targetDate: { type: String, required: true, immutable: true },
   deliveryLocation: { type: String, required: true, maxlength: 500, immutable: true },
+  materialRequirements: materialDemandSnapshotList,
   netPaise: paise,
   gstPaise: paise,
   totalPaise: paise

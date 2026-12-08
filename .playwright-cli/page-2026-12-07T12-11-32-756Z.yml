@@ -1,0 +1,30 @@
+- generic [ref=e2]:
+  - main [ref=e3]:
+    - heading "Execution payments" [level=1] [ref=e4]
+    - group [ref=e5]:
+      - generic "PMC Vendor approvals and direct payments" [ref=e6]
+      - generic [ref=e7]:
+        - region "PMC estimated vendor amount" [ref=e8]:
+          - generic [ref=e10]:
+            - term [ref=e11]: Estimated direct vendor amount
+            - definition [ref=e12]: ₹3,650.50
+          - paragraph [ref=e13]: From the approved estimation. Actual payments follow each approved vendor order below.
+        - generic [ref=e14]:
+          - paragraph [ref=e15]: Pay each awarded vendor against the matching order below. PMC fees payable to Lisno are included in the Non-PMC panel’s Lisno payment breakdown.
+          - button "Refresh PMC details" [ref=e16] [cursor=pointer]
+        - group [ref=e20]:
+          - generic "Ceiling Same vendor" [ref=e21] [cursor=pointer]:
+            - strong [ref=e22]: Ceiling
+            - generic [ref=e23]: Same vendor
+          - region "Payments for PO-a, Same vendor" [ref=e25]:
+            - heading "PO-a · Payable to Same vendor" [level=4] [ref=e26]
+            - status [ref=e27]: Loading order payments…
+        - group [ref=e28]:
+          - generic "Painting Same vendor" [ref=e29] [cursor=pointer]:
+            - strong [ref=e30]: Painting
+            - generic [ref=e31]: Same vendor
+          - region "Payments for PO-b, Same vendor" [ref=e33]:
+            - heading "PO-b · Payable to Same vendor" [level=4] [ref=e34]
+            - status [ref=e35]: Loading order payments…
+  - status "Application announcements" [ref=e36]
+  - region "Notifications"

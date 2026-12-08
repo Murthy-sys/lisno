@@ -1,3 +1,5 @@
+import { createVendorPaymentChecksRouter } from "./routes/vendor-payment-checks.js";
+import { createPmcClientPaymentsRouter } from "./routes/pmc-client-payments.js";
 import { createMaterialVendorPricingService } from "./services/material-vendor-pricing.service.js";
 import { createSalesDesignHandoffRouter } from "./routes/sales-design-handoff.js";
 import { createSalesDesignHandoffService } from "./services/sales-design-handoff.service.js";
@@ -7,6 +9,7 @@ import { createProcurementLifecycleRouter } from "./routes/procurement-lifecycle
 import { createProcurementLifecycleService } from "./services/procurement-lifecycle.service.js";
 import { createProcurementPaymentsService } from "./services/procurement-payments.service.js";
 import { createProcurementProgressService } from "./services/procurement-progress.service.js";
+import { createMaterialVerificationService } from "./services/procurement-material-verification.service.js";
 import { createProcurementInspectionsService } from "./services/procurement-inspections.service.js";
 import { createProcurementHandoverService } from "./services/procurement-handover.service.js";
 import { createProcurementFindingsService } from "./services/procurement-findings.service.js";
@@ -92,6 +95,12 @@ import { createNotificationEmailDispatcher } from "./services/notification-email
 import { createNotificationsRouter } from "./routes/notifications.js";
 import { createDesignRequirementsService } from "./services/design-requirements.service.js";
 import { createDesignRequirementsRouter } from "./routes/design-requirements.js";
+import { createMaterialSignoffRouter } from "./routes/material-signoff.js";
+import { createMaterialSignoffService } from "./services/material-signoff.service.js";
+import { createMaterialSignoffAttachments, validateMaterialSignoffUploads } from "./services/material-signoff-attachments.service.js";
+import { fenceMaterialSignoffConfiguration } from "./services/material-signoff-order.service.js";
+import { readMaterialSignoffSource } from "./services/material-signoff-source.service.js";
+import { notifyMaterialSignoff } from "./services/material-signoff-notifications.service.js";
 import { createDesignWorkflowStateService } from "./services/design-workflow-state.service.js";
 import { createWorkflowEvidenceStorage } from "./services/workflow-evidence-storage.js";
 import { createDesignWorkflowStateRouter } from "./routes/design-workflow-state.js";
@@ -144,6 +153,7 @@ import { createProjectInitiationDefaultsService } from "./services/project-initi
 import { createAdminProjectsRouter } from "./routes/admin-projects.js";
 import { createSuperAdminDashboardRouter } from "./routes/super-admin-dashboard.js";
 import { createMaterialConfigurationWorkbookService } from "./services/material-configuration-workbook.service.js";
+import { createMaterialConfigurationAttachments } from "./services/material-configuration-attachments.service.js";
 import { createAiEstimatorKnowledgeAdminRouter } from "./routes/ai-estimator-knowledge-admin.js";
 import { createAiEstimatorKnowledgeContextRouter } from "./routes/ai-estimator-knowledge-context.js";
 import { apiDocsRouter } from "./routes/api-docs.js";
@@ -514,7 +524,7 @@ export function createApp(dependencies: AppDependencies) {
   });
   const projectVendorSuggestionService = createProjectVendorSuggestionService({ audit: auditService, now: clock });
   const vendorKpiService = createVendorKpiService({ audit: auditService, mailer: dependencies.vendorKpiMailer ?? { deliveryKind: "disabled" }, now: clock });
-  const vendorInductionService = createVendorInductionService({ audit: auditService,
+  const vendorInductionService = createVendorInductionService({ audit: auditService, storage,
     mailer: dependencies.vendorInductionMailer ?? { deliveryKind: "disabled" }, activationForVendor: vendorActivation, now: clock });
   const projectProcurementService = createProjectProcurementService({ audit: auditService, now: clock });
   const executionDelivery = createVendorExecutionDeliveryService({ audit: auditService, auth: authService,
@@ -591,6 +601,7 @@ export function createApp(dependencies: AppDependencies) {
     payments: createProcurementPaymentsService(lifecycleDeps),
     progress: createProcurementProgressService(lifecycleDeps),
     inspections: createProcurementInspectionsService(findingDeps),
+    materialVerification: createMaterialVerificationService(findingDeps),
     handover: createProcurementHandoverService(findingDeps),
     findings: createProcurementFindingsService(findingDeps),
     readiness: createProcurementReadinessService(lifecycleDeps),
@@ -783,6 +794,8 @@ export function createApp(dependencies: AppDependencies) {
       qualityControlOptions: aiEstimatorKnowledgeQualityControlOptionService,
       specificationItemNames: aiEstimatorKnowledgeSpecificationItemNameService,
       materialEngineEnabled: dependencies.materialEngineEnabled ?? false,
+      materialAttachments: createMaterialConfigurationAttachments(storage, maxUploadBytes),
+      materialAudit: auditService,
       materialVendorPricing: createMaterialVendorPricingService({ audit: auditService, now: clock }),
       materialWorkbook: createMaterialConfigurationWorkbookService(
         aiEstimatorKnowledgeItemService, dependencies.auth.jwtSecret, clock
@@ -797,11 +810,18 @@ export function createApp(dependencies: AppDependencies) {
     )
   );
   app.use("/api/v1", createDesignRequirementsRouter(authService, designRequirementsService));
+  app.use("/api/v1", createMaterialSignoffRouter(authService,
+    createMaterialSignoffService({ readSource: readMaterialSignoffSource, fenceSource: fenceMaterialSignoffConfiguration,
+      validateUpload: validateMaterialSignoffUploads,
+      audit: auditService, now: clock, notify: notifyMaterialSignoff }),
+    createMaterialSignoffAttachments(storage), auditService, maxUploadBytes));
   app.use("/api/v1", createDesignerAssignmentRouter(authService, designerAssignmentService));
   app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
   app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
   app.use("/api/v1", createSignoffAgreementRouter(authService, estimateClientReviewStorage, auditService, maxUploadBytes, dependencies.signoffAgreementTemplatePath));
+  app.use("/api/v1", createVendorPaymentChecksRouter(authService, storage, auditService));
+  app.use("/api/v1", createPmcClientPaymentsRouter(authService, storage, auditService, maxUploadBytes));
   app.use("/api/v1", createSignoffPaymentsRouter(authService, storage, auditService, maxUploadBytes, dependencies.signoffPaymentMethods));
   app.use("/api/v1", createSalesDesignHandoffRouter(authService, createSalesDesignHandoffService(repository, auditService, clock)));
   app.use("/api/v1", createDesignWorkflowStateRouter(authService, designWorkflowStateService, createWorkflowEvidenceStorage(storage), maxUploadBytes));
@@ -823,7 +843,7 @@ export function createApp(dependencies: AppDependencies) {
   })));
   app.use("/api/v1", createProjectVendorSuggestionRouter(authService, projectVendorSuggestionService));
   app.use("/api/v1", createVendorKpiRouter(authService, vendorKpiService, vendorKpiPublicRateLimit, vendorKpiDeliveryRateLimit));
-  app.use("/api/v1", createVendorInductionRouter(authService, vendorInductionService, vendorInductionPublicRateLimit, vendorInductionDeliveryRateLimit));
+  app.use("/api/v1", createVendorInductionRouter(authService, vendorInductionService, vendorInductionPublicRateLimit, vendorInductionDeliveryRateLimit, maxUploadBytes));
   app.use("/api/v1", createProcurementVendorBaselineRouter(authService, procurementVendorBaselineService));
   app.use("/api/v1", createProcurementVendorPhotoRouter({ authService, photoService: procurementVendorPhotoService, maxUploadBytes }));
   app.use("/api/v1", createProjectPurchaseOrderRouter(authService, projectPurchaseOrderService));

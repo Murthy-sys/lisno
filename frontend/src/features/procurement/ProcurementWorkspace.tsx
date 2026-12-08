@@ -8,6 +8,7 @@ import { formatPaise } from "../finance/ProjectFinancePanel";
 import { ProcurementProjectCard } from "./ProcurementProjectCard";
 import { AssignedProcurementProjectCard } from "./AssignedProcurementProjectCard";
 import { useAssignedProjects } from "../projects/projectReadQueries";
+import { MaterialSignoffQueue } from "../material-signoff/MaterialSignoffQueue";
 import {
   procurementError,
   procurementPortfolioSelectedTotal,
@@ -83,6 +84,7 @@ export function ProcurementWorkspace() {
           </div>
         ) : null}
       </header>
+      <MaterialSignoffQueue />
 
       {!canRead ? (
         <PageState state="error" message="You do not have permission to view the procurement workspace." />

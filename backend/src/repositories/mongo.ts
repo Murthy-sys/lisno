@@ -1,3 +1,4 @@
+import { handoffTaskState, type SalesDesignHandoff } from "../domain/sales-design-handoff.js";
 import { hasSubmittedFinalRenders, originalRenderPdfAttachment, submittedRenderScope } from "../contracts/design-layout-requirements.js";
 import { FURNITURE_VISIT_FEE_LINE_ID, FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
 import { availableSuperAdminSeat, requireRemainingSuperAdmin } from "../domain/super-admin-seats.js";
@@ -21,6 +22,7 @@ import { mongoDesignRequirementsSource, mongoDesignRequirementsState, mongoSaveD
 import { activateCollaborativeProjectWorkflow, ensureQuotationDesignTask } from "../services/project-workflow.service.js";
 import { currentEstimationApproval, isCollaborativeEstimate } from "../domain/estimation-lifecycle.js";
 import { resolveCurrentQuotationApproval, resolveQuotationApprovalFromRounds } from "../services/quotation-approval-state.service.js";
+import { hasUnreleasedDesignerDraft, readSharedEstimateWithoutDesignerDraft } from "../services/estimate-designer-draft-visibility.js";
 import type { ProjectClientInvitationRecord } from "../domain/project-client-invitations.js";
 import { readProcurementVendorInvitationSource } from "../services/procurement-vendor-invitation-authority.js";
 import { readVendorWorkInvitationSource } from "../services/vendor-work-invitation-authority.js";
@@ -366,6 +368,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         sourceDigest: 1,
         submittedById: 1,
         salesRevisionRequest: 1,
+        existingItemRevisionEvidence: 1,
         salesApproval: 1,
         estimateSnapshot: 1
       })
@@ -710,12 +713,20 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const bucketQuery = ProjectFinanceBucketModel.findOne({ projectId }).select({ estimateId: 1, estimateVersion: 1, estimateReviewRoundId: 1 });
       if (session) bucketQuery.session(session);
       const bucket = await bucketQuery.lean();
-      const query = EstimateModel.find({ projectId, status: "client_approved", ...(bucket ? { _id: bucket.estimateId } : {}) }).limit(2).select({ rooms: 1, version: 1, estimation: 1, ...(includeEstimateItems ? { lineItems: 1 } : {}) });
+      const query = EstimateModel.find({ projectId, status: "client_approved", ...(bucket ? { _id: bucket.estimateId } : {}) }).limit(2)
+        .select({ projectId: 1, leadId: 1, rooms: 1, version: 1, estimation: 1, ...(includeEstimateItems ? { lineItems: 1 } : {}) })
+        .select("+designerDraftContext");
       if (session) query.session(session);
       const estimates = await query.lean();
       if (estimates.length > 1 || bucket && estimates.length !== 1) throw new RepositoryConflictError("The project's approved estimate source is ambiguous or unavailable.");
-      const estimate = estimates[0];
-      if (!estimate) return null;
+      const workingEstimate = estimates[0];
+      if (!workingEstimate) return null;
+      const estimate = hasUnreleasedDesignerDraft(workingEstimate)
+        ? await readSharedEstimateWithoutDesignerDraft(workingEstimate, session).catch((error: unknown) => {
+          if (!(error instanceof ApiError) || error.code !== "DESIGNER_DRAFT_RECOVERY_REQUIRED") throw error;
+          throw new RepositoryConflictError("The project's approved estimate source is unavailable.");
+        })
+        : workingEstimate;
       if ([2, 3].includes(estimate.estimation?.workflowVersion ?? 0)) {
         const revision = Number(estimate.estimation.designScopeRevision);
         return { estimateId: String(estimate._id), estimateVersion: revision,
@@ -747,6 +758,43 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     },
     async findDesignWorkflowRoomOptions(projectId) {
       return (await repository.findDesignWorkflowRoomContext(projectId, true))?.rooms ?? [];
+    },
+    async pageSalesDesignHandoffs(ownerId, pagination) {
+      // Scope joins precede the facet so totals and pages share the detail endpoint's ownership rules.
+      const pipeline: PipelineStage[] = [
+        { $match: { ownerId } },
+        { $lookup: { from: LeadModel.collection.name, localField: "leadId", foreignField: "_id", as: "lead" } },
+        { $unwind: "$lead" },
+        { $set: { resolvedProjectId: { $ifNull: ["$projectId", "$lead.projectId"] } } },
+        { $match: { "lead.ownerId": ownerId, $expr: { $or: [
+          { $in: [{ $ifNull: ["$lead.projectId", null] }, [null, ""]] },
+          { $eq: ["$lead.projectId", "$resolvedProjectId"] }
+        ] } } },
+        { $lookup: { from: ProjectModel.collection.name, localField: "resolvedProjectId", foreignField: "_id", as: "project" } },
+        { $unwind: { path: "$project", preserveNullAndEmptyArrays: true } },
+        { $match: { $or: [{ "project.assignedEstimatorId": ownerId }, { "project.assignedEstimatorId": null }, { "project.assignedEstimatorId": "" }] } },
+        { $sort: { _id: 1 } },
+        { $facet: {
+          total: [{ $count: "count" }],
+          items: [
+            { $skip: pagination.offset }, { $limit: pagination.limit },
+            { $lookup: { from: DesignWorkflowStateModel.collection.name, localField: "project._id", foreignField: "_id", as: "workflow" } },
+            { $project: { _id: 0, estimateId: "$_id", leadId: 1, projectId: { $ifNull: ["$project._id", null] },
+              projectName: { $ifNull: ["$project.name", "$lead.projectName"] }, clientName: { $ifNull: ["$project.clientName", "$lead.clientName"] },
+              handoff: { $cond: [{ $ifNull: ["$salesDesignHandoff", false] }, {
+                version: "$salesDesignHandoff.version", answers: { $literal: {} },
+                salesAcknowledgement: "$salesDesignHandoff.salesAcknowledgement", designerAcknowledgement: "$salesDesignHandoff.designerAcknowledgement"
+              }, null] }, completed: { $arrayElemAt: ["$workflow.stages.internal_kickoff.completedAt", 0] }
+            } }
+          ]
+        } }
+      ];
+      const query = EstimateModel.aggregate(pipeline);
+      if (session) query.session(session);
+      const [page] = await query;
+      return { total: page?.total[0]?.count ?? 0, items: (page?.items ?? []).map(({ handoff, completed, ...row }: {
+        handoff: SalesDesignHandoff | null; completed?: string; estimateId: string; leadId: string; projectId: string | null; projectName: string; clientName: string;
+      }) => ({ ...row, ...handoffTaskState(handoff, Boolean(completed)) })) };
     },
     async findHandoffEstimate(scope) {
       let projectId = "projectId" in scope ? scope.projectId : null;

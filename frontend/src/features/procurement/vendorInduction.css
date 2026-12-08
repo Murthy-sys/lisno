@@ -109,3 +109,34 @@ body:has(.vendor-induction--public) { display: flow-root; background: #f5f2eb; }
 .vendor-induction__field-error { color: var(--color-danger-strong, #8f2c3a) !important; font-weight: 600; }
 @media (max-width: 760px) { .vendor-induction__section-heading, .vendor-induction__status { flex-direction: column; } .vendor-induction__editor-grid { grid-template-columns: minmax(0, 1fr); } .vendor-induction__editor-wide { grid-column: auto; } }
 @media (max-width: 520px) { .vendor-induction__panel { gap: var(--space-4); } .vendor-induction__activation, .vendor-induction__status, .vendor-induction__authoring, .vendor-induction__request, .vendor-induction__history, .vendor-induction__review, .vendor-induction__form { padding: 17px; } .vendor-induction__gate-list > div { align-items: flex-start; flex-direction: column; } .vendor-induction__question-top { align-items: flex-start; flex-direction: column; } .vendor-induction__toolbar > *, .vendor-induction__actions > * { max-width: 100%; } .vendor-induction__choices { flex-direction: column; } .vendor-induction--public .ui-control { font-size: 16px; } }
+
+/* Compact onboarding sections follow the existing Lisno disclosure pattern. */
+.vendor-induction--public { width: min(100% - 32px, 1080px); }
+.vendor-induction__checklist-section { min-width: 0; border: 1px solid var(--induction-line); background: var(--induction-paper); margin: 0; }
+.vendor-induction__checklist-section > summary { padding: 12px 16px; color: var(--induction-olive); background: var(--induction-warm); font-size: 14px; font-weight: 600; cursor: pointer; }
+.vendor-induction__checklist-section > summary:focus-visible { outline: 2px solid var(--induction-olive); outline-offset: -3px; }
+.vendor-induction__checklist-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 0; padding: 16px; }
+.vendor-induction__checklist-grid .ui-field { min-width: 0; }
+.vendor-induction__checklist-grid .ui-control { width: 100%; min-height: 42px; }
+.vendor-induction__checklist-wide { grid-column: 1 / -1; }
+.vendor-induction__upload input[type="file"] { padding: 5px; font-size: 13px; }
+.vendor-induction__upload input::file-selector-button { padding: 8px 12px; margin-right: 10px; color: var(--induction-olive); background: var(--induction-paper); border: 1px solid var(--induction-line); font: inherit; font-weight: 600; cursor: pointer; }
+.vendor-induction__upload ul { padding: 0; margin: 8px 0 0; list-style: none; }
+.vendor-induction__upload li { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 13px; }
+.vendor-induction__upload li span { overflow-wrap: anywhere; min-width: 0; }
+.vendor-induction__declaration { display: flex; gap: 12px; align-items: flex-start; }
+.vendor-induction__terms { min-width: 0; }
+.vendor-induction__terms summary { cursor: pointer; color: var(--induction-olive); font-weight: 600; }
+.vendor-induction__terms > div { max-height: 360px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--induction-line); line-height: 1.55; }
+.vendor-induction__response .vendor-induction__checklist-grid { margin: 0; }
+.vendor-induction__response .vendor-induction__checklist-grid > div { padding: 0; border: 0; }
+.vendor-induction__response .vendor-induction__checklist-section { margin-top: 10px; }
+.vendor-induction__form { gap: 12px; }
+.vendor-induction__form .vendor-induction__choices { margin-top: 6px; }
+.vendor-induction__form .vendor-induction__choices label { padding: 4px 8px; }
+@media (max-width: 640px) {
+  .vendor-induction__checklist-grid { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 14px; }
+  .vendor-induction__checklist-wide { grid-column: auto; }
+  .vendor-induction__checklist-section > summary { padding: 12px; }
+  .vendor-induction__form .vendor-induction__choices { flex-direction: row; }
+}

@@ -67,11 +67,11 @@ function snagDto(row: PMRow, actor: PublicUser, ownerName?: string): PMItem {
 async function withProcurementOrigin(item: PMItem, row: PMRow, actor: PublicUser, session?: ClientSession): Promise<PMItem> {
   if (actor.role !== "site_manager" || !row.procurementFindingId) return item;
   const finding = await ProcurementFindingModel.findOne({ _id: row.procurementFindingId, projectId: row.projectId, snagId: String(row._id),
-    "origin.kind": { $in: ["inspection", "handover", "urgent"] } }).session(session ?? null).lean();
+    "origin.kind": { $in: ["inspection", "handover", "urgent", "material_verification"] } }).session(session ?? null).lean();
   if (!finding) return item;
   const evidenceEntityId = finding.origin.kind === "handover" ? handoverEvidenceEntityId(row.projectId) : finding.origin.entityId;
   const files = await ProcurementLifecycleEvidenceModel.find({ _id: { $in: finding.evidenceIds }, projectId: row.projectId,
-    entityId: evidenceEntityId, purpose: finding.origin.kind === "inspection" ? "inspection" : "handover" }).session(session ?? null).lean();
+    entityId: evidenceEntityId, purpose: finding.origin.kind === "inspection" || finding.origin.kind === "material_verification" ? finding.origin.kind : "handover" }).session(session ?? null).lean();
   return { ...item, procurementOrigin: { findingId: String(finding._id), kind: finding.origin.kind,
     evidence: files.map(file => ({ id: String(file._id), name: file.originalFilename, mimeType: file.mimeType, kind: file.kind })) } };
 }

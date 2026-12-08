@@ -4,7 +4,13 @@ import { currentFurnitureVisitQuote } from "../services/furniture-visit-quotatio
 import { projectFurnitureVisitFee } from "../domain/furniture-visit-fee.js";
 import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { assertSalesEstimateRevisionScope, currentSalesEstimateRevisionRequest, requireSalesEstimateRevisionRequest, salesEstimateRevisionBaseline, salesEstimateRevisionDesignerAllowed } from "../services/sales-estimate-revision.service.js";
+import { assertNoDirectApprovedEstimateChanges, assertPrivateDesignerAdditionScope, assertWorkingEstimateReadyForRevision, decideExistingEstimateRevision, estimateExistingRevisionBaseline, estimateExistingRevisionInventory, estimateExistingRevisionView,
+  isUnapprovedAdditionBasket, listExistingEstimateRevisionApprovals, stageExistingEstimateRevision, unapprovedConfiguredAdditions } from "../services/estimate-existing-item-revision.service.js";
+import { checkPrivateDesignerDraftRelease, discardPrivateDesignerDraft, findPrivateDesignerDraftSource, readPrivateDesignerDraft,
+  recordPrivateDesignerDraftRelease, savePrivateDesignerDraft } from "../services/private-designer-estimate-draft.service.js";
+import { designerDraftRecoveryRequired, hasUnreleasedDesignerDraft, readSharedEstimateWithoutDesignerDraft } from "../services/estimate-designer-draft-visibility.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
+import { invalidRevisionCustomPrice, priceRevisionCustomConversion } from "../services/estimate-revision-custom-pricing.service.js";
 import { assertEstimateCustomCostingReady, normalizeCustomCostLine, customCostEstimateTotals } from "../services/estimate-custom-costing-pricing.js";
 import { buildEstimatePmcPayments, estimatePmcPaymentsAreValid } from "../domain/estimate-pmc-payment-split.js";
 import { readSavedQuotationPdf } from "../services/quotation-draft-pdf.service.js";
@@ -16,7 +22,7 @@ import { compareLeadEstimateTiers, estimateTierComparisonSchema, renderEstimateT
 import { calculateEstimateTotal } from "../domain/estimate-total-rounding.js";
 import { unchangedSavedEstimatePrice } from "../domain/estimate-price-ownership.js";
 import { selectedInHouseBaseRate } from "../domain/ai-estimator-knowledge-in-house-components.js";
-import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid, type EstimateComponentPricing, type EstimateComponentPricingLine, type EstimateInHousePreviewResult } from "../domain/estimate-component-pricing.js";
+import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid, readEstimateComponentPricing, type EstimateComponentPricing, type EstimateComponentPricingLine, type EstimateInHousePreviewResult } from "../domain/estimate-component-pricing.js";
 import { estimateInHousePreviewSchema, resolveEstimateComponentPricing, resolveEstimateInHouseSelection, currentEstimateComponentPricingMatches } from "../services/estimate-component-pricing.service.js";
 import { ESTIMATE_DIMENSION_INPUT_UNITS, ESTIMATE_DIMENSION_QUANTITY_UNITS, calculateDimensionQuantity, canonicalEstimateDimensions, estimateDimensionRulesEqual, estimateLineDimensionsValid, readEstimateDimensionRule } from "../domain/estimate-dimensions.js";
 import { KNOWLEDGE_MODE_TIERS, isKnowledgeModeTier, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
@@ -33,6 +39,7 @@ import { readProjectNumber, projectNumberStateConflict } from "../domain/project
 import { createEstimateProposal, type EstimateProposalMetadata } from "../domain/estimate-proposal.js";
 import { assignProjectNumber, ProjectNumberInitializationConflict } from "../services/project-number.service.js";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import mongoose from "mongoose";
 import { Router } from "express";
 import { z } from "zod";
@@ -146,15 +153,18 @@ const designerDraftContextSchema = z.object({
     z.object({ lineId: stableIdSchema }).strict()
   ])
 }).strict();
-type StoredDesignerDraftContext = {
-  mode: "add" | "edit";
-  reason: string;
-  lineId: string;
-  actorId: string;
-  estimateVersion: number;
-};
+class EstimateRevisionPreview extends Error {
+  constructor(readonly estimate: Record<string, unknown>) { super("Estimate revision preview completed."); }
+}
 
-const estimateSchema = z.object({
+const designerDraftVersion = z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1);
+const designerDraftMode = z.enum(["add", "edit"]);
+const designerDraftSubmissionSchema = z.object({
+  id: stableIdSchema, expectedDraftVersion: designerDraftVersion, requestId: z.string().regex(/^[A-Za-z0-9_-]{8,120}$/u)
+}).strict();
+const proposedCustomUnitRatePaiseSchema = z.number().int().positive().safe().optional();
+const designerAdditionProposalDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u).optional();
+const estimateInputSchema = z.object({
   propertyType: z.string().trim().min(1), rooms: z.array(z.record(z.unknown())),
   bedroomCount: z.number().int().min(1).max(50).nullable().optional(),
   scopes: z.array(z.string()), selectedMainBasketIds: z.array(stableIdSchema).optional(),
@@ -162,7 +172,26 @@ const estimateSchema = z.object({
   expectedVersion: z.number().int().positive().optional(),
   designerDraftContext: designerDraftContextSchema.optional(),
   lineItems: z.array(estimateLineSchema)
-}).strict().superRefine((value, context) => {
+}).strict();
+const estimateSchema = estimateInputSchema.extend({
+  designerDraftSubmission: designerDraftSubmissionSchema.optional(),
+  designerAdditionPreview: z.literal(true).optional(),
+  designerAdditionProposalDigest: designerAdditionProposalDigestSchema,
+  existingItemRevision: z.discriminatedUnion("action", [
+    z.object({ action: z.literal("preview"), lineId: stableIdSchema, reason: z.string().trim().min(1).max(2000),
+      proposedCustomUnitRatePaise: proposedCustomUnitRatePaiseSchema }).strict(),
+    z.object({ action: z.literal("submit"), lineId: stableIdSchema, reason: z.string().trim().min(1).max(2000),
+      proposedCustomUnitRatePaise: proposedCustomUnitRatePaiseSchema,
+      proposalDigest: z.string().regex(/^[a-f0-9]{64}$/u) }).strict()
+  ]).optional()
+}).strict().superRefine(refineEstimateInput);
+const privateDesignerDraftSchema = z.object({
+  expectedDraftVersion: designerDraftVersion.nullable(), sourceVersion: designerDraftVersion,
+  mode: designerDraftMode, reason: z.string().trim().min(1).max(2000),
+  input: estimateInputSchema.superRefine(refineEstimateInput)
+}).strict();
+
+function refineEstimateInput(value: z.infer<typeof estimateInputSchema>, context: z.RefinementCtx) {
   const selected = value.selectedMainBasketIds ?? [];
   if (new Set(selected).size !== selected.length) context.addIssue({
     code: z.ZodIssueCode.custom, path: ["selectedMainBasketIds"], message: "Select each Main Basket only once."
@@ -210,8 +239,44 @@ const estimateSchema = z.object({
     });
     identities.add(identity);
   }
-});
+}
 type EstimateLineInput = z.infer<typeof estimateLineSchema>;
+
+function savedExistingRevisionNeighbors(lines: EstimateLineInput[], savedLines: Record<string, unknown>[], targetId: string) {
+  const scopeChanged = () => new ApiError(409, "ESTIMATE_SALES_REVISION_SCOPE_CHANGED",
+    "Only the selected approved item can change in this estimate revision.");
+  const savedItems = savedLines.filter(line => !isFurnitureVisitFeeLine(line));
+  const savedById = new Map(savedItems.map(line => [line.id, line]));
+  if (savedById.size !== savedItems.length || savedById.get(targetId)?.included !== true) throw scopeChanged();
+  const retained = new Map<string, Record<string, unknown>>();
+  const suppliedIds = new Set<string>();
+  for (const line of lines) {
+    if (!line.id || suppliedIds.has(line.id)) throw scopeChanged();
+    suppliedIds.add(line.id);
+    if (line.id === targetId) {
+      if (!line.included) throw scopeChanged();
+      continue;
+    }
+    const saved = savedById.get(line.id);
+    if (!saved || line.included !== saved.included || line.quantity !== saved.quantity) throw scopeChanged();
+    if (line.source === "configuration") {
+      const pricing = readEstimateComponentPricing(saved.componentPricing);
+      // The visible DTO omits private governed component details. Supplied references must still match.
+      const compared = { ...line, pricingBasis: line.pricingBasis ?? saved.pricingBasis,
+        componentPricingFingerprint: line.componentPricingFingerprint ?? pricing?.inputFingerprint };
+      if (!unchangedSavedEstimatePrice(compared, saved) ||
+        (line.customizationType ?? saved.customizationType ?? "standard") !== (saved.customizationType ?? "standard") ||
+        !isDeepStrictEqual(canonicalEstimateDimensions(line.dimensions), canonicalEstimateDimensions(saved.dimensions)) ||
+        (line.expectedDimensionRule && !estimateDimensionRulesEqual(line.expectedDimensionRule, saved.dimensionRule)) ||
+        (line.customCostApproval && !isDeepStrictEqual(line.customCostApproval, saved.customCostApproval)) ||
+        (line.recommendationSourceMainLineIds && !isDeepStrictEqual([...line.recommendationSourceMainLineIds].sort(),
+          Array.isArray(saved.recommendationSourceMainLineIds) ? [...saved.recommendationSourceMainLineIds].sort() : []))) throw scopeChanged();
+    } else if (!unchangedSavedEstimatePrice(line, saved)) throw scopeChanged();
+    retained.set(line.id, saved);
+  }
+  if (!suppliedIds.has(targetId) || savedItems.some(line => line.included === true && !suppliedIds.has(String(line.id)))) throw scopeChanged();
+  return retained;
+}
 
 function configuredLineKey(roomId: string, mainLineId: string): string {
   return `${roomId}\u0000${mainLineId}`;
@@ -219,7 +284,8 @@ function configuredLineKey(roomId: string, mainLineId: string): string {
 
 function normalizeRecommendationOrigins(
   lines: EstimateLineInput[],
-  previousConfigured: ReadonlyMap<string, Record<string, unknown>>
+  previousConfigured: ReadonlyMap<string, Record<string, unknown>>,
+  fixedLineIds?: ReadonlySet<string>
 ): EstimateLineInput[] {
   const configuredIndices = new Map<string, number>();
   const roomsByMainLine = new Map<string, Set<string>>();
@@ -232,7 +298,7 @@ function normalizeRecommendationOrigins(
   });
 
   const entries: Array<{ line: EstimateLineInput; recommendationOnly: boolean }> = lines.map((line) => {
-    if (line.source !== "configuration") return { line, recommendationOnly: false };
+    if (line.source !== "configuration" || (line.id !== undefined && fixedLineIds?.has(line.id))) return { line, recommendationOnly: false };
     const prior = previousConfigured.get(configuredLineKey(line.roomId, line.mainLineId));
     const savedOrigins = prior?.recommendationSourceMainLineIds;
     let origins = line.recommendationSourceMainLineIds;
@@ -356,6 +422,8 @@ export function createEstimatesRouter(
     knownLead?: { projectNumber?: unknown; projectId?: string | null; ownerId?: string } | null,
     includeDesignerRemovalEligibility = false
   ) => {
+    const wasPrivate = value !== null && hasUnreleasedDesignerDraft(value);
+    value = value ? await readSharedEstimateWithoutDesignerDraft(value) : null;
     let estimate = mapEstimate(value);
     if (estimate) {
       const source = knownLead === undefined ? await LeadModel.findById(estimate.leadId).select("projectNumber projectId ownerId").lean() : knownLead;
@@ -374,8 +442,8 @@ export function createEstimatesRouter(
     const quotationApproval = savedLifecycle?.workflowVersion === 3
       ? await resolveCurrentQuotationApproval(estimate)
       : null;
+    const savedLines = Array.isArray(estimate.lineItems) ? estimate.lineItems as Record<string, unknown>[] : [];
     if (isEditableEstimateStatus(estimate.status) && Array.isArray(estimate.lineItems)) {
-      const savedLines = estimate.lineItems as Record<string, unknown>[];
       const latest = await resolveEstimatorCatalogueLines(savedLines.filter((line) =>
         line.source === "configuration" && typeof line.mainLineId === "string")
         .map((line) => String(line.mainLineId)));
@@ -429,32 +497,40 @@ export function createEstimatesRouter(
       if (pre) preApprovedReview = { reviewRoundId: String(pre._id), estimateVersion: Number(pre.estimateVersion), snapshot: pre.estimateSnapshot };
     }
     const project = lifecycle?.workflowVersion === 3 ? await ProjectModel.findById(estimate.projectId).select({ assignedEstimatorId: 1, primaryDesignerId: 1, estimationWorkflowVersion: 1 }).lean() : null;
-    const canUnlockQuotation = lifecycle?.workflowVersion === 3 && !!lifecycle.editClosedAt && !!lifecycle.finalApproval &&
+    const canUnlockQuotation = !wasPrivate && lifecycle?.workflowVersion === 3 && !!lifecycle.editClosedAt && !!lifecycle.finalApproval &&
       (actor.role === "estimator_sales" && project?.assignedEstimatorId === actor.id && estimate.ownerId === actor.id ||
         actor.role === "designer" && project?.primaryDesignerId === actor.id && estimate.designPlanDesignerId === actor.id);
     const isPostApprovalSales = actor.role === "estimator_sales" && lifecycle?.phase === "post" && Boolean(lifecycle.preApproval);
     const salesRequest = quotationApproval?.quotationApprovalState !== "source_issue" && value
       ? currentSalesEstimateRevisionRequest(value, project) : null;
-    const canSaveEstimateDraft = !isPostApprovalSales || salesRequest?.salesId === actor.id;
-    const canRequestSalesEstimateRevision = actor.role === "designer" && quotationApproval?.quotationApprovalState !== "source_issue" &&
-      salesEstimateRevisionDesignerAllowed(estimate, project, actor.id);
-    const canPublishQuotation = lifecycle?.workflowVersion === 3 &&
+    const canSaveEstimateDraft = !wasPrivate && (!isPostApprovalSales || salesRequest?.salesId === actor.id);
+    const canRequestExistingItemRevision = !wasPrivate && actor.role === "designer" && quotationApproval?.quotationApprovalState !== "source_issue" &&
+      salesEstimateRevisionDesignerAllowed(estimate, project, actor.id) && !salesRequest;
+    const pendingAddition = value?.pendingDesignerAddition as { lineId: string; designerId: string } | undefined;
+    const canRequestDesignerAdditionApproval = canRequestExistingItemRevision && !pendingAddition;
+    const canPreviewCostedDesignerAddition = canRequestExistingItemRevision && pendingAddition?.designerId === actor.id &&
+      savedLines.some(line => line.id === pendingAddition?.lineId && line.included &&
+        typeof line.amountPaise === "number" && (!isCustomCostLine(line) || line.customCostApproval));
+    const designerAdditionCostingPending = canRequestExistingItemRevision && pendingAddition?.designerId === actor.id &&
+      !canPreviewCostedDesignerAddition;
+    const canRequestSalesEstimateRevision = !wasPrivate && actor.role === "designer" && salesRequest?.designerId === actor.id;
+    const existingItemRevision = value && includeDesignerRemovalEligibility && project
+      ? await estimateExistingRevisionView(actor, value, project) : undefined;
+    const existingItemRevisionBaseline = value && includeDesignerRemovalEligibility && quotationApproval?.quotationApprovalState !== "source_issue"
+      ? await estimateExistingRevisionBaseline(actor, value, project) : undefined;
+    const savedItemInventory = value && includeDesignerRemovalEligibility
+      ? estimateExistingRevisionInventory(actor, value, project, savedLines) : undefined;
+    const canPublishQuotation = !wasPrivate && lifecycle?.workflowVersion === 3 &&
       (lifecycle.phase === "pre" || quotationApproval?.requiresClientReapproval === true) && !lifecycle.editClosedAt &&
       ["draft", "designer_changes_requested", "client_changes_requested", "ready_for_client"].includes(lifecycle.status) &&
       (lifecycle.phase === "pre"
         ? actor.role === "estimator_sales" && project?.assignedEstimatorId === actor.id && estimate.ownerId === actor.id
         : !!lifecycle.preApproval && actor.role === "designer" && project?.primaryDesignerId === actor.id && estimate.designPlanDesignerId === actor.id || salesRequest?.salesId === actor.id);
-    const canPrepareQuotationSubmission = lifecycle?.workflowVersion === 3 && project?.estimationWorkflowVersion === 3 &&
+    const canPrepareQuotationSubmission = !wasPrivate && lifecycle?.workflowVersion === 3 && project?.estimationWorkflowVersion === 3 &&
       lifecycle.phase === "post" && !!lifecycle.preApproval && estimateWorkingCopyEditable(estimate) &&
       (actor.role === "designer" && project.primaryDesignerId === actor.id && estimate.designPlanDesignerId === actor.id || salesRequest?.salesId === actor.id);
     const designerRemovableLineIds = includeDesignerRemovalEligibility && actor.role === "designer" && canPrepareQuotationSubmission && quotationApproval && value
       ? await readDesignerRemovableLineIds(value, quotationApproval) : undefined;
-    const savedContext = value?.designerDraftContext as StoredDesignerDraftContext | undefined;
-    const designerDraftContext = canPrepareQuotationSubmission && savedContext &&
-      savedContext.actorId === actor.id && savedContext.estimateVersion === estimate.version &&
-      Array.isArray(estimate.lineItems) && estimate.lineItems.some(line => line.included === true && line.id === savedContext.lineId)
-      ? { mode: savedContext.mode, reason: savedContext.reason, lineId: savedContext.lineId }
-      : undefined;
     let furnitureVisitFeeChange: "added" | "removed" | undefined;
     if (actor.role === "designer" && canPrepareQuotationSubmission && quotationApproval?.requiresClientReapproval && lifecycle?.workflowVersion === 3) {
       const finalReference = lifecycle.finalApproval;
@@ -468,7 +544,7 @@ export function createEstimatesRouter(
         if (currentHasFee !== approvedLines.some(isFurnitureVisitFeeLine)) furnitureVisitFeeChange = currentHasFee ? "added" : "removed";
       }
     }
-    const canChangePricingMode = canChangeEstimatePricingMode(actor, estimate, project);
+    const canChangePricingMode = !wasPrivate && canChangeEstimatePricingMode(actor, estimate, project);
     const feeQuote = await currentFurnitureVisitQuote(estimate, quotationApproval);
     const displayedEstimate = feeQuote ? projectFurnitureVisitFee(estimate) : estimate;
     const materialDemand = materialEngineEnabled && includeDesignerRemovalEligibility &&
@@ -482,15 +558,61 @@ export function createEstimatesRouter(
     return presentEstimateInHouseResponse({ ...displayedEstimate,
       ...(materialDemand?.size ? { materialDemandByLine: Object.fromEntries(materialDemand) } : {}),
       ...(feeQuote ? { currentFurnitureVisitQuote: { sourceReviewRoundId: feeQuote.sourceReviewRoundId, estimateVersion: feeQuote.estimateVersion, snapshot: feeQuote.snapshot } } : {}),
+      ...(existingItemRevisionBaseline ? { existingItemRevisionBaseline } : {}),
+      ...(savedItemInventory ? { existingItemRevisionInventory: savedItemInventory } : {}),
       ...(designerRemovableLineIds === undefined ? {} : { designerRemovableLineIds }),
       ...(salesRequest && (salesRequest.salesId === actor.id || salesRequest.designerId === actor.id)
         ? { salesRevisionRequest: { lineId: salesRequest.lineId, reason: salesRequest.reason } } : {}),
       ...(furnitureVisitFeeChange ? { furnitureVisitFeeChange } : {}),
-      ...(designerDraftContext ? { designerDraftContext } : {}), ...(lifecycle?.workflowVersion === 3 ? { ...quotationApprovalPublicFields(quotationApproval!), capabilities: { canUnlockQuotation, canPublishQuotation, canPrepareQuotationSubmission, canChangePricingMode, canSaveEstimateDraft, canRequestSalesEstimateRevision } } : {}), ...(clientReview ? { clientReview } : {}), ...(clientFeedback ? { clientFeedback } : {}),
+      ...(lifecycle?.workflowVersion === 3 ? { ...quotationApprovalPublicFields(quotationApproval!), capabilities: { canUnlockQuotation, canPublishQuotation, canPrepareQuotationSubmission, canChangePricingMode, canSaveEstimateDraft, canRequestSalesEstimateRevision, canRequestExistingItemRevision, canRequestDesignerAdditionApproval, canPreviewCostedDesignerAddition, designerAdditionCostingPending,
+        ...(pendingAddition?.designerId === actor.id && actor.role === "designer" ? { designerAdditionLineId: pendingAddition.lineId } : {}) } } : {}), ...(existingItemRevision ? { existingItemRevision } : {}), ...(clientReview ? { clientReview } : {}), ...(clientFeedback ? { clientFeedback } : {}),
       ...(isCollaborativeEstimate(estimate) ? { preApprovedReview, changesFromPre: preApprovedReview
         ? comparePublishedEstimateSnapshots(preApprovedReview.snapshot, estimate) : null } : {}) });
   };
-  router.get("/leads/:leadId/estimate", protectedRoute, requireOperation("GET /leads/:leadId/estimate"), async (req, res, next) => { try { const lead = await leads.get(req.authenticatedUser!, req.params.leadId as string); const estimate = await EstimateModel.findOne({ leadId: lead.id, ...estimateStaffReadFilter(req.authenticatedUser!) }).select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest").lean(); res.json({ data: await estimatorEstimate(req.authenticatedUser!, estimate, lead, true) }); } catch (error) { next(error); } });
+  router.get("/leads/:leadId/estimate", protectedRoute, requireOperation("GET /leads/:leadId/estimate"), async (req, res, next) => { try { const lead = await leads.get(req.authenticatedUser!, req.params.leadId as string); const estimate = await EstimateModel.findOne({ leadId: lead.id, ...estimateStaffReadFilter(req.authenticatedUser!) }).select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest +pendingDesignerAddition").lean(); res.json({ data: await estimatorEstimate(req.authenticatedUser!, estimate, lead, true) }); } catch (error) { next(error); } });
+  const designerDraftPath = "/leads/:leadId/estimate/designer-draft";
+  router.get(designerDraftPath, protectedRoute, requireOperation("GET /leads/:leadId/estimate/designer-draft"), async (req, res, next) => {
+    try {
+      const actor = req.authenticatedUser!;
+      if (actor.role !== "designer") throw estimateNotFound();
+      const mode = designerDraftMode.optional().safeParse(req.query.mode);
+      if (!mode.success) throw new ApiError(400, "VALIDATION_ERROR", "Choose Add new item or Edit existing item.");
+      const lead = await leads.get(actor, String(req.params.leadId));
+      const source = await findPrivateDesignerDraftSource(actor, lead.id, lead.projectId);
+      const draft = await readPrivateDesignerDraft(actor, source, mode.data);
+      await findPrivateDesignerDraftSource(actor, lead.id, lead.projectId);
+      res.set("Cache-Control", "private, no-store").json({ data: draft });
+    } catch (error) { next(error); }
+  });
+  router.put(designerDraftPath, protectedRoute, requireOperation("PUT /leads/:leadId/estimate/designer-draft"),
+    validateBody(privateDesignerDraftSchema), async (req, res, next) => {
+      try {
+        const actor = req.authenticatedUser!;
+        if (actor.role !== "designer") throw estimateNotFound();
+        const lead = await leads.get(actor, String(req.params.leadId));
+        const saved = await withMongoTransaction(async session => {
+          const source = await findPrivateDesignerDraftSource(actor, lead.id, lead.projectId, session);
+          return savePrivateDesignerDraft(actor, source, req.body, session);
+        });
+        await findPrivateDesignerDraftSource(actor, lead.id, lead.projectId);
+        res.set("Cache-Control", "private, no-store").json({ data: saved });
+      } catch (error) {
+        next(isEstimateWriteConflict(error) ? new ApiError(409, "DESIGNER_ESTIMATE_DRAFT_CONFLICT", "The private draft changed. Reload it before continuing.") : error);
+      }
+    });
+  router.delete(designerDraftPath, protectedRoute, requireOperation("DELETE /leads/:leadId/estimate/designer-draft"),
+    validateBody(z.object({ expectedDraftVersion: designerDraftVersion, mode: designerDraftMode.optional() }).strict()), async (req, res, next) => {
+      try {
+        const actor = req.authenticatedUser!;
+        if (actor.role !== "designer") throw estimateNotFound();
+        const lead = await leads.get(actor, String(req.params.leadId));
+        await withMongoTransaction(async session => {
+          const source = await findPrivateDesignerDraftSource(actor, lead.id, lead.projectId, session);
+          await discardPrivateDesignerDraft(actor, source, req.body.expectedDraftVersion, req.body.mode, session);
+        });
+        res.set("Cache-Control", "private, no-store").json({ data: null });
+      } catch (error) { next(error); }
+    });
   const requestPath = "/leads/:leadId/estimate/sales-revision-request";
   const revisionVersion = z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1);
   const updateSalesRevisionRequest = (withdraw: boolean): import("express").RequestHandler => async (req, res, next) => { try {
@@ -498,9 +620,10 @@ export function createEstimatesRouter(
     if (actor.role !== "designer") throw estimateNotFound();
     const lead = await leads.get(actor, String(req.params.leadId));
     const updated = await withMongoTransaction(async session => {
-      const estimate = await EstimateModel.findOne({ leadId: lead.id, projectId: lead.projectId }).select("+salesRevisionRequest +lineItems.pmcMarginSnapshot").session(session);
+      const estimate = await EstimateModel.findOne({ leadId: lead.id, projectId: lead.projectId }).select("+salesRevisionRequest +lineItems.pmcMarginSnapshot +designerDraftContext").session(session);
       if (!estimate) throw estimateNotFound();
       await requireEstimateStaffActor(actor.id, estimate, session, "designer");
+      if (hasUnreleasedDesignerDraft(estimate)) throw designerDraftRecoveryRequired();
       if (estimate.version !== req.body.expectedVersion) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "Refresh the estimate before changing this request.");
       const project = await fenceCollaborativeEstimate(estimate, session);
       const source = estimate.toObject();
@@ -513,14 +636,7 @@ export function createEstimatesRouter(
       }
       const occurredAt = new Date();
       if (withdraw) estimate.salesRevisionRequest = undefined;
-      else {
-        await assertSalesEstimateRevisionScope(source, source, req.body.lineId, session);
-        estimate.salesRevisionRequest = {
-          lineId: req.body.lineId, reason: req.body.reason, designerId: actor.id, salesId: estimate.ownerId,
-          baselineRoundId: baseline.reviewRoundId, baselineVersion: baseline.estimateVersion, estimateVersion: estimate.version + 1,
-          requirementsVersion: estimate.estimation!.requirementsVersion, requestedAt: occurredAt
-        };
-      }
+      else throw new ApiError(409, "ESTIMATE_EXISTING_ITEM_APPROVAL_REQUIRED", "Submit changes to approved items from the Designer’s existing-item editor.");
       estimate.version += 1;
       await estimate.save({ session });
       await audit.appendInMongoTransaction({
@@ -539,18 +655,35 @@ export function createEstimatesRouter(
   router.delete(requestPath, protectedRoute, requireOperation("DELETE /leads/:leadId/estimate/sales-revision-request"),
     validateBody(z.object({ expectedVersion: revisionVersion }).strict()), updateSalesRevisionRequest(true));
 
+  router.get("/estimate-revision-approvals", protectedRoute, requireOperation("GET /estimate-revision-approvals"), async (req, res, next) => {
+    try { res.set("Cache-Control", "private, no-store").json({ data: await listExistingEstimateRevisionApprovals(req.authenticatedUser!) }); }
+    catch (error) { next(error); }
+  });
+  router.post("/estimate-revision-approvals/:requestId/decision", protectedRoute, requireOperation("POST /estimate-revision-approvals/:requestId/decision"),
+    validateBody(z.object({ expectedVersion: revisionVersion, decision: z.enum(["approve", "return"]), note: z.string().trim().min(1).max(2000) }).strict()),
+    async (req, res, next) => {
+      try { res.json({ data: await decideExistingEstimateRevision(req.authenticatedUser!, String(req.params.requestId), req.body, { publication, audit }) }); }
+      catch (error) { next(error); }
+    });
+
   router.get("/estimates", protectedRoute, requireOperation("GET /estimates"), async (req, res, next) => { try {
     const estimateFilter = req.authenticatedUser!.role === "super_admin" ? {} : req.authenticatedUser!.role === "designer" ? { "estimation.workflowVersion": { $in: [2, 3] }, "estimation.phase": "post", designPlanDesignerId: req.authenticatedUser!.id } : { ownerId: req.authenticatedUser!.id };
-    const estimates = await EstimateModel.find(estimateFilter).select("+lineItems.pmcMarginSnapshot").sort({ updatedAt: -1 }).lean();
+    const estimates = await EstimateModel.find(estimateFilter).select("+lineItems.pmcMarginSnapshot +designerDraftContext").sort({ updatedAt: -1 }).lean();
     const leadFilter = ["super_admin", "designer"].includes(req.authenticatedUser!.role)
       ? { _id: { $in: estimates.map((estimate) => estimate.leadId) } }
       : { _id: { $in: estimates.map((estimate) => estimate.leadId) }, ownerId: req.authenticatedUser!.id };
     const leadItems = await LeadModel.find(leadFilter).lean();
     const byId = new Map(leadItems.map((lead) => [lead._id, lead]));
-    res.json({ data: await Promise.all(estimates.map(async (estimate) => {
+    const visible = await Promise.all(estimates.map(async (estimate) => {
       const lead = byId.get(estimate.leadId);
-      return { ...await estimatorEstimate(req.authenticatedUser!, estimate, lead ?? null), lead: lead ? { ...lead, projectNumber: readProjectNumber(lead.projectNumber), id: lead._id, _id: undefined } : null };
-    })) });
+      try {
+        return { ...await estimatorEstimate(req.authenticatedUser!, estimate, lead ?? null), lead: lead ? { ...lead, projectNumber: readProjectNumber(lead.projectNumber), id: lead._id, _id: undefined } : null };
+      } catch (error) {
+        if (error instanceof ApiError && error.code === designerDraftRecoveryRequired().code) return null;
+        throw error;
+      }
+    }));
+    res.json({ data: visible.filter(estimate => estimate !== null) });
   } catch (error) { next(error); } });
   router.post("/leads/:leadId/estimate/tier-comparison", protectedRoute, requireOperation("POST /leads/:leadId/estimate/tier-comparison"),
     validateBody(estimateTierComparisonSchema), async (req, res, next) => { try {
@@ -566,10 +699,11 @@ export function createEstimatesRouter(
     requireOperation("POST /leads/:leadId/estimate/in-house-preview"), validateBody(estimateInHousePreviewSchema), async (req, res, next) => { try {
       const actor = req.authenticatedUser!;
       const lead = await leads.get(actor, req.params.leadId as string);
-      const estimate = await EstimateModel.findOne({ leadId: lead.id }).lean();
+      const estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+designerDraftContext").lean();
       if (estimate) {
         if (!canStaffEditEstimate(actor, estimate)) throw estimateNotFound();
         await requireEstimateStaffActor(actor.id, estimate, undefined, actor.role);
+        if (hasUnreleasedDesignerDraft(estimate)) throw designerDraftRecoveryRequired();
         assertEstimateEditable(estimate);
       } else {
         const currentActor = await UserModel.findOne({ _id: actor.id, active: true, role: actor.role }).lean();
@@ -609,7 +743,7 @@ export function createEstimatesRouter(
       const storedLead = await LeadModel.findById(authorizedLead.id).session(session).lean();
       if (!storedLead) throw estimateNotFound();
       const lead = { ...storedLead, id: String(storedLead._id) };
-      let estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest").session(session);
+      let estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest +pendingDesignerAddition").session(session);
       if (estimate && (estimate.ownerId !== lead.ownerId || estimate.projectId != null && estimate.projectId !== (lead.projectId ?? null))) {
         throw new ApiError(409, "ESTIMATE_PROJECT_CONFLICT", "The estimate and lead no longer share the same owner and project.");
       }
@@ -622,6 +756,26 @@ export function createEstimatesRouter(
       }
       const previousEstimate = estimate?.toObject();
       const project = lead.projectId ? await ProjectModel.findById(lead.projectId).session(session).lean() : null;
+      if (previousEstimate && hasUnreleasedDesignerDraft(previousEstimate)) throw designerDraftRecoveryRequired();
+      const { designerDraftSubmission, existingItemRevision, designerAdditionPreview, designerAdditionProposalDigest, ...draftInput } =
+        req.body as z.infer<typeof estimateSchema>;
+      const addition = draftInput.designerDraftContext?.mode === "add" ? draftInput.designerDraftContext : undefined;
+      if (designerAdditionPreview && (!addition || designerDraftSubmission || existingItemRevision || designerAdditionProposalDigest) ||
+        designerAdditionProposalDigest && (!addition || !designerDraftSubmission || existingItemRevision)) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Use the Add item draft to preview or submit this addition.");
+      }
+      if (draftInput.designerDraftContext && !designerDraftSubmission && !designerAdditionPreview && existingItemRevision?.action !== "preview")
+        throw new ApiError(409, "DESIGNER_ESTIMATE_PRIVATE_DRAFT_REQUIRED", "Save this Designer change in the private draft before submitting.");
+      let draftRelease: Awaited<ReturnType<typeof checkPrivateDesignerDraftRelease>>["release"];
+      if (designerDraftSubmission) {
+        if (!previousEstimate) throw estimateNotFound();
+        await fenceCollaborativeEstimate(previousEstimate, session);
+        const result = await checkPrivateDesignerDraftRelease(req.authenticatedUser!, previousEstimate,
+          designerDraftSubmission, draftInput, existingItemRevision, session, designerAdditionProposalDigest);
+        if (result.prior) return { ...previousEstimate, projectNumber: readProjectNumber(lead.projectNumber),
+          ...(result.prior.revision ? { existingItemRevision: result.prior.revision } : {}) };
+        draftRelease = result.release;
+      }
       if (!estimate && lead.projectId && (!project || project.assignedEstimatorId !== lead.ownerId)) {
         throw new ApiError(409, "ESTIMATE_PROJECT_CONFLICT", "The lead is no longer linked to its assigned project.");
       }
@@ -629,7 +783,7 @@ export function createEstimatesRouter(
         previousEstimate.estimation.preApproval && req.authenticatedUser!.role === "estimator_sales"
         ? requireSalesEstimateRevisionRequest(previousEstimate, project, req.authenticatedUser!.id) : null;
       const collaborativeDraft = isCollaborativeEstimate(estimate ?? {}) || [2, 3].includes(project?.estimationWorkflowVersion);
-      if (estimate) { assertEstimateEditable(estimate); await fenceCollaborativeEstimate(estimate, session); }
+      if (estimate) { assertEstimateEditable(estimate); if (!draftRelease) await fenceCollaborativeEstimate(estimate, session); }
       else if (collaborativeDraft) await ProjectModel.updateOne({ _id: lead.projectId, estimationWorkflowVersion: project?.estimationWorkflowVersion }, { $inc: { estimationFenceEpoch: 1 } }, { session });
       const configuredDraft = (req.body.lineItems as z.infer<typeof estimateLineSchema>[])
         .some((line) => line.source === "configuration") ||
@@ -647,6 +801,23 @@ export function createEstimatesRouter(
       const previousConfigured = new Map(previousLines.filter((line) => line.source === "configuration")
         .map((line) => [`${String(line.roomId)}\u0000${String(line.mainLineId)}`, line]));
       const requestedLines = (req.body.lineItems as EstimateLineInput[]).filter(line => !isFurnitureVisitFeeLine(line));
+      if (existingItemRevision) {
+        if (!previousEstimate || req.authenticatedUser!.role !== "designer" ||
+          !salesEstimateRevisionDesignerAllowed(previousEstimate, project, req.authenticatedUser!.id)) throw estimateNotFound();
+        await assertWorkingEstimateReadyForRevision(previousEstimate, existingItemRevision.lineId, session);
+      }
+      const revisionNeighbors = existingItemRevision
+        ? savedExistingRevisionNeighbors(requestedLines, previousLines, existingItemRevision.lineId) : undefined;
+      const needsCurrentPricing = (line: EstimateLineInput) => !line.id || !revisionNeighbors?.has(line.id);
+      const customUnitRate = existingItemRevision?.proposedCustomUnitRatePaise;
+      if (customUnitRate !== undefined) {
+        const targets = requestedLines.filter(line => line.id === existingItemRevision?.lineId);
+        const target = targets[0];
+        if (existingItemRevision?.action === "submit" && !draftRelease)
+          throw new ApiError(409, "DESIGNER_ESTIMATE_PRIVATE_DRAFT_REQUIRED", "Save this Designer change in the private draft before submitting.");
+        if (targets.length !== 1 || target?.source !== "configuration" || target.itemType !== "main_line" ||
+            target.customizationType !== "custom" || !target.included || target.ratePaise !== customUnitRate) throw invalidRevisionCustomPrice();
+      }
       const selectedMainBasketIds: string[] = req.body.selectedMainBasketIds ?? estimate?.selectedMainBasketIds ?? [];
       const explicitBasketClassifications = req.body.selectedMainBasketClassifications as
         z.infer<typeof selectedMainBasketClassificationSchema>[] | undefined;
@@ -674,7 +845,7 @@ export function createEstimatesRouter(
       }).session(session) !== newlySelected.length) {
         throw new ApiError(409, "ESTIMATE_CATALOGUE_CHANGED", "Configuration changed. Refresh the catalogue before saving this basket.");
       }
-      const configuredMainLineIds = requestedLines
+      const configuredMainLineIds = requestedLines.filter(needsCurrentPricing)
         .filter((line): line is z.infer<typeof configuredEstimateLineSchema> => line.source === "configuration")
         .map((line) => line.mainLineId);
       const configured = await resolveEstimatorCatalogueLines(configuredMainLineIds, session);
@@ -686,15 +857,26 @@ export function createEstimatesRouter(
       // reconciliation used for other draft rows when an originating item is removed.
       const inputLines = normalizeRecommendationOrigins(requestedLines.map(line =>
         retainUnavailable(line) ? { ...line, recommendationSourceMainLineIds: undefined } : line
-      ), previousConfigured);
+      ), previousConfigured, revisionNeighbors ? new Set(revisionNeighbors.keys()) : undefined);
       // Live and new scope still locks every Configuration dependency.
-      await fenceEstimateConfigurationDependencies(inputLines.filter(line => !retainUnavailable(line)), session);
+      await fenceEstimateConfigurationDependencies(inputLines.filter(line => needsCurrentPricing(line) && !retainUnavailable(line)), session);
       const commandRooms = req.body.rooms as Array<{ id: string; typeId?: string | null }>;
       const roomTypes = new Map(commandRooms.map(room => [room.id, room.typeId]));
       const previousRooms = (estimate?.rooms ?? []) as Array<{ id: string; typeId?: string | null }>;
       const previousRoomTypes = new Map(previousRooms.map(room => [room.id, room.typeId]));
       const preservedSnapshotIds = new Set<string>();
+      const newConfiguredLineId = (line: z.infer<typeof configuredEstimateLineSchema>) => {
+        const reference = addition?.line;
+        return reference && "roomId" in reference && reference.roomId === line.roomId && reference.mainLineId === line.mainLineId
+          ? `estimate-line-${quotationSnapshotDigest({ estimateId: previousEstimate?._id, roomId: line.roomId, mainLineId: line.mainLineId })}`
+          : `estimate-line-${randomUUID()}`;
+      };
       const lineItems: Record<string, any>[] = await mapSequential(inputLines, async (incoming, index) => {
+        const savedNeighbor = incoming.id ? revisionNeighbors?.get(incoming.id) : undefined;
+        if (savedNeighbor) {
+          preservedSnapshotIds.add(incoming.id!);
+          return savedNeighbor;
+        }
         if (incoming.source !== "configuration") {
           const line = incoming;
           const candidates = previousLines.filter((prior) => line.id !== undefined && prior.id === line.id);
@@ -794,26 +976,34 @@ export function createEstimatesRouter(
             ? [...tier.inHousePolicy.componentIds] : line.selectedInHouseComponentIds ?? prior?.selectedInHouseComponentIds : undefined;
           const measurements = configuredLineMeasurements(line, prior, snapshot.line);
           const next = { ...currentConfiguredFields(snapshot, modeTier as KnowledgeModeTier),
-            id: typeof prior?.id === "string" ? prior.id : `estimate-line-${randomUUID()}`,
+            id: typeof prior?.id === "string" ? prior.id : newConfiguredLineId(line),
             source: "configuration", catalogueId: line.mainLineId, roomId: line.roomId, roomName: line.roomName,
             classification, customizationType: "custom", pricingMode: mode, selectedInHouseComponentIds: selection,
             specification: null, unit: snapshot.line.uom.name, quantity: measurements.quantity,
             ...(measurements.dimensionRule === undefined ? {} : { dimensionRule: measurements.dimensionRule }),
             ...(measurements.dimensions === undefined ? {} : { dimensions: measurements.dimensions }),
             included: line.included, recommendationSourceMainLineIds: line.recommendationSourceMainLineIds ?? prior?.recommendationSourceMainLineIds };
+          if (customUnitRate !== undefined && line.id === existingItemRevision?.lineId) {
+            return { ...next, ...priceRevisionCustomConversion(next, customUnitRate, snapshot) };
+          }
           return normalizeCustomCostLine(estimate ? String(estimate._id) : null, next, prior, snapshot, session);
         }
-        // Switching back to Standard uses the current Configuration price, never the former custom override.
-        if (prior?.customizationType === "custom" && customizationType === "standard") {
-          const tier = estimatorCatalogueTierPricing(snapshot.line, line.modeTier ?? prior.modeTier ?? "signature");
+        const switchingToStandard = prior?.customizationType === "custom" && customizationType === "standard";
+        if (switchingToStandard) {
+          line = { ...line, itemVersion: snapshot.line.itemVersion, revisionVersion: snapshot.line.revisionVersion, revisionId: snapshot.line.revisionId };
+        }
+        const measurements = configuredLineMeasurements(line, prior, snapshot.line);
+        // A conversion uses current Configuration prices and the server-calculated quantity.
+        if (switchingToStandard) {
+          const modeTier = (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier;
+          const tier = estimatorCatalogueTierPricing(snapshot.line, modeTier);
           const mode = pricingMode ?? "sub_vendor";
-          const payable = mode === "pmc" ? calculateEstimatePmcPayable(tier?.pmcPricing, line.quantity, snapshot.line.uom.decimalScale) : null;
+          const payable = mode === "pmc" ? calculateEstimatePmcPayable(tier?.pmcPricing, measurements.quantity, snapshot.line.uom.decimalScale) : null;
           line = { ...line, rateSource: "configuration", ratePaise: mode === "in_house" && tier?.inHouseComponents ? null :
-            mode === "pmc" ? payable?.lisnoUnitRatePaise ?? null : tier?.modeBaseRatesPaise[mode] ?? null,
-            itemVersion: snapshot.line.itemVersion, revisionVersion: snapshot.line.revisionVersion, revisionId: snapshot.line.revisionId };
+            mode === "pmc" ? payable?.lisnoUnitRatePaise ?? null : tier?.modeBaseRatesPaise[mode] ?? null };
           if (mode === "in_house" && tier?.inHouseComponents) {
-            const selection = resolveEstimateInHouseSelection(snapshot, (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier, line.selectedInHouseComponentIds);
-            const price = await resolveEstimateComponentPricing(snapshot, (line.modeTier ?? prior.modeTier ?? "signature") as KnowledgeModeTier, line.quantity, selection, session);
+            const selection = resolveEstimateInHouseSelection(snapshot, modeTier, line.selectedInHouseComponentIds);
+            const price = await resolveEstimateComponentPricing(snapshot, modeTier, measurements.quantity, selection, session);
             line = { ...line, pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricingFingerprint: price.inputFingerprint,
               selectedInHouseComponentIds: selection as string[] };
           }
@@ -853,7 +1043,6 @@ export function createEstimatesRouter(
         const componentCalculated = !preserveComponentPricing && line.included && pricingMode === "in_house" && rateSource === "configuration" && tierPricing?.inHouseComponents !== undefined;
         if (line.included && line.pricingBasis !== undefined && !componentCalculated && !preserveComponentPricing) throw estimatePriceReadOnly();
         const quantityScale = snapshot.line.uom.decimalScale;
-        const measurements = configuredLineMeasurements(line, prior, snapshot.line);
         const quantityUnits = scaledQuantity(measurements.quantity, quantityScale, line.included);
         const pmcPayable = pricingMode === "pmc" ? calculateEstimatePmcPayable(tierPricing?.pmcPricing, measurements.quantity, quantityScale) : null;
         if (line.included && pricingMode === "pmc" && !pmcPayable) {
@@ -889,7 +1078,7 @@ export function createEstimatesRouter(
             ? calculateAmountPaise(line.ratePaise!, quantityUnits, quantityScale)
             : 0;
         return {
-          id: typeof prior?.id === "string" ? prior.id : `estimate-line-${randomUUID()}`,
+          id: typeof prior?.id === "string" ? prior.id : newConfiguredLineId(line),
           source: "configuration" as const, catalogueId: line.mainLineId,
           roomId: line.roomId, roomName: line.roomName,
           classification,
@@ -913,6 +1102,12 @@ export function createEstimatesRouter(
       await fenceEstimateInHouseComponentReferences(lineItems.filter(line => !preservedSnapshotIds.has(line.id)), configured, session);
       const furnitureVisitFee = previousLines.find(isFurnitureVisitFeeLine);
       if (furnitureVisitFee) lineItems.push(furnitureVisitFee as (typeof lineItems)[number]);
+      if (revisionNeighbors) {
+        const pricedIds = new Set(lineItems.map(line => line.id));
+        lineItems.push(...previousLines.filter(line => line.included === false && !pricedIds.has(line.id)));
+        const savedOrder = new Map(previousLines.map((line, index) => [line.id, index]));
+        lineItems.sort((left, right) => (savedOrder.get(left.id) ?? 0) - (savedOrder.get(right.id) ?? 0));
+      }
       const subtotalPaise = lineItems.reduce((sum, line) => {
         const next = sum + (line.amountPaise ?? 0);
         if (!Number.isSafeInteger(next)) throw new ApiError(400, "ESTIMATE_AMOUNT_INVALID", "The estimate total is too large.");
@@ -934,7 +1129,7 @@ export function createEstimatesRouter(
         : buildEstimatePmcPayments(lineItems, { subtotalPaise, gstPaise, totalPaise, roundOffPaise }); }
       catch { throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Refresh and save the PMC pricing before continuing."); }
       const isIncomplete = lineItems.some((line) => line.source === "configuration" && line.included &&
-        (!configured.has(line.mainLineId) || line.ratePaise === null && !estimateComponentLineAmountIsValid(line)));
+        (!revisionNeighbors?.has(line.id) && !configured.has(line.mainLineId) || line.ratePaise === null && !estimateComponentLineAmountIsValid(line)));
       const leadProjectId = lead.projectId ?? null;
       const estimateProjectId = estimate?.projectId ?? null;
       if (
@@ -971,8 +1166,44 @@ export function createEstimatesRouter(
       estimate.gst = gstPaise / 100;
       estimate.total = totalPaise / 100;
       estimate.isIncomplete = isIncomplete;
-      if (updatingExistingEstimate) estimate.version += 1;
+      if (req.body.existingItemRevision) {
+        if (!previousEstimate || (await resolveCurrentQuotationApproval(previousEstimate, session)).quotationApprovalState === "source_issue")
+          throw new ApiError(409, "ESTIMATE_SOURCE_CONFLICT", "The approved quotation is unavailable.");
+        const existingItemRevision = await stageExistingEstimateRevision({
+          actor: req.authenticatedUser!, source: previousEstimate, priced: estimate.toObject(), project, command: req.body.existingItemRevision, audit, session
+        });
+        const result = { ...previousEstimate, projectNumber: readProjectNumber(lead.projectNumber), existingItemRevision };
+        // Undo the pricing and dependency fences used to obtain a consistent preview.
+        if (req.body.existingItemRevision.action === "preview") throw new EstimateRevisionPreview(result);
+        if (draftRelease) await recordPrivateDesignerDraftRelease(draftRelease, previousEstimate.version, existingItemRevision, session);
+        return result;
+      }
+      if (previousEstimate && !salesRevision) await assertNoDirectApprovedEstimateChanges(previousEstimate, estimate.toObject(), session);
       const draftContext = req.body.designerDraftContext as z.infer<typeof designerDraftContextSchema> | undefined;
+      if (!draftContext && previousEstimate?.estimation?.workflowVersion === 3 &&
+        previousEstimate.estimation.phase === "post" && previousEstimate.estimation.preApproval &&
+        req.authenticatedUser!.role === "designer") {
+        const existingIds = new Set(previousLines.filter(line => line.included).map(line => line.id));
+        if (lineItems.some(line => line.included && line.source === "configuration" && !existingIds.has(line.id))) {
+          throw new ApiError(409, "ESTIMATE_ADDITION_APPROVAL_REQUIRED", "Submit new items through the Designer's Add item flow.");
+        }
+        if (previousEstimate.pendingDesignerAddition && !lineItems.some(line =>
+          line.included && line.id === previousEstimate.pendingDesignerAddition?.lineId)) {
+          const currentApproval = await estimateExistingRevisionView(req.authenticatedUser!, previousEstimate, project);
+          if (currentApproval && currentApproval.lineId === previousEstimate.pendingDesignerAddition.lineId &&
+            ["pending", "approved", "awaiting_client"].includes(currentApproval.status)) {
+            throw new ApiError(409, "ESTIMATE_REVISION_PENDING", "Resolve the current estimate approval before discarding the item.");
+          }
+          const discarded = previousLines.find(line => line.id === previousEstimate.pendingDesignerAddition?.lineId);
+          const basketId = discarded?.mainBasketId;
+          if (typeof basketId === "string" && !lineItems.some(line => line.included && line.mainBasketId === basketId) &&
+            await isUnapprovedAdditionBasket(previousEstimate, basketId, session)) {
+            estimate.selectedMainBasketIds = selectedMainBasketIds.filter(id => id !== basketId);
+            estimate.selectedMainBasketClassifications = selectedMainBasketClassifications.filter(entry => entry.mainBasketId !== basketId);
+          }
+          estimate.pendingDesignerAddition = undefined;
+        }
+      }
       if (draftContext) {
         const actor = req.authenticatedUser!;
         if (!previousEstimate || actor.role !== "designer" || project?.primaryDesignerId !== actor.id ||
@@ -985,13 +1216,36 @@ export function createEstimatesRouter(
         if (matched.length !== 1) {
           throw new ApiError(400, "ESTIMATE_DRAFT_LINE_INVALID", "Select a line from the current draft.");
         }
-        estimate.designerDraftContext = {
-          mode: draftContext.mode, reason: draftContext.reason, lineId: matched[0].id,
-          actorId: actor.id, estimateVersion: estimate.version
-        };
-      } else {
-        estimate.designerDraftContext = undefined;
+        if (draftContext.mode !== "add" || previousEstimate.pendingDesignerAddition ||
+          (previousEstimate.lineItems ?? []).some((line: { id: string; included: boolean }) =>
+          line.id === matched[0].id && line.included)) {
+          throw new ApiError(409, "ESTIMATE_DRAFT_LINE_INVALID", "Select a new estimate item for this submission.");
+        }
+        const priced = estimate.toObject();
+        assertPrivateDesignerAdditionScope(previousEstimate, priced, matched[0]);
+        const unpricedCustom = isCustomCostLine(matched[0]) && matched[0].amountPaise == null;
+        const readyLines = unpricedCustom ? priced.lineItems.filter((line: { id: string }) => line.id !== matched[0].id) : priced.lineItems;
+        await assertEstimateCustomCostingReady({ ...priced, lineItems: readyLines }, session);
+        assertEstimateReadyToSubmit(readyLines);
+        await assertEstimateCurrentConfiguration(priced, session);
+        if (!unpricedCustom) {
+          const existingItemRevision = await stageExistingEstimateRevision({ actor, source: previousEstimate, priced, project,
+            command: { action: designerAdditionPreview ? "preview" : "submit", changeKind: "add",
+              lineId: matched[0].id, reason: draftContext.reason, proposalDigest: designerAdditionProposalDigest }, audit, session });
+          const result = { ...previousEstimate, projectNumber: readProjectNumber(lead.projectNumber), existingItemRevision };
+          if (designerAdditionPreview) throw new EstimateRevisionPreview(result);
+          if (!draftRelease) throw estimateNotFound();
+          await recordPrivateDesignerDraftRelease(draftRelease, previousEstimate.version, existingItemRevision, session);
+          return result;
+        }
+        if (designerAdditionPreview) throw new ApiError(409, "ESTIMATE_REVISION_UNPRICED", "Complete Designer costing before previewing this addition.");
+        const pendingApproval = await estimateExistingRevisionView(actor, previousEstimate, project);
+        if (pendingApproval && ["pending", "approved", "awaiting_client"].includes(pendingApproval.status)) {
+          throw new ApiError(409, "ESTIMATE_REVISION_PENDING", "Resolve the current estimate change before submitting another item.");
+        }
+        estimate.pendingDesignerAddition = { lineId: matched[0].id, designerId: actor.id, reason: draftContext.reason };
       }
+      if (updatingExistingEstimate) estimate.version += 1;
       if (isCollaborativeEstimate(estimate)) {
         if (previousEstimate && estimatePhysicalScopeChanged(previousEstimate, estimate.toObject())) estimate.estimation.designScopeRevision += 1;
         if (estimate.estimation.workflowVersion === 3 && previousEstimate && estimateQuotationContentChanged(previousEstimate, estimate.toObject())) {
@@ -1012,27 +1266,81 @@ export function createEstimatesRouter(
         estimate.salesRevisionRequest = { ...salesRevision, estimateVersion: estimate.version };
       }
       await estimate.save({ session });
+      if (draftRelease) await recordPrivateDesignerDraftRelease(draftRelease, estimate.version, undefined, session);
       const projectNumber = updatingExistingEstimate ? readProjectNumber(lead.projectNumber) : await assignProjectNumber({
         lead, estimateId: String(estimate._id), actorId: req.authenticatedUser!.id, audit, session
       });
       return { ...estimate.toObject(), projectNumber };
     }); } catch (error) {
-      if (isEstimateWriteConflict(error)) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "This estimate changed. Refresh it before saving again.");
-      throw error;
+      if (error instanceof EstimateRevisionPreview) savedEstimate = error.estimate;
+      else if (isEstimateWriteConflict(error)) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "This estimate changed. Refresh it before saving again.");
+      else throw error;
     }
-    res.json({ data: await estimatorEstimate(req.authenticatedUser!, savedEstimate, {
+    const estimateView = await estimatorEstimate(req.authenticatedUser!, savedEstimate, {
       projectNumber: savedEstimate.projectNumber, projectId: savedEstimate.projectId as string | null,
       ownerId: savedEstimate.ownerId as string
-    }, true) });
+    }, true);
+    res.json({ data: { ...estimateView, ...(savedEstimate.existingItemRevision ? { existingItemRevision: savedEstimate.existingItemRevision } : {}) } });
   } catch (error) { next(error); } });
   router.post("/leads/:leadId/estimate/submit", protectedRoute, requireOperation("POST /leads/:leadId/estimate/submit"), async (req, res, next) => { try {
     const lead = await leads.get(req.authenticatedUser!, req.params.leadId as string);
-    const estimate = await EstimateModel.findOne({ leadId: lead.id });
+    const estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+designerDraftContext +pendingDesignerAddition");
     if (estimate && !canStaffEditEstimate(req.authenticatedUser!, estimate)) throw estimateNotFound();
+    if (estimate && hasUnreleasedDesignerDraft(estimate)) throw designerDraftRecoveryRequired();
     if (estimate && isCollaborativeEstimate(estimate) && req.body?.expectedVersion !== estimate.version) throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "Refresh the estimate before submitting it.");
     if (estimate) assertEstimateEditable(estimate);
     if (!estimate || estimate.lineItems.every((line: { included: boolean }) => !line.included)) throw new ApiError(409, "ESTIMATE_EMPTY", "Select at least one estimate item before submitting.");
     const revisionReason = readQuotationRevisionReason(req.body?.revisionReason, estimate);
+    const historicalAdditions = estimate.pendingDesignerAddition || req.authenticatedUser!.role !== "designer"
+      ? [] : await unapprovedConfiguredAdditions(estimate.toObject());
+    if (estimate.pendingDesignerAddition || historicalAdditions.length ||
+      req.body?.designerAdditionPreview !== undefined || req.body?.designerAdditionProposalDigest !== undefined) {
+      const parsed = z.object({ expectedVersion: designerDraftVersion, designerAdditionPreview: z.literal(true).optional(),
+        designerAdditionProposalDigest: designerAdditionProposalDigestSchema, revisionReason: quotationRevisionReasonSchema,
+        approveSales: z.literal(false).optional() }).strict().safeParse(req.body);
+      const actor = req.authenticatedUser!;
+      if (!parsed.success || parsed.data.designerAdditionPreview && parsed.data.designerAdditionProposalDigest)
+        throw new ApiError(400, "VALIDATION_ERROR", "Use the Add item flow to preview or submit this addition.");
+      if (actor.role !== "designer" || estimate.pendingDesignerAddition && estimate.pendingDesignerAddition.designerId !== actor.id)
+        throw estimateNotFound();
+      if (!estimate.pendingDesignerAddition && (historicalAdditions.length !== 1 || !revisionReason))
+        throw new ApiError(409, "ESTIMATE_ADDITION_APPROVAL_REQUIRED", "Submit one added item with a reason for internal estimate approval.");
+      const { expectedVersion, designerAdditionPreview, designerAdditionProposalDigest } = parsed.data;
+      let result: Record<string, unknown>;
+      try {
+        result = await withMongoTransaction(async (session) => {
+          const current = await EstimateModel.findOne({ _id: estimate._id, version: expectedVersion })
+            .select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest +pendingDesignerAddition").session(session);
+          if (!current || current.pendingDesignerAddition && current.pendingDesignerAddition.designerId !== actor.id) throw estimateNotFound();
+          await requireEstimateStaffActor(actor.id, current, session, actor.role);
+          assertEstimateEditable(current);
+          const source = current.toObject();
+          const project = await fenceCollaborativeEstimate(source, session);
+          const additions = await unapprovedConfiguredAdditions(source, session);
+          if (additions.length !== 1 || current.pendingDesignerAddition && current.pendingDesignerAddition.lineId !== additions[0].id) {
+            throw new ApiError(409, "ESTIMATE_ADDITION_APPROVAL_REQUIRED", "Submit only the selected added item for internal estimate approval.");
+          }
+          const lineId = additions[0].id;
+          const reason = current.pendingDesignerAddition?.reason ?? revisionReason!;
+          await fenceEstimateConfigurationDependencies(source.lineItems.filter((line: { id: string }) => line.id === lineId), session);
+          await assertEstimateCustomCostingReady(source, session);
+          assertEstimateReadyToSubmit(source.lineItems);
+          await assertEstimateCurrentConfiguration(source, session);
+          const existingItemRevision = await stageExistingEstimateRevision({ actor, source, priced: source, project,
+            command: { action: designerAdditionPreview ? "preview" : "submit", changeKind: "add",
+              lineId, reason, proposalDigest: designerAdditionProposalDigest }, audit, session });
+          const result = { ...source, existingItemRevision };
+          if (designerAdditionPreview) throw new EstimateRevisionPreview(result);
+          return result;
+        });
+      } catch (error) {
+        if (!(error instanceof EstimateRevisionPreview)) throw error;
+        result = error.estimate;
+      }
+      const view = await estimatorEstimate(actor, result, lead, true);
+      res.json({ data: { ...view, existingItemRevision: result.existingItemRevision } });
+      return;
+    }
     await assertEstimateCustomCostingReady(estimate.toObject());
     assertEstimateReadyToSubmit(estimate.lineItems);
     await assertEstimateCurrentConfiguration(estimate.toObject());
@@ -1089,9 +1397,17 @@ export function createEstimatesRouter(
       return;
     }
     const filter = { _id: req.params.estimateId, ...estimateStaffReadFilter(req.authenticatedUser!) };
-    const estimate = await EstimateModel.findOne(filter).lean();
-    if (!estimate || !canStaffEditEstimate(req.authenticatedUser!, estimate)) throw estimateNotFound();
-    await requireEstimateStaffActor(req.authenticatedUser!.id, estimate, undefined, req.authenticatedUser!.role);
+    const savedEstimate = await EstimateModel.findOne(filter).select("+designerDraftContext").lean();
+    if (!savedEstimate || !canStaffEditEstimate(req.authenticatedUser!, savedEstimate)) throw estimateNotFound();
+    await requireEstimateStaffActor(req.authenticatedUser!.id, savedEstimate, undefined, req.authenticatedUser!.role);
+    if (hasUnreleasedDesignerDraft(savedEstimate)) {
+      const baseline = await readSharedEstimateWithoutDesignerDraft(savedEstimate);
+      const roundId = baseline.estimation?.finalApproval?.reviewRoundId ?? baseline.estimation?.preApproval?.reviewRoundId;
+      if (!roundId) throw designerDraftRecoveryRequired();
+      sendDownload(res, await revisions.readPdf(req.authenticatedUser!, String(baseline._id), roundId));
+      return;
+    }
+    const estimate = savedEstimate;
     const feeQuote = estimate.clientFurnitureVisitFee
       ? await currentFurnitureVisitQuote(estimate, await resolveCurrentQuotationApproval(estimate)) : undefined;
     if (feeQuote) {
@@ -1297,7 +1613,8 @@ export function createEstimatesRouter(
 
 function mapEstimate(value: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!value) return null;
-  const { _id, designerDraftContext: _designerDraftContext, salesRevisionRequest: _salesRevisionRequest, ...estimate } = value;
+  const { _id, designerDraftContext: _designerDraftContext, salesRevisionRequest: _salesRevisionRequest,
+    pendingDesignerAddition: _pendingDesignerAddition, ...estimate } = value;
   const selectedMainBasketIds = Array.isArray(estimate.selectedMainBasketIds)
     ? estimate.selectedMainBasketIds as string[] : [];
   const savedBasketClassifications = Array.isArray(estimate.selectedMainBasketClassifications)

@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 
 export interface SaveFileInput {
   data: Buffer;
-  extension: ".pdf" | ".png" | ".jpg" | ".webp" | ".tif" | ".heic" | ".gif" | ".mp4" | ".mov" | ".webm";
+  extension: ".pdf" | ".png" | ".jpg" | ".webp" | ".tif" | ".heic" | ".gif" | ".mp4" | ".mov" | ".webm" | ".docx" | ".xlsx" | ".pptx" | ".txt" | ".csv";
 }
 
 export interface StoredFile {

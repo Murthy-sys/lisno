@@ -25,7 +25,7 @@ interface Props {
   workflow: DesignWorkflowView;
   designerPresentation?: boolean;
   refreshing?: boolean;
-  refreshError?: boolean;AA
+  refreshError?: boolean;
   onRefresh: () => Promise<DesignWorkflowView | null>;
 }
 

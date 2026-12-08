@@ -4,6 +4,7 @@ import type { PaymentOrder, PaymentOrdersPage, PaymentHistoryPage } from "../../
 import type { ProcurementReviewPage, ProcurementReviewDetail } from "../../../../../shared/procurement/progress";
 import type { ProcurementInspectionPage, ProcurementInspectionVisit } from "../../../../../shared/procurement/inspections";
 import type { HandoverWorkspace, ProcurementFinding } from "../../../../../shared/procurement/handover";
+import type { MaterialVerificationPage, MaterialVerificationResult, MaterialVerificationStage } from "../../../../../shared/procurement/materialVerification";
 import type { ProcurementReadinessWorkspace } from "../../../../../shared/procurement/readiness";
 export type * from "../../../../../shared/procurement/projectLifecycle";
 export type * from "../../../../../shared/procurement/payments";
@@ -56,5 +57,22 @@ export function lifecycleApi(projectId: string, audience: LifecycleAudience = "p
       return apiClient.postMultipartWithProgress<{ items: LifecycleEvidence[] }>(`${base}/evidence`, form, onProgress).then(result => result.items);
     },
     evidence: (id: string) => apiClient.getBlob(`${base}/evidence/${encodeURIComponent(id)}`)
+  };
+}
+
+export function materialVerificationApi(projectId: string) {
+  const base = `/projects/${encodeURIComponent(projectId)}/procurement-lifecycle/material-verifications`;
+  const checkPath = (id: string) => `${base}/${encodeURIComponent(id)}`;
+  return {
+    list: (stage: MaterialVerificationStage | undefined, offset: number) =>
+      apiClient.get<MaterialVerificationPage>(`${base}${queryString({ stage, offset, limit: 20 })}`),
+    record: (checkId: string, values: unknown) => apiClient.post<MaterialVerificationResult>(`${checkPath(checkId)}/results`, values),
+    upload: (checkId: string, files: File[], onProgress: (percent: number) => void) => {
+      const form = new FormData();
+      for (const file of files) form.append(file.type === "application/pdf" ? "file" : "mediaFiles", file);
+      return apiClient.postMultipartWithProgress<{ items: LifecycleEvidence[] }>(`${checkPath(checkId)}/evidence`, form, onProgress)
+        .then(result => result.items);
+    },
+    evidence: (checkId: string, id: string) => apiClient.getBlob(`${checkPath(checkId)}/evidence/${encodeURIComponent(id)}`)
   };
 }

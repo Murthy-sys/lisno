@@ -5,8 +5,10 @@ import { materialSelectionDigest, materialSelectionSpecificationFingerprint, typ
 import { calculateMaterialDemand, type MaterialDemandProjection, type MaterialDemandSnapshot } from "../domain/material-demand.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../models/AiEstimatorKnowledgeMaterialOption.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../models/AiEstimatorKnowledgeMaterialSpecification.js";
+import { materialSpecificationDisplayValue } from "./ai-estimator-knowledge-material-specification.service.js";
 import { currentWorkBrands } from "./ai-estimator-knowledge-material.service.js";
 import { AiEstimatorKnowledgeMainLineModel } from "../models/AiEstimatorKnowledgeMainLine.js";
+import { AiEstimatorKnowledgeUomModel } from "../models/AiEstimatorKnowledgeUom.js";
 import { AiEstimatorKnowledgeRevisionModel } from "../models/AiEstimatorKnowledgeRevision.js";
 import { ProjectMaterialSelectionModel } from "../models/ProjectMaterialSelection.js";
 
@@ -98,9 +100,16 @@ export async function readProjectMaterialDemand(
   const optionNames = new Map(optionRows.map(option => [`${option.kind}:${option._id}`, option.name]));
   const workBrandsByLine = new Map<string, Map<string, string>>();
   const definitionIds = [...new Set(configuredItems.flatMap(item => item.specification ? [item.specification.definitionId] : []))];
-  const definitions = await AiEstimatorKnowledgeMaterialSpecificationModel.find({ _id: { $in: definitionIds }, status: { $in: ["active", "retired"] } })
+  const definitions = await AiEstimatorKnowledgeMaterialSpecificationModel.find({ _id: { $in: definitionIds }, status: { $in: ["active", "category_active", "retired"] } })
     .select({ fields: 1, materialTypeId: 1 }).session(session ?? null).lean().exec();
   const definitionById = new Map(definitions.map(definition => [String(definition._id), definition]));
+  const configuredUnitIds = [...new Set(configuredItems.flatMap(item => [item.details?.materialUnitId, item.details?.packUnitId].filter(Boolean)))];
+  const configuredUnits = configuredUnitIds.length ? await AiEstimatorKnowledgeUomModel.find({ _id: { $in: configuredUnitIds } })
+    .select({ name: 1, code: 1, decimalScale: 1, dimension: 1, baseFactor: 1 }).session(session ?? null).lean().exec() : [];
+  const unitById = new Map(configuredUnits.map(unit => [String(unit._id), {
+    id: String(unit._id), name: String(unit.name), code: String(unit.code), decimalScale: Number(unit.decimalScale),
+    ...(unit.dimension ? { dimension: String(unit.dimension) } : {}), ...(unit.baseFactor ? { baseFactor: String(unit.baseFactor) } : {})
+  }]));
 
   for (const { line, revision, items } of configured) {
     const snapshots: MaterialDemandSnapshot[] = [];
@@ -149,14 +158,19 @@ export async function readProjectMaterialDemand(
       const specification = (definition?.fields as MaterialSpecificationField[] | undefined)?.flatMap(field => {
         const value = item.specification?.values[field.id];
         if (value === undefined) return [];
-        return [{ label: field.label, value: typeof value === "boolean" ? (value ? "Yes" : "No") :
-          field.choices?.find(choice => choice.id === value)?.label ?? value,
+        return [{ label: field.label, value: materialSpecificationDisplayValue(field, value),
           ...(field.unit ? { unit: field.unit } : {}) }];
       });
       const quantity = calculateMaterialDemand({ workQuantity: line.quantity, workUomId: line.workUomId,
         consumption: item.consumption, packQuantity: item.packQuantity, minimumOrderQuantity: item.minimumOrderQuantity });
       if (quantity.state === "unavailable") {
         issues.add(`${item.description}: ${quantity.message}`);
+        continue;
+      }
+      const materialUnitSnapshot = item.details?.materialUnitId ? unitById.get(item.details.materialUnitId) : undefined;
+      const packUnitSnapshot = item.details?.packUnitId ? unitById.get(item.details.packUnitId) : undefined;
+      if ((item.details?.materialUnitId && !materialUnitSnapshot) || (item.details?.packUnitId && !packUnitSnapshot)) {
+        issues.add(`${item.description} has unavailable configured units.`);
         continue;
       }
       snapshots.push({
@@ -166,8 +180,15 @@ export async function readProjectMaterialDemand(
         ...(specification?.length ? { specification } : {}), approvedWorkQuantity: line.quantity, workUomId: item.consumption.workUomId,
         unitsPerWorkUnit: item.consumption.unitsPerWorkUnit, materialUnit: item.consumption.materialUnit,
         requiredQuantity: quantity.requiredQuantity, packSize: item.packSize ?? null, packQuantity: item.packQuantity?.quantity ?? null,
+        ...(materialUnitSnapshot ? { materialUnitSnapshot } : {}), ...(packUnitSnapshot ? { packUnitSnapshot } : {}),
+        ...(item.details?.quality ? { qualityRequirements: item.details.quality } : {}),
         orderPacks: quantity.orderPacks, verificationBeforeDelivery: item.verificationBeforeDelivery ?? false,
-        verificationAfterDelivery: item.verificationAfterDelivery ?? false
+        verificationAfterDelivery: item.verificationAfterDelivery ?? false,
+        ...(item.verificationBeforeDelivery || item.verificationAfterDelivery ? {
+          verificationPolicyVersion: 1 as const,
+          ...(item.verificationBeforeDelivery ? { beforeDeliveryResponsibleRoles: item.beforeDeliveryResponsibleRoles ?? [] } : {}),
+          ...(item.verificationAfterDelivery ? { afterDeliveryResponsibleRoles: item.afterDeliveryResponsibleRoles ?? [] } : {})
+        } : {})
       });
     }
     demand.set(line.sourceLineItemKey, { snapshots, issues: [...issues] });

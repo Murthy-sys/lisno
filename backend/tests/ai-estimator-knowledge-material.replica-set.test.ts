@@ -1,6 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import express from "express";
 import mongoose from "mongoose";
 import request from "supertest";
+import PDFDocument from "pdfkit";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createKnowledgeRevisionDigest } from "../src/domain/ai-estimator-knowledge-completeness.js";
 import { knowledgeMaterialSchema, knowledgeMaterialItemsSchema, knowledgeMaterialUpdateSchema, type KnowledgeMaterialConfiguration } from "../src/domain/ai-estimator-knowledge-material.js";
@@ -8,6 +12,8 @@ import { ProjectModel } from "../src/models/Project.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { mongoMaterialSelectionSource } from "../src/repositories/material-selections-mongo.js";
 import { normalizeDesignRules } from "../src/domain/main-line-design-rules.js";
+import { createMaterialConfigurationAttachments } from "../src/services/material-configuration-attachments.service.js";
+import { createLocalStorage } from "../src/storage/local-storage.js";
 import { createAiEstimatorKnowledgeReferenceService } from "../src/services/ai-estimator-knowledge-reference.service.js";
 import { errorHandler } from "../src/middleware/errors.js";
 import { AiEstimatorKnowledgeBasketModel } from "../src/models/AiEstimatorKnowledgeBasket.js";
@@ -15,6 +21,7 @@ import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnow
 import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "../src/models/AiEstimatorKnowledgeSection.js";
 import { AiEstimatorKnowledgeUomModel } from "../src/models/AiEstimatorKnowledgeUom.js";
+import { AiEstimatorKnowledgeMaterialNameModel } from "../src/models/AiEstimatorKnowledgeMaterialName.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
@@ -37,7 +44,7 @@ beforeAll(async () => {
   replica = await startMongoReplicaSet("knowledge-material");
   await Promise.all([AiEstimatorKnowledgeMaterialOptionModel.syncIndexes(), AiEstimatorKnowledgeRevisionModel.syncIndexes(),
     AiEstimatorKnowledgeMainLineModel.syncIndexes(), AiEstimatorKnowledgeSectionModel.syncIndexes(),
-    AiEstimatorKnowledgeMaterialSpecificationModel.syncIndexes()]);
+    AiEstimatorKnowledgeMaterialSpecificationModel.syncIndexes(), AiEstimatorKnowledgeMaterialNameModel.syncIndexes()]);
 }, 120_000);
 beforeEach(async () => {
   await replica.clear();
@@ -51,13 +58,230 @@ afterAll(async () => { await replica?.stop(); });
 
 async function completeMaterial(item: ReturnType<typeof service>): Promise<KnowledgeMaterialConfiguration> {
   const brand = await item.createMaterialOption(admin, { kind: "brand", name: "Acme" });
-  const type = await item.createMaterialOption(admin, { kind: "material_type", name: "Cement" });
+  const category = await item.createMaterialMasterOption(admin, { kind: "material_category", name: "Construction materials" });
+  const type = await item.createMaterialMasterOption(admin, { kind: "material_type", name: "Cement", categoryId: category.id });
   return { description: "Dry material", brandId: brand.id, packSize: "Box of 12 / 20kg", minimumOrderQuantity: 3,
-    verificationBeforeDelivery: false, verificationAfterDelivery: true, leadTime: "under_3_days", stockCheckRequired: true,
-    materialTypeId: type.id, pricePaise: 50123 };
+    verificationBeforeDelivery: false, verificationAfterDelivery: true, afterDeliveryResponsibleRoles: ["procurement"], leadTime: "under_3_days", stockCheckRequired: true,
+    materialTypeId: type.id, details: { categoryId: category.id }, pricePaise: 50123 };
 }
 
 describe("Configuration Material revisions", { timeout: 30_000 }, () => {
+  it("requires independent verification owners and preserves legacy ownerless settings through unrelated edits", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Verification owner validation" });
+    const { pricePaise: _legacyPrice, ...value } = await completeMaterial(api);
+    const update = (operation: "add" | "update", id: string, row: typeof value, engine = true) =>
+      api.updateMaterialConfiguration(procurement, line.mainLineId, line.draftRevisionId!, {
+        expectedVersion: line.version, category: "material", itemChange: { operation, id, value: row }
+      }, true, engine);
+    await expect(update("add", "item", { ...value, verificationBeforeDelivery: true }))
+      .rejects.toMatchObject({ fields: { "items.item.beforeDeliveryResponsibleRoles": expect.any(String) } });
+    line = await update("add", "item", {
+      ...value, verificationBeforeDelivery: true, beforeDeliveryResponsibleRoles: ["designer", "site_manager"]
+    });
+    expect(line.draftRevision?.materialItems?.[0]).toMatchObject({
+      beforeDeliveryResponsibleRoles: ["designer", "site_manager"], afterDeliveryResponsibleRoles: ["procurement"]
+    });
+    line = await update("update", "item", { ...value, verificationBeforeDelivery: false, beforeDeliveryResponsibleRoles: ["designer"] });
+    expect(line.draftRevision?.materialItems?.[0]?.beforeDeliveryResponsibleRoles).toBeUndefined();
+    line = await update("add", "legacy", { ...value, afterDeliveryResponsibleRoles: undefined }, false);
+    line = await update("update", "legacy", { ...value, afterDeliveryResponsibleRoles: undefined, description: "Legacy description updated" });
+    const legacy = line.draftRevision?.materialItems?.find(item => item.id === "legacy");
+    expect(legacy).toMatchObject({ verificationAfterDelivery: true, description: "Legacy description updated" });
+    expect(legacy?.afterDeliveryResponsibleRoles).toBeUndefined();
+  });
+
+  it("deduplicates Material Names and maintains named brand scope and per-variant product data", async () => {
+    const api = service();
+    let line = await api.createMainLine(admin, "material-basket", { name: "Named materials" });
+    const value = await completeMaterial(api);
+    const categoryId = value.details!.categoryId!;
+    await expect(api.createMaterialOption(procurement, { kind: "material_category", name: "Unapproved category" }, true))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    const name = { name: "Tile base", categoryId, materialTypeId: value.materialTypeId! };
+    const [first, duplicate] = await Promise.all([
+      api.createMaterialName(admin, name), api.createMaterialName(admin, { ...name, name: "Tile BASE" })
+    ]);
+    expect(first.id).toBe(duplicate.id);
+    const second = await api.createMaterialName(admin, { ...name, name: "Tile finish" });
+    await expect(api.createMaterialName(procurement, name)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const names = await api.listMaterialNames(procurement, { search: "tile" });
+    expect(names.items.map(option => option.id).sort()).toEqual([first.id, second.id].sort());
+    expect((await api.listMaterialNames(procurement, { id: second.id })).items).toEqual([second]);
+    const otherBrandId = (await api.createMaterialOption(admin, { kind: "brand", name: "Alternative" })).id;
+    const { brandId, materialTypeId, ...base } = value;
+    const detail = (materialId: string, code: string) => ({ ...base, details: { materialId, categoryId, product: { code } } });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", itemChange: { operation: "add", id: "other-material",
+        value: { ...detail(second.id, "OTHER"), brandId, materialTypeId } }
+    });
+    line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+      expectedVersion: line.version, category: "material", brandSelection: {
+        materialId: first.id, materialTypeId, brandIds: [brandId, otherBrandId],
+        brandItemDetails: { [brandId]: detail(first.id, "A"), [otherBrandId]: detail(first.id, "B") }
+      }
+    });
+    expect(line.draftRevision?.materialItems).toMatchObject([
+      { id: "other-material", details: { materialId: second.id, product: { code: "OTHER" } } },
+      { brandId, details: { materialId: first.id, product: { code: "A" } } },
+      { brandId: otherBrandId, details: { materialId: first.id, product: { code: "B" } } }
+    ]);
+    const definition = (await api.updateMaterialSpecifications(admin, materialTypeId!, {
+      action: "save_draft", categoryId, expectedVersion: 0, fields: [
+        { id: "usage", label: "Usage", kind: "text", scope: "material", required: false },
+        { id: "finish", label: "Finish", kind: "text", scope: "brand", required: false }
+      ]
+    })).items[0]!;
+    await api.updateMaterialSpecifications(admin, materialTypeId!, {
+      action: "activate", definitionId: definition.id, expectedVersion: definition.version
+    });
+    const setSpecification = async (brand: string, usage: string, finish: string) => {
+      const row = line.draftRevision!.materialItems!.find(item => item.details?.materialId === first.id && item.brandId === brand)!;
+      const { id, materialGroupId: _group, ...details } = row;
+      line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, {
+        expectedVersion: line.version, category: "material",
+        itemChange: { operation: "update", id,
+          value: { ...details, specification: { definitionId: definition.id, values: { usage, finish } } } }
+      });
+    };
+    await setSpecification(brandId!, "Interior", "Matt");
+    await setSpecification(otherBrandId, "Interior", "Polished");
+    await setSpecification(brandId!, "Interior and exterior", "Matt");
+    expect(line.draftRevision?.materialItems?.slice(1)).toMatchObject([
+      { brandId, specification: { values: { usage: "Interior and exterior", finish: "Matt" } } },
+      { brandId: otherBrandId, specification: { values: { usage: "Interior and exterior", finish: "Polished" } } }
+    ]);
+  });
+
+  it("validates configured pack ratios, scoped definitions, and protected reference prices", async () => {
+    const api = service();
+    const reference = createAiEstimatorKnowledgeReferenceService({ audit: createAuditService(createMemoryRepository()) });
+    const materialUnit = await reference.createMaster(admin, "uoms", {
+      name: "Square feet", code: "Sq.ft", decimalScale: 2, dimension: "area", baseFactor: "0.09290304"
+    });
+    const packUnit = await reference.createMaster(admin, "uoms", { name: "Box", code: "BOX", decimalScale: 0 });
+    const units = await api.listMaterialUnits(procurement);
+    expect(units.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: materialUnit.id, purposes: ["work"] }),
+      expect.objectContaining({ id: packUnit.id, purposes: ["work"] })
+    ]));
+    const value = await completeMaterial(api);
+    const categoryId = value.details!.categoryId!;
+    const materialTypeId = value.materialTypeId!;
+    const draft = async (category?: string) => {
+      const result = await api.updateMaterialSpecifications(admin, materialTypeId, { action: "save_draft", expectedVersion: 0,
+        categoryId: category, fields: category ? [
+          { id: "finishes", label: "Finishes", kind: "multi_choice", required: true, choices: [{ id: "matt", label: "Matt" }] },
+          { id: "release", label: "Release", kind: "date", required: false },
+          { id: "length", label: "Length", kind: "measurement", unit: "mm", required: false, minimum: "1", maximum: "8" }
+        ] : [{ id: "finish", label: "Finish", kind: "text", required: true }] });
+      const created = result.items.find(entry => entry.status === "draft" && entry.categoryId === category)!;
+      await api.updateMaterialSpecifications(admin, materialTypeId, { action: "activate", definitionId: created.id, expectedVersion: created.version });
+      return created;
+    };
+    const typeDefault = await draft();
+    const specific = await draft(categoryId);
+    expect((await api.listMaterialSpecifications(procurement, materialTypeId)).items).toMatchObject([
+      { id: specific.id, categoryId, status: "active" }, { id: typeDefault.id, status: "active" }
+    ]);
+    let line = await api.createMainLine(admin, "material-basket", { name: "Typed commercial material" });
+    const { pricePaise: _old, ...unpriced } = value;
+    const item = { ...unpriced, packQuantity: { quantity: "16.25", unit: "Sq.ft" },
+      specification: { definitionId: specific.id, values: { finishes: ["matt"], release: "2026-12-07", length: "7.5" } },
+      details: { categoryId, materialUnitId: materialUnit.id, packUnitId: packUnit.id,
+        commercial: { referencePricePaise: 100_000, priceBasis: "per_pack" as const, gstBps: 1800 } } };
+    const save = (actor: PublicUser, operation: "add" | "update", next: typeof item) =>
+      api.updateMaterialConfiguration(actor, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material",
+        itemChange: { operation, id: "material", value: next } }, true);
+    await expect(save(procurement, "add", item)).rejects.toMatchObject({ code: "MATERIAL_REFERENCE_PRICING_FORBIDDEN" });
+    await expect(save(admin, "add", { ...item, specification: { ...item.specification, definitionId: typeDefault.id } }))
+      .rejects.toMatchObject({ code: "INVALID_MATERIAL_SPECIFICATION" });
+    await expect(save(admin, "add", { ...item, packQuantity: { quantity: "16.123", unit: "Sq.ft" } }))
+      .rejects.toMatchObject({ fields: { "items.material.packQuantity.quantity": expect.any(String) } });
+    line = await save(admin, "add", item);
+    expect(line.draftRevision?.materialItems?.[0]).toMatchObject(item);
+    await expect(reference.updateMaster(admin, "uoms", materialUnit.id, { expectedVersion: materialUnit.version, baseFactor: "2" }))
+      .rejects.toMatchObject({ code: "REFERENCED_UOM_CONVERSION_IMMUTABLE" });
+    line = await save(procurement, "update", { ...item, description: "Preserved pricing",
+      details: { ...item.details, commercial: undefined } } as typeof item);
+    expect(line.draftRevision?.materialItems?.[0]?.details?.commercial?.referencePricePaise).toBe(100_000);
+    const workUnit = await reference.createMaster(admin, "uoms", { name: "Work", code: "WORK", decimalScale: 0 });
+    await AiEstimatorKnowledgeSectionModel.updateOne({ mainLineId: line.mainLineId, revisionId: line.draftRevisionId, sectionKey: "overview" },
+      { $set: { "payload.uomId": workUnit.id } });
+    line = await api.saveMaterialConsumption(admin, line.mainLineId, line.draftRevisionId!, "material", {
+      expectedVersion: line.version,
+      consumption: { workUomId: workUnit.id, materialUnit: "Sq.ft", unitsPerWorkUnit: "1.25" }
+    });
+    line = await save(admin, "update", { ...item, packQuantity: { quantity: "16.25", unit: "Square feet" } });
+    expect(line.draftRevision?.materialItems?.[0]?.packQuantity).toEqual({ quantity: "16.25", unit: "Sq.ft" });
+    const unrelatedUnit = await reference.createMaster(admin, "uoms", {
+      name: "Kilogram", code: "KG", decimalScale: 2, purposes: ["material"], dimension: "mass", baseFactor: "1"
+    });
+    await expect(save(admin, "update", { ...item, packQuantity: undefined,
+      details: { ...item.details, materialUnitId: unrelatedUnit.id, packUnitId: undefined } } as unknown as typeof item))
+      .rejects.toMatchObject({ fields: { "items.material.details.materialUnitId": expect.any(String) } });
+  });
+
+  it("keeps material attachments authenticated, typed, and scoped to their Main Line", async () => {
+    const item = service();
+    const line = await item.createMainLine(admin, "material-basket", { name: "Catalogue attachments" });
+    const other = await item.createMainLine(admin, "material-basket", { name: "Other attachments" });
+    const dir = await mkdtemp(join(tmpdir(), "material-configuration-files-"));
+    try {
+      const materialAttachments = createMaterialConfigurationAttachments(createLocalStorage(dir), 1024 * 1024);
+      const http = (actor: PublicUser) => {
+        const app = express();
+        app.use(express.json());
+        const auth = { authenticate: async () => actor, authorization: () => authorizationSnapshotFor(actor.role) } as unknown as AuthService;
+        app.use(createAiEstimatorKnowledgeAdminRouter(auth,
+          { item, materialEngineEnabled: true, materialAttachments } as AiEstimatorKnowledgeAdminRouterServices));
+        app.use(errorHandler);
+        return request(app);
+      };
+      const prefix = "/procurement/material-configuration/main-lines";
+      const path = `${prefix}/${line.mainLineId}/attachments`;
+      const headers = { Authorization: "Bearer test" };
+      const pdf = new PDFDocument();
+      const bytes: Buffer[] = [];
+      const generated = new Promise<Buffer>((resolve, reject) => {
+        pdf.on("data", chunk => bytes.push(Buffer.from(chunk)));
+        pdf.once("end", () => resolve(Buffer.concat(bytes)));
+        pdf.once("error", reject);
+      });
+      pdf.text("Material catalogue");
+      pdf.end();
+      const document = await generated;
+      const file = { filename: "catalogue.pdf", contentType: "application/pdf" };
+      await http(estimator).post(path).set(headers).attach("file", document, file).expect(403);
+      await http(procurement).post(path).set(headers).attach("file", Buffer.from("wrong file"), file).expect(400);
+      const upload = await http(procurement).post(path).set(headers).attach("file", document, file).expect(201);
+      const specPath = `/admin/ai-estimator-knowledge/main-lines/${line.mainLineId}/specification-datasheets`;
+      await http(admin).post(specPath).set(headers).attach("file", document, file).expect(404);
+      const section = await item.getSection(admin, line.mainLineId, line.draftRevisionId!, "pricing");
+      await expect(item.updateSection(admin, line.mainLineId, line.draftRevisionId!, "pricing", {
+        expectedVersion: section.version, payload: { specifications: [{ id: "spec-pdf", name: "Plywood",
+          technicalDetails: { thickness: { value: 18, unit: "mm" } } }] }
+      })).rejects.toMatchObject({ code: "MATERIAL_TECHNICAL_DETAILS_ONLY" });
+      const id = upload.body.data.id;
+      expect(upload.body.data).toEqual({ id, filename: "catalogue.pdf", mimeType: "application/pdf", byteSize: document.length });
+      await http(admin).get(`${path}/${id}`).set(headers).expect("Content-Type", /application\/pdf/).expect(200);
+      await http(admin).get(`${prefix}/${other.mainLineId}/attachments/${id}`).set(headers).expect(404);
+      const refreshedLine = await item.getItem(admin, line.mainLineId);
+      Object.assign(line, { version: refreshedLine.version });
+      const value = await completeMaterial(item);
+      const save = (target: typeof line, details: NonNullable<typeof value.details>) => item.updateMaterialConfiguration(
+        admin, target.mainLineId, target.draftRevisionId!, { category: "material", expectedVersion: target.version,
+          itemChange: { operation: "add", id: "attachment-item", value: { ...value, details: { ...value.details, ...details } } } });
+      await expect(save(other, { product: { catalogueId: id } })).rejects.toMatchObject({ code: "INVALID_MATERIAL_DETAILS" });
+      await expect(save(line, { imageId: id })).rejects.toMatchObject({ fields: { "items.attachment-item.details.imageId": expect.any(String) } });
+      expect((await save(line, { product: { catalogueId: id } })).draftRevision?.materialItems?.[0]?.details).toEqual({
+        categoryId: value.details!.categoryId, product: { catalogueId: id }
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("adds unequal independent rows, edits and removes only the identified row, and preserves Work neighbours", async () => {
     const api = service();
     let line = await api.createMainLine(admin, "material-basket", { name: "Multiple materials" });
@@ -91,7 +315,8 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     const brandA = value.brandId!;
     const brandB = (await api.createMaterialOption(admin, { kind: "brand", name: "Second brand" })).id;
     const brandC = (await api.createMaterialOption(admin, { kind: "brand", name: "Third brand" })).id;
-    const otherType = (await api.createMaterialOption(admin, { kind: "material_type", name: "Board" })).id;
+    const otherType = (await api.createMaterialMasterOption(admin, { kind: "material_type", name: "Board",
+      categoryId: value.details!.categoryId! })).id;
     for (const row of [{ id: "a1", packSize: "small", materialTypeId: typeId }, { id: "a2", packSize: "large", materialTypeId: typeId },
       { id: "other", packSize: "single", materialTypeId: otherType }]) {
       line = await api.updateMaterialConfiguration(admin, line.mainLineId, line.draftRevisionId!, { expectedVersion: line.version, category: "material",
@@ -668,7 +893,7 @@ describe("Configuration Material revisions", { timeout: 30_000 }, () => {
     });
     expect(JSON.stringify(detail.body.data)).not.toMatch(/pricePaise|Existing Work brand/);
 
-    const { pricePaise, ...material } = initialValue;
+    const { pricePaise, afterDeliveryResponsibleRoles: _roles, details: _category, ...material } = initialValue;
     const brand = await editor.post(`${prefix}/material-options`).set(headers).send({ kind: "brand", name: "Procurement brand" }).expect(201);
     const command = { expectedVersion: line.version, category: "material", itemChange: {
       operation: "add", id: "procurement-item", value: { ...material, description: "Procurement item", brandId: brand.body.data.id }

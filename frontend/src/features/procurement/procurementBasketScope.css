@@ -241,3 +241,74 @@
   .procurement-basket__detail .procurement-basket__scope-total { padding: 8px 10px; }
   .procurement-basket__detail .procurement-basket__scope-total strong { font-size: 17px; }
 }
+
+/* Approved item presentation inside the project bidding disclosure only. */
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-panel {
+  border-radius: 0;
+  border-color: var(--basket-border);
+  background: var(--basket-surface);
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-header {
+  min-height: 0;
+  gap: 10px 16px;
+  padding: 12px;
+  background: #e3e9dc;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-heading h2 {
+  font-size: 19px;
+  line-height: 1.25;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-heading p:first-child {
+  font-size: 10px;
+  letter-spacing: .04em;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-summary dd {
+  font-size: 18px;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-table {
+  min-width: 580px;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-description-column { width: 44%; }
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-unit-column { width: 9%; }
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-quantity-column { width: 9%; }
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-amount-column { width: 19%; }
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-table :is(th, td) {
+  padding: 10px 8px;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-table thead th {
+  padding: 8px;
+  background: var(--basket-raised);
+  color: var(--basket-muted);
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-source-row th strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-source-row th small {
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-line-amount {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-total {
+  min-height: 0;
+  padding: 12px;
+  background: var(--basket-raised);
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-total strong {
+  font-size: 18px;
+}
+.procurement-project-page .procurement-bidding-panel .procurement-basket__mode-toggle {
+  min-height: 32px;
+  padding-block: 6px;
+  font-size: 12px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .procurement-project-page .procurement-bidding-panel .procurement-basket__mode-toggle { min-height: 44px; }
+  .procurement-project-page .procurement-bidding-panel .procurement-basket__mode--inline .procurement-basket__mode-editor {
+    width: 100%;
+    min-width: 0;
+  }
+}

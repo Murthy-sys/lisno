@@ -1,3 +1,4 @@
+import { readPmcExecutionPaymentReadiness } from "../src/services/pmc-client-payments/readiness.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import mongoose from "mongoose";
@@ -29,6 +30,7 @@ import { appendExecutionChange } from "../src/services/execution-change-events.j
 import { executionCutoff } from "../src/domain/vendor-execution.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
+vi.mock("../src/services/pmc-client-payments/readiness.js", () => ({ readPmcExecutionPaymentReadiness: vi.fn() }));
 vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ effectiveStatus: vendor.status === "active" ? "active" : "inactive" })) }));
 const user = (id: string, role: PublicUser["role"], vendorId?: string): PublicUser => ({ id, role, name: id, email: `${id}@example.test`, ...(vendorId ? { vendorId } : {}) });
 const vendor = user("delivery-vendor", "vendor", "vendor-a"), otherVendor = user("delivery-other-vendor", "vendor", "vendor-b");
@@ -50,6 +52,7 @@ beforeAll(async () => {
   for (const model of [...executionDeliveryModels, ExecutionChangeEventModel, UserModel, AuditEventModel]) await model.syncIndexes();
 }, 120000);
 beforeEach(async () => {
+  vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: false, ready: true, requiredAdvancePaise: 0, acknowledgedAdvancePaise: 0, blockers: [] });
   await replica.clear(); sent = []; at("2026-10-09T03:29:00Z"); service = make();
   await UserModel.collection.insertMany([vendor, otherVendor, site, otherManager, admin].map(actor => ({ _id: actor.id, ...actor, active: true, emailNormalized: actor.email, accountKind: "standard", createdAt: new Date("2026-10-01T00:00:00Z"), updatedAt: new Date("2026-10-01T00:00:00Z") })) as any);
   await ProjectModel.collection.insertMany([{ _id: "project-a", name: "Project A", status: "active", programManagerId: manager.id, updatedAt: new Date("2026-10-01") }, { _id: "project-b", name: "Project B", status: "active", programManagerId: otherManager.id }] as any);
@@ -369,4 +372,32 @@ describe("execution SSE", () => {
     await vi.waitFor(() => expect(response.chunks.join("")).toContain('"status":"denied"'), { timeout: 1900, interval: 20 });
     expect(stream.health().connections).toBe(0); await stream.stop();
   });
+});
+
+
+it("starts PMC reporting the full day after delayed advance acknowledgement without an unpaid cursor", async () => {
+  at("2026-10-12T14:00:00Z"); // After local reporting and escalation cutoffs.
+  vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: true, ready: true, requiredAdvancePaise: 10000, acknowledgedAdvancePaise: 10000, advanceAcknowledgedAt: clock.toISOString(), blockers: [] });
+  expect(await ExecutionReportingCursorModel.countDocuments()).toBe(0);
+  expect(await daily()).toMatchObject({ state: "not_due", dueAt: null });
+  await service.runOnce();
+  expect(await ExecutionDailyObligationModel.countDocuments()).toBe(0);
+  expect(await ExecutionNotificationModel.countDocuments()).toBe(0);
+  expect((await ExecutionReportingCursorModel.findById("assignment-a").lean())?.nextDate).toBe("2026-10-13");
+  at("2026-10-13T03:30:00Z");
+  expect(await daily()).toMatchObject({ state: "due" });
+  await service.runOnce();
+  const obligations = await ExecutionDailyObligationModel.find().lean();
+  expect(obligations).toHaveLength(2);
+  expect(obligations.every(row => row.localDate === "2026-10-13" && row.outcome === "pending")).toBe(true);
+});
+
+it("does not backfill unpaid days when scheduler first returns several days after PMC acknowledgement", async () => {
+  vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: true, ready: true, requiredAdvancePaise: 10000, acknowledgedAdvancePaise: 10000, advanceAcknowledgedAt: "2026-10-12T14:00:00Z", blockers: [] });
+  at("2026-10-14T03:30:00Z");
+  await service.runOnce();
+  const obligations = await ExecutionDailyObligationModel.find().lean();
+  expect(obligations).toHaveLength(4);
+  expect(obligations.every(row => row.localDate >= "2026-10-13")).toBe(true);
+  expect(obligations.filter(row => row.outcome === "missing").every(row => row.localDate === "2026-10-13")).toBe(true);
 });

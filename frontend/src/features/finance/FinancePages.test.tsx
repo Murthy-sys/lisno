@@ -1182,6 +1182,17 @@ describe("Super Admin project closure from finance", () => {
     expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
   });
 
+  it("shows the approved Finance baseline while a quotation replacement is pending", async () => {
+    installFinanceSession();
+    server.use(
+      http.get("/api/v1/finance/projects/project-one", () => HttpResponse.json({ data: { ...baseBucket, quotationReplacementPending: true } })),
+      http.get("/api/v1/finance/projects/project-one/entries", () => HttpResponse.json({ data: { items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false } } }))
+    );
+    renderApp(["/finance/projects/project-one"]);
+    expect(await screen.findByText("Showing the last Client-approved amounts until the Client approves a revised quotation.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
+  });
+
   it("does not expose Close to Finance Head", async () => {
     installFinanceSession();
     server.use(

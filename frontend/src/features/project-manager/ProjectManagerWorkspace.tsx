@@ -1,3 +1,4 @@
+import { MaterialVerificationPanel } from "../procurement/lifecycle/MaterialVerificationPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -191,6 +192,9 @@ export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId
         <nav ref={navigation} className="pm-tabs pm-project-detail__nav" aria-label="Project sections">{PM_TABS.map(value => <Link key={value} to={tabHref(value)} aria-current={value === tab ? "page" : undefined}>{TAB_LABELS[value]}</Link>)}</nav>
         <div className="pm-tab-content pm-project-detail__content" key={`${projectId}:${tab}`}><PMTargetRecord projectId={projectId} tab={tab}>
           {tab === "site" ? <SitePanel projectId={projectId} /> : ["procurement", "selections", "supply"].includes(tab) ? <PMRequestsPanel projectId={projectId} tab={tab as "procurement" | "selections" | "supply"} /> : <PMOperationsPanel projectId={projectId} tab={tab as "vendors" | "client" | "snagging" | "quality"} progress={data.project.progress} />}
+          {tab === "quality" && auth.user && hasFrontendPermission(auth.authorization, "procurement.material_verification.read")
+            ? <MaterialVerificationPanel projectId={projectId} actorId={auth.user.id}
+              mayRecord={hasFrontendPermission(auth.authorization, "procurement.material_verification.record")} /> : null}
         </PMTargetRecord>{tab === "procurement" ? <PMVendorSuggestions projectId={projectId} /> : null}</div>
       </>}
     </>}</PMQueryState>

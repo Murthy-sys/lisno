@@ -56,3 +56,127 @@ fieldset.knowledge-material-specifications { margin: 0; padding: 14px; border: 1
 .material-brand-menu { position: absolute; z-index: 4; inset-inline: 0; max-height: 18rem; overflow: auto; display: grid; gap: .4rem; background: var(--color-surface, Canvas); color: var(--color-text); border: 1px solid var(--color-border); padding: .65rem; }
 .material-brand-menu > label { display: flex; gap: .6rem; align-items: center; padding: .35rem; cursor: pointer; }
 .material-brand-menu .knowledge-material-add label { display: grid; gap: .25rem; }
+
+
+.material-form-section,
+.material-product-fields {
+  min-width: 0;
+}
+
+.material-form-section > h4,
+.knowledge-material-form > h4 {
+  margin-block: var(--space-3) var(--space-2);
+}
+
+.material-form-section > fieldset,
+.material-product-fields > fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+}
+
+.material-form-section.ui-expansion-panel > fieldset,
+.material-product-fields > fieldset {
+  padding: var(--space-3);
+}
+
+.material-verification-owners {
+  margin-top: var(--space-2);
+}
+
+.material-brand-menu input[type="search"] {
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.knowledge-material-technical-panel { min-inline-size: 0; background: var(--color-surface); }
+.knowledge-material-technical-panel > summary { cursor: pointer; padding: 12px; font-weight: 650; color: var(--color-text); background: var(--color-surface-subtle); }
+.knowledge-material-technical-panel__body { padding: 12px; }
+.knowledge-material-technical-panel__body > .knowledge-technical-specifications:first-child { margin-block-start: 0; }
+
+/* Only the Procurement Material Configuration workspace uses the compact form. */
+.material-fields-pass-through { display: contents; }
+.procurement-material-workspace { min-inline-size: 0; }
+.procurement-material-workspace > .ui-page-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-block-end: 12px; }
+.procurement-material-workspace .ui-page-header__content,
+.procurement-material-workspace .ui-page-header__title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.procurement-material-workspace .ui-page-header__title { font-size: 1.5rem; }
+.procurement-material-workspace .material-workbook__actions { gap: 8px; margin-block: 8px 14px; }
+.procurement-material-workspace .material-workbook__actions .ui-button { min-block-size: 40px; padding: 8px 14px; }
+.knowledge-material-mode--compact { --material-section-fill: color-mix(in srgb, var(--button-primary-bg) 12%, var(--color-surface)); padding: 16px; gap: 16px; box-shadow: none; }
+.knowledge-material-mode--compact .knowledge-section-heading { display: flex; justify-content: flex-start; align-items: center; gap: 12px; padding-block-end: 0; border: 0; }
+.knowledge-material-mode--compact .knowledge-section-heading h2 { margin: 0; font-size: 1.3rem; }
+.knowledge-material-mode--compact .knowledge-section-heading p { margin: 4px 0 0; }
+.material-form-icon { display: grid; place-items: center; inline-size: 44px; block-size: 44px; flex: 0 0 44px; background: var(--material-section-fill); color: var(--button-primary-bg); }
+.material-form-icon svg { inline-size: 26px; block-size: 26px; }
+.knowledge-material-mode--compact .knowledge-material-form { gap: 16px; }
+.knowledge-material-mode--compact .material-form-section { border: 1px solid var(--color-border); }
+.knowledge-material-mode--compact .material-form-section > h4,
+.knowledge-material-mode--compact .material-description-section .ui-field__label,
+.knowledge-material-mode--compact .knowledge-material-form > h4 { display: block; margin: 0; padding: 10px 12px; background: var(--material-section-fill); color: var(--button-secondary-ink); font-size: 1rem; font-weight: 650; }
+.knowledge-material-mode--compact .material-information-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start; gap: 14px; padding: 12px; }
+.material-information-grid > * { min-inline-size: 0; }
+.knowledge-material-mode--compact .material-information-brands { grid-column: span 2; }
+.knowledge-material-mode--compact .material-image-field { grid-column: span 3; display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.knowledge-material-mode--compact .material-image-field > .ui-field { flex: 1 1 240px; }
+.knowledge-material-mode--compact .material-image-preview { inline-size: 76px; block-size: 76px; object-fit: contain; border: 1px solid var(--color-border); }
+.knowledge-material-mode--compact input[type="file"] { padding: 6px; min-block-size: 44px; }
+.knowledge-material-mode--compact input[type="file"]::file-selector-button { border: 1px solid var(--button-secondary-border); background: var(--button-secondary-bg); color: var(--button-secondary-ink); font: inherit; font-weight: 600; padding: 8px 12px; margin-inline-end: 10px; cursor: pointer; }
+.knowledge-material-mode--compact .material-brand-picker > span { display: block; margin-block-end: 6px; font-weight: 600; }
+.knowledge-material-mode--compact .material-brand-picker summary { background: var(--color-surface); min-block-size: 44px; padding: 10px 12px; }
+.knowledge-material-mode--compact .material-type-context:not(:has(section, select)) { display: none; }
+.knowledge-material-mode--compact .knowledge-material-technical-panel { border: 1px solid var(--color-border); }
+.knowledge-material-mode--compact .knowledge-material-technical-panel > summary { display: flex; align-items: center; justify-content: space-between; list-style: none; min-block-size: 44px; padding: 10px 12px; background: var(--material-section-fill); color: var(--button-secondary-ink); }
+.knowledge-material-mode--compact .knowledge-material-technical-panel > summary::-webkit-details-marker { display: none; }
+.knowledge-material-mode--compact .knowledge-material-technical-panel > summary::after { content: ""; inline-size: 8px; block-size: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin-inline: 12px 4px; }
+.knowledge-material-mode--compact .knowledge-material-technical-panel[open] > summary::after { transform: rotate(225deg); }
+.knowledge-material-mode--compact .material-description-section { border: 1px solid var(--color-border); }
+.knowledge-material-mode--compact .material-description-section .ui-field { gap: 0; }
+.knowledge-material-mode--compact .material-description-section textarea { margin: 12px; inline-size: calc(100% - 24px); min-block-size: 88px; }
+.knowledge-material-mode--compact .knowledge-material-grid { gap: 14px; }
+@media (max-width: 1100px) {
+  .knowledge-material-mode--compact .material-information-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .knowledge-material-mode--compact .material-information-brands,
+  .knowledge-material-mode--compact .material-image-field { grid-column: auto; }
+}
+@media (max-width: 600px) {
+  .knowledge-material-mode--compact { padding: 12px; }
+  .knowledge-material-mode--compact .material-information-grid { grid-template-columns: minmax(0, 1fr); }
+  .procurement-material-workspace .ui-page-header__title { font-size: 1.25rem; overflow-wrap: anywhere; }
+  .procurement-material-workspace .material-workbook__actions { align-items: stretch; }
+  .knowledge-material-mode--compact .material-image-field > .ui-field { min-inline-size: 0; flex-basis: 100%; }
+}
+.knowledge-material-mode--compact { --material-section-fill: color-mix(in srgb, var(--color-success) 12%, var(--color-surface)); }
+.knowledge-material-mode--compact .knowledge-material-technical-panel > summary::before { display: none; }
+.knowledge-material-mode--compact .material-information-grid .ui-control { min-block-size: 50px; }
+.ui-app-shell .procurement-material-workspace > .ui-page-header > .ui-page-header__breadcrumb { flex: 0 1 auto; }
+.ui-app-shell .procurement-material-workspace > .ui-page-header > .ui-page-header__content { flex: 1 1 20rem; }
+.ui-app-shell .procurement-material-workspace .knowledge-material-mode--compact .material-information-grid :is(input:not([type="checkbox"]):not([type="radio"]), select) { min-height: 50px; min-block-size: 50px; height: 50px; }
+
+/* Saved-item presentation is opt-in; shared Configuration stays unchanged. */
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact { padding-block-start: 20px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact > .knowledge-section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-block-end: 14px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-title { display: grid; gap: 4px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-title h3 { margin: 0; font-size: 1.1rem; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-title p { margin: 0; color: var(--color-text-muted); font-size: .875rem; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-search { position: relative; flex: 0 1 280px; min-inline-size: 0; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-search input { inline-size: 100%; min-inline-size: 0; min-block-size: 44px; padding-inline-start: 38px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-search > svg { position: absolute; inset-inline-start: 12px; inset-block-start: 13px; inline-size: 18px; block-size: 18px; pointer-events: none; color: var(--color-text-muted); }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table-scroll { border: 1px solid var(--color-border); }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table { min-inline-size: 780px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table thead,
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table thead th { background: var(--material-section-fill); color: var(--color-text); font-weight: 600; text-transform: none; letter-spacing: normal; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table :is(th, td) { padding: 10px 12px; vertical-align: middle; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table th[scope="row"] { font-weight: 650; text-transform: none; letter-spacing: normal; font-size: inherit; color: var(--color-text); }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table td[colspan] { padding: 16px; text-align: start; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .knowledge-material-table td .knowledge-material-actions { gap: 8px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button.material-saved-details { inline-size: auto; min-inline-size: 0; border-color: var(--color-border); background: var(--color-surface); color: var(--color-text); }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button.material-saved-details::before { display: none; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button.material-saved-details .ui-button__content > span { display: inline-flex; align-items: center; gap: 8px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-chevron { inline-size: 16px; block-size: 16px; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button.material-saved-details[aria-expanded="true"] .material-saved-chevron { transform: rotate(180deg); }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button:is(.material-saved-edit, .material-saved-delete) { color: var(--color-text); border-color: var(--color-border); background: var(--color-surface); inline-size: 44px; min-inline-size: 44px; max-inline-size: 44px; padding: 0; }
+.ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .ui-button:is(.material-saved-edit, .material-saved-delete) svg { display: block; }
+@media (max-width: 600px) {
+  .ui-app-shell[data-role] .procurement-material-workspace .knowledge-material-saved--compact .material-saved-search { flex-basis: 100%; }
+}

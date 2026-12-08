@@ -1,0 +1,9 @@
+# Highlight the item awaiting Client approval
+
+Approved [specification](../specs/2026-12-06-client-estimate-change-highlight-design.md).
+
+1. **Project the exact request on the server.** The backend owner handles the Client estimate read and review DTO. For an authorized current pending review, match the stored request to the immutable review evidence by request ID, estimate, project, version, and proposal digest. Include an optional `requestedItemChange` with only the projected visible line ID and `add` or `edit`. Treat older linked requests without a change type as Edit. Omit the field for invalid bindings, hidden or excluded rows, or reviews without an actionable Add/Edit request. Update the Client response contract and OpenAPI as needed. Cover exact round matching, legacy compatibility, and hidden rows in focused tests.
+2. **Show the item in the shared Client view.** The frontend owner handles `ClientPublishedEstimate`, the Client DTO type, and focused styling and tests. Find the row by stable ID in the visible submitted snapshot. Show the item name and room beside the approval controls and apply a subtle background with the matching text label on its row. Reuse the shared view for the Client project and estimate review screens. Check duplicate names, previously approved changes, and ordinary quotations.
+3. **Verify the integrated review.** Test Add and Edit, the exact ID in a different room, an earlier approved change, hidden or invalid targets, and unchanged totals and approval controls. Run focused Client estimate and quotation projection suites, backend and frontend build and type checks, and `git diff --check`. Check the rendered Client view on desktop and mobile and record known baseline failures separately.
+
+Settle the optional field first. Backend and frontend work can then run in parallel with separate file ownership. In Mode A, follow implementation with integrity review and final verification.

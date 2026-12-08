@@ -13,6 +13,7 @@ import { ProjectSupplyMilestoneModel } from "../models/ProjectSupplyMilestone.js
 import { mandatoryQualityParameters, readBasketQualityRevision } from "./ai-estimator-knowledge-basket-quality.js";
 import type { PublicUser } from "./auth.service.js";
 import { listLifecycleFindings, recordLifecycleFindingInSession, type FindingsDependencies } from "./procurement-findings.service.js";
+import { readMaterialVerificationReadiness } from "./procurement-material-verification.service.js";
 import { requireLifecycleState } from "./procurement-lifecycle.service.js";
 import { requireLifecycleProject, type LifecycleRow } from "./procurement-lifecycle/access.js";
 import { assertLifecycleEvidence } from "./procurement-lifecycle/evidence.js";
@@ -62,6 +63,24 @@ async function requirements(projectId: string, session: ClientSession, forWrite 
         instructions: [parameter.instructions, parameter.acceptanceCriteria].filter(Boolean).join("\n") || null,
         evidence: raw ? { photos: raw.photos === true, documents: raw.documents === true, video: raw.video === true,
           minPhotosPerSample: typeof raw.minPhotosPerSample === "number" ? raw.minPhotosPerSample : null } : null });
+    }
+    for (const { materialItemId, description, requirements } of item.materialQuality ?? []) {
+      const key = `material:${materialItemId}`;
+      if (requirements.sampleRequired) checks.push(itemCheck(item, `${key}:sample`, "quality", `Sample checked for ${description}`, true, photo));
+      if (requirements.sampleApprovalRequired) checks.push(itemCheck(item, `${key}:sample-approval`, "quality", `Sample approval recorded for ${description}`, true, document));
+      if (requirements.inspectionRequired) {
+        const check = itemCheck(item, `${key}:inspection`, "quality", `Material inspection for ${description}`, true, photo);
+        checks.push({ ...check, instructions: [requirements.inspectionParameters?.join(", "),
+          requirements.acceptanceCriteria, requirements.tolerance ? `Tolerance: ${requirements.tolerance}` : null].filter(Boolean).join("\n") || null });
+      }
+      if (requirements.warrantyRequired) {
+        const check = itemCheck(item, `${key}:warranty`, "handover", `Required warranty for ${description}`, true, document);
+        checks.push({ ...check, instructions: requirements.warrantyMonths ? `Warranty duration: ${requirements.warrantyMonths} months.` : null });
+      }
+      if (requirements.requiredDocuments?.length) {
+        const check = itemCheck(item, `${key}:documents`, "handover", `Required documents for ${description}`, true, document);
+        checks.push({ ...check, instructions: requirements.requiredDocuments.join(", ") });
+      }
     }
     checks.push(itemCheck(item, "specification", "quality", "Matches approved specification", true));
     checks.push(itemCheck(item, "functionality", "quality", "Functional checks completed", false));
@@ -125,8 +144,10 @@ function sourceChanges(revision: LifecycleRow, req: Requirements): HandoverSourc
 }
 
 async function completionBlockers(projectId: string, req: Requirements, revision: LifecycleRow | null,
-  session: ClientSession, audits: HandoverAuditContext[], forWrite = false): Promise<LifecycleBlocker[]> {
-  const blockers = [...req.blockers];
+  session: ClientSession, audits: HandoverAuditContext[], forWrite = false,
+  materialVerification?: Awaited<ReturnType<typeof readMaterialVerificationReadiness>>): Promise<LifecycleBlocker[]> {
+  const verification = materialVerification ?? await readMaterialVerificationReadiness(projectId, session);
+  const blockers = [...req.blockers, ...verification.blockers];
   const findings = await listLifecycleFindings(projectId, session);
   for (const finding of findings.filter(row => row.status !== "verified")) blockers.push(block("HANDOVER_FINDING_UNVERIFIED", `Verify corrective action: ${finding.title}`, finding.id));
   for (const audit of audits.filter(row => row.status === "signed_with_findings")) blockers.push(block("HANDOVER_SITE_QUALITY_FINDINGS", "A current signed Site Manager quality audit still records failed checks.", audit.id));
@@ -151,10 +172,12 @@ export async function readHandoverReadiness(projectId: string, session: ClientSe
   const req = await requirements(projectId, session, forWrite);
   const { revision } = await currentRevision(projectId, session);
   const contexts = await context(projectId, req, session);
-  const blockers = await completionBlockers(projectId, req, revision, session, contexts.qualityAudits, forWrite);
+  const verification = await readMaterialVerificationReadiness(projectId, session);
+  const blockers = await completionBlockers(projectId, req, revision, session, contexts.qualityAudits, forWrite, verification);
   if (!await ProcurementLifecycleStateModel.exists({ _id: projectId }).session(session)) blockers.push(block("LIFECYCLE_SETUP_REQUIRED", "Set up the procurement lifecycle before signoff."));
-  return { ready: blockers.length === 0, sourceDigest: req.digest, blockers,
-    references: { handoverRevisionId: revision ? String(revision._id) : "", qualityAuditIds: contexts.qualityAudits.filter(row => row.status === "signed").map(row => row.id) } };
+  return { ready: blockers.length === 0, sourceDigest: verification.sourceDigest ? lcDigest({ handover: req.digest, materialVerification: verification.sourceDigest }) : req.digest, blockers,
+    references: { handoverRevisionId: revision ? String(revision._id) : "", qualityAuditIds: contexts.qualityAudits.filter(row => row.status === "signed").map(row => row.id),
+      ...(verification.sourceDigest ? { materialVerificationResultIds: verification.resultIds } : {}) } };
 }
 
 export function createProcurementHandoverService(deps: HandoverDependencies) {

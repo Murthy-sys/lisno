@@ -77,3 +77,8 @@
   padding-inline: var(--space-2);
 }
 .signoff-evidence__receipt-form > button { align-self: end; justify-self: start; }
+
+.signoff-evidence__breakdown { display: grid; gap: .75rem; }
+.signoff-evidence__breakdown :is(h4, p, dl) { margin: 0; }
+.signoff-evidence__breakdown section { display: grid; gap: .35rem; }
+.signoff-evidence__breakdown-note { color: var(--color-text-muted); font-size: .875rem; }

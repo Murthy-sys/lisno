@@ -408,6 +408,38 @@ export function configuredLineAmountPaise(line: ConfiguredLineDraft): number | n
   return configuredLinePreviewAmountPaise(line);
 }
 
+/** Estimate the selected conversion locally using the same quantity and pricing rules as its server preview. */
+export function proposedCustomLinePricing(line: ConfiguredLineDraft): {
+  unitRatePaise: number | null;
+  amountPaise: number | null;
+  issue: string | null;
+} {
+  const rate = parseSellingRate(line.rateInput);
+  const unitRatePaise = rate.kind === "value" && rate.paise > 0 ? rate.paise : null;
+  const unavailable = (issue: string) => ({ unitRatePaise, amountPaise: null, issue });
+  if (unitRatePaise === null) return unavailable(rate.kind === "blank"
+    ? "Enter a proposed Custom unit rate to calculate the total."
+    : "Enter a positive unit rate with up to two decimal places.");
+  if (line.sourceMissing || line.roomMismatch) return unavailable("Review this item's Configuration before previewing the change.");
+  if (line.uomNeedsQuantityReview || configuredDimensionsIssue(line) ||
+    configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) {
+    return unavailable("Enter valid measurements and quantity for this unit to calculate the total.");
+  }
+  if (line.pricingMode === "pmc") {
+    const policy = configuredTierPricing(line)?.pmcPricing;
+    if (!policy) return unavailable("The selected tier has no PMC pricing configuration.");
+    const result = calculateEstimatePmcPayable({ ...policy, baseRatePaise: unitRatePaise }, line.quantity, line.uomDecimalScale);
+    return result ? { unitRatePaise, amountPaise: result.lisnoFeePaise, issue: null }
+      : unavailable("The total is unavailable for this vendor rate and quantity.");
+  }
+  if (line.pricingMode !== "sub_vendor" && line.pricingMode !== "in_house")
+    return unavailable("Choose an available pricing mode before previewing.");
+  const amountPaise = calculateEstimateSellingAmountPaise([{ baseRatePaise: unitRatePaise, profitBps: 0 }], line.quantity, line.uomDecimalScale);
+  return amountPaise === null
+    ? unavailable("The total is unavailable for this rate and quantity.")
+    : { unitRatePaise, amountPaise, issue: null };
+}
+
 export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): number | null {
   if (configuredLineIsCustom(line) && line.customCostHistorical) return line.savedCustomAmountPaise ?? null;
   if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) && !configuredDimensionsIssue(line)

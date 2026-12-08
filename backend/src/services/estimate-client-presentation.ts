@@ -18,6 +18,7 @@ import type { ClientQuotationProjection, ClientQuotationProjectionService } from
 import { estimatePdfTax, recordedEstimateGrossRate, recordedPaise } from "./estimate-pdf-pricing.js";
 import { readProjectNumber } from "../domain/project-number.js";
 import { normalizeEmail } from "../domain/email.js";
+import { EstimateExistingItemRevisionModel } from "../models/EstimateExistingItemRevision.js";
 import type { PublicUser } from "./auth.service.js";
 import { isDeepStrictEqual } from "node:util";
 import type mongoose from "mongoose";
@@ -163,6 +164,47 @@ function clientProjectedSnapshot({ snapshot, includedPayablesPaise }: ClientQuot
   };
 }
 
+const requestedItemProofSchema = z.object({
+  requestId: z.string().min(1), baselineRoundId: z.string().min(1), baselineVersion: z.number().int().safe().positive(),
+  proposalDigest: z.string().regex(/^[a-f0-9]{64}$/u), estimateVersion: z.number().int().safe().positive(),
+  requirementsVersion: z.number().int().safe().nonnegative(), designerId: z.string().min(1), salesId: z.string().min(1),
+  reviewerId: z.string().min(1), role: z.enum(["estimator_sales", "super_admin"])
+});
+
+async function readRequestedItemChange(
+  review: ClientPublishedEstimateReview,
+  round: Row,
+  session?: mongoose.ClientSession
+): Promise<ClientPublishedEstimateReview["requestedItemChange"]> {
+  if (review.workflowVersion !== 3 || review.phase !== "post" || review.status !== "pending" || !review.canDecide ||
+    typeof round.projectId !== "string" || !round.projectId || typeof round.leadId !== "string" || !round.leadId ||
+    typeof round.estimateId !== "string" || !round.estimateId) return;
+  const parsed = requestedItemProofSchema.safeParse(round.existingItemRevisionEvidence);
+  if (!parsed.success) return;
+  const proof = parsed.data;
+  if (proof.estimateVersion !== review.estimateVersion || proof.requirementsVersion !== review.requirementsVersion) return;
+
+  const query = EstimateExistingItemRevisionModel.findOne({
+    _id: proof.requestId, projectId: round.projectId, estimateId: round.estimateId, leadId: round.leadId,
+    status: "awaiting_client", clientReviewRoundId: review.id, publicationEstimateVersion: review.estimateVersion,
+    baselineRoundId: proof.baselineRoundId, baselineVersion: proof.baselineVersion, proposalDigest: proof.proposalDigest,
+    requirementsVersion: proof.requirementsVersion, designerId: proof.designerId, salesId: proof.salesId,
+    reviewerId: proof.reviewerId, approverRole: proof.role
+  }).select({ _id: 0, lineId: 1, changeKind: 1 }).lean();
+  if (session) query.session(session);
+  const request = await query;
+  if (!request || typeof request.lineId !== "string" || !request.lineId.trim()) return;
+  const kind = request.changeKind === undefined ? "edit" : request.changeKind;
+  if (kind !== "add" && kind !== "edit") return;
+  const sourceLines = round.estimateSnapshot.lineItems.filter((line: Row) => line.id === request.lineId);
+  const projectedLines = review.snapshot.lineItems.filter(line => line.id === request.lineId);
+  const item = projectedLines[0];
+  if (sourceLines.length !== 1 || sourceLines[0].included !== true || sourceLines[0].clientVisible === false ||
+    projectedLines.length !== 1 || !item?.included ||
+    item.clientVisible === false || isFurnitureVisitFeeLine(item)) return;
+  return { lineId: request.lineId, kind };
+}
+
 /** All client-facing readers must resolve current Configuration before presentation. */
 export async function presentClientEstimateWithVisibility(
   projection: ClientQuotationProjectionService,
@@ -185,6 +227,11 @@ export async function presentClientEstimateWithVisibility(
   const pre = readable.preApprovedReview && preRound
     ? clientProjectedSnapshot(await projection.project(preRound.estimateSnapshot, session)) : undefined;
   const presented = presentClientEstimate(actor, estimate, lead, round, project, preRound, { current, pre });
+  const review: ClientPublishedEstimateReview | null | undefined = presented?.publishedReview;
+  if (presented && review && round && actor.role === "client" && quotationApproval?.quotationApprovalState === "revision_pending_client") {
+    const requestedItemChange = await readRequestedItemChange(review, round, session);
+    if (requestedItemChange) presented.publishedReview = { ...review, requestedItemChange };
+  }
   const feeQuote = presented && await currentFurnitureVisitQuote(estimate, quotationApproval, session);
   const adjusted = feeQuote && (actor.role === "super_admin" || feeQuote.recipientEmailNormalized === normalizeEmail(actor.email))
     ? clientProjectedSnapshot(await projection.project(feeQuote.snapshot, session)) : undefined;

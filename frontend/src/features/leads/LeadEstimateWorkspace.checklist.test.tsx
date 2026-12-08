@@ -202,6 +202,7 @@ describe("Estimator submission checklist integration", () => {
   it("shows Save draft and Submit after setup and hides them when editing Main Baskets", async () => {
     const data = setup({ workflow3: true, configured: true }); const user = userEvent.setup();
     await screen.findByRole("button", { name: "Submit" });
+    expect(screen.queryByText("Sales to Design handoff")).not.toBeInTheDocument();
     const expectActions = () => {
       expect(screen.getAllByRole("button", { name: "Save draft" })).toHaveLength(1);
       expect(screen.getAllByRole("button", { name: "Submit" })).toHaveLength(1);
