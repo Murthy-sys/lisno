@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Button } from "../../../components/ui/Button";
 import { lifecycleApi, type LifecycleSummary, type LifecycleItem, type ProcurementProgressObservation, type ProcurementReviewRound, type ProcurementReviewMember, type ProcurementReviewDetail } from "./lifecycleApi";
-import { Blockers, isoInputDate, lifecycleDate, lifecycleLabel, LifecycleHistoryList, MutationNotice, Pager, ReadState, ReasonAction, TargetRecord, lifecycleDenied, useLifecycleQuery, useLifecycleWrite, type LifecyclePanelProps } from "./LifecycleShared";
+import { Blockers, isoInputDate, lifecycleDate, lifecycleLabel, LifecycleHistoryList, MutationNotice, Pager, ReadState, ReasonAction, TargetRecord, lifecycleDenied, useLifecycleQuery, useLifecycleWrite, useLifecycleDraft, type LifecyclePanelProps } from "./LifecycleShared";
 import { InspectionsPanel } from "./InspectionsPanel";
 import { FindingForm } from "./FindingForm";
 import { DelayFields, type DelayDraft } from "./DelayFields";
@@ -13,7 +13,8 @@ export function LifecyclePolicyForm({ summary, onReload, onSetupStart, onSetupSa
   const setup = summary.allowedActions.includes("setup"); const [days, setDays] = useState(summary.state?.policy.reviewIntervalDays ?? 7);
   const [count, setCount] = useState<2 | 3>(summary.state?.policy.inspectionCount ?? 2); const [timezone, setTimezone] = useState(summary.state?.policy.timezone ?? "Asia/Kolkata");
   const [reason, setReason] = useState(""); const [version] = useState(summary.version); const [source] = useState(summary.sourceDigest);
-  const api = lifecycleApi(props.projectId, props.audience); const command = useLifecycleWrite(value => setup ? api.setup(value) : api.policy(value), value => { if (setup) onSetupSaved?.(value); });
+  const api = lifecycleApi(props.projectId, props.audience, props.scopeId); const command = useLifecycleWrite(value => setup ? api.setup(value) : api.policy(value), value => { if (setup) onSetupSaved?.(value); });
+  useLifecycleDraft({ days, count, timezone, reason }, command.isSuccess);
   const stale = props.disabled || version !== summary.version || source !== summary.sourceDigest;
   return <form className="lc-form" onSubmit={event => { event.preventDefault(); if (stale || command.isPending) return; if (setup) onSetupStart?.(); command.mutate({ expectedVersion: version, sourceDigest: source, policy: { reviewIntervalDays: days, inspectionCount: count, timezone }, reason }, { onError: () => { if (setup) onSetupFailed?.(); } }); }}><fieldset disabled={stale || command.isPending}><legend>{setup ? "Set up project checks" : "Review policy"}</legend><p>Review rounds cover all appointed items. This policy requires two or three physical visits across the whole project.</p><div className="lc-fields"><label>Review interval (days)<input type="number" min={1} max={7} required value={days} onChange={event => setDays(Number(event.target.value))} /></label><label>Project inspections<select value={count} disabled={!setup} onChange={event => setCount(Number(event.target.value) as 2 | 3)}><option value={2}>2 project inspections</option><option value={3}>3 project inspections</option></select></label><label>Project timezone<input required value={timezone} disabled={!setup} onChange={event => setTimezone(event.target.value)} /></label></div><label>Reason<textarea required minLength={3} maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label><Button type="submit" busy={command.isPending}>{setup ? "Set up procurement lifecycle" : "Save review policy"}</Button></fieldset>{stale ? <div role="status"><p>The policy source changed. Your draft is retained. Load the current policy to replace these values before saving.</p>{onReload ? <Button variant="secondary" disabled={props.disabled} onClick={onReload}>Load current policy</Button> : null}</div> : null}<MutationNotice error={command.error} success={command.isSuccess} /></form>;
 }
@@ -25,7 +26,8 @@ function ProgressCheckForm({ round, member, onClose, onSaved, ...props }: Lifecy
   const [notes, setNotes] = useState(old?.notes ?? ""); const [nextAction, setNextAction] = useState(old?.nextAction ?? ""); const [nextCheckDate, setNextCheckDate] = useState(old?.nextCheckDate ?? "");
   const [forecastDate, setForecastDate] = useState(old?.forecastDate ?? ""); const [forecastReason, setForecastReason] = useState(old?.forecastReason ?? ""); const [reason, setReason] = useState("");
   const [delay, setDelay] = useState<DelayDraft>({ delayed: old?.delayed ?? false, delayReason: old?.delayReason ?? "", responsibleParty: old?.responsibleParty ?? "", recoveryAction: old?.recoveryAction ?? "", recoveryDate: old?.recoveryDate ?? "" });
-  const command = useLifecycleWrite(value => lifecycleApi(props.projectId, props.audience).reviewCommand(value), onSaved);
+  const command = useLifecycleWrite(value => lifecycleApi(props.projectId, props.audience, props.scopeId).reviewCommand(value), onSaved);
+  useLifecycleDraft({ checkedAt, status, notes, nextAction, nextCheckDate, forecastDate, forecastReason, reason, delay }, command.isSuccess);
   const stale = props.disabled || version !== round.version || source !== round.currentSourceDigest;
   const blocked = member.item.priority === null || member.blockingItemIds.length > 0 || (!old && !member.canCheck) || !round.allowedActions.includes(old ? "correct" : "check");
   return <form className="lc-form" onSubmit={event => { event.preventDefault(); if (stale || blocked || command.isPending) return; const delayed = delay.delayed || status === "blocked"; command.mutate({ action: old ? "correct" : "check", roundId: round.id, itemId: member.item.id, expectedVersion: version, sourceDigest: source,
@@ -47,7 +49,7 @@ function ReviewRound({ round, currentItems, statusMessage, startReview, ...props
   const [editing, setEditing] = useState<string | null>(null); const [action, setAction] = useState<string | null>(null);
   const [savedItemId, setSavedItemId] = useState<string | null>(null);
   const membersById = new Map(round.members.map(member => [member.item.id, member]));
-  const command = useLifecycleWrite(value => lifecycleApi(props.projectId, props.audience).reviewCommand(value), () => setAction(null));
+  const command = useLifecycleWrite(value => lifecycleApi(props.projectId, props.audience, props.scopeId).reviewCommand(value), () => setAction(null));
   const perform = (reason: string) => command.mutate({ action, roundId: round.id, expectedVersion: round.version, sourceDigest: round.currentSourceDigest, ...(action === "finalize" ? { notes: reason } : { reason }) });
   return <TargetRecord id={round.id}><header className="lc-section-head"><div><h3>Review round {round.sequence}</h3><p>{round.checkedCount} of {round.requiredCount} item checks recorded · {lifecycleLabel(round.status)}{round.late ? " · Recorded late" : ""}</p></div><div><span className="lc-kicker">Due</span><strong>{lifecycleDate(round.effectiveDueAt, round.timezone)}</strong></div></header>
     {round.effectiveDueAt !== round.originalDueAt ? <p>Original due time: {lifecycleDate(round.originalDueAt, round.timezone)}</p> : null}<Blockers blockers={round.blockers} />
@@ -70,17 +72,17 @@ function ReviewRound({ round, currentItems, statusMessage, startReview, ...props
           : permitted ? <Button data-work-action variant="secondary" disabled={props.disabled || (!member.check && !member.canCheck) || member.blockingItemIds.length > 0 || item.priority === null} onClick={() => { setEditing(item.id); setSavedItemId(null); }}>{member.check ? "Amend work update" : "Update work"}</Button> : null}
       </div></TargetRecord>;
     }} />
-    <div className="lc-actions">{(["reconcile", "pause", "resume", "finalize"] as const).filter(value => round.allowedActions.includes(value)).map(value => <Button key={value} variant={value === "finalize" ? "primary" : "secondary"} disabled={props.disabled || command.isPending} onClick={() => setAction(value)}>{({ reconcile: "Review source changes", pause: "Pause reviews", resume: "Resume reviews", finalize: "Submit review round" })[value]}</Button>)}</div>
+    <div className="lc-actions">{(["reconcile", "pause", "resume", "finalize"] as const).filter(value => !props.scopeId && round.allowedActions.includes(value)).map(value => <Button key={value} variant={value === "finalize" ? "primary" : "secondary"} disabled={props.disabled || command.isPending} onClick={() => setAction(value)}>{({ reconcile: "Review source changes", pause: "Pause reviews", resume: "Resume reviews", finalize: "Submit review round" })[value]}</Button>)}</div>
     {action ? <ReasonAction label={action === "finalize" ? "Submit review round" : action === "reconcile" ? "Reconcile review source" : `${lifecycleLabel(action)} reviews`} disabled={props.disabled} pending={command.isPending} error={command.error} onSubmit={perform}>{action === "reconcile" ? <p>Refresh this round's membership from current appointments and Configuration priorities. Previous observations remain in history.</p> : null}</ReasonAction> : null}
   </TargetRecord>;
 }
 function ReviewHistory({ ...props }: LifecyclePanelProps) {
-  const [offset, setOffset] = useState(0); const [selected, setSelected] = useState<string | null>(null); const api = lifecycleApi(props.projectId, props.audience);
+  const [offset, setOffset] = useState(0); const [selected, setSelected] = useState<string | null>(null); const api = lifecycleApi(props.projectId, props.audience, props.scopeId);
   const query = useLifecycleQuery(props, "review-history", () => api.reviews({ limit: 10, offset }), { offset });
   return <details className="lc-disclosure ui-expansion-panel"><summary className="ui-expansion-trigger">Review history</summary><ReadState query={query}>{data => <><ol className="lc-history">{data.items.map(round => <li key={round.id} className="ui-expansion-panel"><button type="button" className="lc-text-button ui-expansion-trigger" aria-expanded={selected === round.id} onClick={() => setSelected(selected === round.id ? null : round.id)}>Round {round.sequence} · {lifecycleLabel(round.status)} · {round.checkedCount}/{round.requiredCount} checks</button><span>Original due {lifecycleDate(round.originalDueAt, round.timezone)}</span>{selected === round.id ? <ReviewHistoryDetail {...props} roundId={round.id} /> : null}</li>)}</ol><Pager offset={offset} limit={10} total={data.total} onChange={setOffset} label="Review history pages" /></>}</ReadState></details>;
 }
 function ReviewHistoryDetail({ roundId, ...props }: LifecyclePanelProps & { roundId: string }) {
-  const query = useLifecycleQuery(props, `review/${roundId}`, () => lifecycleApi(props.projectId, props.audience).review(roundId));
+  const query = useLifecycleQuery(props, `review/${roundId}`, () => lifecycleApi(props.projectId, props.audience, props.scopeId).review(roundId));
   return <ReadState query={query}>{data => <><ol className="lc-history">{data.checks.map(check => <li key={check.id}><strong>{data.members.find(member => member.item.id === check.itemId)?.item.itemName ?? "Historical appointed item"} · Revision {check.revision}</strong><span>{lifecycleLabel(check.status)} · {check.submittedByName} · {lifecycleDate(check.submittedAt, data.timezone)}</span><p>{check.notes}</p>{check.correctionReason ? <p>Correction: {check.correctionReason}</p> : null}</li>)}</ol><LifecycleHistoryList items={data.history} /></>}</ReadState>;
 }
 function PolicyDisclosure({ summary, revealRequest, onSetupStart, onSetupSaved, onSetupFailed, ...props }: LifecyclePanelProps & SetupCallbacks & { summary: LifecycleSummary; revealRequest: number }) {
@@ -118,10 +120,10 @@ type WorkContinuation = {
   roundId?: string; opensAt?: string;
 };
 export function ProgressPanel(props: LifecyclePanelProps & { summary: LifecycleSummary; workOnly?: boolean }) {
-  return <ProgressPanelContent key={`${props.projectId}:${props.actorId}:${props.audience ?? "procurement"}`} {...props} />;
+  return <ProgressPanelContent key={`${props.projectId}:${props.actorId}:${props.audience ?? "procurement"}:${props.scopeId ?? "project"}`} {...props} />;
 }
 function ProgressPanelContent({ summary, workOnly = false, ...props }: LifecyclePanelProps & { summary: LifecycleSummary; workOnly?: boolean }) {
-  const api = lifecycleApi(props.projectId, props.audience); const query = useLifecycleQuery(props, "reviews", () => api.reviews()); const [urgent, setUrgent] = useState(false);
+  const api = lifecycleApi(props.projectId, props.audience, props.scopeId); const query = useLifecycleQuery(props, "reviews", () => api.reviews()); const [urgent, setUrgent] = useState(false);
   const [continuation, setContinuation] = useState<WorkContinuation | null>(null); const [policyRequest, setPolicyRequest] = useState(0);
   const [notice, setNotice] = useState(""); const panelRef = useRef<HTMLDivElement>(null); const noticeRef = useRef<HTMLParagraphElement>(null); const location = useLocation();
   const open = useLifecycleWrite(value => api.reviewCommand(value), (value: ProcurementReviewDetail) => setContinuation(current => current?.kind === "open" && current.stage === "working" ? { ...current, stage: "ready", roundId: value.id } : current));
@@ -129,8 +131,8 @@ function ProgressPanelContent({ summary, workOnly = false, ...props }: Lifecycle
   const active = summary.projectStatus === "active" && props.audience !== "admin";
   const stale = props.disabled || query.isFetching || query.isError;
   const working = continuation?.stage === "working" || open.isPending;
-  const setupAllowed = active && summary.allowedActions.includes("setup");
-  const openAllowed = active && Boolean(query.data?.allowedActions.includes("open"));
+  const setupAllowed = !props.scopeId && active && summary.allowedActions.includes("setup");
+  const openAllowed = !props.scopeId && active && Boolean(query.data?.allowedActions.includes("open"));
   const setupCallbacks: SetupCallbacks = {
     onSetupStart: () => { setNotice(""); setContinuation(current => current?.kind === "setup" ? { ...current, stage: "working", sourceDigest: summary.sourceDigest } : current); },
     onSetupSaved: value => setContinuation(current => current?.kind === "setup" && current.stage === "working" ? { ...current, stage: "ready", opensAt: value.state?.activatedAt } : current),
@@ -167,13 +169,13 @@ function ProgressPanelContent({ summary, workOnly = false, ...props }: Lifecycle
   const startReviewAction: StartReviewAction = { allowed: openAllowed, disabled: Boolean(stale || sourceUnavailable || working), pending: open.isPending, onStart: startReview };
   return <div className="lc-panel" ref={panelRef}><header className="lc-section-head"><div><h2>{workOnly ? "Priority work reviews" : "Progress & inspections"}</h2><p>{workOnly ? "Review P1 first, then P2 and P3. Record work updates and follow-up." : "Review P1 first, then P2 and P3. Record work updates and project visits with dated evidence and follow-up."}</p></div></header>
     {!summary.state ? <p className="lc-setup-notice">Project checks need setup before work updates can be recorded.</p> : <p className="lc-muted">Review every {summary.state.policy.reviewIntervalDays} day(s) · {summary.state.policy.inspectionCount} project inspections · {summary.state.policy.timezone}</p>}
-    {summary.allowedActions.some(action => action === "setup" || action === "policy") ? <PolicyDisclosure key={summary.state ? "policy" : "setup"} {...props} disabled={Boolean(stale || sourceUnavailable || !active)} summary={summary} revealRequest={summary.state ? 0 : policyRequest} {...setupCallbacks} /> : null}
+    {!props.scopeId && summary.allowedActions.some(action => action === "setup" || action === "policy") ? <PolicyDisclosure key={summary.state ? "policy" : "setup"} {...props} disabled={Boolean(stale || sourceUnavailable || !active)} summary={summary} revealRequest={summary.state ? 0 : policyRequest} {...setupCallbacks} /> : null}
     {notice ? <p ref={noticeRef} role="status" tabIndex={-1}>{notice}</p> : null}
     <ReadState query={query}>{(data, refreshing) => <><Blockers blockers={data.blockers} />{openAllowed ? <Button disabled={Boolean(stale || sourceUnavailable || working)} busy={open.isPending} onClick={() => startReview()}>Open current review round</Button> : null}<MutationNotice error={open.error} />
       {data.current ? <ReviewRound key={data.current.id} {...props} disabled={Boolean(props.disabled || refreshing || sourceUnavailable || !active || data.current.version === 0)} round={data.current} currentItems={summary.source.items} startReview={startReviewAction} statusMessage={sourceUnavailable ? "Appointed work unavailable" : !active ? "Work updates are read-only" : refreshing || props.disabled ? "Refresh before recording checks" : undefined} /> : <AppointedItemPreview summary={summary} onSetup={selectSetup} setupAllowed={setupAllowed} disabled={Boolean(stale || sourceUnavailable || working)} startReview={startReviewAction} />}
     </>}</ReadState>
     {!query.data ? <ProgressPriorityPanels items={[]} loading={!query.isError} unavailable={query.isError ? "Review unavailable" : "Loading review"} renderItem={() => null} /> : null}
     {props.audience !== "admin" && summary.projectStatus === "active" && summary.source.available ? <><Button variant="secondary" onClick={() => setUrgent(!urgent)}>{urgent ? "Close urgent finding" : "Report urgent delay or defect"}</Button>{urgent ? <FindingForm {...props} summary={summary} onSaved={() => setUrgent(false)} /> : null}</> : null}
-    <ReviewHistory {...props} /><InspectionsPanel {...props} summary={summary} legacy />
+    <ReviewHistory {...props} />{!props.scopeId ? <InspectionsPanel {...props} summary={summary} legacy /> : <p className="lc-muted">Project review setup and submission are available in Project controls and legacy history.</p>}
   </div>;
 }

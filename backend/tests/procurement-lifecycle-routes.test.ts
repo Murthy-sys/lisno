@@ -6,11 +6,19 @@ import { errorHandler } from "../src/middleware/errors.js";
 import { lifecycleActor } from "./fixtures/procurement-lifecycle.js";
 const command = vi.fn(async () => ({ recorded: true }));
 const configureSchedule = vi.fn(async () => ({ projectId: "p", schedule: { intervalDays: 2 } }));
-const services = { payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) }, inspections: { configureSchedule, list: command, record: command } } as any;
+const services = { progress: { get: command }, payments: { command, list: vi.fn(async () => ({ items: [] })) }, readiness: { command }, lifecycle: { get: vi.fn(async () => ({ projectId: "p" })) }, inspections: { configureSchedule, list: command, record: command } } as any;
 const auth = { authenticate: async (role: any) => lifecycleActor(`actor-${role}`, role) } as any;
 const app = express(); app.use(express.json()); app.use(createProcurementLifecycleRouter(auth, services, 1024)); app.use(errorHandler);
 beforeEach(() => vi.clearAllMocks());
 describe("Procurement lifecycle namespace and action authorization", () => {
+  it("passes the requested occurrence into review detail and PM inspection reads", async () => {
+    await request(app).get("/procurement/projects/p/lifecycle/reviews/r?scopeId=item-a")
+      .set("Authorization", "Bearer procurement").expect(200);
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ role: "procurement" }), "p", "r", { scopeId: "item-a" });
+    await request(app).get("/pm/projects/p/procurement-lifecycle/inspections?scopeId=item-b")
+      .set("Authorization", "Bearer site_manager").expect(200);
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ role: "site_manager" }), "p", { scopeId: "item-b" });
+  });
   it.each([['procurement','finance_head'],['procurement','super_admin'],['finance','procurement'],['admin','finance_head']])("denies %s namespace to %s before service dispatch", async (prefix, role) => {
     const path = prefix === "procurement" ? "/procurement/projects/p/lifecycle/payments" : `/${prefix}/projects/p/procurement-lifecycle/payments`;
     expect((await request(app).post(path).set("Authorization", `Bearer ${role}`).send({ action: "record" })).status).toBe(403);

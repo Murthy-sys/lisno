@@ -11,7 +11,24 @@ const requiredId = { type: String, required: true, trim: true, minlength: 1, max
 const sourceSchema = new Schema({ estimateId: requiredId,
   estimateVersion: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   estimateReviewRoundId: { type: String, default: null } }, { _id: false, strict: "throw" });
+const biddingReferenceSchema = new Schema({
+  state: { type: String, required: true, enum: ["ready"] }, version: { type: Number, required: true, enum: [1] },
+  mode: { type: String, required: true, enum: ["sub_vendor", "in_house"] },
+  sourceKind: { type: String, required: true, enum: ["configuration", "designer_approved_base"] },
+  unitRatePaise: nonnegativePaise, totalPaise: nonnegativePaise,
+  currency: { type: String, required: true, enum: ["INR"] }, quantity: requiredId, uomCode: requiredId,
+  provenance: { type: new Schema({ sourceLineItemKey: requiredId, mainLineId: requiredId, revisionId: requiredId,
+    revisionDigest: { type: String, required: true, match: /^[a-f0-9]{64}$/u }, modeDecisionId: requiredId,
+    modeDecisionVersion: { type: Number, required: true, min: 1, validate: Number.isSafeInteger }, designerDecisionId: String,
+    configurationScope: { type: String, enum: ["default"] },
+    breakdownVisibility: { type: String, enum: ["visible", "hidden"] },
+    components: { type: [new Schema({ componentId: String, kind: { type: String, required: true, enum: ["labour", "material", "unit"] },
+      baseRatePaise: nonnegativePaise }, { _id: false, strict: "throw" })], required: true,
+      validate: (value: unknown[]) => value.length <= 200 }
+  }, { _id: false, strict: "throw" }), required: true }
+}, { _id: false, strict: "throw" });
 const boqLineSchema = new Schema({
+  biddingReference: { type: biddingReferenceSchema, default: undefined },
   id: requiredId, sourceLineItemKey: requiredId,
   roomId: { type: String, default: null }, roomName: requiredId,
   subBasketId: { type: String, default: null }, subBasketName: { type: String, default: null },

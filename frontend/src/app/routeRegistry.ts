@@ -57,6 +57,8 @@ export interface RegisteredFrontendRoute {
 }
 
 export const ROUTE_REGISTRY = [
+  { path: "/inspections", permission: "inspection.tasks.read", presentationRoles: ["site_manager", "designer"], navigation: { roles: ["site_manager", "designer"], item: { label: "Inspection tasks", to: "/inspections", end: true, icon: ClipboardCheck } } },
+  { path: "/projects/:projectId/inspections", permission: "inspection.tasks.read", presentationRoles: ["site_manager", "designer"], navigation: null },
   { path: "/execution", permission: "execution.tracker.read", presentationRoles: ["super_admin", "site_manager", "procurement"], navigation: { roles: ["super_admin", "site_manager", "procurement"], labels: { site_manager: "Dashboard" }, item: { label: "Execution", to: "/execution", end: true, icon: ClipboardCheck } } },
   { path: "/projects/:projectId/estimations", permission: "pm.estimates.read", presentationRoles: ["site_manager"], navigation: null },
   { path: "/projects/:projectId/execution", permission: "execution.tracker.read", presentationRoles: ["super_admin", "site_manager", "procurement"], navigation: null },

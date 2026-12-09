@@ -11,7 +11,13 @@ export const procurementReminderWindow = (dueDate: string, timezone: string, at:
   const reminderDate = lcAddDays(dueDate, -3);
   return at >= executionCutoff(reminderDate, "09:00", timezone) ? { kind: "payment_upcoming", localDate: reminderDate, daysOverdue: 0 } : null;
 };
-export function procurementNotificationLink(role: string, projectId: string, tab: LifecycleTab, entityId: string): string {
+export function procurementNotificationLink(role: string, projectId: string, tab: LifecycleTab, entityId: string, inspection?: { basketId?: string; scopeId: string; scheduleId?: string; taskId?: string | null }): string {
+  if (inspection && (role === "site_manager" || role === "designer")) {
+    const query = new URLSearchParams({ inspectionScope: inspection.scopeId });
+    if (inspection.scheduleId) query.set("inspectionSchedule", inspection.scheduleId);
+    if (inspection.taskId) query.set("inspectionTask", inspection.taskId);
+    return `/projects/${encodeURIComponent(projectId)}/inspections?${query}`;
+  }
   const base = role === "super_admin" ? "/admin/procurement/projects/" : "/procurement/projects/";
-  return `${base}${encodeURIComponent(projectId)}${role === "super_admin" ? "/lifecycle" : ""}?tab=${tab}&entity=${encodeURIComponent(entityId)}`;
+  return `${base}${encodeURIComponent(projectId)}${role === "super_admin" ? "/lifecycle" : ""}?tab=${tab}&entity=${encodeURIComponent(entityId)}${inspection ? `&scope=${encodeURIComponent(inspection.scopeId)}${inspection.basketId ? `&basket=${encodeURIComponent(inspection.basketId)}` : ""}${role === "super_admin" ? `&inspectionScope=${encodeURIComponent(inspection.scopeId)}` : ""}` : ""}`;
 }

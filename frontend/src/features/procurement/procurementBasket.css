@@ -311,7 +311,8 @@
 .procurement-basket__decision > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .procurement-basket__decision > div button { padding: 8px 12px; border: 1px solid var(--basket-forest); border-radius: 3px; background: var(--basket-forest); color: #f8f8f3; font-size: 12px; font-weight: 700; }
 .procurement-basket__decision > div button:last-child { background: transparent; border-color: var(--basket-danger); color: var(--basket-danger); }
-.vendor-boq { max-width: 960px; min-height: 100vh; margin: auto; padding: clamp(20px,4vw,46px); background: #f3f3ee; }
+.vendor-boq { --basket-muted: #596456; max-width: 960px; min-height: 100vh; margin: auto; padding: clamp(20px,4vw,46px); background: #f3f3ee; }
+.vendor-boq .eyebrow { color: var(--basket-forest); }
 .vendor-boq__header { padding-bottom: 18px; border-bottom: 2px solid #263d35; }
 .vendor-boq__header h1 { margin: 6px 0; color: var(--basket-ink); font-size: clamp(27px,3vw,38px); line-height: 1.15; letter-spacing: -.025em; }
 .vendor-boq__header > p:last-child { max-width: 65ch; color: var(--basket-muted); font-size: 13px; line-height: 1.55; }

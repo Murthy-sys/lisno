@@ -38,3 +38,14 @@ it("rejects a vendor suggestion from another approved design source", async () =
   get.mockResolvedValue({ project: { projectId: "p", estimateId: "e", estimateVersion: 6, designPlanVersion: 3 }, items: [{ projectId: "p", estimateId: "e", estimateVersion: 6, designPlanVersion: 2 }] });
   await expect(createVendorSuggestionsApi(http).getVendorSuggestions("p")).rejects.toThrow("approved design");
 });
+
+it("preserves optional bidding references without substituting the approved amount", async () => {
+ const reference = { state: "ready", version: 1, mode: "in_house", sourceKind: "configuration", unitRatePaise: 8000,
+  totalPaise: 12000000, currency: "INR", quantity: "1500", uomCode: "sq-ft", provenance: { sourceLineItemKey: "line", configurationScope: "default" } };
+ const data = { projectId: "p", id: "b", lines: [{ sourceLineItemKey: "line", approvedAmountPaise: 60000000, biddingReference: reference },
+  { sourceLineItemKey: "legacy", approvedAmountPaise: 9000000 }] };
+ get.mockResolvedValue(data);
+ const result = await createProcurementBasketApi(http).getProcurementBasket("p", "b");
+ expect(result.lines[0]?.biddingReference).toEqual(reference);
+ expect(result.lines[1]).not.toHaveProperty("biddingReference");
+});

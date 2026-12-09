@@ -133,7 +133,7 @@ export interface DesignPlanReviewTaskDto {
 }
 
 export interface ProjectWorkflowTaskDto {
-  inspection?: { dueDate: string; originalDueDate: string };
+  inspection?: { dueDate: string; originalDueDate: string; scopeId?: string; scheduleId?: string; itemName?: string; roomName?: string };
   id: string;
   projectId: string;
   projectName: string;
@@ -148,7 +148,7 @@ export interface ProjectWorkflowTaskDto {
     id: string;
     name: string;
     email: string;
-    role: AssignableExecutionRole;
+    role: AssignableExecutionRole | "designer";
     active: boolean;
   } | null;
   sourceSectionId: string | null;

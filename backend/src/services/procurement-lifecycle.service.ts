@@ -1,4 +1,7 @@
 import { hasPermission } from "../domain/authorization.js";
+import { z } from "zod";
+import { lcId } from "../domain/procurement-lifecycle.js";
+import { requireAssignedInspectionScope } from "./assigned-inspection-access.service.js";
 import type { ClientSession } from "mongoose";
 import type { LifecycleState,LifecycleSummary } from "../contracts/procurement-lifecycle.js";
 import {lcConflict,lcParse,lcSetupSchema,lcPolicySchema,lcLocalDate} from "../domain/procurement-lifecycle.js";
@@ -32,6 +35,18 @@ export function createProcurementLifecycleService(deps:LifecycleDependencies){
     return {projectId,designSignoff,...(materialVerificationAccess ? {materialVerificationAccess} : {}),projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),version:state?.version??0,sourceDigest:source.digest,availability:legacy?"legacy_completed":!source.available?"source_unavailable":state?"available":"setup_required",state:state?lifecycleStateDto(state):null,source,blockers,attention,findingOwners:await readProjectSnagOwners(project,session),allowedActions:designSignoff.procurementAllowed&&actor.role==="procurement"&&project.status!=="completed"?(state?["policy"]:source.available&&source.orders.length?["setup"]:[]):[]};
   }
   return {
+    assignedInspectionSummary:(actor:PublicUser,projectId:string,query:unknown)=>lcTransaction(async (session: ClientSession):Promise<LifecycleSummary>=>{
+      const input=lcParse(z.object({scopeId:lcId}).strict(),query);
+      const {project,scope}=await requireAssignedInspectionScope(actor,projectId,input.scopeId,session);
+      const source=await readLifecycleSource(projectId,session);
+      const items=source.items.filter(item=>item.scopeId===scope.id);
+      const blockers=source.blockers.filter(blocker=>!blocker.entityId || items.some(item=>item.id===blocker.entityId));
+      return {projectId,projectName:String(project.name),projectStatus:String(project.status),serverNow:now().toISOString(),
+        version:0,sourceDigest:source.digest,availability:source.available?"available":"source_unavailable",state:null,
+        source:{...source,orders:[],items,itemScopes:[scope],blockers},blockers,allowedActions:[],
+        findingOwners:await readProjectSnagOwners(project,session),
+        attention:{overduePayments:null,progressActions:null,handoverActions:null,signoffBlockers:null}};
+    }),
     inspectionSummary:(actor:PublicUser,projectId:string)=>lcTransaction(async (session: ClientSession):Promise<LifecycleSummary>=>{
       const project=await requireLifecycleProject(actor,projectId,session,false,["site_manager"]);
       const state=await ProcurementLifecycleStateModel.findById(projectId).session(session).lean();

@@ -1,4 +1,4 @@
-import type { LifecycleBlocker, LifecycleCommand, LifecycleHistory, LifecyclePage } from "./procurement-lifecycle.js";
+import type { LifecycleBlocker, LifecycleCommand, LifecycleHistory, LifecyclePage, LifecycleItemScope } from "./procurement-lifecycle.js";
 
 export type HandoverSection = "quality" | "delivery" | "handover";
 export type HandoverAnswerValue = "pass" | "fail" | "not_applicable";
@@ -15,7 +15,7 @@ export interface HandoverAnswerInput {
   finding?: { ownerId: string; dueAt: string };
 }
 export interface HandoverAnswer extends HandoverAnswerInput { actorId: string; recordedAt: string; findingId: string | null; }
-export type HandoverCommand = LifecycleCommand & (
+export type HandoverCommand = LifecycleCommand & { scopeId?: string } & (
   { action: "save"; answers: HandoverAnswerInput[] } |
   { action: "submit" | "correct" | "reconcile"; reason: string }
 );
@@ -26,6 +26,7 @@ export interface ProcurementFinding {
   origin: { kind: "handover" | "inspection" | "urgent" | "material_verification"; entityId: string; checkId?: string };
 }
 export interface FindingReportCommand extends LifecycleCommand {
+  scopeId?: string;
   recordId: string; itemId?: string | null; title: string; note: string; ownerId: string; dueAt: string; evidenceIds: string[];
 }
 export interface HandoverAuditContext {
@@ -43,6 +44,7 @@ export interface HandoverRevisionSummary {
 }
 export interface HandoverSourceChange { entityId: string; kind: "added" | "removed" | "changed"; label: string; previous: unknown; current: unknown; }
 export interface HandoverWorkspace {
+  scope?: LifecycleItemScope;
   projectId: string; version: number; sourceDigest: string; lifecycleSourceDigest: string; evidenceEntityId: string; serverNow: string;
   status: "not_started" | "draft" | "submitted" | "source_changed" | "unavailable";
   checks: HandoverCheck[]; answers: HandoverAnswer[]; sourceChanges: HandoverSourceChange[];

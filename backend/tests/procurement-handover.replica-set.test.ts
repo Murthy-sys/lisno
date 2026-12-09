@@ -13,6 +13,8 @@ import { ProjectManagerEventModel } from "../src/models/ProjectManagerEvent.js";
 import { ProjectQualityAuditModel } from "../src/models/ProjectQualityAudit.js";
 import { ProjectSnagModel } from "../src/models/ProjectSnag.js";
 import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
+import { ProjectPurchaseOrderRevisionModel } from "../src/models/ProjectPurchaseOrderRevision.js";
+import { readLifecycleSource } from "../src/services/procurement-lifecycle/source.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import { basketQualityDigest } from "../src/services/ai-estimator-knowledge-basket-quality.js";
@@ -74,6 +76,63 @@ async function completeDraft(panel: HandoverWorkspace) {
 }
 
 describe("procurement handover transaction invariants", () => {
+  it("projects only the chosen occurrence and rejects sibling checks without changing project handover", async () => {
+    const source = await lcTransaction(session => readLifecycleSource(a.projectId, session));
+    const scope = source.itemScopes![0]!;
+    const revision = await ProjectPurchaseOrderRevisionModel.findById(a.revisionId).lean();
+    await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: a.revisionId }, { $set: {
+      lines: revision!.lines.map((line: Record<string, unknown>) => ({ ...line, estimateId: scope.estimateId,
+        estimateVersion: scope.estimateVersion, estimateReviewRoundId: scope.estimateReviewRoundId }))
+    } });
+    const scoped = await handover.get(a.buyer, a.projectId, { scopeId: scope.id });
+    const project = await workspace();
+    const first = source.items[0]!, sibling = source.items[1]!;
+    expect(scoped.scope?.id).toBe(scope.id);
+    expect(scoped.checks.length).toBeGreaterThan(0);
+    expect(scoped.checks.every(check => check.itemId === first.id)).toBe(true);
+    expect(scoped.allowedActions).toEqual(["save"]);
+    expect(project.checks.some(check => check.itemId === null)).toBe(true);
+    const own = scoped.checks.find(check => check.label === "Matches approved specification")!;
+    const other = project.checks.find(check => check.itemId === sibling.id)!;
+    const answer = (checkId: string) => ({ checkId, answer: "pass", note: "Matches specification", evidenceIds: [], sampleCount: 1 });
+    await expect(command(scoped, { action: "save", scopeId: scope.id, answers: [answer(other.id)] })).rejects.toMatchObject({ status: 404 });
+    await expect(command(scoped, { action: "submit", scopeId: scope.id, reason: "Not a project submission" })).rejects.toMatchObject({ status: 409 });
+    const saved = await command(scoped, { action: "save", scopeId: scope.id, answers: [answer(own.id)] });
+    expect(saved.answers.map(row => row.checkId)).toEqual([own.id]);
+    const historical = await handover.get(a.buyer, a.projectId, { scopeId: scope.id, revisionId: saved.currentRevisionId });
+    expect(historical.selectedRevision!.checks.every(check => check.itemId === first.id)).toBe(true);
+    expect(historical.auditHistory).toHaveLength(1);
+    expect((await workspace()).status).toBe("draft");
+    const otherScope = source.itemScopes![1]!;
+    expect((await handover.get(a.buyer, a.projectId, { scopeId: otherScope.id })).answers).toEqual([]);
+    await evidence("wrong-item-proof", "image");
+    await ProcurementLifecycleEvidenceModel.collection.updateOne({ _id: "wrong-item-proof" }, { $set: { scopeId: otherScope.id } });
+    await evidence("unattributed-proof", "image");
+    for (const id of ["wrong-item-proof", "unattributed-proof"]) {
+      await expect(command(saved, { action: "save", scopeId: scope.id,
+        answers: [{ ...answer(own.id), evidenceIds: [id] }] })).rejects.toMatchObject({ status: 409 });
+    }
+    // An existing project-era attachment remains usable only on the same check.
+    const projectOnly = await command(await workspace(), { action: "save", answers: [{ ...answer(own.id), evidenceIds: ["unattributed-proof"] }] });
+    const retained = await handover.get(a.buyer, a.projectId, { scopeId: scope.id });
+    const retainedSaved = await command(retained, { action: "save", scopeId: scope.id,
+      answers: [{ ...answer(own.id), evidenceIds: ["unattributed-proof"] }] });
+    expect(retainedSaved.answers.find(row => row.checkId === own.id)?.evidenceIds).toEqual(["unattributed-proof"]);
+    const siblingView = await handover.get(a.buyer, a.projectId, { scopeId: otherScope.id });
+    const siblingSaved = await command(siblingView, { action: "save", scopeId: otherScope.id, answers: [answer(other.id)] });
+    const itemHistory = await handover.get(a.buyer, a.projectId, { scopeId: scope.id, limit: 1 });
+    expect(itemHistory.history.total).toBe(2);
+    expect(itemHistory.history.items.map(row => row.id)).toEqual([retainedSaved.currentRevisionId]);
+    const nextHistory = await handover.get(a.buyer, a.projectId, { scopeId: scope.id, limit: 1, offset: 1 });
+    expect(nextHistory.history.items.map(row => row.id)).toEqual([saved.currentRevisionId]);
+    expect(nextHistory.history.items[0]!.previousRevisionId).toBeNull();
+    expect((await handover.get(a.buyer, a.projectId, { scopeId: otherScope.id })).history.total).toBe(1);
+    expect((await workspace()).history.total).toBe(4);
+    for (const revisionId of [siblingSaved.currentRevisionId, projectOnly.currentRevisionId]) {
+      await expect(handover.get(a.buyer, a.projectId, { scopeId: scope.id, revisionId })).rejects.toMatchObject({ status: 404 });
+    }
+  });
+
   it("uses appointed identities and current configured snapshots without mutating read fences", async () => {
     const panel = await workspace();
     expect(panel.checks.filter(check => check.parameterId === parameter.id)).toHaveLength(3);

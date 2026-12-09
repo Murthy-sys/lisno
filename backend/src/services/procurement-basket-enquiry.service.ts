@@ -1,3 +1,4 @@
+import { publicProcurementBiddingBase, type PublicProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
 import { projectSignedBasketMaterials } from "./material-signoff-order.service.js";
 import { createKnowledgeContentDigest } from "../domain/ai-estimator-knowledge.js";
 import { vendorMaterialRequirements } from "../domain/material-demand.js";
@@ -93,6 +94,7 @@ export interface ProcurementBasketInvitationBatchResultDto {
 export interface ProcurementBasketPublicBoqDto {
   projectName: string; basketName: string; expiresAt: string;
   lines: Array<{ id: string; description: string; quantityMilliUnits: number; uomCode: string;
+    biddingReference?: PublicProcurementBiddingBase;
     approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null;
     scopeType?: string; targetDate?: string; deliveryLocation?: string;
     materialRequirements?: ReturnType<typeof vendorMaterialRequirements> }>;
@@ -838,7 +840,8 @@ export function createProcurementBasketEnquiryService({ audit, mailer,
           lines: (revision.lines as ProcurementBasketBoqLine[]).map(line => ({ id: line.id, description: line.description,
             quantityMilliUnits: line.quantityMilliUnits, uomCode: line.uomCode,
             approvedQuantity: line.approvedQuantity, approvedUnit: line.approvedUnit ?? null,
-            approvedQuoteAmountPaise: line.approvedQuoteAmountPaise ?? null,
+            approvedQuoteAmountPaise: line.biddingReference ? null : line.approvedQuoteAmountPaise ?? null,
+            ...(line.biddingReference ? { biddingReference: publicProcurementBiddingBase(line.biddingReference) } : {}),
             ...(line.materialRequirements?.length ? { materialRequirements: vendorMaterialRequirements(line.materialRequirements) } : {}),
             ...(line.scopeType ? { scopeType: line.scopeType } : {}),
             ...(line.targetDate ? { targetDate: line.targetDate } : {}),

@@ -1,3 +1,4 @@
+import { ProcurementAutomaticMode, type AutomaticModeLifecycle } from "./ProcurementAutomaticMode";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -7,7 +8,15 @@ import { previewPurchaseOrderMode, purchaseOrderKeys, savePurchaseOrderModeDecis
 import { procurementBasketKeys, type BasketEstimateSource, type MainBasketClassification, type ProcurementBasketLine } from "./procurementBasketApi";
 import { procurementError, procurementRequestKey } from "./procurementPresentation";
 
-export function ProcurementBasketModeEditor({ projectId, basketId, source, line, frozen, compact = false }: {
+export function ProcurementBasketModeEditor(props: Parameters<typeof ManualBasketModeEditor>[0] & { lifecycle?: AutomaticModeLifecycle }) {
+  const requiresReconfirmation = props.line.mode?.issues.some(issue =>
+    ["PURCHASE_ORDER_MODE_QUANTITY_MISMATCH", "IN_HOUSE_COMPONENT_BASIS_CHANGED"].includes(issue.code));
+  if (props.line.mode?.executionPolicy?.intent === "execution" && !props.line.mode.integrity && !requiresReconfirmation)
+    return <ProcurementAutomaticMode {...props} />;
+  return <ManualBasketModeEditor {...props} />;
+}
+
+function ManualBasketModeEditor({ projectId, basketId, source, line, frozen, compact = false }: {
   projectId: string;
   basketId: string;
   source: BasketEstimateSource;

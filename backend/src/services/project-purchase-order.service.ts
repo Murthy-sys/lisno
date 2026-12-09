@@ -9,7 +9,7 @@ import { ProcurementBasketBaseRateModel } from "../models/ProcurementBasketBaseR
 import { EstimatePreparationSnapshotModel } from "../models/EstimatePreparationSnapshot.js";
 import { approvedEstimateLineItemKey } from "../domain/estimate-line-item.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
-import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
+import { inspectionIssuedSource, startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { ZodType } from "zod";
@@ -357,7 +357,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
             decidedAt: timestamp, idempotencyKey: fields.idempotencyKey, requestDigest },
             ...(inductionProof ? { releaseInductionProofs: inductionProof } : {}) }
         }, { session, runValidators: true, timestamps: false }).then(assertMatched);
-        if (approvedTotals.approvedAt) await startProcurementInspectionSchedule(projectId, approvedTotals.approvedAt, session);
+        if (approvedTotals.approvedAt) await startProcurementInspectionSchedule(projectId, approvedTotals.approvedAt, session, inspectionIssuedSource({ estimateId: revision.estimateId, estimateVersion: revision.estimateVersion, estimateReviewRoundId: revision.estimateReviewRoundId }, revision.lines));
         await audit(input.audit, actor.id, "project_purchase_order_decided", orderId, timestamp, { projectId, revision: revision.revision, decision: fields.decision, approvedTotalPaise: approvedTotals.approvedTotalPaise ?? null, ...(inductionProof ? { inductionProof } : {}) }, session, fields.reason ?? fields.budgetOverrideReason);
         return detail(projectId, orderId, session);
       });
@@ -386,7 +386,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
           $push: { receipts: receipt("issue", fields.idempotencyKey, requestDigest, fields.expectedVersion + 1, String(revision._id), timestamp),
             releaseInductionProofs: approval.inductionProof }
         }, { session, runValidators: true, timestamps: false }).then(assertMatched);
-        await startProcurementInspectionSchedule(projectId, timestamp, session);
+        await startProcurementInspectionSchedule(projectId, timestamp, session, inspectionIssuedSource({ estimateId: revision.estimateId, estimateVersion: revision.estimateVersion, estimateReviewRoundId: revision.estimateReviewRoundId }, revision.lines));
         await audit(input.audit, actor.id, "project_purchase_order_issued", orderId, timestamp, { projectId, revisionId: revision._id, inductionProof: approval.inductionProof }, session);
         return detail(projectId, orderId, session);
       });

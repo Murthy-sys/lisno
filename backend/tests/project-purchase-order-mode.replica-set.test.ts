@@ -1,3 +1,5 @@
+import { publicProcurementBiddingBase } from "../src/contracts/procurement-bidding-base.js";
+import type { ProcurementBiddingBase } from "../src/contracts/procurement-bidding-base.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { CustomCostInputs } from "../src/contracts/estimate-custom-costing.js";
@@ -205,7 +207,9 @@ async function changeSavedSubVendorRateWithoutTimestamp(baseRatePaise: number): 
 
 async function enableSavedSubVendorScope(): Promise<string> {
   await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-a-advanced" },
-    { $set: { "payload.modeCalculations.sub_vendor": settings, "payload.subVendorMarginBps": 3_000 } });
+    { $set: { "payload.modeCalculations.sub_vendor": settings, "payload.subVendorMarginBps": 3_000,
+      "payload.tierConfigurations.default": { applicability: "configured", payload: {
+        subVendorMarginBps: 3000, modeCalculations: { sub_vendor: settings } } } } });
   const sections = await AiEstimatorKnowledgeSectionModel.find({ revisionId: "revision-a" }).lean();
   const contentDigest = createKnowledgeRevisionDigest({ mainLineId: "line-a", revisionNumber: 1,
     sections: sections.map((row) => ({ sectionKey: row.sectionKey,
@@ -232,7 +236,9 @@ async function configureProjectRateFixture(): Promise<void> {
   await enableSavedSubVendorScope();
   await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-a-advanced" },
     { $set: { "payload.modeCalculations.sub_vendor.baseRatePaise": 7_500,
-      "payload.modeCalculations.sub_vendor.lowQuantityLimit": "1" } });
+      "payload.modeCalculations.sub_vendor.lowQuantityLimit": "1",
+      "payload.tierConfigurations.default": { applicability: "configured", payload: {
+        subVendorMarginBps: 3000, modeCalculations: { sub_vendor: { ...settings, baseRatePaise: 7500 } } } } } });
   const sections = await AiEstimatorKnowledgeSectionModel.find({ revisionId: "revision-a" }).lean();
   const contentDigest = createKnowledgeRevisionDigest({ mainLineId: "line-a", revisionNumber: 1,
     sections: sections.map(row => ({ sectionKey: row.sectionKey,
@@ -337,7 +343,8 @@ describe("Designer-approved Custom bidding bases", () => {
       scopeType: "execution", targetDate: "2026-12-01", deliveryLocation: "Site" })));
     expect(vendorLines).toMatchObject([{ approvedQuoteAmountPaise: 100_000, quantityMilliUnits: 500 },
       { approvedQuoteAmountPaise: 40_000, quantityMilliUnits: 1_000 }]);
-    expect(JSON.stringify(vendorLines)).not.toMatch(/designer-approved-cost|31000|baseRate|sourceFingerprint/u);
+    expect(vendorLines[0]?.biddingReference).toMatchObject({ sourceKind: "designer_approved_base", unitRatePaise: 31_000, totalPaise: 15_500 });
+    expect(JSON.stringify(vendorLines.map(line => publicProcurementBiddingBase(line.biddingReference!)))).not.toMatch(/designer-approved-cost|baseRate|sourceFingerprint|provenance/u);
     expect(await EstimateClientReviewRoundModel.findById("mode-round").lean()).toEqual(approved);
   });
 
@@ -417,7 +424,8 @@ describe("project-only Standard Main Basket Base amount", () => {
     const vendorLines = buildBasketBoqLines(updated, [{ sourceLineItemKey: "approved-line",
       description: "POP", quantityMilliUnits: 1_000, scopeType: "execution",
       targetDate: "2026-12-01", deliveryLocation: "Site" }]);
-    expect(JSON.stringify(vendorLines)).not.toMatch(/baseRate|projectRate|overridePaise|standardCost/u);
+    expect(vendorLines[0]?.biddingReference).toMatchObject({ unitRatePaise: 7_500, totalPaise: 7_500 });
+    expect(JSON.stringify(vendorLines.map(line => publicProcurementBiddingBase(line.biddingReference!)))).not.toMatch(/baseRate|projectRate|overridePaise|standardCost|provenance/u);
     expect(await baskets.get(buyer, "mode-project-b", "basket-a")).toEqual(otherBefore);
     expect((await AiEstimatorKnowledgeSectionModel.findById("revision-a-advanced").lean())
       ?.payload.modeCalculations.sub_vendor.baseRatePaise).toBe(7_500);
@@ -1533,6 +1541,7 @@ describe("approved In-house component scope", { timeout: 30000 }, () => {
     const hidden = await baskets.get(buyer, "mode-project", "basket-a");
     expect(hidden).toMatchObject({ adjustedCostPaise: 6600, workingTotalPaise: 8250, approvedEstimatePaise: 100000,
       lines: [{ mode: { inHouseComponentVisibility: "hidden", preview: { components: [], settings: { scopes: [] } } } }] });
+    expect(hidden.lines[0]?.biddingReference).toMatchObject({ state: "unavailable", code: "BIDDING_DEFAULT_COMPONENTS_UNAVAILABLE" });
     expect(hidden).not.toHaveProperty("inHouseComponentBreakdown");
     expect(JSON.stringify(hidden)).not.toContain("approved-component");
     expect((await baskets.list(buyer, "mode-project")).modeGroups[0]).not.toHaveProperty("inHouseComponentBreakdown");
@@ -1740,9 +1749,82 @@ describe("approved execution policy", () => {
       modeCalculations: { ...advanced.modeCalculations, sub_vendor: settings },
       inHouseUsage: "execution", inHousePresetComponentIds: ["execution-component"],
       inHouseComponents: [{ id: "execution-component", basketId: "execution-components", subBasketId: "execution-sub",
-        inclusions: [], exclusions: [], labor: { ...settings, baseRatePaise: 2000 }, material: { ...settings, baseRatePaise: 3000 } }]
+        inclusions: [], exclusions: [], labor: { ...settings, baseRatePaise: 2000 }, material: { ...settings, baseRatePaise: 3000 } }],
+      tierConfigurations: { default: { applicability: "configured", payload: {
+        subVendorMarginBps: 3000, modeCalculations: { sub_vendor: { ...settings, baseRatePaise: 8000 } },
+        inHouseUsage: "execution", inHousePresetComponentIds: ["execution-component"],
+        inHouseComponents: [{ id: "execution-component", basketId: "execution-components", subBasketId: "execution-sub",
+          inclusions: [], exclusions: [], labor: { ...settings, baseRatePaise: 1200 }, material: { ...settings, baseRatePaise: 2300 } }]
+      } } }
     });
   }
+
+  it.each(["signature", "premium", "functional"] as const)("uses Default aggregate bases independently of the %s estimate tier", async tier => {
+    await useExecution();
+    const scoped = { subVendorMarginBps: 3000, modeCalculations: { sub_vendor: settings,
+      in_house_labor: { ...settings, baseRatePaise: 21000 }, in_house_material: { ...settings, baseRatePaise: 34000 } } };
+    await saveCurrentDraft({ ...scoped, tierConfigurations: {
+      premium: { applicability: "configured", payload: scoped }, functional: { applicability: "configured", payload: scoped },
+      default: { applicability: "configured", payload: { subVendorMarginBps: 3000, modeCalculations: {
+        sub_vendor: { ...settings, baseRatePaise: 8000 }, in_house_labor: { ...settings, baseRatePaise: 1100 },
+        in_house_material: { ...settings, baseRatePaise: 2300 } } } }
+    } });
+    await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-overview" }, { $set: { "payload.applicableTiers": ["signature", "premium", "functional"] } });
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "mode-round" }, { $set: {
+      "estimateSnapshot.lineItems.0.modeTier": tier, "estimateSnapshot.lineItems.0.quantity": 1.25 } });
+    const baskets = createProcurementBasketService();
+    const before = await baskets.get(buyer, "mode-project", "basket-a");
+    await service.save(buyer, "mode-project", { ...decisionInput(before.lines[0]!.mode!.revision!.contentDigest!, "in_house", `default-${tier}`), quantity: "1.25" });
+    const saved = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(saved.lines[0]?.biddingReference).toMatchObject({ state: "ready", unitRatePaise: 3400, totalPaise: 4250,
+      provenance: { configurationScope: "default" } });
+    expect(saved.lines[0]?.mode?.preview?.baseCostPaise).toBe(68750);
+  });
+
+  it.each(["missing", "not_configured", "missing_material", "wrong_component", "incompatible_reference"])("reports unavailable Default bidding costs for %s without changing order mode", async condition => {
+    await useExecution(); await configureExecutionComponents();
+    const basket = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    await service.save(buyer, "mode-project", decisionInput(basket.lines[0]!.mode!.revision!.contentDigest!, "in_house", `default-invalid-${condition}`));
+    const path = "payload.tierConfigurations.default";
+    if (condition === "missing") await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-advanced" }, { $unset: { [path]: "" } });
+    else await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-advanced" }, { $set: condition === "not_configured"
+      ? { [`${path}.applicability`]: "not_configured" } : condition === "missing_material"
+        ? { [`${path}.payload.inHouseComponents.0.material`]: null } : condition === "wrong_component"
+          ? { [`${path}.payload.inHouseComponents.0.id`]: "another-component", [`${path}.payload.inHousePresetComponentIds`]: ["another-component"] }
+          : { [`${path}.payload.inHouseComponents.0.basketId`]: "missing-basket" } });
+    const saved = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    expect(saved.lines[0]?.mode?.state).toBe("ready");
+    expect(saved.lines[0]?.mode?.preview?.baseCostPaise).toBe(10000);
+    expect(saved.lines[0]?.biddingReference?.state).toBe("unavailable");
+  });
+
+  it("refreshes Default-only changes and snapshot digests without changing tier execution costs", async () => {
+    await useExecution(); await configureExecutionComponents(); await activateCurrentDraft();
+    const baskets = createProcurementBasketService();
+    const before = await baskets.get(buyer, "mode-project", "basket-a");
+    await service.save(buyer, "mode-project", decisionInput(before.lines[0]!.mode!.revision!.contentDigest!, "sub_vendor", "default-refresh"));
+    const first = await baskets.get(buyer, "mode-project", "basket-a");
+    const frozen = buildBasketBoqLines(first, [{ sourceLineItemKey: "approved-line" }]);
+    await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-advanced" }, { $set: {
+      "payload.tierConfigurations.default.payload.modeCalculations.sub_vendor.baseRatePaise": 9100 } });
+    await activateCurrentDraft();
+    const changed = await baskets.get(buyer, "mode-project", "basket-a");
+    expect(changed.lines[0]?.biddingReference).toMatchObject({ state: "ready", unitRatePaise: 9100, totalPaise: 18200 });
+    expect(changed.preparationDigest).not.toBe(first.preparationDigest);
+    expect(changed.lines[0]?.mode?.preview).toEqual(first.lines[0]?.mode?.preview);
+    expect(frozen[0]?.biddingReference).toMatchObject({ unitRatePaise: 8000, totalPaise: 16000 });
+  });
+
+  it("uses Default component visibility while keeping its aggregate price", async () => {
+    await useExecution(); await configureExecutionComponents();
+    await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-advanced" }, { $set: {
+      "payload.tierConfigurations.default.payload.inHouseUsage": "estimator" } });
+    const before = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    await service.save(buyer, "mode-project", decisionInput(before.lines[0]!.mode!.revision!.contentDigest!, "in_house", "default-hidden"));
+    const saved = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    expect(saved.lines[0]?.biddingReference).toMatchObject({ state: "ready", unitRatePaise: 3500, totalPaise: 7000,
+      provenance: { configurationScope: "default", components: [], breakdownVisibility: "hidden" } });
+  });
 
   it("keeps PMC fixed and never infers execution from an absent approved mode", async () => {
     expect((await resolution()).executionPolicy).toEqual({ intent: "pmc", allowedModes: ["pmc"] });
@@ -1786,6 +1868,11 @@ describe("approved execution policy", () => {
     const resolved = (await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", current, session))).get("approved-line")!;
     expect(resolved).toMatchObject({ state: "ready", decision: { selectedInHouseComponentIds: ["execution-component"] },
       preview: { mode: "in_house", baseCostPaise: 10000, adjustedCostPaise: 11000 } });
+    const biddingReferenceSink = new Map<string, ProcurementBiddingBase>();
+    await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", current, session, { biddingReferenceSink }));
+    expect(biddingReferenceSink.get("approved-line")).toMatchObject({ state: "ready", mode: "in_house", unitRatePaise: 3500,
+      totalPaise: 7000, provenance: { configurationScope: "default", components: [{ componentId: "execution-component", kind: "labour", baseRatePaise: 1200 },
+        { componentId: "execution-component", kind: "material", baseRatePaise: 2300 }] } });
     expect((await EstimateClientReviewRoundModel.findById("mode-round").lean())?.estimateSnapshot.lineItems[0]).not.toHaveProperty("selectedInHouseComponentIds");
     await AiEstimatorKnowledgeSectionModel.collection.updateOne({ _id: "revision-b-advanced" }, { $set: { "payload.inHousePresetComponentIds": [] } });
     const stale = (await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", current, session))).get("approved-line")!;
@@ -1806,6 +1893,12 @@ describe("approved execution policy", () => {
     await service.save(buyer, "mode-project", decisionInput(preview.revision!.contentDigest!, "sub_vendor", "save-overridden-rate"));
     const saved = (await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", current, session))).get("approved-line")!;
     expect(saved.preview).toEqual(preview.preview);
+    const biddingReferenceSink = new Map<string, ProcurementBiddingBase>();
+    await mongoose.connection.transaction(session => resolvePurchaseOrderModes("mode-project", current, session, { biddingReferenceSink }));
+    expect(biddingReferenceSink.get("approved-line")).toMatchObject({ state: "ready", mode: "sub_vendor",
+      unitRatePaise: 8000, totalPaise: 16000, quantity: "2", provenance: { configurationScope: "default", components: [{ kind: "unit", baseRatePaise: 8000 }] } });
+    const basket = await createProcurementBasketService().get(buyer, "mode-project", "basket-a");
+    expect(basket.lines[0]?.biddingReference).toEqual(biddingReferenceSink.get("approved-line"));
     expect((await AiEstimatorKnowledgeSectionModel.findById("revision-b-advanced").lean())?.payload.modeCalculations.sub_vendor.baseRatePaise).toBe(10000);
   });
 

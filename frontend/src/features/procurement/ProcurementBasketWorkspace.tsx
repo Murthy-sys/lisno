@@ -1,3 +1,4 @@
+import { useProcurementMainLine } from "./ProcurementMainLineContext";
 import type { WorkOrderIssueReadiness } from "../../api/types";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -24,6 +25,7 @@ export function ProcurementBasketWorkspace(props: ProcurementBasketWorkspaceProp
 
 function ProjectBasketWorkspace({ projectId, projectName, projectSourceStale, currentEstimate, issueReadiness }: ProcurementBasketWorkspaceProps) {
   const [params, setParams] = useSearchParams();
+  const mainLine = useProcurementMainLine();
   const selectedId = params.get("basket");
   const [viewPreferences, setViewPreferences] = useState(initialProcurementBasketView);
   const list = useQuery({ queryKey: procurementBasketKeys.list(projectId), queryFn: ({ signal }) => getProcurementBaskets(projectId, signal),
@@ -36,7 +38,9 @@ function ProjectBasketWorkspace({ projectId, projectName, projectSourceStale, cu
   function selectBasket(id: string | null) {
     const next = new URLSearchParams(params);
     if (id) next.set("basket", id); else next.delete("basket");
-    setParams(next, { replace: false });
+    next.delete("scope"); next.delete("entity");
+    const navigate = () => setParams(next, { replace: false });
+    if (mainLine) mainLine.navigate(navigate); else navigate();
   }
 
   return <section className="procurement-basket" aria-label="Project baskets">

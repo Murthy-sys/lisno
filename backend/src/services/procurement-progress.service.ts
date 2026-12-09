@@ -1,7 +1,7 @@
 import type { ClientSession } from "mongoose";
-import type { LifecycleItem, LifecycleReadiness, LifecycleSource } from "../contracts/procurement-lifecycle.js";
+import type { LifecycleItem, LifecycleItemScope, LifecycleReadiness, LifecycleSource } from "../contracts/procurement-lifecycle.js";
 import type { ProcurementProgressCheck, ProcurementReviewDetail, ProcurementReviewPage, ProcurementReviewRound } from "../contracts/procurement-progress.js";
-import { lcAddDays, lcConflict, lcDigest, lcLocalDate, lcMissing, lcNewId, lcPage, lcParse } from "../domain/procurement-lifecycle.js";
+import { lcAddDays, lcConflict, lcDigest, lcId, lcLocalDate, lcMissing, lcNewId, lcPage, lcParse } from "../domain/procurement-lifecycle.js";
 import { priorUncheckedItemIds, procurementProgressCommandSchema, reviewDueAfter, reviewMemberDigest } from "../domain/procurement-progress.js";
 import { ProcurementLifecycleStateModel } from "../models/ProcurementLifecycleState.js";
 import { ProcurementProgressCheckModel } from "../models/ProcurementProgressCheck.js";
@@ -11,6 +11,9 @@ import type { PublicUser } from "./auth.service.js";
 import { requireLifecycleProject, type LifecycleRow } from "./procurement-lifecycle/access.js";
 import { assertLifecycleSource, readLifecycleSource } from "./procurement-lifecycle/source.js";
 import { lcHistory, lcRunCommand, lcTransaction, type LifecycleDependencies } from "./procurement-lifecycle/transaction.js";
+
+import { resolveLifecycleItemScope } from "./procurement-lifecycle/item-scope.js";
+import { readScopeIssuedLines, matchesScopeIssuedLine, scopeIssuedArrayFilter, readScopedCommandHistory, type ScopeIssuedLine } from "./procurement-lifecycle/item-scope-issued.js";
 
 export type ReviewRoundRow = LifecycleRow;
 interface MemberSnapshot { item: LifecycleItem; membershipDigest: string; }
@@ -97,6 +100,15 @@ async function roundDto(row: ReviewRoundRow, source: LifecycleSource, at: Date, 
     allowedActions: !canManage ? [] : status === "paused" ? ["resume"] : status === "open" ? sourceChanged ? ["reconcile", "pause"] : ["check", "correct", "pause", ...(blockers.length ? [] : ["finalize"])] : [] };
 }
 
+function scopedRound(round: ProcurementReviewRound, scope: LifecycleItemScope, lines: readonly ScopeIssuedLine[]): ProcurementReviewRound {
+  const members = round.members.filter(member => matchesScopeIssuedLine(member.item, lines));
+  const ids = new Set(members.map(member => member.item.id));
+  return { ...round, scope, members, requiredCount: members.length,
+    checkedCount: members.filter(member => member.check).length,
+    blockers: round.blockers.filter(blocker => !blocker.entityId || blocker.entityId === round.id || ids.has(blocker.entityId)),
+    allowedActions: round.allowedActions.filter(action => action === "check" || action === "correct") };
+}
+
 async function projectedCurrent(projectId: string, state: LifecycleRow, source: LifecycleSource, at: Date, session: ClientSession): Promise<ReviewRoundRow | null> {
   if (!source.items.length) return null;
   const latest = await ProcurementReviewRoundModel.findOne({ projectId }).sort({ sequence: -1 }).session(session).lean() as ReviewRoundRow | null;
@@ -124,37 +136,52 @@ export async function readReviewReadiness(projectId: string, session: ClientSess
 
 export function createProcurementProgressService(deps: LifecycleDependencies) {
   const now = deps.now ?? (() => new Date());
-  async function detail(actor: PublicUser, projectId: string, roundId: string, session: ClientSession, source?: LifecycleSource): Promise<ProcurementReviewDetail> {
+  async function detail(actor: PublicUser, projectId: string, roundId: string, session: ClientSession, source?: LifecycleSource, scope?: LifecycleItemScope | null): Promise<ProcurementReviewDetail> {
     const row = await ProcurementReviewRoundModel.findOne({ _id: roundId, projectId }).session(session).lean(); if (!row) lcMissing();
     const currentSource = source ?? await readLifecycleSource(projectId, session);
-    const checks = await ProcurementProgressCheckModel.find({ projectId, roundId }).sort({ submittedAt: -1, revision: -1 }).session(session).lean() as LifecycleRow[];
+    const lines = scope ? await readScopeIssuedLines(scope, session) : null;
+    const projected = await roundDto(row, currentSource, now(), session, actor.role === "procurement");
+    const view = scope ? scopedRound(projected, scope, lines!) : projected;
+    if (scope && !view.members.length) lcMissing();
+    const checks = await ProcurementProgressCheckModel.find({ projectId, roundId,
+      ...(scope ? { itemId: { $in: view.members.map(member => member.item.id) } } : {}) }).sort({ submittedAt: -1, revision: -1 }).session(session).lean() as LifecycleRow[];
     const history = await lcHistory(projectId, session, roundId);
-    return { ...await roundDto(row, currentSource, now(), session, actor.role === "procurement"), checks: checks.map(checkDto), history: history.items };
+    return { ...view, checks: checks.map(checkDto), history: scope ? await readScopedCommandHistory(projectId, roundId, scope.id, session) : history.items };
   }
   return {
     async list(actor: PublicUser, projectId: string, query: unknown = {}): Promise<ProcurementReviewPage> {
-      const page = lcParse(lcPage, query);
+      const { scopeId, ...page } = lcParse(lcPage.extend({ scopeId: lcId.optional() }), query);
       return lcTransaction(async session => {
         const project = await requireLifecycleProject(actor, projectId, session, false, activeRoles);
         const source = await readLifecycleSource(projectId, session); const at = now();
+        const scope = await resolveLifecycleItemScope(projectId, scopeId, session);
+        const lines = scope ? await readScopeIssuedLines(scope, session) : null;
+        const filter = { projectId, ...(lines ? scopeIssuedArrayFilter("members", lines, "item.") : {}) };
         const state = await ProcurementLifecycleStateModel.findById(projectId).session(session).lean() as LifecycleRow | null;
-        const rows = await ProcurementReviewRoundModel.find({ projectId }).sort({ sequence: -1 }).skip(page.offset).limit(page.limit).session(session).lean();
-        const total = await ProcurementReviewRoundModel.countDocuments({ projectId }).session(session);
+        const rows = await ProcurementReviewRoundModel.find(filter).sort({ sequence: -1 }).skip(page.offset).limit(page.limit).session(session).lean();
+        const total = await ProcurementReviewRoundModel.countDocuments(filter).session(session);
         const canManage = actor.role === "procurement" && project.status !== "completed";
         const items: ProcurementReviewRound[] = [];
-        for (const row of rows) items.push(await roundDto(row, source, at, session, canManage));
+        for (const row of rows) {
+          const item = await roundDto(row, source, at, session, canManage);
+          items.push(scope ? scopedRound(item, scope, lines!) : item);
+        }
         const currentRow = state ? await projectedCurrent(projectId, state, source, at, session) : null;
-        const current = currentRow ? await roundDto(currentRow, source, at, session, canManage) : null;
+        const projected = currentRow ? await roundDto(currentRow, source, at, session, canManage) : null;
+        const scoped = projected && scope ? scopedRound(projected, scope, lines!) : projected;
+        const current = scoped && (!scope || scoped.members.length) ? scoped : null;
         const blockers = [...source.blockers, ...(!state ? [{ code: "LIFECYCLE_SETUP_REQUIRED", message: "Set up the Procurement lifecycle to start review rounds.", tab: "progress" as const }] : [])];
         const mayOpen = Boolean(state && source.available && source.items.length && (!current || current.version === 0 || current.status === "submitted" && current.sourceChanged));
-        return { projectId, serverNow: at.toISOString(), sourceDigest: source.digest, current, items, total, ...page, blockers,
-          allowedActions: canManage && mayOpen ? ["open"] : [] };
+        return { projectId, ...(scope ? { scope } : {}), serverNow: at.toISOString(), sourceDigest: source.digest, current, items, total, ...page, blockers,
+          allowedActions: !scope && canManage && mayOpen ? ["open"] : [] };
       });
     },
-    get(actor: PublicUser, projectId: string, roundId: string): Promise<ProcurementReviewDetail> {
+    get(actor: PublicUser, projectId: string, roundId: string, query: unknown = {}): Promise<ProcurementReviewDetail> {
+      const { scopeId } = lcParse(lcPage.pick({}).extend({ scopeId: lcId.optional() }), query);
       return lcTransaction(async session => {
         const project = await requireLifecycleProject(actor, projectId, session, false, activeRoles);
-        const result = await detail(actor, projectId, roundId, session);
+        const scope = await resolveLifecycleItemScope(projectId, scopeId, session);
+        const result = await detail(actor, projectId, roundId, session, undefined, scope);
         if (project.status === "completed") { result.allowedActions = []; for (const member of result.members) member.canCheck = false; }
         return result;
       });
@@ -162,6 +189,8 @@ export function createProcurementProgressService(deps: LifecycleDependencies) {
     async command(actor: PublicUser, projectId: string, raw: unknown): Promise<ProcurementReviewDetail> {
       const input = lcParse(procurementProgressCommandSchema, raw);
       return lcRunCommand(deps, actor, projectId, input, `review.${input.action}`, ["procurement"], async (session, project) => {
+        const scope = await resolveLifecycleItemScope(projectId, input.scopeId, session, true);
+        if (scope && input.action !== "check" && input.action !== "correct") lcConflict("Manage the project review round from project-level controls.");
         if (project.status !== "active") lcConflict("Procurement review rounds require an active project.");
         const at = now(); const source = await readLifecycleSource(projectId, session, true); assertLifecycleSource(source, input.sourceDigest);
         const state = await ProcurementLifecycleStateModel.findById(projectId).session(session).lean() as LifecycleRow | null;
@@ -175,7 +204,7 @@ export function createProcurementProgressService(deps: LifecycleDependencies) {
             const next = makeRound(projectId, row.sequence + 1, at, new Date(row.effectiveDueAt), state, source, at);
             const [created] = await ProcurementReviewRoundModel.create([next], { session }); row = created!.toObject();
           }
-          return detail(actor, projectId, String(row._id), session, source);
+          return detail(actor, projectId, String(row._id), session, source, scope);
         }
         const row = await ProcurementReviewRoundModel.findOne({ _id: input.roundId, projectId }).session(session).lean() as ReviewRoundRow | null;
         if (!row) lcMissing();
@@ -202,6 +231,7 @@ export function createProcurementProgressService(deps: LifecycleDependencies) {
             } else {
               const member = (row.members as MemberSnapshot[]).find(candidate => candidate.item.id === input.itemId);
               if (!member) lcMissing();
+              if (scope && !matchesScopeIssuedLine(member.item, await readScopeIssuedLines(scope, session))) lcMissing();
               if (member.item.priority === null) lcConflict("Resolve this item's priority in Configuration before recording its ordered check.");
               const itemProjection = projection.members.find(candidate => candidate.item.id === input.itemId)!;
               if (itemProjection.blockingItemIds.length) lcConflict("Record all lower-priority group checks before updating this item.");
@@ -224,8 +254,8 @@ export function createProcurementProgressService(deps: LifecycleDependencies) {
         if (!change) change = { action: input.action, actorId: actor.id, at, reason: "reason" in input ? input.reason : null, sourceDigest: source.digest, members: [] };
         const changed = await ProcurementReviewRoundModel.updateOne({ _id: row._id, version: input.expectedVersion, status: row.status }, { $set: update, $inc: { version: 1 }, $push: { changes: change } }, { session, runValidators: true });
         if (!changed.matchedCount) lcConflict();
-        return detail(actor, projectId, String(row._id), session, source);
-      }, { entityId: "roundId" in input ? input.roundId : projectId, reason: "reason" in input ? input.reason : null });
+        return detail(actor, projectId, String(row._id), session, source, scope);
+      }, { entityId: "roundId" in input ? input.roundId : projectId, reason: "reason" in input ? input.reason : null, ...(input.scopeId ? { requestScope: input.scopeId } : {}) });
     }
   };
 }

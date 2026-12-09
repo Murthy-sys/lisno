@@ -30,7 +30,7 @@ export const useProcurementNotifications = () => useContext(Context);
 export function ProcurementNotificationProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const token = tokenStorage.get();
-  const enabled = auth.status === "authenticated" && ["super_admin", "procurement"].includes(auth.user?.role ?? "") && Boolean(token)
+  const enabled = auth.status === "authenticated" && ["super_admin", "procurement", "site_manager", "designer"].includes(auth.user?.role ?? "") && Boolean(token)
     && hasFrontendPermission(auth.authorization, "procurement.lifecycle.notifications.read");
   const identity = useMemo(() => crypto.randomUUID(), [auth.user?.id, enabled, token]);
   return <Session key={identity} enabled={enabled} token={token}>{children}</Session>;
@@ -89,7 +89,7 @@ function Session({ children, enabled, token }: { children: ReactNode; enabled: b
         client.setQueriesData<ProcurementNotificationPage>({ queryKey: root }, page => page ? {
           ...page, items: page.items.filter(row => row.id !== item.id)
         } : page);
-        setReadError("This Procurement alert is no longer available.");
+        setReadError("This alert is no longer available.");
         void client.invalidateQueries({ queryKey: root });
       } else setReadError("Could not open this alert. Please try again.");
       return false;

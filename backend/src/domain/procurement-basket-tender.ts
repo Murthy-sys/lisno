@@ -1,3 +1,4 @@
+import type { ProcurementBiddingBaseReady } from "../contracts/procurement-bidding-base.js";
 import { multiplyMoneyByQuantity } from "./ai-estimator-knowledge-calculation.js";
 import type { MaterialDemandSnapshot } from "./material-demand.js";
 import { createHash } from "node:crypto";
@@ -149,6 +150,7 @@ export type ProcurementBasketAwardWithdrawInput = z.infer<typeof procurementBask
 export type ProcurementBasketAwardDecisionInput = z.infer<typeof procurementBasketAwardDecisionSchema>;
 
 export interface ProcurementBasketBoqLine extends ProcurementBasketBoqLineInput {
+  biddingReference?: ProcurementBiddingBaseReady;
   materialRequirements?: readonly MaterialDemandSnapshot[];
   id: string;
   description: string;

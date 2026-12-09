@@ -17,7 +17,7 @@ import {
 } from "./authorization-contract";
 import { ROUTE_REGISTRY } from "../app/routeRegistry";
 
-const historicalPermissionCodes = PERMISSION_CODES.filter(permission => permission !== "notifications.read" && !permission.startsWith("pmc.") && !permission.startsWith("vendor.payments.") && !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") && !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage");
+const historicalPermissionCodes = PERMISSION_CODES.filter(permission => permission !== "notifications.read" && !permission.startsWith("inspection.tasks.") && !permission.startsWith("pmc.") && !permission.startsWith("vendor.payments.") && !permission.startsWith("estimation.custom_costing.") && !permission.startsWith("design.custom_costing.") && !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage");
 
 const expectedRoles = [
   "super_admin",
@@ -135,13 +135,13 @@ describe("frontend authorization contract", () => {
       "execution"
     ]);
     expect(AUTHORIZATION_POLICY_VERSION).toBe(
-      "2026-12-07.vendor-payment-checks.v1"
+      "2026-12-09.inspection-followup.v1"
     );
   });
 
-  it("publishes all 285 unique permissions in canonical order", () => {
-    expect(PERMISSION_CODES).toHaveLength(285);
-    expect(new Set(PERMISSION_CODES)).toHaveLength(285);
+  it("publishes all 287 unique permissions in canonical order", () => {
+    expect(PERMISSION_CODES).toHaveLength(287);
+    expect(new Set(PERMISSION_CODES)).toHaveLength(287);
     expect(PERMISSION_CODES.slice(8, 12)).toEqual([
       "estimation.custom_costing.read", "estimation.custom_costing.manage",
       "design.custom_costing.read", "design.custom_costing.decide"
@@ -247,11 +247,11 @@ describe("frontend authorization contract", () => {
       .toEqual(materialConfigurationPermissions);
   });
 
-  it("keeps the protected frontend registry at exactly 57 routes", () => {
-    expect(ROUTE_REGISTRY).toHaveLength(57);
+  it("keeps the protected frontend registry at exactly 59 routes", () => {
+    expect(ROUTE_REGISTRY).toHaveLength(59);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).toEqual(
       expect.arrayContaining([
-        "/execution", "/projects/:projectId/execution",
+        "/execution", "/projects/:projectId/execution", "/inspections", "/projects/:projectId/inspections",
         "/project-messages", "/projects/:projectId/messages",
         "/designer/design-plans",
         "/designer/custom-costing",

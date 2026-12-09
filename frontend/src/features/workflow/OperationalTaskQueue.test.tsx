@@ -366,3 +366,14 @@ it.each([undefined, "project-1"])("opens vendor-client scheduled inspections in 
   expect(await screen.findByRole("link", { name: "Record inspection" })).toHaveAttribute("href", "/projects/project-1/execution?tab=quality&inspectionTask=inspection-a");
   expect(screen.queryByRole("button", { name: /Update progress/ })).not.toBeInTheDocument();
 });
+
+
+it("carries exact Main Line and schedule identity into an inspection task link", async () => {
+  server.use(http.get("/api/v1/workflow-tasks", () => HttpResponse.json({ data: [{ ...carpenterTask, id: "inspection-scoped", kind: "scheduled_inspection", completionAuthority: "vendor_client", assigneeRole: "site_manager", title: "Painting inspection", inspection: { dueDate: "2026-12-10", originalDueDate: "2026-12-10", scopeId: "scope-bedroom", scheduleId: "inspection-schedule:scope-bedroom" } }] })));
+  renderWithQuery(<MemoryRouter><OperationalTaskQueue role="site_manager" /></MemoryRouter>);
+  const href = (await screen.findByRole("link", { name: "Record inspection" })).getAttribute("href")!;
+  const query = new URL(href, "http://localhost").searchParams;
+  expect(query.get("inspectionTask")).toBe("inspection-scoped");
+  expect(query.get("inspectionScope")).toBe("scope-bedroom");
+  expect(query.get("inspectionSchedule")).toBe("inspection-schedule:scope-bedroom");
+});

@@ -187,6 +187,20 @@ describe("authorization policy", () => {
       expect(hasPermission(role, permission)).toBe(false);
     }
   });
+
+  it("limits personal inspector operations to assigned PM/Designer permissions", () => {
+    for (const role of ROLE_CODES.filter(role => role !== "super_admin")) {
+      expect(hasPermission(role, "inspection.tasks.read"), role).toBe(role === "site_manager" || role === "designer");
+      expect(hasPermission(role, "inspection.tasks.record"), role).toBe(role === "site_manager" || role === "designer");
+    }
+    expect(hasPermission("designer", "execution.verify")).toBe(false);
+    expect(hasPermission("designer", "pm.quality.manage")).toBe(false);
+    expect(hasPermission("designer", "procurement.lifecycle.inspect")).toBe(false);
+    for (const operation of HUMAN_JWT_OPERATION_LIST.filter(row => row.key.includes("/inspector/"))) {
+      expect(operation.superAdminBehavior).toBe("deny_personal");
+      expect(["inspection.tasks.read", "inspection.tasks.record"]).toContain(operation.permission);
+    }
+  });
   it("contains exactly the six project module codes", () => {
     expect(PROJECT_MODULES).toEqual([
       "projects", "design", "estimation", "procurement", "finance", "execution"
@@ -274,7 +288,7 @@ describe("authorization policy", () => {
           !VENDOR_KPI_PERMISSIONS.includes(permission as never) &&
           !VENDOR_INDUCTION_PERMISSIONS.includes(permission as never) &&
           !permission.startsWith("procurement.lifecycle.") && !permission.startsWith("procurement.payments.") && permission !== "finance.procurement_payments.manage" &&
-          !permission.startsWith("pm.") &&
+          !permission.startsWith("pm.") && !permission.startsWith("inspection.tasks.") &&
           !permission.startsWith("estimation.quotation.") && !permission.startsWith("projects.design_team.") &&
           !PROCUREMENT_FULFILLMENT_PERMISSIONS.includes(permission as never) &&
           !["projects.procurement_identity.manage", "finance.vendor_invoice.manage", "procurement.vendor_city.manage",
@@ -310,8 +324,8 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(285);
-    expect(new Set(PERMISSION_CODES).size).toBe(285);
+    expect(PERMISSION_CODES).toHaveLength(287);
+    expect(new Set(PERMISSION_CODES).size).toBe(287);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
   });
 

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
-import { focusManager, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -13,8 +13,10 @@ vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { role: "pro
 
 import { server } from "../../test/server";
 import { renderWithQuery } from "../../test/render";
+import { ProcurementBasketBaseRateEditor } from "./ProcurementBasketBaseRateEditor";
+import { formatPaise } from "../finance/ProjectFinancePanel";
 import { ProcurementBasketWorkspace } from "./ProcurementBasketWorkspace";
-import { procurementBasketKeys, type BasketEnquiry, type ProcurementBasketDetail, type ProcurementBasketList } from "./procurementBasketApi";
+import { getProcurementBasket, procurementBasketKeys, type BasketEnquiry, type ProcurementBasketDetail, type ProcurementBasketList } from "./procurementBasketApi";
 import { purchaseOrderKeys, type PurchaseOrderModeResolution } from "./purchaseOrderApi";
 import { syncKnowledgeSectionMutation } from "../ai-estimator-knowledge/knowledgeMutationSync";
 import type { PMVendorSuggestion } from "../project-manager/pmEstimateTypes";
@@ -136,11 +138,30 @@ function install(initialEnquiry: BasketEnquiry | null = null) {
   };
 }
 
-async function renderWorkspace(onClient?: (client: QueryClient) => void) {
+// Direct harness preserves reusable editor coverage after its removal from the bidding page.
+function ReusableRateEditor() {
+  const query = useQuery({ queryKey: procurementBasketKeys.detail("project-one", basket.id),
+    queryFn: ({ signal }) => getProcurementBasket("project-one", basket.id, signal) });
+  if (!query.data) return null;
+  return <section aria-label="Reusable rate editor"><ProcurementBasketBaseRateEditor projectId="project-one" basketId={basket.id}
+    estimateSource={query.data.estimateSource} preparationDigest={query.data.preparationDigest}
+    line={query.data.lines[0]!} frozen={query.isFetching} />
+    <output aria-label="Adjusted execution total">{formatPaise(query.data.adjustedCostPaise!)}</output></section>;
+}
+
+async function renderWorkspace(onClient?: (client: QueryClient) => void, withRateEditor = false) {
   function CaptureClient() { const client = useQueryClient(); onClient?.(client); return null; }
-  const rendered = renderWithQuery(<MemoryRouter initialEntries={["/procurement/projects/project-one"]}><CaptureClient /><ProcurementBasketWorkspace projectId="project-one" projectName="Aurora Villa" projectSourceStale={false} currentEstimate={{ estimateId: "estimate-one", estimateVersion: 2 }} /></MemoryRouter>);
+  const rendered = renderWithQuery(<MemoryRouter initialEntries={["/procurement/projects/project-one"]}><CaptureClient /><ProcurementBasketWorkspace projectId="project-one" projectName="Aurora Villa" projectSourceStale={false} currentEstimate={{ estimateId: "estimate-one", estimateVersion: 2 }} />{withRateEditor ? <ReusableRateEditor /> : null}</MemoryRouter>);
   await screen.findByRole("heading", { name: "Main baskets" });
   return rendered;
+}
+
+function biddingReference(rate: number, total: number, quantity = "1") {
+  return { state: "ready" as const, version: 1 as const, mode: "sub_vendor" as const, sourceKind: "configuration" as const,
+    unitRatePaise: rate, totalPaise: total, currency: "INR" as const, quantity, uomCode: "sq-ft",
+    provenance: { sourceLineItemKey: "room-one:paint-one", mainLineId: "main-one", revisionId: "config-revision", revisionDigest: digest,
+      modeDecisionId: executionMode.decision!.id, modeDecisionVersion: executionMode.decision!.version,
+      components: [{ kind: "unit" as const, baseRatePaise: rate }] } };
 }
 
 function installExecutionRate(initialEnquiry: BasketEnquiry | null = null, lineName = "POP false ceiling") {
@@ -156,6 +177,7 @@ function installExecutionRate(initialEnquiry: BasketEnquiry | null = null, lineN
     boqReady: true, standardCost: { totalPaise: totalPaise(), complete: true, provisional: true, pricedLineCount: 1 } });
   const currentDetail = (): ProcurementBasketDetail => ({ ...detail, ...currentBasket(), preparationDigest: currentDigest,
     lines: [{ ...detail.lines[0]!, mainLineName: lineName, approvedQuantity: "1", baseUnitRatePaise: basePaise(),
+      biddingReference: biddingReference(configurationBasePaise, configurationBasePaise),
       projectRate, mode: { ...executionMode, decision: { ...executionMode.decision!, quantity: "1" },
         preview: { ...executionMode.preview!, quantity: "1", baseCostPaise: basePaise(), adjustedCostPaise: totalPaise(),
           sellingPaise: totalPaise(), lowQuantityImpactPaise: totalPaise() - basePaise() } },
@@ -176,6 +198,53 @@ function installExecutionRate(initialEnquiry: BasketEnquiry | null = null, lineN
     })
   );
   return { writes, setConfigurationRate: (paise: number) => { configurationBasePaise = paise; currentDigest = paise.toString(16).padStart(64, "0"); } };
+}
+
+function installAutomaticMode(initial: BasketEnquiry | null = null) {
+  const original = install(initial);
+  let current: ProcurementBasketDetail = { ...detail, lines: [{ ...detail.lines[0]!, mode: executionMode,
+    biddingReference: biddingReference(7_000, 14_000, "2") }] };
+  let enquiry = initial;
+  let release: (() => void) | null = null;
+  let hold: Promise<void> | null = null;
+  let failRefresh = false;
+  let failSave = false;
+  let saveApplied = false;
+  const previews: unknown[] = []; const saves: unknown[] = [];
+  server.use(
+    http.get("/api/v1/procurement/projects/project-one/baskets", () => HttpResponse.json({ data: groupedList([basket], [15_000], "sub_vendor") })),
+    http.get("/api/v1/procurement/projects/project-one/baskets/basket-painting", () => failRefresh && saveApplied
+      ? HttpResponse.json({ error: { message: "Pricing temporarily unavailable", code: "TEMPORARY" } }, { status: 503 })
+      : HttpResponse.json({ data: current })),
+    http.get("/api/v1/procurement/projects/project-one/baskets/basket-painting/enquiries", () => HttpResponse.json({ data: enquiry ? [enquiry] : [] })),
+    http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
+      const body = await request.json() as { mode: "in_house" | "sub_vendor" }; previews.push(body);
+      return HttpResponse.json({ data: { projectId: "project-one", estimateSource: source, sourceLineItemKey: "room-one:paint-one",
+        decisionVersion: 1, revision: executionMode.revision, uom: executionMode.uom,
+        preview: { ...executionMode.preview, mode: body.mode }, scopes: [], issues: [] } });
+    }),
+    http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+      const body = await request.json() as { mode: "in_house" | "sub_vendor" }; saves.push(body);
+      if (hold) await hold;
+      if (failSave) return HttpResponse.json({ error: { message: "Mode changed by another user", code: "VERSION_CONFLICT" } }, { status: 409 });
+      const decision = { ...executionMode.decision!, mode: body.mode, version: 2 };
+      current = { ...current, preparationDigest: "c".repeat(64), lines: [{ ...current.lines[0]!,
+        mode: { ...executionMode, decision, preview: { ...executionMode.preview!, mode: body.mode } },
+        biddingReference: { ...biddingReference(11_000, 22_000, "2"), mode: body.mode,
+          provenance: { ...biddingReference(11_000, 22_000, "2").provenance, modeDecisionVersion: 2,
+            components: [{ kind: "labour", baseRatePaise: 4_000 }, { kind: "material", baseRatePaise: 7_000 }] } } }] };
+      saveApplied = true;
+      return HttpResponse.json({ data: decision });
+    })
+  );
+  return { ...original, previews, saves,
+    holdSave: () => { hold = new Promise<void>(resolve => { release = resolve; }); },
+    releaseSave: () => release?.(), failRefresh: (value: boolean) => { failRefresh = value; },
+    failSave: () => { failSave = true; },
+    missingDefault: () => { current = { ...current, lines: [{ ...current.lines[0]!, biddingReference: {
+      state: "unavailable", code: "DEFAULT_BASE_MISSING", message: "Default Material base cost is missing." } }] }; },
+    changeEnquiry: () => { enquiry = { ...draftEnquiry, version: 2 }; }
+  };
 }
 
 describe("Procurement basket workspace", () => {
@@ -269,9 +338,8 @@ describe("Procurement basket workspace", () => {
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     const row = within(table).getByRole("rowheader", { name: /^False Ceiling Painting in Royal Emulsion Execution source: Sub-vendor/ }).closest("tr")!;
-    expect(within(table).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Base amount", "Total"]);
-    expect(within(row).getByText("₹75.00")).toBeVisible();
-    expect(within(row).getByText("₹82.50")).toBeVisible();
+    expect(within(table).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Bidding base per unit", "Bidding reference total"]);
+    expect(within(row).getAllByText("₹75.00")[0]!).toBeVisible();
 
     setConfigurationRate(8_000);
     await act(async () => {
@@ -282,18 +350,16 @@ describe("Procurement basket workspace", () => {
         createdAt: "2026-10-05T00:00:00Z", updatedAt: "2026-10-05T00:00:00Z"
       });
     });
-    await waitFor(() => expect(within(row).getByText("₹80.00")).toBeVisible());
-    expect(within(row).getByText("₹88.00")).toBeVisible();
-    expect(screen.getByText("₹88.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+    await waitFor(() => expect(within(row).getAllByText("₹80.00")[0]!).toBeVisible());
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
     expect(screen.queryByText(/revision no longer matches|activation differs/u)).not.toBeInTheDocument();
 
     setConfigurationRate(9_000);
     try {
       act(() => focusManager.setFocused(false));
       act(() => focusManager.setFocused(true));
-      await waitFor(() => expect(within(row).getByText("₹90.00")).toBeVisible());
-      expect(within(row).getByText("₹99.00")).toBeVisible();
-      expect(screen.getByText("₹99.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+      await waitFor(() => expect(within(row).getAllByText("₹90.00")[0]!).toBeVisible());
+      expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Projects" }));
       expect(within(await screen.findByRole("button", { name: /Open Painting in /i })).getByText("₹99.00")).toBeVisible();
     } finally {
@@ -314,13 +380,12 @@ describe("Procurement basket workspace", () => {
     try {
       render(<QueryClientProvider client={client}><MemoryRouter><ProjectReturn /></MemoryRouter></QueryClientProvider>);
       await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
-      expect(await screen.findByText("₹75.00")).toBeVisible();
+      expect((await screen.findAllByText("₹75.00"))[0]).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Leave project" }));
       setConfigurationRate(8_500);
       await user.click(screen.getByRole("button", { name: "Return to project" }));
       const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
-      await waitFor(() => expect(within(table).getByText("₹85.00")).toBeVisible());
-      expect(within(table).getByText("₹93.50")).toBeVisible();
+      await waitFor(() => expect(within(table).getAllByText("₹85.00")[0]!).toBeVisible());
       await user.click(screen.getByRole("button", { name: "Projects" }));
       expect(within(await screen.findByRole("button", { name: /Open Painting in /i })).getByText("₹93.50")).toBeVisible();
     } finally {
@@ -348,15 +413,17 @@ describe("Procurement basket workspace", () => {
     const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     expect(within(table).getByText(issue.message)).toBeVisible();
     expect(within(table).getAllByText("Unavailable")).toHaveLength(2);
-    expect(screen.getByText("Incomplete", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Review mode for False Ceiling Painting/u })).toBeDisabled();
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
   });
-  it("shows the read-only Designer base for Custom lines and allows editing a Standard line", async () => {
+  it("shows Designer bases and removes execution-cost editing for Custom and Standard lines", async () => {
     access.manageBaseRate = true;
     install();
     const standard = { ...detail.lines[0]!, mode: executionMode };
     const custom = { ...standard, sourceLineItemKey: "room-one:custom-one", mainLineName: "Custom ceiling",
       customizationType: "custom" as const, baseUnitRatePaise: 200_000,
+      biddingReference: { ...biddingReference(200_000, 400_000, "2"), sourceKind: "designer_approved_base" as const },
       mode: { ...executionMode, decision: { ...executionMode.decision!, sourceLineItemKey: "room-one:custom-one" },
         preview: { ...executionMode.preview!, baseCostPaise: 400_000, adjustedCostPaise: 440_000 } } };
     const missing = { ...custom, sourceLineItemKey: "room-one:custom-two", mainLineName: "Custom panel", baseUnitRatePaise: null,
@@ -375,17 +442,17 @@ describe("Procurement basket workspace", () => {
     const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     const customRow = within(table).getByRole("rowheader", { name: /^Custom ceiling Custom/u }).closest("tr")!;
     const missingRow = within(table).getByRole("rowheader", { name: /^Custom panel Custom/u }).closest("tr")!;
-    expect(within(customRow).getByRole("cell", { name: "₹2,000.00 Designer-approved" })).toBeVisible();
-    expect(within(customRow).getByText("₹4,400.00")).toBeVisible();
+    expect(within(customRow).getByRole("cell", { name: "₹2,000.00" })).toBeVisible();
+    expect(within(customRow).getByText("₹4,000.00")).toBeVisible();
     expect(within(customRow).queryByRole("button", { name: /Edit base amount/iu })).not.toBeInTheDocument();
     expect(within(missingRow).getAllByRole("cell", { name: "Unavailable" })).toHaveLength(2);
     expect(within(missingRow).getByText("Designer cost approval is unavailable.")).toBeVisible();
     expect(within(missingRow).queryByText("Designer-approved")).not.toBeInTheDocument();
     expect(within(missingRow).queryByRole("button", { name: /Edit base amount/iu })).not.toBeInTheDocument();
-    const edit = await within(table).findByRole("button", { name: "Edit base amount for Primer coat" });
-    edit.focus();
-    await user.keyboard("{Enter}");
-    expect(within(table).getByRole("textbox", { name: "Base amount for Primer coat (₹/sq-ft)" })).toHaveFocus();
+    expect(within(table).queryByRole("button", { name: /Edit base amount/ })).not.toBeInTheDocument();
+    expect(within(table).queryByText("Project-only execution cost")).not.toBeInTheDocument();
+    expect(within(table).queryByText(/Adjusted execution total/)).not.toBeInTheDocument();
+    expect(within(table).getAllByRole("radio", { name: "Sub-vendor" })).toHaveLength(3);
   });
 
   it("saves, updates, and clears a project Base amount with server-refreshed totals", async () => {
@@ -393,15 +460,15 @@ describe("Procurement basket workspace", () => {
     const { writes } = installExecutionRate();
     let client!: QueryClient;
     const user = userEvent.setup();
-    await renderWorkspace((current) => { client = current; });
+    await renderWorkspace((current) => { client = current; }, true);
     const card = await screen.findByRole("button", { name: /Open Painting in /i });
     expect(within(card).getByText("₹82.50")).toBeVisible();
     await user.click(card);
     const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
-    expect(within(table).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Base amount", "Total"]);
-    const row = within(table).getByRole("rowheader", { name: /^POP false ceiling Execution source: Sub-vendor/ }).closest("tr")!;
-    expect(within(row).getByText("₹75.00")).toBeVisible();
-    expect(within(row).getByText("₹82.50")).toBeVisible();
+    expect(within(table).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Bidding base per unit", "Bidding reference total"]);
+    const row = await screen.findByRole("region", { name: "Reusable rate editor" });
+    expect(within(row).getAllByText("₹75.00")[0]!).toBeVisible();
+    expect(within(row).getAllByText("₹82.50")[0]!).toBeVisible();
     const invalidate = vi.spyOn(client, "invalidateQueries");
     await user.click(within(row).getByRole("button", { name: "Edit base amount for POP false ceiling" }));
     const input = within(row).getByRole("textbox", { name: "Base amount for POP false ceiling (₹/sq-ft)" });
@@ -409,9 +476,9 @@ describe("Procurement basket workspace", () => {
     await user.clear(input);
     await user.type(input, "80.00");
     await user.click(within(row).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(within(row).getByText("₹80.00")).toBeVisible());
-    expect(within(row).getByText("₹88.00")).toBeVisible();
-    expect(screen.getByText("₹88.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+    await waitFor(() => expect(within(row).getAllByText("₹80.00")[0]!).toBeVisible());
+    expect(within(row).getAllByText("₹88.00")[0]!).toBeVisible();
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
     expect(writes[0]).toMatchObject({ sourceLineItemKey: "room-one:paint-one", baseRatePaise: 8_000,
       expectedVersion: 0, expectedEstimateSource: source, expectedPreparationDigest: basketDigest });
     expect(writes[0]).toHaveProperty("idempotencyKey");
@@ -426,12 +493,12 @@ describe("Procurement basket workspace", () => {
     await user.clear(within(row).getByRole("textbox", { name: /Base amount for POP false ceiling/u }));
     await user.type(within(row).getByRole("textbox", { name: /Base amount for POP false ceiling/u }), "85");
     await user.click(within(row).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(within(row).getByText("₹85.00")).toBeVisible());
+    await waitFor(() => expect(within(row).getAllByText("₹85.00")[0]!).toBeVisible());
     expect(writes[1]).toMatchObject({ baseRatePaise: 8_500, expectedVersion: 1 });
     await user.click(within(row).getByRole("button", { name: "Edit base amount for POP false ceiling" }));
     await user.click(within(row).getByRole("button", { name: "Use Configuration price for POP false ceiling" }));
-    await waitFor(() => expect(within(row).getByText("₹75.00")).toBeVisible());
-    expect(within(row).getByText("₹82.50")).toBeVisible();
+    await waitFor(() => expect(within(row).getAllByText("₹75.00")[0]!).toBeVisible());
+    expect(within(row).getAllByText("₹82.50")[0]!).toBeVisible();
     expect(writes[2]).toMatchObject({ baseRatePaise: null, expectedVersion: 2 });
     await user.click(screen.getByRole("button", { name: "Projects" }));
     expect(within(await screen.findByRole("button", { name: /Open Painting in /i })).getByText("₹82.50")).toBeVisible();
@@ -440,9 +507,9 @@ describe("Procurement basket workspace", () => {
   it("validates nonnegative paise precision and permits a zero project amount", async () => {
     access.manageBaseRate = true;
     const { writes } = installExecutionRate();
-    const user = userEvent.setup(); await renderWorkspace();
+    const user = userEvent.setup(); await renderWorkspace(undefined, true);
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
-    const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
+    const table = await screen.findByRole("region", { name: "Reusable rate editor" });
     await user.click(within(table).getByRole("button", { name: "Edit base amount for POP false ceiling" }));
     const input = within(table).getByRole("textbox", { name: /Base amount for POP false ceiling/u });
     for (const amount of ["-1", "1.234", "90000000000.01", ""]) {
@@ -465,46 +532,51 @@ describe("Procurement basket workspace", () => {
     installExecutionRate();
     server.use(http.put("/api/v1/procurement/projects/project-one/baskets/basket-painting/base-rate", () =>
       HttpResponse.json({ error: { code: "PROJECT_RATE_VERSION_CONFLICT", message: "The project rate changed. Refresh the basket." } }, { status: 409 })));
-    const user = userEvent.setup(); await renderWorkspace();
+    const user = userEvent.setup(); await renderWorkspace(undefined, true);
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
-    const table = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
+    const table = await screen.findByRole("region", { name: "Reusable rate editor" });
     await user.click(within(table).getByRole("button", { name: "Edit base amount for POP false ceiling" }));
     const input = within(table).getByRole("textbox", { name: /Base amount for POP false ceiling/u });
     await user.clear(input);
     await user.type(input, "80");
     await user.click(within(table).getByRole("button", { name: "Save" }));
     expect(await within(table).findByRole("alert")).toHaveTextContent("The project rate changed. Refresh the basket.");
-    expect(within(table).getByText("₹82.50")).toBeVisible();
+    expect(within(table).getAllByText("₹82.50")[0]!).toBeVisible();
     await user.click(within(table).getByRole("button", { name: "Cancel" }));
-    expect(within(table).getByText("₹75.00")).toBeVisible();
+    expect(within(table).getAllByText("₹75.00")[0]!).toBeVisible();
     expect(within(table).getByRole("button", { name: "Edit base amount for POP false ceiling" })).toHaveFocus();
   });
 
-  it("hides project price editing without permission or after award approval starts", async () => {
+  it("keeps execution controls locked without permission and hides project price editing", async () => {
     access.manageBaseRate = false;
     installExecutionRate();
     const user = userEvent.setup(); await renderWorkspace();
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     expect(await screen.findByRole("table", { name: "Included approved source lines for Painting" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Edit base amount for POP false ceiling" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
   });
 
-  it("locks project price editing while an award is pending", async () => {
+  it("keeps execution controls locked while an award is pending", async () => {
     access.manageBaseRate = true;
     installExecutionRate({ ...draftEnquiry, status: "award_pending" });
     const user = userEvent.setup(); await renderWorkspace();
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     expect(await screen.findByRole("table", { name: "Included approved source lines for Painting" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Edit base amount for POP false ceiling" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
   });
 
-  it("keeps project price editing available for a sent BOQ revision", async () => {
+  it("keeps execution controls available for a sent BOQ revision without exposing project costs", async () => {
     access.manageBaseRate = true;
     installExecutionRate({ ...draftEnquiry, status: "sent", boqRevisionId: "revision-one", boqRevision: 1, boqDigest: digest });
     const user = userEvent.setup(); await renderWorkspace();
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     expect(await screen.findByText("Revise sent BOQ", { selector: "summary" })).toBeVisible();
-    expect(await screen.findByRole("button", { name: "Edit base amount for POP false ceiling" })).toBeEnabled();
+    expect(await screen.findByRole("radio", { name: "In-house" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Edit base amount/ })).not.toBeInTheDocument();
   });
 
   it("keeps frozen bid responses visible but read-only after a base rate save", async () => {
@@ -522,7 +594,7 @@ describe("Procurement basket workspace", () => {
           comparisonScoreBps: 9_300, eligible: true, blockers: [], recommended: true, priorityRank: 1, bidRevision: 1, lines: [] }],
         bidHistory: [], bidHistoryHasMore: false, counteroffers: [], counteroffersHasMore: false } })));
     let client!: QueryClient;
-    const user = userEvent.setup(); await renderWorkspace((current) => { client = current; });
+    const user = userEvent.setup(); await renderWorkspace((current) => { client = current; }, true);
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     await user.click(await screen.findByText("Invitation status and WhatsApp", { selector: "summary" }));
     expect(await screen.findByRole("button", { name: "Resend invitation to Sharma Interiors" })).toBeVisible();
@@ -571,7 +643,8 @@ describe("Procurement basket workspace", () => {
         estimateSource: { ...source, estimateVersion: 1 } }] })));
     const user = userEvent.setup(); await renderWorkspace();
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
-    expect(await screen.findByRole("button", { name: "Edit base amount for POP false ceiling" })).toBeEnabled();
+    expect(await screen.findByRole("radio", { name: "In-house" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Edit base amount/ })).not.toBeInTheDocument();
   });
 
   it.each(["award_pending", "issued"] as const)("locks only carried source lines after final-source reconciliation of an older %s enquiry", async status => {
@@ -600,13 +673,15 @@ describe("Procurement basket workspace", () => {
     );
     const user = userEvent.setup(); await renderWorkspace();
     await user.click(await screen.findByRole("button", { name: "Open Painting in Sub-vendor" }));
-    const modeAction = await screen.findByRole("button", { name: "Review mode for POP false ceiling" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Review mode for New ceiling line" })).toBeEnabled());
+    const lockedModes = await screen.findByRole("group", { name: "Execution source for POP false ceiling" });
+    const newModes = await screen.findByRole("group", { name: "Execution source for New ceiling line" });
+    await waitFor(() => expect(within(newModes).getByRole("radio", { name: "In-house" })).toBeEnabled());
+    const modeAction = within(lockedModes).getByRole("radio", { name: "In-house" });
     expect(modeAction).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Edit base amount for POP false ceiling" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit base amount for New ceiling line" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Edit base amount for New ceiling line" })).not.toBeInTheDocument();
     await user.click(modeAction);
-    expect(screen.queryByRole("radio", { name: "Sub-vendor" })).not.toBeInTheDocument();
+    expect(within(lockedModes).getByRole("radio", { name: "Sub-vendor" })).toBeChecked();
     expect(writes).toEqual([]);
   });
 
@@ -625,7 +700,7 @@ describe("Procurement basket workspace", () => {
     await user.click((await screen.findAllByRole("button", { name: /Open Painting in /i }))[0]!);
     const scope = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     const row = within(scope).getByRole("rowheader", { name: /Primer coat/u }).closest("tr")!;
-    expect(within(row).getByText("Unavailable")).toBeVisible();
+    expect(within(row).getAllByRole("cell", { name: "Unavailable" })).toHaveLength(resolution.executionPolicy?.intent === "execution" ? 2 : 1);
     expect(within(row).queryByText("₹150.00")).not.toBeInTheDocument();
     await user.click(await screen.findByRole("checkbox", { name: /Sharma Interiors/u }));
     const send = screen.getByRole("button", { name: "Send bid invitations" });
@@ -658,11 +733,10 @@ describe("Procurement basket workspace", () => {
     expect(within(card).getByText("Incomplete")).toBeVisible();
     await user.click(card);
     const scope = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
-    expect(within(scope).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Base amount", "Total"]);
+    expect(within(scope).getAllByRole("columnheader").map((heading) => heading.textContent)).toEqual(["Item / description", "Unit", "Qty", "Bidding base per unit", "Bidding reference total"]);
     expect(within(scope).getByText("Execution selection pending")).toBeVisible();
-    expect(within(scope).getByText("Unavailable")).toBeVisible();
+    expect(within(scope).getAllByRole("cell", { name: "Unavailable" })).toHaveLength(2);
     expect(within(scope).queryByText("₹150.00")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Choose mode for Primer coat" }));
     expect(screen.getByRole("radio", { name: "Sub-vendor" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "In-house" })).not.toBeChecked();
     await user.click(await screen.findByRole("checkbox", { name: /Sharma Interiors/u }));
@@ -725,9 +799,9 @@ describe("Procurement basket workspace", () => {
     expect(within(scope).getAllByText("Unavailable")).toHaveLength(2);
     expect(within(scope).getByText("Pinned Sub-vendor scope is missing.")).toBeVisible();
     expect(screen.getAllByText("Pinned Sub-vendor scope is missing.")).toHaveLength(1);
-    expect(screen.getByText("Incomplete", { selector: ".procurement-basket__scope-summary dd" })).toBeVisible();
-    expect(screen.getByText("Incomplete", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Review mode for Primer coat" })).toBeDisabled();
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-summary dd" })).toBeVisible();
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
     await user.click(await screen.findByRole("checkbox", { name: /Sharma Interiors/u }));
     await user.click(screen.getByRole("checkbox", { name: /Decor Masters/u }));
     const send = screen.getByRole("button", { name: "Send bid invitations" });
@@ -798,8 +872,8 @@ describe("Procurement basket workspace", () => {
     await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
     const scope = await screen.findByRole("table", { name: "Included approved source lines for Painting" });
     const row = within(scope).getByRole("rowheader", { name: /Primer coat/u }).closest("tr")!;
-    expect(within(row).getByText("₹70.00")).toBeVisible();
-    expect(within(row).getByText("Unavailable")).toBeVisible();
+    expect(within(row).queryByRole("cell", { name: "₹70.00" })).not.toBeInTheDocument();
+    expect(within(row).getAllByRole("cell", { name: "Unavailable" })).toHaveLength(2);
     expect(within(row).queryByText("₹150.00")).not.toBeInTheDocument();
     expect(within(row).getByText(mismatch.message)).toBeVisible();
     expect(screen.getByRole("button", { name: "Review mode for Primer coat" })).toBeDisabled();
@@ -1527,4 +1601,99 @@ describe("Procurement basket workspace", () => {
     expect(screen.getByRole("button", { name: "Download work order PDF" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Prepare WhatsApp work order" })).not.toBeInTheDocument();
   });
+  it.each(["new", "untouched"] as const)("automatically saves a radio, pauses stale prices and refreshes the %s BOQ without losing vendors", async (kind) => {
+    access.manageBaseRate = true;
+    const flow = installAutomaticMode(kind === "untouched" ? draftEnquiry : null);
+    flow.holdSave();
+    const user = userEvent.setup(); await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
+    const vendor = await screen.findByRole("checkbox", { name: /Sharma Interiors/u });
+    await user.click(vendor);
+    const inHouse = screen.getByRole("radio", { name: "In-house" });
+    await waitFor(() => expect(inHouse).toBeEnabled());
+    expect(screen.getByRole("cell", { name: "₹70.00" })).toBeVisible();
+    await user.click(inHouse);
+    await waitFor(() => expect(flow.saves).toHaveLength(1));
+    expect(inHouse).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send bid invitations" })).toBeDisabled();
+    expect(screen.getAllByRole("cell", { name: "Updating…" })).toHaveLength(2);
+    expect(screen.queryByRole("cell", { name: "₹70.00" })).not.toBeInTheDocument();
+    flow.releaseSave();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send bid invitations" })).toBeEnabled());
+    expect(inHouse).toBeChecked();
+    expect(screen.getByRole("cell", { name: "₹110.00" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "₹220.00" })).toBeVisible();
+    expect(screen.getByText("₹300.00", { selector: ".procurement-basket__scope-total strong" })).toBeVisible();
+    expect(vendor).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Load current BOQ" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Preview calculation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save mode" })).not.toBeInTheDocument();
+    expect(flow.creations).toHaveLength(0); expect(flow.updates).toHaveLength(0); expect(flow.dispatches).toHaveLength(0);
+  });
+
+  it.each(["edited", "concurrent"] as const)("retains BOQ conflict protection for %s enquiries after an automatic mode change", async (kind) => {
+    access.manageBaseRate = true;
+    const initial = kind === "edited" ? { ...draftEnquiry, lines: [{ ...draftEnquiry.lines[0]!, deliveryLocation: "Special site entrance" }] } : draftEnquiry;
+    const flow = installAutomaticMode(initial); flow.holdSave();
+    const user = userEvent.setup(); await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
+    const inHouse = await screen.findByRole("radio", { name: "In-house" });
+    await waitFor(() => expect(inHouse).toBeEnabled());
+    await user.click(inHouse);
+    await waitFor(() => expect(flow.saves).toHaveLength(1));
+    if (kind === "concurrent") flow.changeEnquiry();
+    flow.releaseSave();
+    await waitFor(() => expect(inHouse).toBeEnabled());
+    expect(await screen.findByRole("button", { name: "Load current BOQ" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send bid invitations" })).toBeDisabled();
+    expect(flow.updates).toHaveLength(0); expect(flow.dispatches).toHaveLength(0);
+  });
+
+  it("keeps invitations blocked after a saved mode until a failed price refresh is retried", async () => {
+    access.manageBaseRate = true;
+    const flow = installAutomaticMode(); flow.failRefresh(true);
+    const user = userEvent.setup(); await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
+    await user.click(await screen.findByRole("checkbox", { name: /Sharma Interiors/u }));
+    const inHouse = screen.getByRole("radio", { name: "In-house" });
+    await waitFor(() => expect(inHouse).toBeEnabled());
+    await user.click(inHouse);
+    const retry = await screen.findByRole("button", { name: "Refresh current pricing" });
+    expect(screen.getByRole("button", { name: "Send bid invitations" })).toBeDisabled();
+    expect(screen.getAllByRole("cell", { name: "Updating…" })).toHaveLength(2);
+    flow.failRefresh(false);
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send bid invitations" })).toBeEnabled());
+    expect(flow.saves).toHaveLength(1);
+    expect(screen.getByRole("cell", { name: "₹110.00" })).toBeVisible();
+  });
+
+  it("restores the saved choice and price after a rejected automatic mode save", async () => {
+    access.manageBaseRate = true;
+    const flow = installAutomaticMode(); flow.failSave();
+    const user = userEvent.setup(); await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
+    const inHouse = await screen.findByRole("radio", { name: "In-house" });
+    await waitFor(() => expect(inHouse).toBeEnabled());
+    await user.click(inHouse);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Mode changed by another user");
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeChecked();
+    expect(screen.getByRole("cell", { name: "₹70.00" })).toBeVisible();
+    expect(flow.dispatches).toHaveLength(0);
+  });
+
+  it("blocks new invitations when ordinary mode pricing is ready but Default bidding costs are unavailable", async () => {
+    access.manageBaseRate = true;
+    const flow = installAutomaticMode(); flow.missingDefault();
+    const user = userEvent.setup(); await renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Open Painting in /i }));
+    await user.click(await screen.findByRole("checkbox", { name: /Sharma Interiors/u }));
+    const send = screen.getByRole("button", { name: "Send bid invitations" });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription("Primer coat: Default Material base cost is missing.");
+    expect(screen.getAllByRole("cell", { name: "Unavailable" })).toHaveLength(2);
+    expect(flow.dispatches).toHaveLength(0);
+  });
+
 });

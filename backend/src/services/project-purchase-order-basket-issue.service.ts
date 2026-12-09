@@ -5,7 +5,7 @@ import { assertDesignRequirementsPoAllowed } from "./design-requirements.service
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
 import { assertProjectWorkOrderIssueEligible } from "./project-work-order-eligibility.service.js";
 import { fenceAndRequireWorkOrderVendorInduction } from "./vendor-induction-read.js";
-import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
+import { inspectionIssuedSource, startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { activateCollaborativeProjectWorkflow } from "./project-workflow.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
@@ -275,7 +275,7 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           createdById: actor.id, updatedById: actor.id, createdAt: timestamp, updatedAt: timestamp });
         await order.validate();
         await ProjectPurchaseOrderModel.collection.insertOne(order.toObject(), { session });
-        await startProcurementInspectionSchedule(projectId, timestamp, session);
+        await startProcurementInspectionSchedule(projectId, timestamp, session, inspectionIssuedSource(source, approvedLines));
         await input.onApproved({ actorId: actor.id, approvedRevisionId: revisionId, occurredAt: timestamp, orderId, projectId, vendorId: candidate.vendorId, revision: 1, lines: approvedLines }, session);
         const issued = await ProcurementBasketAwardModel.updateOne({ _id: awardId, version: fields.expectedVersion,
           status: "ready_to_issue", currentProposalRevisionId: proposal._id }, {

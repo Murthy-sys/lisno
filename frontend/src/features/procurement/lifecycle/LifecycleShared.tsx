@@ -1,3 +1,4 @@
+import { useMainLineDraft } from "../ProcurementMainLineContext";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -6,7 +7,7 @@ import { Button } from "../../../components/ui/Button";
 import { refreshProcurementLifecycle } from "../procurementLifecycleQueries";
 import { lifecycleApi, lifecycleKeys, materialVerificationApi, type LifecycleAudience, type LifecycleBlocker, type LifecycleEvidence, type LifecycleHistory, type LifecycleTab } from "./lifecycleApi";
 
-export interface LifecyclePanelProps { projectId: string; actorId: string; audience?: LifecycleAudience; disabled?: boolean; }
+export interface LifecyclePanelProps { projectId: string; actorId: string; audience?: LifecycleAudience; disabled?: boolean; scopeId?: string; scheduleId?: string; taskId?: string; }
 export const lifecycleLabel = (value: string) => value.replaceAll("_", " ").replace(/^./u, text => text.toUpperCase());
 export const lifecycleDate = (value: string | null, timezone?: string) => value ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", ...(timezone ? { timeZone: timezone } : {}) }).format(new Date(value)) : "Not recorded";
 export const lifecycleError = (error: unknown) => error instanceof Error ? error.message : "The request could not be completed. Please try again.";
@@ -16,7 +17,14 @@ export const localInputDate = (iso: string) => { const date = new Date(iso); ret
 export function isoInputDate(input: string) { const value = new Date(input); if (!Number.isFinite(value.getTime())) throw new Error("Enter a valid date and time."); return value.toISOString(); }
 
 export function useLifecycleQuery<T>(props: LifecyclePanelProps, view: string, load: () => Promise<T>, query: unknown = {}) {
-  return useQuery({ queryKey: lifecycleKeys.view(props.actorId, props.projectId, props.audience ?? "procurement", view, query), queryFn: load,
+  return useQuery({ queryKey: lifecycleKeys.view(props.actorId, props.projectId, props.audience ?? "procurement", view, props.scopeId ? { scopeId: props.scopeId, query } : query), queryFn: async () => {
+      const value = await load();
+      if (props.scopeId && view !== "summary") {
+        const scope = value && typeof value === "object" && "scope" in value ? (value as { scope?: { id?: string } }).scope : undefined;
+        if (scope?.id !== props.scopeId) throw new Error("The returned records do not match this Main Line. Refresh to load the correct item.");
+      }
+      return value;
+    },
     enabled: Boolean(props.actorId && props.projectId), refetchOnWindowFocus: true, retry: (count, error) => !lifecycleDenied(error) && count < 1 });
 }
 export function useLifecycleWrite<T>(work: (value: Record<string, unknown>) => Promise<T>, onSaved?: (value: T) => void) {
@@ -27,7 +35,14 @@ export function useLifecycleWrite<T>(work: (value: Record<string, unknown>) => P
     return work({ ...value, idempotencyKey: key });
   }, onSuccess: async data => { await refreshProcurementLifecycle(client); onSaved?.(data); },
   onError: async error => { if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) await refreshProcurementLifecycle(client); } });
+  useMainLineDraft(false, mutation.isPending);
   return mutation;
+}
+export function useLifecycleDraft(value: unknown, saved = false) {
+  const serialized = JSON.stringify(value); const initial = useRef(serialized); const wasSaved = useRef(false);
+  if (saved && !wasSaved.current) initial.current = serialized;
+  wasSaved.current = saved;
+  useMainLineDraft(serialized !== initial.current);
 }
 export function ReadState<T>({ query, children }: { query: UseQueryResult<T, Error>; children: (data: T, stale: boolean) => ReactNode }) {
   if (lifecycleDenied(query.error)) return <p role="alert" className="lc-message">This project information is no longer available to your account.</p>;
@@ -67,21 +82,23 @@ export function TargetRecord({ id, children, className = "", as: Element = "arti
 }
 export function ReasonAction({ label, disabled, onSubmit, pending, error, children }: { label: string; disabled?: boolean; onSubmit: (reason: string) => void; pending: boolean; error: unknown; children?: ReactNode }) {
   const [reason, setReason] = useState("");
+  useMainLineDraft(Boolean(reason), pending);
   return <form className="lc-form" onSubmit={event => { event.preventDefault(); onSubmit(reason); }}><fieldset disabled={disabled || pending}><legend>{label}</legend>{children}<label>Reason or declaration<textarea required minLength={3} maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label><Button type="submit" busy={pending}>{label}</Button></fieldset><MutationNotice error={error} /></form>;
 }
-export function EvidenceField({ projectId, audience = "procurement", entityId, purpose, value, onChange, disabled, existingNames, label = "Evidence files", onUploadingChange, inspectionPresentation = false }: LifecyclePanelProps & { inspectionPresentation?: boolean; entityId: string; purpose: LifecycleEvidence["purpose"]; value: string[]; onChange: (ids: string[]) => void; existingNames?: Record<string, string>; label?: string; onUploadingChange?: (uploading: boolean) => void }) {
+export function EvidenceField({ projectId, scopeId, scheduleId, taskId, audience = "procurement", entityId, purpose, value, onChange, disabled, existingNames, label = "Evidence files", onUploadingChange, inspectionPresentation = false }: LifecyclePanelProps & { inspectionPresentation?: boolean; entityId: string; purpose: LifecycleEvidence["purpose"]; value: string[]; onChange: (ids: string[]) => void; existingNames?: Record<string, string>; label?: string; onUploadingChange?: (uploading: boolean) => void }) {
   const inputId = useId(); const uploadLock = useRef(false);
   const [files, setFiles] = useState<LifecycleEvidence[]>([]); const [progress, setProgress] = useState(0); const input = useRef<HTMLInputElement>(null);
   const upload = useMutation({ mutationFn: (selection: File[]) => purpose === "material_verification"
-    ? materialVerificationApi(projectId).upload(entityId, selection, setProgress)
-    : lifecycleApi(projectId, audience).upload(entityId, purpose, selection, setProgress), onSuccess: records => {
+    ? materialVerificationApi(projectId, scopeId).upload(entityId, selection, setProgress)
+    : lifecycleApi(projectId, audience, scopeId).upload(entityId, purpose, selection, setProgress, { scheduleId, taskId }), onSuccess: records => {
     setFiles(current => [...current, ...records]); onChange([...new Set([...value, ...records.map(record => record.id)])]); if (input.current) input.current.value = "";
   }, onSettled: () => { uploadLock.current = false; onUploadingChange?.(false); } });
   const download = useMutation({ mutationFn: async (id: string) => {
     const result = await (purpose === "material_verification"
-      ? materialVerificationApi(projectId).evidence(entityId, id)
+      ? materialVerificationApi(projectId, scopeId).evidence(entityId, id)
       : lifecycleApi(projectId, audience).evidence(id)); const url = URL.createObjectURL(result.blob); const link = document.createElement("a"); link.href = url; link.download = result.filename ?? "Procurement evidence"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   } });
+  useMainLineDraft(false, upload.isPending);
   const uploadSelection = (selection: File[]) => {
     if (!selection.length || disabled || uploadLock.current || upload.isPending) return;
     uploadLock.current = true; setProgress(0); onUploadingChange?.(true); upload.mutate(selection);

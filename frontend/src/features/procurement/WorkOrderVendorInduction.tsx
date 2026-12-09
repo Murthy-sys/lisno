@@ -1,3 +1,4 @@
+import { useProcurementMainLine } from "./ProcurementMainLineContext";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { VendorInductionStaffDetail } from "../../../../shared/knowledge/vendorInduction";
@@ -107,19 +108,36 @@ function inductionLabel(detail: VendorInductionStaffDetail): string {
 }
 
 export function ProjectVendorInduction({ projectId, actorId }: { projectId: string; actorId: string }) {
-  const { canRead, basePath } = useVendorInductionDestination();
+  const context = useProcurementMainLine();
   const selection = useContext(BiddingInductionContext)?.selection;
+  if (context) {
+    if (!context.selected) return <p>Select a Main Line item to view its linked vendor induction.</p>;
+    if (context.stale) return <p role="status">Refreshing vendor links for this Main Line…</p>;
+    const linked = context.summary?.source.items.filter(item => item.scopeId === context.selected!.id) ?? [];
+    const vendorIds = [...new Set(linked.map(item => item.vendorId))];
+    if (!vendorIds.length) return <p>No issued vendor order is linked to this Main Line item yet.</p>;
+    return <div>{vendorIds.map(vendorId => {
+      const items = linked.filter(item => item.vendorId === vendorId);
+      const orders = context.summary?.source.orders.filter(order => items.some(item => item.orderId === order.id)) ?? [];
+      return <section key={`${context.selected!.id}:${vendorId}`}><p>Shared vendor induction · Linked orders: {orders.map(order => order.orderNumber).join(", ")}</p>
+        <VendorInductionStatus actorId={actorId} vendorId={vendorId} vendorName={items[0]!.vendorName} />
+      </section>;
+    })}</div>;
+  }
   const selected = selection?.projectId === projectId ? selection : null;
-  const vendorId = selected?.vendorId ?? "";
+  return selected ? <VendorInductionStatus actorId={actorId} vendorId={selected.vendorId} vendorName={selected.vendorName} /> : <p>Select a vendor in Bidding &amp; awards to view their induction status.</p>;
+}
+
+function VendorInductionStatus({ actorId, vendorId, vendorName }: { actorId: string; vendorId: string; vendorName: string }) {
+  const { canRead, basePath } = useVendorInductionDestination();
   const query = useQuery({ queryKey: vendorInductionKeys.detail(actorId, vendorId),
     queryFn: ({ signal }) => getVendorInduction(vendorId, signal), enabled: canRead && Boolean(vendorId && actorId),
     gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always" });
-  if (!selected) return <p>Select a vendor in Bidding &amp; awards to view their induction status.</p>;
   if (!canRead) return <p>You do not have permission to view vendor induction.</p>;
   const detail = query.data?.vendor.id === vendorId ? query.data : null;
   return <div className="lc-panel" aria-label="Selected vendor induction" aria-busy={query.isFetching}>
     <div className="procurement-basket__section-head">
-      <div><strong>{selected.vendorName}</strong>
+      <div><strong>{vendorName}</strong>
         {query.isFetching || query.isPending ? <p role="status">Loading induction status…</p>
           : query.isError ? <p role="alert">{procurementError(query.error, "Induction status could not be loaded.")}</p>
           : !detail ? <p role="alert">Induction records do not match the selected vendor.</p>
@@ -127,6 +145,6 @@ export function ProjectVendorInduction({ projectId, actorId }: { projectId: stri
       </div>
       <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh induction status</button>
     </div>
-    <VendorInductionLink basePath={basePath} vendorId={vendorId} vendorName={selected.vendorName} />
+    <VendorInductionLink basePath={basePath} vendorId={vendorId} vendorName={vendorName} />
   </div>;
 }

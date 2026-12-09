@@ -3,6 +3,34 @@ import { createIdempotencyKey } from "../finance/money";
 import type { EstimationPreparationSource } from "./procurementTypes";
 import type { PurchaseOrderModeResolution } from "./purchaseOrderApi";
 
+export interface ProcurementBiddingBaseReady {
+  state: "ready";
+  version: 1;
+  mode: "sub_vendor" | "in_house";
+  sourceKind: "configuration" | "designer_approved_base";
+  unitRatePaise: number;
+  totalPaise: number;
+  currency: "INR";
+  quantity: string;
+  uomCode: string;
+  provenance: {
+    sourceLineItemKey: string;
+    mainLineId: string;
+    revisionId: string;
+    revisionDigest: string;
+    modeDecisionId: string;
+    modeDecisionVersion: number;
+    designerDecisionId?: string;
+    configurationScope?: "default";
+    components: Array<{ componentId?: string; kind: "labour" | "material" | "unit"; baseRatePaise: number }>;
+  };
+}
+export type ProcurementBiddingBase = ProcurementBiddingBaseReady | {
+  state: "unavailable";
+  code: string;
+  message: string;
+};
+
 export interface BasketEstimateSource {
   estimateId: string;
   estimateVersion: number;
@@ -83,6 +111,7 @@ export interface ProcurementBasketSummary {
 }
 
 export interface ProcurementBasketLine {
+  biddingReference?: ProcurementBiddingBase;
   sourceLineItemKey: string;
   roomId: string | null;
   roomName: string;
@@ -166,6 +195,7 @@ export interface BasketBoqLineInput {
 }
 
 export interface BasketBoqLine extends BasketBoqLineInput {
+  biddingReference?: ProcurementBiddingBaseReady;
   description: string;
   quantityMilliUnits: number;
   scopeType?: BasketBoqScope;

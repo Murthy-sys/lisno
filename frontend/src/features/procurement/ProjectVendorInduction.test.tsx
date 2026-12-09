@@ -1,3 +1,5 @@
+import { ProcurementMainLineProvider } from "./ProcurementMainLineContext";
+import { lifecycleFixtures } from "./lifecycle/lifecycleFixtures.test-support";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -101,4 +103,21 @@ describe("selected vendor induction panel", () => {
     canRead = false; view.rerender(<View />);
     expect(screen.getByText("You do not have permission to view vendor induction.")).toBeVisible(); expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
+});
+
+
+it("shows only vendors from verified issued lines for the selected occurrence", async () => {
+  const data = lifecycleFixtures(); const first = data.summary.source.items[0]!;
+  data.summary.projectId = "project-one";
+  data.summary.source.itemScopes = [{ id: "scope-one", projectId: "project-one", estimateId: "estimate-a", estimateVersion: 2, estimateReviewRoundId: null, sourceLineItemKey: first.sourceLineItemKey, mainLineId: first.mainLineId, basketId: "basket-one", itemName: first.itemName, roomName: first.roomName, roomId: first.roomId }];
+  data.summary.source.items = [{ ...first, scopeId: "scope-one", vendorId: "vendor-two", vendorName: "Installation vendor" }, { ...first, id: "old-assignment", vendorId: "vendor-one", vendorName: "Unrelated old vendor" }];
+  const reads: string[] = [];
+  server.use(http.get("/api/v1/procurement/projects/project-one/lifecycle", () => HttpResponse.json({ data: data.summary })),
+    http.get("/api/v1/procurement/vendor-inductions/:id", ({ params }) => { reads.push(String(params.id)); return HttpResponse.json({ data: detail(String(params.id)) }); }));
+  renderPanel(<MemoryRouter initialEntries={["/?basket=basket-one&scope=scope-one"]}><BiddingInductionProvider><Selection value={vendor} /><ProcurementMainLineProvider projectId="project-one" actorId="buyer"><ProjectVendorInduction projectId="project-one" actorId="buyer" /></ProcurementMainLineProvider></BiddingInductionProvider></MemoryRouter>);
+  expect(await screen.findByText("Installation vendor")).toBeVisible();
+  expect(await screen.findByText("Submitted for review")).toBeVisible();
+  expect(reads).toEqual(["vendor-two"]);
+  expect(screen.queryByText("Unrelated old vendor")).not.toBeInTheDocument();
+  expect(screen.getByText(/Shared vendor induction/)).toBeVisible();
 });

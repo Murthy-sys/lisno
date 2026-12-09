@@ -1,3 +1,9 @@
+import { EstimateModel } from "../src/models/Estimate.js";
+import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
+import { ProcurementInspectionVisitModel } from "../src/models/ProcurementInspectionVisit.js";
+import { ProcurementHandoverRevisionModel } from "../src/models/ProcurementHandoverRevision.js";
+import { ProcurementFindingModel } from "../src/models/ProcurementFinding.js";
+import { readLifecycleSource } from "../src/services/procurement-lifecycle/source.js";
 import { ProcurementInspectionScheduleModel } from "../src/models/ProcurementInspectionSchedule.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { Readable } from "node:stream";
@@ -26,6 +32,69 @@ function memoryFiles(onSave?: () => Promise<void>, prefix = "opaque") {
   return { storage, files };
 }
 describe("private lifecycle evidence", () => {
+  it("keeps committed inspection, handover and urgent finding proof readable after approval source changes", async () => {
+    const f = await seedLifecycleFixture();
+    const source = await lcTransaction(session => readLifecycleSource(f.projectId, session)); const scope = source.itemScopes![0]!;
+    const scheduleId = `inspection-schedule:${scope.id}`, taskId = "historical-task";
+    await ProcurementInspectionScheduleModel.create({ _id: scheduleId, projectId: f.projectId, scopeId: scope.id, scope,
+      version: 1, intervalDays: 2, ownerId: f.manager.id, timezone: "Asia/Kolkata", startedAt: new Date("2026-11-27T06:00:00Z"),
+      nextTask: { id: taskId, dueDate: "2026-11-29", originalDueDate: "2026-11-29" }, changes: [] });
+    const { storage } = memoryFiles(); const service = createLifecycleEvidenceService(storage);
+    const inspectionInput = { entityId: "archived-visit", purpose: "inspection", scopeId: scope.id, scheduleId, taskId };
+    const inspection = await service.upload(f.manager, f.projectId, inspectionInput, [], proof);
+    const handoverInput = { entityId: "archived-handover", purpose: "handover", scopeId: scope.id };
+    const handover = await service.upload(f.buyer, f.projectId, handoverInput, [], proof);
+    const urgentInput = { entityId: "archived-urgent-finding", purpose: "handover", scopeId: scope.id };
+    const urgent = await service.upload(f.buyer, f.projectId, urgentInput, [], proof);
+    await ProcurementFindingModel.collection.insertOne({ _id: "urgent-finding-proof", projectId: f.projectId,
+      origin: { kind: "urgent", entityId: urgentInput.entityId }, evidenceIds: [urgent.items[0]!.id] } as any);
+    const orphan = await service.upload(f.buyer, f.projectId, { ...handoverInput, entityId: "unattached-handover" }, [], proof);
+    await ProcurementInspectionVisitModel.collection.insertOne({ _id: inspectionInput.entityId, projectId: f.projectId, scopeId: scope.id, scheduleId,
+      inspectionTask: { id: taskId }, evidenceIds: [inspection.items[0]!.id], findings: [] } as any);
+    await ProcurementHandoverRevisionModel.collection.insertOne({ _id: "historical-handover-revision", projectId: f.projectId, handoverId: handoverInput.entityId,
+      scopeId: scope.id, checks: [{ id: "check-a", itemId: "item-a" }], answers: [{ checkId: "check-a", evidenceIds: [handover.items[0]!.id] }],
+      sourceSnapshot: { items: [{ id: "item-a", scopeId: scope.id }] } } as any);
+    const prior = await EstimateClientReviewRoundModel.collection.findOne({ _id: scope.estimateReviewRoundId! });
+    await EstimateClientReviewRoundModel.collection.insertOne({ ...prior!, _id: "next-approved-source", estimateVersion: 2 } as any);
+    await EstimateModel.collection.updateOne({ _id: scope.estimateId }, { $set: { version: 3 } });
+    expect((await lcTransaction(session => readLifecycleSource(f.projectId, session))).itemScopes![0]!.id).not.toBe(scope.id);
+    const historicalInspection = await service.read(f.manager, f.projectId, inspection.items[0]!.id); historicalInspection.stream.destroy();
+    const historicalHandover = await service.read(f.buyer, f.projectId, handover.items[0]!.id); historicalHandover.stream.destroy();
+    const historicalUrgent = await service.read(f.buyer, f.projectId, urgent.items[0]!.id); historicalUrgent.stream.destroy();
+    await expect(service.read(f.buyer, f.projectId, orphan.items[0]!.id)).rejects.toMatchObject({ status: 404 });
+    await expect(service.upload(f.manager, f.projectId, inspectionInput, [], proof)).rejects.toMatchObject({ status: 404 });
+    await expect(service.upload(f.buyer, f.projectId, handoverInput, [], proof)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("binds item evidence uploads, replay and reads to the exact schedule and task", async () => {
+    const f = await seedLifecycleFixture();
+    const scopes = (await lcTransaction(session => readLifecycleSource(f.projectId, session))).itemScopes!;
+    const scope = scopes[0]!, sibling = scopes[1]!;
+    for (const item of [scope, sibling]) await ProcurementInspectionScheduleModel.create({ _id: `inspection-schedule:${item.id}`, projectId: f.projectId, scopeId: item.id, scope: item,
+      version: 1, intervalDays: 2, ownerId: f.manager.id, timezone: "Asia/Kolkata", startedAt: new Date("2026-11-27T06:00:00Z"),
+      nextTask: { id: `task-${item.id}`, dueDate: "2026-11-29", originalDueDate: "2026-11-29" }, changes: [] });
+    const { storage, files } = memoryFiles(); const service = createLifecycleEvidenceService(storage);
+    const input = { entityId: "item-visit", purpose: "inspection", scopeId: scope.id, scheduleId: `inspection-schedule:${scope.id}`, taskId: `task-${scope.id}` };
+    await expect(service.upload(f.manager, f.projectId, { ...input, taskId: `task-${sibling.id}` }, [], proof)).rejects.toMatchObject({ status: 404 });
+    await expect(service.upload(f.buyer, f.projectId, { ...input, purpose: "payment" }, [], proof)).rejects.toMatchObject({ status: 404 });
+    expect(files.size).toBe(0);
+    const saved = await service.upload(f.manager, f.projectId, input, [], proof);
+    expect(await service.upload(f.manager, f.projectId, input, [], proof)).toEqual(saved);
+    await expect(service.upload(f.manager, f.projectId, { ...input, scopeId: sibling.id, scheduleId: `inspection-schedule:${sibling.id}`, taskId: `task-${sibling.id}` }, [], proof)).rejects.toMatchObject({ status: 409 });
+    const downloaded = await service.read(f.manager, f.projectId, saved.items[0]!.id); downloaded.stream.destroy();
+    await ProcurementInspectionScheduleModel.updateOne({ _id: input.scheduleId }, { $set: { "nextTask.id": "next-occurrence" } });
+    await expect(service.upload(f.manager, f.projectId, input, [], proof)).rejects.toMatchObject({ status: 404 });
+    const historical = await service.read(f.manager, f.projectId, saved.items[0]!.id); historical.stream.destroy();
+    expect(files.size).toBe(1);
+    for (const purpose of ["inspection", "handover"]) {
+      const generic = { entityId: `item-${purpose}`, purpose, scopeId: scope.id };
+      await expect(service.upload(f.manager, f.projectId, generic, [], proof)).rejects.toMatchObject({ status: 404 });
+      const attached = await service.upload(f.buyer, f.projectId, generic, [], proof);
+      await lcTransaction(session => assertLifecycleEvidence(f.projectId, generic.entityId, [attached.items[0]!.id], session, purpose as "inspection" | "handover", { scopeId: scope.id }));
+      await expect(lcTransaction(session => assertLifecycleEvidence(f.projectId, generic.entityId, [attached.items[0]!.id], session, purpose as "inspection" | "handover", { scopeId: sibling.id }))).rejects.toMatchObject({ status: 409 });
+    }
+    await expect(service.upload(f.buyer, f.projectId, { entityId: "bad-handover-task", purpose: "handover", scopeId: scope.id, scheduleId: input.scheduleId }, [], proof)).rejects.toMatchObject({ status: 404 });
+  });
   it("allows only inspection evidence for the current scheduled PM and compensates reassignment races", async () => {
     const f = await seedLifecycleFixture(), other = await seedLifecycleFixture("other-pm");
     await ProcurementInspectionScheduleModel.create({ _id: f.projectId, version: 1, intervalDays: 2, ownerId: f.manager.id,

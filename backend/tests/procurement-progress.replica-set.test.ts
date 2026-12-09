@@ -15,6 +15,7 @@ import { AiEstimatorKnowledgeMainLineModel } from "../src/models/AiEstimatorKnow
 import { AiEstimatorKnowledgeRevisionModel } from "../src/models/AiEstimatorKnowledgeRevision.js";
 import { AiEstimatorKnowledgeSectionModel } from "../src/models/AiEstimatorKnowledgeSection.js";
 import { ProjectModel } from "../src/models/Project.js";
+import { ProjectPurchaseOrderRevisionModel } from "../src/models/ProjectPurchaseOrderRevision.js";
 import type { ProcurementReviewDetail, ProcurementReviewRound } from "../src/contracts/procurement-progress.js";
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
@@ -40,6 +41,48 @@ beforeEach(async () => { await replica.clear(); at = new Date(lifecycleAt); seri
 afterAll(async () => { await replica?.stop(); });
 
 describe("transactional Procurement progress rounds", () => {
+  it("isolates item reads, scoped mutations and history while keeping project review controls intact", async () => {
+    const f = await setup();
+    const other = await setup("other");
+    const source = (await lifecycle.get(f.buyer, f.projectId)).source;
+    const scope = source.itemScopes![0]!;
+    const revision = await ProjectPurchaseOrderRevisionModel.findById(f.revisionId).lean();
+    await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: {
+      lines: revision!.lines.map((line: Record<string, unknown>) => ({ ...line, estimateId: scope.estimateId,
+        estimateVersion: scope.estimateVersion, estimateReviewRoundId: scope.estimateReviewRoundId }))
+    } });
+    const page = await service.list(f.buyer, f.projectId, { scopeId: scope.id, limit: 1 });
+    expect(page.scope?.id).toBe(scope.id);
+    expect(page.current?.members.map(member => member.item.sourceLineItemKey)).toEqual([scope.sourceLineItemKey]);
+    expect(page.total).toBe(1);
+    expect(page.allowedActions).toEqual([]);
+    const item = page.current!.members[0]!;
+    await expect(service.command(f.buyer, f.projectId, command(page.current!, "check", {
+      scopeId: scope.id, itemId: f.round.members[1]!.item.id, observation: observed()
+    }))).rejects.toMatchObject({ status: 404 });
+    await expect(service.command(f.buyer, f.projectId, command(page.current!, "pause", {
+      scopeId: scope.id, reason: "This must remain a project action"
+    }))).rejects.toMatchObject({ status: 409 });
+    const saved = await service.command(f.buyer, f.projectId, command(page.current!, "check", {
+      scopeId: scope.id, itemId: item.item.id, observation: observed()
+    }));
+    expect(saved.members).toHaveLength(1);
+    expect(saved.checks).toHaveLength(1);
+    expect((await service.get(f.buyer, f.projectId, saved.id, { scopeId: scope.id })).history).toHaveLength(1);
+    const project = (await service.list(f.buyer, f.projectId)).current!;
+    expect(project.members).toHaveLength(3);
+    expect(project.members[1]!.check).toBeNull();
+    const otherScope = (await lifecycle.get(other.buyer, other.projectId)).source.itemScopes![0]!;
+    await expect(service.list(f.buyer, f.projectId, { scopeId: otherScope.id })).rejects.toMatchObject({ status: 404 });
+    expect((await service.list(f.buyer, f.projectId, { scopeId: scope.id, offset: 1, limit: 1 })).items).toEqual([]);
+    // Reused line keys in a different immutable estimate version are not this occurrence.
+    await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: { "lines.0.estimateVersion": scope.estimateVersion + 1 } });
+    const incompatible = await service.list(f.buyer, f.projectId, { scopeId: scope.id });
+    expect(incompatible.total).toBe(0);
+    expect(incompatible.current).toBeNull();
+    await expect(service.get(f.buyer, f.projectId, saved.id, { scopeId: scope.id })).rejects.toMatchObject({ status: 404 });
+  });
+
   it("records checks in priority order without requiring completed work, then freezes the signed round", async () => {
     const f = await setup(); let round: ProcurementReviewRound = f.round;
     const [p1, p2, p3] = round.members;

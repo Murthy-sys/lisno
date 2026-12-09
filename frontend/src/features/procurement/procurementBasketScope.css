@@ -37,6 +37,7 @@
   line-height: 1.4;
 }
 .procurement-basket__scope-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
+.procurement-basket__scope-table-wrap:focus-visible { outline: 2px solid var(--basket-ink); outline-offset: -2px; }
 .procurement-basket .procurement-basket__scope-table {
   width: 100%;
   min-width: 0;
@@ -143,7 +144,7 @@
   line-height: 1.25;
   letter-spacing: 0;
 }
-.procurement-basket .procurement-basket__detail .procurement-basket__scope-heading h2 {
+.procurement-basket .procurement-basket__detail .procurement-basket__scope-panel .procurement-basket__scope-heading h2 {
   color: var(--workspace-ink, #30382b);
   margin: 2px 0;
   font-size: 20px;
@@ -254,7 +255,8 @@
   padding: 12px;
   background: #e3e9dc;
 }
-.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-heading h2 {
+.procurement-project-page .procurement-bidding-panel .procurement-basket__scope-panel .procurement-basket__scope-heading h2 {
+  color: var(--basket-ink);
   font-size: 19px;
   line-height: 1.25;
 }
@@ -312,3 +314,16 @@
     min-width: 0;
   }
 }
+
+.procurement-basket__scope-panel .procurement-basket__project-cost { margin-block: 8px; padding-block: 8px; border-block: 1px solid var(--basket-border); overflow-wrap: anywhere; }
+.procurement-basket__scope-panel .procurement-basket__project-cost p,
+.procurement-basket__scope-panel .procurement-basket__project-cost small { font-size: 12px; font-weight: 400; }
+.procurement-basket__scope-panel .procurement-basket__scope-line-amount small { display: block; white-space: normal; }
+
+.procurement-basket__automatic-mode { margin-top: 1rem; }
+.procurement-basket__automatic-mode fieldset { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin: 0; padding: 0; border: 0; }
+.procurement-basket__automatic-mode legend { margin-bottom: .65rem; font-size: .875rem; font-weight: 600; }
+.procurement-basket__automatic-mode label { display: inline-flex; align-items: center; gap: .5rem; cursor: pointer; }
+.procurement-basket__automatic-mode input { width: 1.125rem; height: 1.125rem; accent-color: var(--color-forest, #214f3b); }
+.procurement-basket__automatic-mode input:focus-visible { outline: 2px solid var(--color-forest, #214f3b); outline-offset: 3px; }
+.procurement-basket__project-cost summary { cursor: pointer; font-weight: 600; }

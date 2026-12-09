@@ -1,3 +1,4 @@
+import { AssignedInspectionPage } from "../features/inspections/AssignedInspectionPage";
 import { ProcurementLifecycleOversightPage } from "../features/admin/ProcurementLifecycleOversightPage";
 import { ProjectManagerEstimationsPage } from "../features/project-manager/ProjectManagerEstimationsPage";
 import { ProjectManagerDashboard, ProjectManagerProjectPage } from "../features/project-manager/ProjectManagerWorkspace";
@@ -440,6 +441,8 @@ export function AppRoutes() {
         <Route path="/admin/project-completion" element={registeredElement("/admin/project-completion", <ProjectCompletionPage />)} />
         <Route path="/project-manager/leaderboard" element={registeredElement("/project-manager/leaderboard", <ProjectManagerLeaderboard />)} />
         <Route path="/project-manager/bonus" element={registeredElement("/project-manager/bonus", <ProjectManagerBonus />)} />
+        <Route path="/inspections" element={registeredElement("/inspections", <AssignedInspectionPage />)} />
+        <Route path="/projects/:projectId/inspections" element={registeredElement("/projects/:projectId/inspections", <AssignedInspectionPage />)} />
         <Route path="/execution" element={registeredElement("/execution", <ExecutionPortfolioRoute />)} />
         <Route path="/projects/:projectId/estimations" element={registeredElement("/projects/:projectId/estimations", <ProjectManagerEstimationsPage />)} />
         <Route path="/projects/:projectId/execution" element={registeredElement("/projects/:projectId/execution", <ProjectExecutionRoute />)} />

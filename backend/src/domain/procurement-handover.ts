@@ -12,13 +12,13 @@ export const handoverAnswerSchema = z.object({
   if (answer.answer !== "fail" && answer.finding) context.addIssue({ code: "custom", message: "Corrective-action ownership belongs to a failed check." });
 });
 export const handoverCommandSchema = z.discriminatedUnion("action", [
-  z.object({ ...lcCommand, action: z.literal("save"), answers: z.array(handoverAnswerSchema).max(5000) }).strict(),
-  z.object({ ...lcCommand, action: z.literal("submit"), reason: lcReason }).strict(),
-  z.object({ ...lcCommand, action: z.literal("correct"), reason: lcReason }).strict(),
-  z.object({ ...lcCommand, action: z.literal("reconcile"), reason: lcReason }).strict()
+  z.object({ ...lcCommand, scopeId: lcId.optional(), action: z.literal("save"), answers: z.array(handoverAnswerSchema).max(5000) }).strict(),
+  z.object({ ...lcCommand, scopeId: lcId.optional(), action: z.literal("submit"), reason: lcReason }).strict(),
+  z.object({ ...lcCommand, scopeId: lcId.optional(), action: z.literal("correct"), reason: lcReason }).strict(),
+  z.object({ ...lcCommand, scopeId: lcId.optional(), action: z.literal("reconcile"), reason: lcReason }).strict()
 ]);
 export const findingReportSchema = z.object({
-  ...lcCommand, recordId: lcId, itemId: lcId.nullable().optional(), title: z.string().trim().min(3).max(180),
+  ...lcCommand, scopeId: lcId.optional(), recordId: lcId, itemId: lcId.nullable().optional(), title: z.string().trim().min(3).max(180),
   note: lcReason, ownerId: lcId, dueAt: lcInstant, evidenceIds: lcEvidenceIds
 }).strict();
 

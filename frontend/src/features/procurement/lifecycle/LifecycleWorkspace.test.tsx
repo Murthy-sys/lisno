@@ -293,3 +293,21 @@ it("retains a conflicting schedule draft and reloads explicitly", async () => {
   expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Load current schedule" })); expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue(""); expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+
+it("keeps archived Main Line visits visible and read-only in project inspection history", async () => {
+  const { data } = install();
+  data.summary.source.itemScopes = [];
+  const item = data.summary.source.items[0]!;
+  const visit = { id: "project-visit", projectId: "project-a", planId: null, planVersion: null, slotId: null, sourceDigest: data.summary.sourceDigest, inspectedAt: "2026-12-08T10:00:00.000Z", recordedAt: "2026-12-08T10:00:00.000Z", inspectorId: "pm-a", inspectorName: "Inspector", itemIds: [item.id], items: [item], notes: "Legacy visit notes", delayed: false, delayReason: null, responsibleParty: null, recoveryAction: null, recoveryDate: null, evidenceIds: [], findings: [], late: false, revision: 1, correctionOf: null, correctionReason: null };
+  data.inspections.visits = [visit, { ...visit, id: "archived-item-visit", scopeId: "retired-source-scope", scheduleId: "retired-schedule", notes: "Archived item visit notes" }];
+  data.inspections.total = 2;
+  renderWithQuery(<MemoryRouter><InspectionsPanel {...props} summary={data.summary} legacy /></MemoryRouter>);
+  expect(await screen.findByText("Archived item visit notes")).toBeVisible();
+  expect(screen.getByText(/Archived Main Line inspection/)).toHaveTextContent(item.itemName);
+  expect(screen.getByText(/Archived Main Line inspection/)).toHaveTextContent(item.roomName);
+  const buttons = screen.getAllByRole("button", { name: "Correct inspection" });
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]!.closest("article")).toHaveAttribute("id", "lc-project-visit");
+  expect(screen.getByText(/Read-only in this project history/)).toBeVisible();
+});

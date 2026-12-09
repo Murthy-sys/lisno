@@ -7,7 +7,7 @@ import { Field, Input, Select, Textarea } from "../../../components/ui/Field";
 import { materialVerificationApi } from "./lifecycleApi";
 import {
   EvidenceField, isoInputDate, lifecycleDate, MutationNotice, Pager, ReadEvidence, ReadState, TargetRecord,
-  useLifecycleQuery, useLifecycleWrite, type LifecyclePanelProps
+  useLifecycleQuery, useLifecycleWrite, useLifecycleDraft, type LifecyclePanelProps
 } from "./LifecycleShared";
 import "./lifecycle.css";
 
@@ -31,7 +31,7 @@ export function MaterialVerificationPanel({ stage, mayRecord, ...props }: Lifecy
   const titleId = useId();
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<{ item: MaterialVerificationItem; sourceDigest: string } | null>(null);
-  const api = materialVerificationApi(props.projectId);
+  const api = materialVerificationApi(props.projectId, props.scopeId);
   const query = useLifecycleQuery(props, "material-verifications", () => api.list(stage, offset), { stage, offset });
   if (query.data?.total === 0 && !query.isError && offset === 0) return null;
   return <section className="lc-check-section" aria-labelledby={titleId}>
@@ -79,8 +79,9 @@ function VerificationForm({ item, sourceDigest, findingOwners, onClose, ...props
   const [addFinding, setAddFinding] = useState(false);
   const [ownerId, setOwnerId] = useState("");
   const [dueAt, setDueAt] = useState("");
-  const api = materialVerificationApi(props.projectId);
+  const api = materialVerificationApi(props.projectId, props.scopeId);
   const command = useLifecycleWrite(values => api.record(item.id, values), onClose);
+  useLifecycleDraft({ performedAt, result, remarks, correctionReason, evidenceIds, addFinding, ownerId, dueAt }, command.isSuccess);
   return <Dialog title={item.version ? "Append verification correction" : "Record verification"} eyebrow={stageLabels[item.stage]}
     description={item.description} onClose={onClose} busy={command.isPending}>
     <form className="lc-form" onSubmit={event => {

@@ -70,6 +70,27 @@ beforeEach(async () => {
 });
 
 const page = () => service.list(a.buyer, a.projectId);
+it("keeps verification results and evidence authorization tied to the selected source occurrence", async () => {
+  const source = await lcTransaction(session => readLifecycleSource(a.projectId, session));
+  const scope = source.itemScopes![0]!, sibling = source.itemScopes![1]!;
+  const revision = await ProjectPurchaseOrderRevisionModel.findById(a.revisionId).lean();
+  await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: a.revisionId }, { $set: {
+    lines: revision!.lines.map((line: Record<string, unknown>) => ({ ...line, estimateId: scope.estimateId,
+      estimateVersion: scope.estimateVersion, estimateReviewRoundId: scope.estimateReviewRoundId }))
+  } });
+  const scoped = await service.list(a.buyer, a.projectId, { scopeId: scope.id, limit: 1 });
+  expect(scoped.scope?.id).toBe(scope.id);
+  expect(scoped.total).toBe(2);
+  expect(scoped.items).toHaveLength(1);
+  expect((await service.list(a.buyer, a.projectId, { scopeId: sibling.id })).items).toEqual([]);
+  const before = check(await page(), "before_delivery");
+  await expect(service.record(a.buyer, a.projectId, before.id, { ...command(scoped), scopeId: sibling.id })).rejects.toMatchObject({ status: 404 });
+  await expect(service.authorizeEvidenceUpload(a.buyer, a.projectId, before.id, { scopeId: sibling.id })).rejects.toMatchObject({ status: 404 });
+  const saved = await service.record(a.buyer, a.projectId, before.id, { ...command(scoped), scopeId: scope.id });
+  expect(saved.check.id).toBe(before.id);
+  await expect(service.authorizeEvidenceRead(a.buyer, a.projectId, before.id, { scopeId: scope.id })).resolves.toBeUndefined();
+  await expect(service.authorizeEvidenceRead(a.buyer, a.projectId, before.id, { scopeId: sibling.id })).rejects.toMatchObject({ status: 404 });
+});
 function command(view: MaterialVerificationPage, version = 0) {
   return { expectedVersion: version, sourceDigest: view.sourceDigest, idempotencyKey: "initial-result",
     performedAt: beforeAt, result: "pass", remarks: "Quantity and finish checked", evidenceIds: [] };

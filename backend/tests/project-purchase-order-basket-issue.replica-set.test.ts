@@ -82,6 +82,11 @@ function useRecoveredSubVendorCost(): void {
   basket.workingTotalComplete = true;
   basket.standardCost = { totalPaise: 600_000, complete: true, provisional: true, pricedLineCount: 1 };
   basket.lines[0]!.baseUnitRatePaise = 50_000;
+  basket.lines[0]!.biddingReference = { state: "ready", version: 1, mode: "sub_vendor", sourceKind: "configuration",
+    unitRatePaise: 50_000, totalPaise: 500_000, currency: "INR", quantity: "10", uomCode: "SQFT",
+    provenance: { sourceLineItemKey: "line-a", mainLineId: "main-a", revisionId: "revision-a",
+      revisionDigest: "b".repeat(64), modeDecisionId: "decision-a", modeDecisionVersion: 1,
+      components: [{ kind: "unit", baseRatePaise: 50_000 }] } };
   basket.lines[0]!.standardCost = { state: "observed_unverified", mode: "sub_vendor", calculationQuantity: "10",
     baseRates: [{ scope: "sub_vendor", ratePaise: 50_000 }], baseCostPaise: 500_000,
     adjustedCostPaise: 600_000, issues: [{ code: "PINNED_DIGEST_MISMATCH", message: "Saved Configuration changed." }] };
@@ -209,6 +214,7 @@ beforeEach(async () => {
   basket.lines[0]!.baseUnitRatePaise = 50_000;
   basket.lines[0]!.standardCost = null;
   basket.lines[0]!.mode = manualMode;
+  delete basket.lines[0]!.biddingReference;
   currentSource = sourceSnapshot();
   currentPreparation = preparation();
   await ProjectModel.create({ _id: "project-a", name: "Project A", status: "active", location: "Bengaluru",

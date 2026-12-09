@@ -46,6 +46,25 @@ describe("public vendor BOQ", () => {
     expect(screen.getByText(/₹283.2/u)).toBeVisible();
   });
 
+  it("shows the frozen bidding reference instead of the customer amount or private breakdown", async () => {
+    window.history.replaceState(null, "", `/vendor-boq#token=${token}`);
+    captureVendorBoqTokenBeforeRouterMount();
+    server.use(http.post("/api/v1/vendor-boq/inspect", () => HttpResponse.json({ data: {
+      projectName: "Example", basketName: "Painting", expiresAt: "2099-01-01T00:00:00Z",
+      lines: [{ id: "line", description: "False ceiling painting", quantityMilliUnits: 1500000, approvedQuantity: "1500",
+        approvedUnit: "sq-ft", approvedQuoteAmountPaise: 60000000, uomCode: "sq-ft",
+        biddingReference: { version: 1, mode: "in_house", unitRatePaise: 8000, totalPaise: 12000000, quantity: "1500", uomCode: "sq-ft", currency: "INR",
+          provenance: { revisionId: "private-revision", components: [{ kind: "labour", baseRatePaise: 3000 }] } } }]
+    } })));
+    renderWithQuery(<VendorBoqPublicPage />);
+    expect(await screen.findByText("Bidding reference total")).toBeVisible();
+    expect(screen.getByText("₹1,20,000.00")).toBeVisible();
+    expect(screen.getByText("₹80.00 / sq-ft")).toBeVisible();
+    expect(screen.queryByText("Our quoted amount (before GST)")).not.toBeInTheDocument();
+    expect(screen.queryByText("₹6,00,000.00")).not.toBeInTheDocument();
+    expect(screen.queryByText(/private-revision|₹30.00/u)).not.toBeInTheDocument();
+  });
+
   it("requires a unit rate for each material listed in a bundled quotation", async () => {
     const submissions: unknown[] = [];
     window.history.replaceState(null, "", `/vendor-boq#token=${token}`);

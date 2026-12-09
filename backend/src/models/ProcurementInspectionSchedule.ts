@@ -18,6 +18,9 @@ const changeSchema = new Schema({
 
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true },
+  projectId: { type: String, immutable: true },
+  scopeId: { type: String, immutable: true },
+  scope: { type: Schema.Types.Mixed, immutable: true },
   version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   intervalDays: { type: Number, enum: [2, 3], required: true },
   ownerId: { type: String, required: true },
@@ -25,8 +28,20 @@ const schema = new Schema({
   startedAt: { type: Date, default: null },
   lastInspectedAt: { type: Date, default: null },
   latestVisitId: { type: String, default: null },
+  obligationCompletedAt: { type: Date, default: null },
+  completionVerificationIds: { type: [String], default: [] },
+  closedTask: { type: taskSchema, default: null },
+  lastReopenedAt: { type: Date, default: null },
+  obligationHistory: { type: [new Schema({
+    action: { type: String, enum: ["completed", "reopened"], required: true },
+    at: { type: Date, required: true }, verificationIds: { type: [String], default: [] },
+    task: { type: taskSchema, default: null }
+  }, { _id: false, strict: "throw" })], default: [], select: false },
   nextTask: { type: taskSchema, default: null },
   changes: { type: [changeSchema], required: true, select: false }
-}, { strict: "throw", versionKey: false });
+}, { strict: "throw", versionKey: false, autoIndex: false });
+
+schema.index({ projectId: 1, scopeId: 1 }, { unique: true, partialFilterExpression: { scopeId: { $type: "string" } }, name: "inspection_schedule_item_scope" });
+schema.index({ ownerId: 1, projectId: 1 });
 
 export const ProcurementInspectionScheduleModel = models.ProcurementInspectionSchedule ?? model("ProcurementInspectionSchedule", schema);

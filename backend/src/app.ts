@@ -10,6 +10,7 @@ import { createProcurementLifecycleService } from "./services/procurement-lifecy
 import { createProcurementPaymentsService } from "./services/procurement-payments.service.js";
 import { createProcurementProgressService } from "./services/procurement-progress.service.js";
 import { createMaterialVerificationService } from "./services/procurement-material-verification.service.js";
+import { createProcurementInspectionFollowupService } from "./services/procurement-inspection-followup.service.js";
 import { createProcurementInspectionsService } from "./services/procurement-inspections.service.js";
 import { createProcurementHandoverService } from "./services/procurement-handover.service.js";
 import { createProcurementFindingsService } from "./services/procurement-findings.service.js";
@@ -601,6 +602,7 @@ export function createApp(dependencies: AppDependencies) {
     payments: createProcurementPaymentsService(lifecycleDeps),
     progress: createProcurementProgressService(lifecycleDeps),
     inspections: createProcurementInspectionsService(findingDeps),
+    inspectionFollowup: createProcurementInspectionFollowupService(lifecycleDeps),
     materialVerification: createMaterialVerificationService(findingDeps),
     handover: createProcurementHandoverService(findingDeps),
     findings: createProcurementFindingsService(findingDeps),

@@ -277,7 +277,7 @@ function WorkflowTaskCard({
         <div><dt>Opened</dt><dd>{dateTime.format(new Date(task.openedAt))}</dd></div>
         <div><dt>Updated</dt><dd>{dateTime.format(new Date(task.updatedAt))}</dd></div>
       </dl>
-      {task.kind === "scheduled_inspection" ? <><p>Next inspection: {task.inspection?.dueDate ?? "Date unavailable"}</p><Link to={`/projects/${encodeURIComponent(task.projectId)}/execution?tab=quality&inspectionTask=${encodeURIComponent(task.id)}`}>Record inspection</Link></> : canUpdate ? (
+      {task.kind === "scheduled_inspection" ? <><p>Next inspection: {task.inspection?.dueDate ?? "Date unavailable"}</p><Link to={`/projects/${encodeURIComponent(task.projectId)}/execution?tab=quality&inspectionTask=${encodeURIComponent(task.id)}${task.inspection?.scopeId ? `&inspectionScope=${encodeURIComponent(task.inspection.scopeId)}` : ""}${task.inspection?.scheduleId ? `&inspectionSchedule=${encodeURIComponent(task.inspection.scheduleId)}` : ""}`}>Record inspection</Link></> : canUpdate ? (
         <Button
           variant="secondary"
           size="compact"
