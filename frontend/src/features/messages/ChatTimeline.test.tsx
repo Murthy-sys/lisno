@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { projectChatApi } from "./projectChatApi";
 import userEvent from "@testing-library/user-event";
@@ -18,22 +18,33 @@ function wrapper({ children }: { children: React.ReactNode }) { return <QueryCli
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe("chat transcript presentation", () => {
+  it("renames legacy assistant bodies and quoted authors while preserving human text", () => {
+    const author = { kind: "service", id: "lisno-ai", name: "Lisno AI" } as const;
+    render(<ChatTimeline {...props()} messages={[
+      chatTestMessage({ author, body: "Lisno AI replied to your message." }),
+      chatTestMessage({ id: "human-reply", sequence: 4, body: "Lisno AI replied to your message.", replyTo: { id: "message-a", author, body: "Lisno AI replied to your message." } })
+    ]} />, { wrapper });
+    expect(within(screen.getByRole("article", { name: "Message from Latha" })).getByText("Latha replied to your message.")).toBeVisible();
+    const quote = screen.getByRole("button", { name: "View original message from Latha" });
+    expect(within(quote).getByText("Latha replied to your message.")).toBeVisible();
+    expect(screen.getByText("Lisno AI replied to your message.")).toBeVisible();
+  });
   it("identifies a service author without assigning a human role or exposing issue controls", async () => {
     const input = props();
     render(<ChatTimeline {...input} messages={[chatTestMessage({ author: { kind: "service", id: "lisno-ai", name: "Lisno AI" }, body: "I checked the current project status." })]} />, { wrapper });
-    expect(screen.getByRole("article", { name: "Message from Lisno AI" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Message from Latha" })).toBeInTheDocument();
     expect(screen.getByText("AI assistant")).toBeInTheDocument();
-    const mark = screen.getByRole("article", { name: "Message from Lisno AI" }).querySelector("img.lisno-chat-mark")!;
+    const mark = screen.getByRole("article", { name: "Message from Latha" }).querySelector("img.lisno-chat-mark")!;
     expect(mark).toHaveAttribute("src", "/lisno-chat-mark.svg");
     expect(mark).toHaveAttribute("alt", "");
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(mark).toHaveAttribute("width", "24");
     expect(mark).toHaveAttribute("height", "24");
     fireEvent.error(mark);
-    expect(screen.getByText("Lisno AI")).toBeVisible();
+    expect(screen.getByText("Latha")).toBeVisible();
     expect(screen.getByText("AI assistant")).toBeVisible();
     expect(screen.getByText("I checked the current project status.")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Message options from Lisno AI" }));
+    await userEvent.click(screen.getByRole("button", { name: "Message options from Latha" }));
     expect(screen.getByRole("menuitem", { name: "Reply" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Flag importance" })).not.toBeInTheDocument();
   });
@@ -47,20 +58,20 @@ describe("chat transcript presentation", () => {
   it("keeps one logo per grouped AI sender heading and preserves each message time and menu", () => {
     const author = { kind: "service" as const, id: "lisno-ai" as const, name: "Lisno AI" as const };
     render(<ChatTimeline {...props()} lastRead={4} messages={[chatTestMessage({ author }), chatTestMessage({ id: "ai-followup", sequence: 4, author, createdAt: "2026-09-16T08:01:00Z" })]} />, { wrapper });
-    const messages = screen.getAllByRole("article", { name: "Message from Lisno AI" });
+    const messages = screen.getAllByRole("article", { name: "Message from Latha" });
     expect(messages).toHaveLength(2);
     expect(messages[0].querySelector(".lisno-chat-mark")).not.toBeNull();
     expect(messages[1]).toHaveClass("project-chat-message--grouped");
     expect(messages[1].querySelector(".lisno-chat-mark")).toBeNull();
     expect(document.querySelectorAll(".project-chat-message__time time")).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Message options from Lisno AI" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Message options from Latha" })).toHaveLength(2);
   });
   it("shows the authenticated AI answer once instead of the generic shared body", async () => {
     vi.spyOn(projectChatApi, "assistantResult").mockResolvedValue({ disclosurePolicy: "project-publication-v1", id: "answer-a", projectId: "project-a", messageId: "ai-message", kind: "status", checkedAt: "2026-10-09T08:00:00Z", stale: false, commercialAccess: "none", facts: [], candidates: [], missingInputs: [], commercial: null, narrative: [{ text: "Your project team is preparing the next stage.", factIds: [] }] });
     render(<ChatTimeline {...props()} messages={[chatTestMessage({ author: { kind: "service", id: "lisno-ai", name: "Lisno AI" }, body: "I checked the current project status.", assistant: { runId: "run-a", generation: 1, status: "answered", eligibleAt: "2026-10-09T08:00:00Z", resultId: "answer-a", checkedAt: "2026-10-09T08:00:00Z", routing: "not_required", notified: null, canRequest: false, failureCode: null } })]} />, { wrapper });
     expect(await screen.findByText("Your project team is preparing the next stage.")).toBeVisible();
     expect(screen.queryByText("I checked the current project status.")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("region", { name: "Lisno AI answer" })).toHaveLength(1);
+    expect(screen.getAllByRole("region", { name: "Latha answer" })).toHaveLength(1);
     expect(document.querySelectorAll(".project-chat-message__time time")).toHaveLength(1);
   });
   it("keeps refresh inside the original message menu without a Client routing footer", async () => {

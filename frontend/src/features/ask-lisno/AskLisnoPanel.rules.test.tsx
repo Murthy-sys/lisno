@@ -26,10 +26,10 @@ beforeEach(() => {
   vi.spyOn(askLisnoApi, "verifyProject").mockResolvedValue(undefined);
 });
 
-describe("Ask Lisno supported project questions", () => {
+describe("ask latha supported project questions", () => {
   it("describes its supported scope and renders a greeting as a normal private reply", async () => {
     render(panel());
-    expect(screen.getByRole("dialog", { name: "Ask Lisno" })).toHaveAttribute("aria-modal", "false");
+    expect(screen.getByRole("dialog", { name: "ask latha" })).toHaveAttribute("aria-modal", "false");
     expect(screen.getByText("Your project assistant")).toBeVisible();
     expect(screen.getByText(/Ask about your projects, progress, timelines or published estimates/)).toHaveTextContent("This conversation stays private and is not posted in Project messages.");
     expect(screen.queryByText(/Ask me anything|vendors|materials/)).not.toBeInTheDocument();

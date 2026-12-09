@@ -265,6 +265,84 @@ describe("ProjectWorkflowProgress", () => {
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 
+  it("shows each Design tab’s timing and uses a saved Key Collection deadline before the stage starts", async () => {
+    const day = 86_400_000;
+    const keyDeadline = "2026-09-12T09:00:00.000Z";
+    const data = { ...workflow([]), projectStages: [
+      stage({ id: "internal", name: "Internal Kick Off", type: "internal_kickoff", order: 1,
+        operational: operational({ state: "completed", endsAt: serverNow }, { status: "completed" }) }),
+      stage({ id: "client", name: "Client Kick Off", type: "client_kickoff", order: 2,
+        operational: operational({ remainingMs: 2 * day, slaAllowanceMs: 2 * day, targetAt: "2026-09-13T09:00:00.000Z" }) }),
+      stage({ id: "key", name: "Key Collection", type: "key_collection", order: 3,
+        operational: operational({ remainingMs: day, slaAllowanceMs: 2 * day, targetAt: keyDeadline }, { status: "not_started" }) }),
+      stage({ id: "measure", name: "On Site Actual Measurement", type: "site_measurement", order: 4,
+        operational: operational({ state: "waiting", remainingMs: null, slaAllowanceMs: 2.55 * day, tentative: true }, { status: "not_started" }) }),
+      stage({ id: "space", name: "Space Planning with Tentative Look and Feel", type: "space_planning_tentative_look_feel", order: 5,
+        operational: operational({ state: "not_applicable", remainingMs: null, slaAllowanceMs: null, unavailableReason: "The assigned duration leaves no upload allowance." }, { status: "not_started" }) })
+    ] };
+    const view = render(<ProjectWorkflowProgress workflow={data} />);
+    const tabs = within(screen.getByRole("list", { name: "Project workflow stages" }));
+    const clientTab = tabs.getByRole("button", { name: "Client Kick Off — In progress" });
+    const keyTab = tabs.getByRole("button", { name: "Key Collection — Not started" });
+    expect(tabs.getByRole("button", { name: "Internal Kick Off — Completed" })).toHaveAccessibleDescription("Completed");
+    expect(clientTab).toHaveAccessibleDescription("Time remaining 2d 00:00:00");
+    expect(keyTab).toHaveAccessibleDescription("Time remaining 1d 00:00:00");
+    expect(tabs.getByRole("timer", { name: "Key Collection timer" })).toHaveAttribute("dateTime", keyDeadline);
+    expect(tabs.getByRole("button", { name: "On Site Actual Measurement — Not started" })).toHaveAccessibleDescription("Waiting to start 2.55 workdays planned Tentative");
+    expect(tabs.getByRole("button", { name: "Space Planning with Tentative Look and Feel — Not started" })).toHaveAccessibleDescription("Timing unavailable The assigned duration leaves no upload allowance.");
+    expect(tabs.getAllByRole("timer")).toHaveLength(2);
+    expect(screen.queryByRole("group", { name: "Current stage timer" })).not.toBeInTheDocument();
+
+    clientTab.focus();
+    await user().keyboard("{Enter}");
+    expect(clientTab).toHaveFocus();
+    expect(clientTab).toHaveAttribute("aria-expanded", "true");
+    act(() => vi.advanceTimersByTime(1_000));
+    const clientTimer = tabs.getByRole("timer", { name: "Client Kick Off timer" });
+    expect(clientTimer).toHaveTextContent("1d 23:59:59");
+    view.rerender(<ProjectWorkflowProgress workflow={{ ...data, receivedAt: Date.now(), serverNow: "2026-09-11T09:00:01.000Z",
+      projectStages: data.projectStages.map((entry) => {
+        if (entry.id === "client") return { ...entry, operational: operational({ ...entry.operational!.timing, remainingMs: 2 * day - 1_000 }) };
+        if (entry.id === "key") return { ...entry, operational: operational({ ...entry.operational!.timing, state: "completed", remainingMs: 0 }, { status: "completed" }) };
+        return entry;
+      })
+    }} />);
+    expect(tabs.getByRole("timer", { name: "Client Kick Off timer" })).toBe(clientTimer);
+    expect(clientTimer).toHaveTextContent("1d 23:59:59");
+    expect(tabs.queryByRole("timer", { name: "Key Collection timer" })).not.toBeInTheDocument();
+  });
+
+  it("stops accruing elapsed time at the workday boundary and resumes from the refreshed projection", () => {
+    const measurement = stage({ id: "measure", type: "site_measurement", name: "On Site Actual Measurement",
+      operational: operational({ remainingMs: 11_000, targetAt: "2026-09-14T00:00:10.000Z", nextTransitionAt: "2026-09-11T09:00:01.000Z" })
+    });
+    const data = { ...workflow([]), projectStages: [measurement] };
+    const view = render(<ProjectWorkflowProgress workflow={data} />);
+    const timer = screen.getByRole("timer", { name: "On Site Actual Measurement timer" });
+    expect(timer).toHaveTextContent("00:00:11");
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(timer).toHaveTextContent("00:00:10");
+    expect(screen.getByText("Updating timing")).toBeVisible();
+
+    view.rerender(<ProjectWorkflowProgress workflow={{ ...data, receivedAt: Date.now(), serverNow: "2026-09-12T00:00:00.000Z", projectStages: [
+      { ...measurement, operational: operational({ ...measurement.operational!.timing,
+        state: "paused", remainingMs: 10_000, nextTransitionAt: "2026-09-14T00:00:00.000Z" }) }
+    ] }} />);
+    expect(screen.getByText("Paused for weekend")).toBeVisible();
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(timer).toHaveTextContent("00:00:10");
+
+    view.rerender(<ProjectWorkflowProgress workflow={{ ...data, receivedAt: Date.now(), serverNow: "2026-09-14T00:00:00.000Z", projectStages: [
+      { ...measurement, operational: operational({ ...measurement.operational!.timing,
+        state: "running", remainingMs: 10_000, nextTransitionAt: null }) }
+    ] }} />);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.getByText("Due now")).toBeVisible();
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText("Overdue")).toBeVisible();
+    expect(timer).toHaveTextContent("00:00:00");
+  });
+
   it("does not skip an untimed current project stage to display a later stage timer", () => {
     const data = { ...workflow(), projectStages: [
       stage({ id: "keys", name: "Key Collection", order: 1, operational: operational({ state: "not_applicable", remainingMs: null }) }),
@@ -422,7 +500,7 @@ describe("ProjectWorkflowProgress", () => {
 
   it("places the status line before one kickoff acknowledgement and omits its duplicate details", async () => {
     const kickoff = stage({ id: "kickoff", name: "Internal Kick off", type: "internal_kickoff", operational: operational() });
-    const next = stage({ id: "client", name: "Client Kick off", type: "client_kickoff", order: 2, operational: operational() });
+    const next = stage({ id: "client", name: "Client Kick off", type: "client_kickoff", order: 2, operational: operational({ state: "waiting", remainingMs: null, slaAllowanceMs: 172_800_000 }, { status: "not_started" }) });
     const data = { ...workflow([]), projectStages: [kickoff, next] };
     const renderActions = (selectedStage: DesignWorkflowStage) => <form aria-label={`${selectedStage.name} action`}>
       <label>Handover notes<input defaultValue="" /></label>
@@ -438,6 +516,7 @@ describe("ProjectWorkflowProgress", () => {
     expect(screen.queryByRole("region", { name: "Recorded stage details" })).not.toBeInTheDocument();
     expect(kickoffButton).toHaveAttribute("aria-controls", acknowledgement.id);
     expect(screen.getAllByRole("timer")).toHaveLength(1);
+    expect(within(timeline).getByRole("timer", { name: "Internal Kick off timer" })).toBeVisible();
     expect(within(acknowledgement).queryByRole("timer")).not.toBeInTheDocument();
 
     await user().type(screen.getByRole("textbox", { name: "Handover notes" }), "Reviewed scope");
@@ -445,12 +524,12 @@ describe("ProjectWorkflowProgress", () => {
     expect(screen.getByRole("textbox", { name: "Handover notes" })).toHaveValue("Reviewed scope");
     expect(screen.getAllByRole("form")).toHaveLength(1);
 
-    await user().click(screen.getByRole("button", { name: "Client Kick off — In progress" }));
+    await user().click(screen.getByRole("button", { name: "Client Kick off — Not started" }));
     expect(screen.queryByRole("region", { name: "Internal Kick off acknowledgement" })).not.toBeInTheDocument();
     const details = screen.getByRole("region", { name: "Client Kick off" });
     expect(within(details).getByRole("form", { name: "Client Kick off action" })).toBeVisible();
     expect(within(details).getByRole("region", { name: "Recorded stage details" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Client Kick off — In progress" })).toHaveAttribute("aria-controls", details.id);
+    expect(screen.getByRole("button", { name: "Client Kick off — Not started" })).toHaveAttribute("aria-controls", details.id);
     expect(screen.getAllByRole("form")).toHaveLength(1);
   });
 
@@ -498,7 +577,7 @@ describe("ProjectWorkflowProgress", () => {
     expect(screen.queryByRole("region", { name: "Internal Kick off acknowledgement" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Client Kick off acknowledgement" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("form")).toHaveLength(1);
-    expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
+    expect(screen.getByRole("timer", { name: "Client Kick off timer" })).toBeVisible();
   });
 
   it.each(["future", "completed", "collapsed"] as const)("preserves deliberate %s inspection when the current stage completes", async (choice) => {

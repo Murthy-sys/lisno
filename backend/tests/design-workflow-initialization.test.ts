@@ -50,8 +50,16 @@ describe("project-owned Excel design workflow", () => {
     expect(result.floors).toEqual([]);
     expect(result.projectStages).toHaveLength(6);
     expect(result.projectStages?.every((stage) => stage.instructions?.owner && stage.instructions.trigger && stage.instructions.completion.length && stage.instructions.requirements.length)).toBe(true);
-    expect(result.projectStages?.find((stage) => stage.type === "space_planning_tentative_look_feel")?.instructions).toMatchObject({ owner: "Assigned Designer", sla: { enabled: false, bands: [], clockOwner: null } });
-    expect(result.projectStages?.every((stage) => stage.operational?.version === 0 && stage.operational.timing.state === "waiting" && stage.deadlineAt === null && stage.tasks.length === 0 && stage.dependencyStageIds.length === 0)).toBe(true);
+    expect(result.projectStages?.find((stage) => stage.type === "space_planning_tentative_look_feel")?.instructions).toMatchObject({ owner: "Assigned Designer", sla: { enabled: true, clockOwner: "Designer" } });
+    expect(result.projectStages?.every((stage) => stage.operational?.version === 0 && stage.deadlineAt === null && stage.tasks.length === 0 && stage.dependencyStageIds.length === 0)).toBe(true);
+    for (const type of ["internal_kickoff", "client_kickoff", "key_collection", "existing_furniture_dimensions"]) {
+      expect(result.projectStages?.find(stage => stage.type === type)?.operational?.timing.state).toBe("waiting");
+    }
+    for (const type of ["site_measurement", "space_planning_tentative_look_feel"]) {
+      expect(result.projectStages?.find(stage => stage.type === type)?.operational?.timing).toMatchObject({
+        slaAllowanceMs: null, remainingMs: null, unavailableReason: expect.stringContaining("unavailable")
+      });
+    }
     expect(await repository.getProjectHierarchy(project.id)).toEqual(before);
   });
 
@@ -98,7 +106,7 @@ describe("project-owned Excel design workflow", () => {
     const before = await repository.getProjectHierarchy(project.id);
     const beforeState = await repository.findDesignWorkflowState(project.id);
     const result = (await view(project.id)).projectStages!.find((stage) => stage.type === "space_planning_tentative_look_feel")!;
-    expect(result.instructions).toMatchObject({ owner: "Assigned Designer", sla: { enabled: false, bands: [] } });
+    expect(result.instructions).toMatchObject({ owner: "Assigned Designer", sla: { enabled: true } });
     expect(result).toMatchObject({ status, progress, deadlineAt: complete ? null : deadlines[0], deadlineTaskId: complete ? null : "space-planning-task-0" });
     expect(result.tasks).toHaveLength(2);
     expect(result.operational).toMatchObject({ status, availableActions: [], timing: {
@@ -106,7 +114,7 @@ describe("project-owned Excel design workflow", () => {
       slaAllowanceMs: null, remainingMs: null, band: null, clockOwner: null, designerElapsedMs: 0, clientElapsedMs: 0
     } });
     expect(result.operational!.blockingReasons).toEqual(blocked ? [
-      "Site access is unavailable. All workflow clocks are paused.",
+      "Site access is unavailable. Access-dependent workflow clocks are paused.",
       "The Client has blocked site access. Restore access to resume the workflow."
     ] : complete ? [] : ["Complete Client Kick off."]);
     expect(await repository.getProjectHierarchy(project.id)).toEqual(before);

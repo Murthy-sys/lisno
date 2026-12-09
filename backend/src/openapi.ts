@@ -4149,8 +4149,14 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         },
         "timing": {
           "type": "object",
-          "description": "Stage timing from payment for Internal Kick off and from predecessor completion for later stages. Future stages have waiting state and null start, target, remaining, band and clock owner. Untimed stages have no invented SLA. Historical completed stages retain their recorded timing basis.",
-          "additionalProperties": true
+          "description": "Server-anchored stage timers reflect the accepted Design Workdays, predecessor milestones, and the saved Key Collection appointment. Future stages with an allowance have a waiting state. Historical completed stages retain their recognized timing basis.",
+          "additionalProperties": true,
+          "properties": {
+            "slaAllowanceMs": { "type": "integer", "minimum": 0, "nullable": true },
+            "nextTransitionAt": { ...dateTime, description: "Next local weekday boundary. Absent during a site access pause." },
+            "tentative": { "type": "boolean", "description": "The accepted Design Workdays allowance is tentative." },
+            "unavailableReason": { "type": "string", "description": "The timing source is missing, invalid, or leaves no allowance for the stage." }
+          }
         },
         "blockingReasons": {
           "type": "array",

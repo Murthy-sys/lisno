@@ -1,3 +1,4 @@
+import { chatAuthorName } from "./chatAssistantPresentation";
 import { createContext, useCallback, useContext, useEffect, useId, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { ChatIcon } from "./ChatIcon";
 import { chatInitials, chatSenderColor } from "./ChatActionMenu";
@@ -6,7 +7,7 @@ import "./chatAudio.css";
 
 export const ChatAudioContext = createContext<ChatAudioController | null>(null);
 const inactiveAudio: ChatAudioState = { key: null, status: "idle", currentTime: 0, peaks: [] };
-export interface ChatAudioSender { id: string; name: string }
+export interface ChatAudioSender { id: string; name: string; kind?: "human" | "service" }
 export function audioTime(seconds?: number) {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "—:—";
   const whole = Math.floor(seconds);
@@ -52,8 +53,8 @@ export function ChatAudioBubble({ source, sender = { id: "self", name: "You" }, 
         </svg>
         <input type="range" min={0} max={duration ?? 1} step={0.1} value={Math.min(position, duration ?? 0)} disabled={!duration || loading} aria-label={`Seek ${source.filename}`} aria-valuetext={duration ? `${audioTime(position)} of ${audioTime(duration)}` : "Duration unknown"} onChange={event => controller.seek(source.key, Number(event.target.value))} />
       </div>
-      <span className="project-chat-audio__sender" role="img" title={sender.name} aria-label={`Audio from ${sender.name}`} style={{ "--audio-sender": chatSenderColor(sender.id) } as CSSProperties}>
-        <span aria-hidden="true">{chatInitials(sender.name)}</span><ChatIcon name="mic" size={17} className="project-chat-audio__mic" aria-hidden="true" />
+      <span className="project-chat-audio__sender" role="img" title={chatAuthorName(sender)} aria-label={`Audio from ${chatAuthorName(sender)}`} style={{ "--audio-sender": chatSenderColor(sender.id) } as CSSProperties}>
+        <span aria-hidden="true">{chatInitials(chatAuthorName(sender))}</span><ChatIcon name="mic" size={17} className="project-chat-audio__mic" aria-hidden="true" />
       </span>
     </div>
     <div className="project-chat-audio__details">

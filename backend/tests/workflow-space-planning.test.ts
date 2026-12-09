@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { CALENDAR_DAY_MS as DAY } from "../src/domain/design-workflow-state.js";
+import { DESIGN_STAGE_ALLOCATION_POLICY } from "../src/domain/design-workflow-timing.js";
 import { workflowSpacePlanningSource } from "../src/domain/workflow-space-planning.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createDesignWorkflowStateService, type WorkflowActionInput } from "../src/services/design-workflow-state.service.js";
@@ -27,6 +29,94 @@ function assignedPreReview(fixture: ReturnType<typeof spacePlanningFixture>) {
   fixture.seed.estimateSummaries![0]!.designPlanStatus = "assigned";
   fixture.seed.estimateSummaries![0]!.designPlanVersion = 0;
 }
+
+function acceptDesignWorkdays(fixture: ReturnType<typeof spacePlanningFixture>, workdays: number,
+  status: "calculated" | "tentative" = "calculated", timezone = "Asia/Kolkata") {
+  const { seed, project, users, state } = fixture;
+  project.primaryDesignerId = users.designer!.id;
+  state.stages.site_measurement!.timingBasis = "sequential";
+  state.stages.client_kickoff!.timingBasis = "sequential";
+  seed.designerAssignmentEvidence = [{
+    projectId: project.id, pendingRequests: [],
+    acceptedRequest: { id: "accepted-design-workdays", designerId: users.designer!.id, acceptedAt: SPACE_NOW },
+    designTiming: { duration: { workdays, status }, timezone }
+  }];
+}
+
+describe("Design Workdays stage allocation", () => {
+  it.each([[20, "calculated"], [21, "tentative"]] as const)("projects the five allowances for %s %s Design Workdays", async (workdays, status) => {
+    const { repository, project, users } = setup(fixture => {
+      assignedPreReview(fixture);
+      delete fixture.state.stages.existing_furniture_dimensions;
+      acceptDesignWorkdays(fixture, workdays, status);
+      const { state, project, users } = fixture;
+      for (const [type, action, actor] of [
+        ["client_kickoff", "client_kickoff_complete", users.client!],
+        ["site_measurement", "measurement_complete", users.designer!]
+      ] as const) {
+        state.history.push({ id: action, action, stageId: project.designWorkflowStages!.find(stage => stage.type === type)!.id,
+          actorId: actor.id, actorName: actor.name, actorRole: actor.role, at: SPACE_NOW, onBehalfOfClient: false,
+          requestHash: action, idempotencyKey: action, note: "", proof: null,
+          data: { timingBasis: "sequential", timingPolicy: DESIGN_STAGE_ALLOCATION_POLICY } });
+      }
+    });
+    const projects = createProjectService(repository, createAuditService(repository), () => new Date(SPACE_NOW));
+    const measurement = Math.round(workdays * DAY * 0.15);
+    const expected = [3 * DAY, 2 * DAY, 2 * DAY, measurement, workdays * DAY - 7 * DAY - measurement];
+    for (const user of [users.client!, users.designer!]) {
+      const view = await projects.designWorkflow(user, project.id);
+      const timedStages = view.projectStages!.filter(stage => stage.type !== "existing_furniture_dimensions");
+      expect(timedStages.map(stage => stage.operational?.timing.slaAllowanceMs)).toEqual(expected);
+      const upload = timedStages.at(-1)!.operational!;
+      expect(upload).toMatchObject({ status: "in_progress", blockingReasons: [] });
+      expect(upload.spacePlanning?.completionBlockingReasons).toContain("Declare existing-furniture applicability and obtain Client acceptance.");
+      const uploadTiming = upload.timing;
+      expect(uploadTiming).toMatchObject({ state: "running", startsAt: SPACE_NOW, remainingMs: expected.at(-1) });
+      expect(Boolean(uploadTiming.tentative)).toBe(status === "tentative");
+      expect(timedStages.find(stage => stage.type === "site_measurement")?.operational?.timing.state).toBe("completed");
+      if (user.role === "client") expect(view.designerHandoff.designCountdown).toBeUndefined();
+    }
+  });
+
+  it.each([
+    [8, "Asia/Kolkata", "leaves no time"],
+    [20, "Unknown/Timezone", "time zone"]
+  ] as const)("shows the unavailable upload allowance for %s workdays in %s", async (workdays, timezone, reason) => {
+    const { view } = setup(fixture => {
+      assignedPreReview(fixture);
+      acceptDesignWorkdays(fixture, workdays, "calculated", timezone);
+    });
+    expect((await view("designer")).operational?.timing).toMatchObject({
+      state: "not_applicable", slaAllowanceMs: null, remainingMs: null, unavailableReason: expect.stringContaining(reason)
+    });
+  });
+
+  it("recognizes legacy key confirmations that have no separate completion stamp", async () => {
+    const { view, repository, project, users } = setup(fixture => {
+      assignedPreReview(fixture);
+      acceptDesignWorkdays(fixture, 20);
+      delete fixture.state.stages.key_collection!.completedAt;
+    });
+    const projects = createProjectService(repository, createAuditService(repository), () => new Date(SPACE_NOW));
+    const workflow = await projects.designWorkflow(users.designer!, project.id);
+    const keyStage = workflow.projectStages!.find(stage => stage.type === "key_collection")!;
+    expect(keyStage.operational).toMatchObject({ status: "completed", timing: { state: "completed", endsAt: SPACE_NOW } });
+    expect((await view("designer")).operational).toMatchObject({ status: "in_progress", blockingReasons: [], timing: {
+      state: "running", startsAt: SPACE_NOW, remainingMs: 10 * DAY
+    } });
+  });
+
+  it("waits for measurement before starting an otherwise available upload timer", async () => {
+    const { view } = setup(fixture => {
+      assignedPreReview(fixture);
+      acceptDesignWorkdays(fixture, 20);
+      delete fixture.state.stages.site_measurement!.completedAt;
+    });
+    expect((await view("designer")).operational?.timing).toMatchObject({
+      state: "waiting", startsAt: null, remainingMs: null, slaAllowanceMs: 10 * DAY
+    });
+  });
+});
 
 describe("space planning source integrity", () => {
   it("classifies an assigned version-zero plan as awaiting upload and review", () => {
@@ -190,7 +280,13 @@ describe("Designer submission completes space planning", () => {
     expect(stage.operational?.status).not.toBe("in_progress");
   });
   it("completes space planning on a committed Designer submission before any Client approval", async () => {
-    const { view, act, repository, project, users } = setup(({ source, users }) => {
+    const { view, act, repository, project, users } = setup(fixture => {
+      const { source, users, state } = fixture;
+      acceptDesignWorkdays(fixture, 20);
+      const uploadStart = new Date(Date.parse(SPACE_NOW) - DAY).toISOString();
+      state.initialPaymentAt = uploadStart;
+      for (const stage of Object.values(state.stages)) stage!.completedAt = uploadStart;
+      Object.assign(state.stages.key_collection!, { handedOverAt: uploadStart, receivedAt: uploadStart });
       Object.assign(source, { designPlanStatus: "ready_for_client", approvedAt: null, approvedById: null, approvalSource: null, frozenAt: null });
       Object.assign(source.rounds[0]!, { status: "pending", decision: null, decisionSource: null, decidedById: null, decidedAt: null,
         submittedById: users.designer!.id, submittedAt: SPACE_NOW });
@@ -198,7 +294,8 @@ describe("Designer submission completes space planning", () => {
     });
     for (const role of [users.designer!.role, users.client!.role]) {
       expect(await view(role)).toMatchObject({ status: "completed", progress: 100, operational: {
-        availableActions: [], spacePlanning: { reviewStatus: "awaiting_client_render_approval", readyForCompletion: false, approvedImages: 0, completedAt: SPACE_NOW }
+        availableActions: [], timing: { state: "completed", endsAt: SPACE_NOW, slaAllowanceMs: 10 * DAY, remainingMs: 9 * DAY },
+        spacePlanning: { reviewStatus: "awaiting_client_render_approval", readyForCompletion: false, approvedImages: 0, completedAt: SPACE_NOW }
       } });
     }
     await expect(act()).rejects.toMatchObject({ code: "WORKFLOW_ACTION_RETIRED" });

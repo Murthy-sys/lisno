@@ -59,7 +59,8 @@ function setup(configure?: (seed: SeedData) => void) {
     await act(client, "execution_path_select", { optionId: "option_1", definitionVersion: 1, acknowledgedIrreversible: true });
     await act(client, "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(row => row.action === "internal_kickoff_complete")!.id });
   };
-  return { seed, project, client, designer, admin, repository, service, state, view, schedule, act, kickoffs, advance: (ms: number) => { now += ms; } };
+  return { seed, project, client, designer, admin, repository, service, state, view, schedule, act, kickoffs,
+    now: () => new Date(now), advance: (ms: number) => { now += ms; } };
 }
 
 describe("Client key collection appointments", () => {
@@ -138,8 +139,45 @@ describe("Client key collection appointments", () => {
     await f.act(f.designer, "keys_received");
     f.advance(4 * CALENDAR_DAY_MS);
     expect(await f.view()).toMatchObject({ state: "received", appointment: { receivedAt: ISO, remainingMs: 0, overdue: false, completedAt: null } });
+    const projects = createProjectService(f.repository, createAuditService(f.repository), f.now);
+    const stageTiming = async () => (await projects.designWorkflow(f.designer, f.project.id)).projectStages!
+      .find(stage => stage.type === "key_collection")!.operational!.timing;
+    expect(await stageTiming()).toMatchObject({ state: "running", band: "Overdue", endsAt: null });
     await f.act(f.client, "keys_handed_over");
-    expect(await f.view()).toMatchObject({ state: "completed", appointment: { completedAt: new Date(BASE + 4 * CALENDAR_DAY_MS).toISOString() } });
+    expect(await f.view()).toMatchObject({ state: "completed", appointment: { completedAt: f.now().toISOString() } });
+    expect(await stageTiming()).toMatchObject({ state: "completed", endsAt: f.now().toISOString(), remainingMs: 0 });
+  });
+
+  it.each(["within_48_hours", "chosen_datetime"] as const)("projects the %s appointment on the stage before kickoff and through the access pause", async mode => {
+    const f = setup();
+    const revision = (await f.view()).assignmentRevision;
+    const selectedAt = "2026-11-29T12:30:00+05:30";
+    const input = await f.schedule({ data: { mode, expectedAssignmentRevision: revision,
+      ...(mode === "chosen_datetime" ? { scheduledAt: selectedAt } : {}) } });
+    await f.service.act(f.client, f.project.id, input, null);
+    const deadline = mode === "chosen_datetime" ? Date.parse(selectedAt) : BASE + 2 * CALENDAR_DAY_MS;
+    const deadlineAt = new Date(deadline).toISOString();
+    const saved = (await f.state())!;
+    saved.pauses.push({ startedAt: ISO, endedAt: null });
+    await f.repository.saveDesignWorkflowState(f.project.id, saved.version, saved);
+    f.advance(CALENDAR_DAY_MS);
+
+    const projects = createProjectService(f.repository, createAuditService(f.repository), f.now);
+    for (const user of [f.client, f.designer]) {
+      const result = await projects.designWorkflow(user, f.project.id);
+      const appointment = result.designerHandoff.appointment!;
+      expect(appointment).toMatchObject({ deadlineAt, originalDeadlineAt: deadlineAt, remainingMs: deadline - f.now().getTime() });
+      expect(result.projectStages!.find(stage => stage.type === "key_collection")?.operational).toMatchObject({
+        status: "not_started", timing: { state: "running", startsAt: ISO,
+          targetAt: deadlineAt, originalTargetAt: deadlineAt, remainingMs: appointment.remainingMs, slaAllowanceMs: 2 * CALENDAR_DAY_MS }
+      });
+    }
+    f.advance(deadline - f.now().getTime());
+    const due = (await projects.designWorkflow(f.client, f.project.id)).projectStages!.find(stage => stage.type === "key_collection")!.operational!.timing;
+    expect(due).toMatchObject({ state: "running", targetAt: f.now().toISOString(), remainingMs: 0, band: "On track" });
+    f.advance(1);
+    const overdue = (await projects.designWorkflow(f.client, f.project.id)).projectStages!.find(stage => stage.type === "key_collection")!.operational!.timing;
+    expect(overdue).toMatchObject({ remainingMs: 0, targetAt: deadlineAt, band: "Overdue" });
   });
 
   it("does not pause or move the calendar deadline when workflow access is paused", async () => {

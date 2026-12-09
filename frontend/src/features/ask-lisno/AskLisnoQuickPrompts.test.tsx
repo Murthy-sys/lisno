@@ -13,7 +13,7 @@ function setDimensions(viewport: HTMLElement, width: number, content: number) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Ask Lisno quick prompts", () => {
+describe("ask latha quick prompts", () => {
   it("dispatches the existing messages without sending on mount", async () => {
     const onSelect = vi.fn();
     render(<AskLisnoQuickPrompts disabled={false} onSelect={onSelect} />);

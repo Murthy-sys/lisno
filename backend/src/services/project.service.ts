@@ -285,6 +285,8 @@ export function createProjectService(
       const designerHandoffSource = await readDesignerHandoffSource(repository, project, false, initialApproval);
       const designerHandoff = projectDesignerHandoff(designerHandoffSource, project, operationalState ?? emptyDesignWorkflowState(projectId), actor, now);
       const acceptedAssignment = designerHandoffSource.evidence.acceptedRequest;
+      const stageDesignTiming = acceptedAssignment && Number.isFinite(Date.parse(acceptedAssignment.acceptedAt)) &&
+        designerHandoffSource.designer?.id === acceptedAssignment.designerId ? designerHandoffSource.evidence.designTiming : undefined;
       if (actor.role === "designer" && project.primaryDesignerId === actor.id && project.assignedDesignerIds.includes(actor.id) && acceptedAssignment?.designerId === actor.id) {
         const designComplete = (await repository.findProjectDesignSignoff(projectId)).state === "signed_off";
         designerHandoff.designCountdown = projectDesignWorkdayCountdown(
@@ -357,10 +359,10 @@ export function createProjectService(
           if (stage) notices.push({ id: `${projectId}:${key}`, stageId: stage.id, message });
         };
         if (!operationalState.stages.internal_kickoff?.completedAt) addNotice("internal_kickoff", "internal-alignment", "Thanks for confirming the order. We are aligning the internal processes, roughly a three-day process, and your Designer will request a meeting.");
-        if (workflowStageStartAt(operationalState, "client_kickoff", now.getTime()) && !workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-pending", executionChoice.status === "locked" ? kickoffFurnitureSourceIssue ?? workflowKickoffFurnitureBlocker(operationalState, furnitureStageId) ?? "Internal Kick off is complete. Your Client Kick off task is ready with a four-day countdown. Complete it once the meeting is done." : executionChoice.blockingReason ?? "Choose an execution option before Client kickoff.");
+        if (workflowStageStartAt(operationalState, "client_kickoff", now.getTime()) && !workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-pending", executionChoice.status === "locked" ? kickoffFurnitureSourceIssue ?? workflowKickoffFurnitureBlocker(operationalState, furnitureStageId) ?? "Internal Kick off is complete. Check the Client Kick off timer and complete the task after the meeting." : executionChoice.blockingReason ?? "Choose an execution option before Client kickoff.");
         if (workflowStageStartAt(operationalState, "key_collection", now.getTime()) && !operationalState.stages.key_collection?.completedAt) addNotice("key_collection", "key-handover", operationalState.stages.key_collection?.handedOverAt ? "Key handover recorded; awaiting Designer receipt." : "Confirm that the keys have been handed over. Your Designer will separately confirm receipt.");
         if (workflowClientKickoffCompleted(operationalState)) addNotice("client_kickoff", "kickoff-complete", "Congratulations, we have officially kickstarted your project.");
-        if (workflowIsPaused(operationalState)) addNotice("site_measurement", "site-access-blocked", "Site access is unavailable. Measurement and workflow SLA clocks are paused; a confirmed key collection appointment keeps its deadline. Technical drawing preparation cannot proceed until access is restored.");
+        if (workflowIsPaused(operationalState)) addNotice("site_measurement", "site-access-blocked", "Site access is unavailable. The affected workflow clocks are paused. A confirmed Key Collection appointment keeps its saved deadline. Technical drawing preparation can resume when access is restored.");
         else if (operationalState.stages.site_measurement?.completedAt) addNotice("site_measurement", "measurement-complete", "Measurements are complete. Your project is on the right path.");
       }
       const snapshotById = new Map(savedStages?.map((stage) => [stage.id, stage]));
@@ -388,8 +390,21 @@ export function createProjectService(
           projectStages: ordered(savedStages).map((stage) => {
             const sources = linkedStages.filter(({ stage: actual }) => actual.workflowStageId === stage.id);
             const view = stageView({ ...stage, dependencyStageIds: [] }, sources.flatMap(({ stage: actual, floor }) => actual.tasks.map((task) => ({ ...task, floorName: floor.name }))));
+            const instructions = instructionsForStage(stage.type, hierarchy.estimationWorkflowVersion);
+            // Review-backed plans complete when the Designer submits the current renders.
+            // Legacy floor-only projects keep their established task-derived progress.
+            const isUploadStage = stage.type === "space_planning_tentative_look_feel";
+            const reviewBacked = Boolean(spacePlanning || spacePlanningIssue || operationalState!.stages.space_planning_tentative_look_feel?.spacePlanningApproval);
+            const taskDerivedProgress = isUploadStage ? !reviewBacked : !instructions;
+            const historicalCompletion = taskDerivedProgress && view.status === "completed" && view.tasks.length > 0 && view.tasks.every(task =>
+              task.completedAt && workflowStageHistoricalPrerequisiteBlockers(operationalState!, stage.type, task.completedAt).length === 0);
+            const taskCompletedAt = view.status === "completed"
+              ? view.tasks.map(task => task.completedAt).filter((at): at is string => at !== null && Number.isFinite(Date.parse(at))).sort().at(-1)
+              : undefined;
             const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, {
               salesDesignHandoffRequired, clientKickoffDesigner, designerHandoffSource, spacePlanning, spacePlanningIssue,
+              designTiming: stageDesignTiming, keyCollectionAppointment: designerHandoff.appointment,
+              legacySpacePlanningCompletedAt: isUploadStage && historicalCompletion ? taskCompletedAt : undefined,
               projectClientId: project.clientId ?? undefined, paymentStatus: initialPayment!.status, projectId: hierarchy.id,
               internalKickoffStageId: savedStages.find(configured => configured.type === "internal_kickoff")?.id,
               furnitureStageId, kickoffFurnitureSourceIssue, furnitureRoomSource,
@@ -397,11 +412,6 @@ export function createProjectService(
               measurementStageId: savedStages.find(configured => configured.type === "site_measurement")?.id,
               measurementOwners, measurementAssignmentReason: secondaryMeasurementAssignmentReason(project)
             });
-            const instructions = instructionsForStage(stage.type, hierarchy.estimationWorkflowVersion);
-            // Review-backed plans complete when the Designer submits the current renders.
-            // Legacy floor-only projects keep their established task-derived progress.
-            const reviewBacked = Boolean(spacePlanning || spacePlanningIssue || operationalState!.stages.space_planning_tentative_look_feel?.spacePlanningApproval);
-            const taskDerivedProgress = stage.type === "space_planning_tentative_look_feel" ? !reviewBacked : !instructions;
             if (stage.type === "existing_furniture_dimensions" && furnitureScopeIssue) {
               operational.blockingReasons.push(furnitureScopeIssue);
               operational.availableActions = [];
@@ -409,15 +419,16 @@ export function createProjectService(
             }
             if (taskDerivedProgress) {
               // A retired exemption blocks new work, without reopening completed legacy tasks.
-              const historicalCompletion = view.status === "completed" && view.tasks.length > 0 && view.tasks.every(task =>
-                task.completedAt && workflowStageHistoricalPrerequisiteBlockers(operationalState!, stage.type, task.completedAt).length === 0);
               if (historicalCompletion && !workflowClientKickoffCompleted(operationalState!)) {
                 operational.blockingReasons = operational.blockingReasons.filter(reason => reason !== "Complete Client Kick off.");
               }
               operational.status = operational.blockingReasons.length ? "blocked" : (view.status === "completed" ? "completed" : view.status === "blocked" ? "blocked" : view.status === "in_progress" || view.status === "in_review" ? "in_progress" : "not_started");
-              operational.timing.state = operational.status === "completed" ? "completed" : operational.blockingReasons.length ? "waiting" : "not_applicable";
-              operational.timing.startsAt = null;
-              operational.timing.endsAt = view.status === "completed" ? view.tasks.map((task) => task.completedAt).filter((at): at is string => at !== null).sort().at(-1) ?? null : null;
+              if (!isUploadStage || operational.timing.slaAllowanceMs === null) {
+                operational.timing.state = operational.status === "completed" ? "completed" :
+                  operational.blockingReasons.length ? "waiting" : "not_applicable";
+                operational.timing.startsAt = null;
+                operational.timing.endsAt = taskCompletedAt ?? null;
+              }
             }
             return {
               ...view,

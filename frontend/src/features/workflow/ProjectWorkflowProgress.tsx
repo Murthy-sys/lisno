@@ -16,6 +16,10 @@ import "./projectWorkflowProgress.css";
 type WorkflowStage = DesignWorkflowView["floors"][number]["stages"][number];
 type WorkflowTask = WorkflowStage["tasks"][number];
 
+const timedDesignStages = new Set<string>([
+  "internal_kickoff", "client_kickoff", "key_collection", "site_measurement", "space_planning_tentative_look_feel"
+]);
+
 const statusTones: Record<TaskStatus, StatusTone> = {
   not_started: "neutral",
   in_progress: "info",
@@ -38,16 +42,17 @@ function savedOrder<T extends { order: number; id: string }>(items: T[]): T[] {
   return [...items].sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
 }
 
-function useWorkflowClock(serverNow: string, receivedAt?: number) {
+function useWorkflowClock(serverNow: string, receivedAt: number | undefined, enabled: boolean) {
   const anchor = useMemo(() => ({
     serverTime: Date.parse(serverNow), receivedAt: receivedAt ?? Date.now()
   }), [serverNow, receivedAt]);
   const [clientNow, setClientNow] = useState(Date.now);
   useEffect(() => {
+    if (!enabled) return;
     setClientNow(Date.now());
     const interval = window.setInterval(() => setClientNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
-  }, [serverNow, receivedAt]);
+  }, [serverNow, receivedAt, enabled]);
   return anchor.serverTime + Math.max(0, clientNow - anchor.receivedAt);
 }
 
@@ -75,18 +80,47 @@ function countdownUrgency(remainingMs: number, allowanceMs?: number | null) {
 function OperationalStageDeadline({ stage, now, serverNow, id }: { stage: WorkflowStage; now: number; serverNow: string; id: string }) {
   const timing = stage.operational!.timing;
   const serverTime = Date.parse(serverNow);
+  const transitionAt = Date.parse(timing.nextTransitionAt ?? "");
+  const hasTransition = Number.isFinite(transitionAt);
+  const passedTransition = hasTransition && now >= transitionAt;
+  const timeAt = passedTransition ? transitionAt : now;
   const ticking = timing.state === "running";
-  const elapsed = ticking && Number.isFinite(serverTime) && Number.isFinite(now) ? Math.max(0, now - serverTime) : 0;
+  const elapsed = ticking && Number.isFinite(serverTime) && Number.isFinite(timeAt) ? Math.max(0, timeAt - serverTime) : 0;
   const adjusted = timing.remainingMs! - elapsed;
-  const overdue = ticking && (adjusted < 0 || Boolean(timing.targetAt && Date.parse(timing.targetAt) < now));
-  const label = timing.state === "paused" ? "Paused" : overdue ? "Overdue" : adjusted === 0 ? "Due now" : "Time remaining";
+  const overdue = ticking && (adjusted < 0 || Boolean(timing.targetAt && Date.parse(timing.targetAt) < timeAt));
+  const label = overdue ? "Overdue" : passedTransition ? "Updating timing" :
+    timing.state === "paused" ? hasTransition ? "Paused for weekend" : "Paused" : adjusted === 0 ? "Due now" : "Time remaining";
   const urgency = countdownUrgency(adjusted, timing.slaAllowanceMs);
   return (
     <><span id={id} className="workflow-progress__deadline" data-overdue={overdue || undefined} data-urgency={urgency.level}>
       <span><Clock3 aria-hidden="true" />{label}</span>
-      <time role="timer" aria-live="off" aria-describedby={`${id}-urgency`} dateTime={timing.targetAt ?? undefined}>{countdown(adjusted, 0)}</time>
+      <time role="timer" aria-live="off" aria-label={`${stage.name} timer`} aria-describedby={`${id}-urgency`} dateTime={timing.targetAt ?? undefined}>{countdown(adjusted, 0)}</time>
+      {timing.tentative ? <small>Tentative</small> : null}
     </span><span id={`${id}-urgency`} className="sr-only">{urgency.description}</span></>
   );
+}
+
+function DesignStageTiming({ stage, now, serverNow, id }: { stage: WorkflowStage; now: number; serverNow: string; id: string }) {
+  if (hasActiveStageTimer(stage)) return <StageDeadline stage={stage} now={now} serverNow={serverNow} id={id} />;
+
+  const timing = stage.operational?.timing;
+  if (savedStageStatus(stage) === "completed" || timing?.state === "completed") {
+    return <span id={id} className="workflow-progress__timing-status">Completed</span>;
+  }
+  const allowance = timing?.slaAllowanceMs;
+  if (allowance == null || !Number.isFinite(allowance) || allowance <= 0) {
+    return <span id={id} className="workflow-progress__timing-status">Timing unavailable
+      {timing?.unavailableReason ? <span className="sr-only">{timing.unavailableReason}</span> : null}
+    </span>;
+  }
+  const days = allowance / 86_400_000;
+  const workdays = stage.type === "site_measurement" || stage.type === "space_planning_tentative_look_feel";
+  const unit = workdays ? "workday" : "day";
+  return <span id={id} className="workflow-progress__timing-status">
+    <span>Waiting to start</span>
+    <strong>{days.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {unit}{days === 1 ? "" : "s"} planned</strong>
+    {timing?.tentative ? <small>Tentative</small> : null}
+  </span>;
 }
 
 function StageDeadline({ stage, now, serverNow, id }: { stage: WorkflowStage; now: number; serverNow: string; id: string }) {
@@ -238,7 +272,6 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
   presentation?: "full" | "client" | "designer";
 }) {
   const id = useId();
-  const now = useWorkflowClock(workflow.serverNow, workflow.receivedAt);
   const kickoff = workflow.projectStages?.find(stage => stage.type === "client_kickoff");
   const nestedFurniture = kickoff ? workflow.projectStages?.find(stage => stage.type === "existing_furniture_dimensions") : undefined;
   const [initialActionStageId] = useState(initialStageId);
@@ -295,8 +328,11 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
   }, [workflow.projectId, currentStage, groups, timelineContainer, presentation, kickoff, nestedFurniture]);
   const hasSelectedStage = selected?.projectId === workflow.projectId && groups.some((group) => group.key === selected.groupKey && group.stages.some((stage) => stage.id === selected.stageId));
   const emptyExternalActions = timelineContainer !== undefined && groups.length > 0 && !hasSelectedStage;
-  const timerStage = currentStage && hasActiveStageTimer(currentStage) ? currentStage : undefined;
+  const hasStageTiming = (stage: WorkflowStage) => Boolean(projectStages?.includes(stage) && timedDesignStages.has(stage.type));
+  const timerStage = currentStage && !hasStageTiming(currentStage) && hasActiveStageTimer(currentStage) ? currentStage : undefined;
   const deadlineId = `${id}-current-stage-deadline`;
+  const needsClock = Boolean(timerStage || projectStages?.some((stage) => hasStageTiming(stage) && hasActiveStageTimer(stage)));
+  const now = useWorkflowClock(workflow.serverNow, workflow.receivedAt, needsClock);
   const closeDetails = () => {
     if (presentation === "designer") {
       setSelected((selection) => selection ? { ...selection, collapsed: true } : null);
@@ -363,7 +399,9 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
             <div className={presentation === "designer" ? "workflow-progress__floor-heading workflow-progress__floor-heading--designer" : "workflow-progress__floor-heading"}>{timelineContainer === undefined ? navigationLabel : <div className="workflow-progress__navigation-label">{navigationLabel}</div>}{timelineContainer !== undefined && groupIndex === 0 ? currentTimer : null}</div>
             {group.stages.length === 0 ? <p className="workflow-progress__empty">No stages configured for this floor.</p> : (
               <ol className="workflow-progress__timeline" aria-label={`${group.name} stages`}>
-                {group.stages.map((stage) => {
+                {group.stages.map((stage, stageIndex) => {
+                  const showStageTiming = hasStageTiming(stage);
+                  const stageTimingId = `${id}-group-${groupIndex}-stage-${stageIndex}-timing`;
                   const appearance = stageAppearance(stage, stage.id === currentStage?.id);
                   const status = savedStageStatus(stage);
                   const Icon = appearance === "completed" ? Check : appearance === "blocked" ? LockKeyhole : appearance === "current" ? ArrowRight : Circle;
@@ -372,13 +410,16 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
                   return (
                     <li className="workflow-progress__step" data-state={appearance} key={stage.id}>
                       <span className="workflow-progress__node" aria-hidden="true"><Icon /></span>
-                      <button ref={selectedInGroup ? (element) => { if (element) selectedButton.current = element; } : undefined} type="button" className="workflow-progress__stage" aria-expanded={expanded} aria-controls={selectedInGroup && presentation === "designer" ? `${panelId}-body` : expanded ? showPrimaryAction ? `${panelId}-acknowledgement` : panelId : undefined} aria-describedby={stage.id === timerStage?.id ? deadlineId : undefined} aria-current={stage === activeNavigationStage && (activeNavigationStage !== currentStage || status === "in_progress" || status === "in_review") ? "step" : undefined} aria-label={`${stage.name} — ${workflowStageStatusLabel(stage)}`} onClick={(event) => {
+                      <button ref={selectedInGroup ? (element) => { if (element) selectedButton.current = element; } : undefined} type="button" className="workflow-progress__stage" aria-expanded={expanded} aria-controls={selectedInGroup && presentation === "designer" ? `${panelId}-body` : expanded ? showPrimaryAction ? `${panelId}-acknowledgement` : panelId : undefined} aria-describedby={showStageTiming ? stageTimingId : stage.id === timerStage?.id ? deadlineId : undefined} aria-current={stage === activeNavigationStage && (activeNavigationStage !== currentStage || status === "in_progress" || status === "in_review") ? "step" : undefined} aria-label={`${stage.name} — ${workflowStageStatusLabel(stage)}`} onClick={(event) => {
                         selectedButton.current = event.currentTarget;
                         if (presentation === "designer" && selectedInGroup) setSelected((selection) => selection ? { ...selection, collapsed: !selection.collapsed } : null);
                         else setSelected(expanded ? null : { projectId: workflow.projectId, groupKey: group.key, stageId: stage.id });
                       }}>
                         <span className="workflow-progress__stage-name">{stage.name}</span>
                       </button>
+                      {showStageTiming ? <div className="workflow-progress__stage-timing">
+                        <DesignStageTiming stage={stage} now={now} serverNow={workflow.serverNow} id={stageTimingId} />
+                      </div> : null}
                     </li>
                   );
                 })}
@@ -395,6 +436,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
               </button></h4>
               <div id={`${panelId}-body`} className="workflow-progress__disclosure-body" hidden={Boolean(selected?.collapsed)}>
                 {renderStageActions?.(selectedStage)}
+                {selectedStage.operational?.timing.unavailableReason ? <p className="workflow-progress__empty">{selectedStage.operational.timing.unavailableReason}</p> : null}
                 {stageDetails(selectedStage)}
                 {furnitureDisclosure}
               </div>
@@ -407,6 +449,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
               <section id={panelId} className={`workflow-progress__details${presentation === "client" ? " workflow-progress__details--client" : ""}`} aria-labelledby={`${panelId}-heading`} onKeyDown={handleStageKeyDown}>
                 <div className="workflow-progress__detail-heading"><div>{presentation !== "client" ? <p className="workflow-progress__eyebrow">{group.name}</p> : null}<h4 id={`${panelId}-heading`}>{selectedStage.name}</h4><StatusBadge label={workflowStageStatusLabel(selectedStage)} tone={selectedStatus ? statusTones[selectedStatus] : "neutral"} /></div><Button variant="secondary" size="compact" onClick={closeDetails} aria-label="Close stage details" leadingIcon={<X />}>Close</Button></div>
                 {renderStageActions?.(selectedStage)}
+                {selectedStage.operational?.timing.unavailableReason ? <p className="workflow-progress__empty">{selectedStage.operational.timing.unavailableReason}</p> : null}
                 {presentation === "client" ? <>
                   {furnitureDisclosure}
                   <FurnitureProgressSummary furniture={selectedStage.operational?.furniture} request={selectedStage.operational?.clientFurnitureRequest} />

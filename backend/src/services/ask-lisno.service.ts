@@ -206,7 +206,7 @@ export function createAskLisnoService(options: {
         const user = profileValue(await authorize());
         const facts = [
           {id: "support:projects", label: "Your projects", value: "You can ask about a project by name. If no projects are available, contact your Lisno team."},
-          {id: "support:team", label: "Contact your team", value: "Open Project messages to contact your project team. Your private Ask Lisno question is not sent to them."},
+          {id: "support:team", label: "Contact your team", value: "Open Project messages to contact your project team. Your private question is not sent to them."},
           ...(!resolution.project ? [{id: "support:select-project", label: "Project information", value: "Tell me the project name to check its status, timeline, progress, or estimate."}] : [])
         ];
         return {facts: facts.map(fact => ({...fact, source: {id: actor.id, label: "Your account", href: null}})), freshness: [sourceWitness("ask-lisno-profile", actor.id, user)]};

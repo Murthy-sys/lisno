@@ -21,7 +21,7 @@ function response(): AskLisnoResponse {
   };
 }
 
-describe("Ask Lisno project card", () => {
+describe("ask latha project card", () => {
   it("names the returned project and preserves its matching fact labels and values", () => {
     render(<AskLisnoProjectCard response={response()} />);
     const card = screen.getByRole("region", { name: "Garden home" });

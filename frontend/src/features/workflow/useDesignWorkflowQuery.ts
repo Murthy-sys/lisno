@@ -29,7 +29,20 @@ export function useDesignWorkflowQuery(projectId: string) {
       }
     },
     enabled: canRead,
-    refetchInterval: 60_000,
+    refetchInterval: ({ state }) => {
+      const workflow = state.data;
+      if (!workflow?.receivedAt) return 60_000;
+      const serverAt = Date.parse(workflow.serverNow);
+      let interval = 60_000;
+      for (const stage of workflow.projectStages ?? []) {
+        const transitionAt = Date.parse(stage.operational?.timing.nextTransitionAt ?? "");
+        if (!(transitionAt > serverAt)) continue;
+        const refreshAt = workflow.receivedAt + transitionAt - serverAt;
+        if (state.errorUpdatedAt >= refreshAt) continue;
+        interval = Math.min(interval, Math.max(1_000, refreshAt - Date.now()));
+      }
+      return interval;
+    },
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     retry: false

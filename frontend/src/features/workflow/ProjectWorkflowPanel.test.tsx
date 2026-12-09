@@ -486,6 +486,30 @@ describe("ProjectWorkflowPanel", () => {
     }
   });
 
+  it("refetches a workday timer at the server calendar transition", async () => {
+    authState.user.role = "designer";
+    authState.authorization = authorizationFor("designer", ["projects.design_workflow.read"]);
+    const stage = workflow.projectStages![0]!;
+    const targetAt = "2026-09-14T09:00:00.000Z";
+    let reads = 0;
+    server.use(http.get("/api/v1/projects/project-ui/design-workflow", () => {
+      const first = ++reads === 1;
+      return HttpResponse.json({ data: {
+        ...workflow, serverNow: first ? "2026-09-11T23:59:59.000Z" : "2026-09-12T00:00:01.000Z", projectStages: [{
+          ...stage, type: "site_measurement", name: "On Site Actual Measurement",
+          operational: { ...stage.operational!, timing: { ...stage.operational!.timing,
+            state: first ? "running" : "paused", remainingMs: first ? 3601_000 : 3600_000, targetAt,
+            nextTransitionAt: first ? "2026-09-12T00:00:00.000Z" : "2026-09-14T00:00:00.000Z"
+          } }
+        }]
+      } });
+    }));
+    setup("designer");
+    expect(await screen.findByRole("timer", { name: "On Site Actual Measurement timer" })).toBeVisible();
+    expect(await screen.findByText("Paused for weekend", undefined, { timeout: 3000 })).toBeVisible();
+    expect(reads).toBe(2);
+  });
+
   it("does not flash stages while loading or after an initial request fails", async () => {
     let finish!: (response: Response) => void;
     server.use(http.get("/api/v1/projects/project-ui/design-workflow", async () => new Promise<Response>((resolve) => { finish = resolve; })));

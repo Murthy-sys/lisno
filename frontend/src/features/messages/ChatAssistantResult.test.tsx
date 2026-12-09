@@ -24,7 +24,7 @@ function mount(children: React.ReactNode) {
 }
 beforeEach(() => { vi.clearAllMocks(); identity.role = "client"; access.scope = "session-a"; access.userId = "client-a"; access.denied.clear(); vi.spyOn(projectChatApi, "assistantResult").mockResolvedValue(result()); });
 
-describe("authenticated Lisno AI answers", () => {
+describe("authenticated Latha answers", () => {
   it("shows the published rounding adjustment without recalculating GST or line prices", async () => {
     vi.mocked(projectChatApi.assistantResult).mockResolvedValue(result({ projectPricing:
       publishedPriceFixture({ subtotalPaise: 10000, gstPaise: 250, totalPaise: 10200, roundOffPaise: -50 }) }));
@@ -52,7 +52,7 @@ describe("authenticated Lisno AI answers", () => {
   });
   it("renders published customer prices, explicit GST, lineage and source links", async () => {
     mount(<ChatAssistantResult projectId="project-a" resultId="result-a" />);
-    const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+    const answer = await screen.findByRole("region", { name: "Latha answer" });
     expect(within(answer).getByRole("link", { name: "Project status" })).toHaveAttribute("href", "/projects/project-a");
     expect(within(answer).getByText("₹9,735.00")).toBeInTheDocument();
     expect(within(answer).getByText("GST")).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("authenticated Lisno AI answers", () => {
   it("does not describe a completed social reply as requiring staff confirmation", () => {
     access.userId = "worker-a"; identity.role = "site_manager";
     mount(<ChatAssistantMessage projectId="project-a" message={chatTestMessage({ body: "Hi!", assistant: state({ status: "no_answer", resultId: "result-a", routing: "not_required", notified: null }) })} />);
-    expect(screen.getByText("Lisno AI has replied. See its message for details.")).toBeVisible();
+    expect(screen.getByText("Latha has replied. See its message for details.")).toBeVisible();
     expect(screen.queryByText(/team needs to confirm/)).not.toBeInTheDocument();
   });
   it("renders natural narrative once with facts behind a details disclosure", async () => {
@@ -137,7 +137,7 @@ describe("authenticated Lisno AI answers", () => {
   ])("renders a source-free $kind reply once without source or team-confirmation boilerplate", async ({ kind, text }) => {
     vi.mocked(projectChatApi.assistantResult).mockResolvedValue(result({ kind, narrative: [{ text, factIds: [] }], facts: [], commercial: null, projectPricing: null, commercialAccess: "none" }));
     mount(<ChatAssistantResult projectId="project-a" resultId="result-a" />);
-    const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+    const answer = await screen.findByRole("region", { name: "Latha answer" });
     expect(within(answer).getAllByText(text)).toHaveLength(1);
     expect(within(answer).getByText(text)).toBeVisible();
     expect(within(answer).queryByText(/Sources and details|Checked |team needs to confirm/)).not.toBeInTheDocument();
@@ -146,7 +146,7 @@ describe("authenticated Lisno AI answers", () => {
     const question = "Please ask about project progress, timelines or your published estimate.";
     vi.mocked(projectChatApi.assistantResult).mockResolvedValue(result({ kind: "clarification", facts: [], missingInputs: [question], commercial: null, projectPricing: null, commercialAccess: "none" }));
     mount(<ChatAssistantResult projectId="project-a" resultId="result-a" />);
-    const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+    const answer = await screen.findByRole("region", { name: "Latha answer" });
     expect(within(answer).getByText(question)).toBeVisible();
     expect(within(answer).getByRole("region", { name: "Details needed" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -177,7 +177,7 @@ describe("authenticated Lisno AI answers", () => {
   it.each([true, false])("shows only the service name, regardless of availability (%s)", (available) => {
     mount(<ChatParticipants projectId="project-a" participants={chatTestPeople} warnings={[]} canManage assistant={{ kind: "service", id: "lisno-ai", name: "Lisno AI", available }} />);
     const service = screen.getByRole("region", { name: "Project AI assistant" });
-    expect(within(service).getByText("Lisno AI")).toBeInTheDocument();
+    expect(within(service).getByText("Latha")).toBeInTheDocument();
     expect(within(service).queryByRole("button")).not.toBeInTheDocument();
     expect(within(service).queryByText(/currently unavailable|Read-only project information|Can help with project status/)).not.toBeInTheDocument();
   });

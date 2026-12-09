@@ -91,6 +91,28 @@ function conversation(projectId: string, overrides: Record<string, unknown> = {}
 }
 
 describe("mobile chat presenters", () => {
+  it("presents legacy assistant authors, quoted replies, and previews as Latha", () => {
+    const author = { kind: "service", id: "lisno-ai", name: "Lisno AI" };
+    const body = "Lisno AI replied to your message.";
+    expect(message({ author, body })).toMatchObject({ author: "Latha", body: "Latha replied to your message." });
+    expect(message({ replyTo: { id: "older", author, body } }).replyTo)
+      .toMatchObject({ author: "Latha", body: "Latha replied to your message." });
+    const preview = conversation("project-a", { lastMessage: rawLastMessage({ author, excerpt: body }) }).lastMessage!;
+    expect(lastMessagePreviewText(preview)).toBe("Latha: Latha replied to your message.");
+    expect(presentChatParticipantPage({ items: [], setupWarnings: [], assistant: { ...author, available: true } })?.assistant)
+      .toMatchObject({ id: "lisno-ai", name: "Latha", available: true });
+  });
+
+  it("preserves matching human names and quoted text", () => {
+    const author = { kind: "human", id: "lisno-ai", name: "Lisno AI", role: "client" };
+    const body = "Lisno AI replied to your message.";
+    expect(message({ author, body })).toMatchObject({ author: "Lisno AI", body });
+    expect(message({ replyTo: { id: "older", author, body } }).replyTo)
+      .toMatchObject({ author: "Lisno AI", body });
+    const preview = conversation("project-a", { lastMessage: rawLastMessage({ author, excerpt: body }) }).lastMessage!;
+    expect(lastMessagePreviewText(preview)).toBe(`Lisno AI: ${body}`);
+  });
+
   it("keeps legacy mobile messages and summaries readable with additive web action metadata", () => {
     const action = { typeId: "action", typeName: "Action", originalDueDate: "2026-10-03", dueDate: "2026-10-05" };
     const raw = rawMessage({ priority: "important", issueStatus: "open", action,

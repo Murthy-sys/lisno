@@ -1,4 +1,5 @@
 import type { DesignStageType } from "./design-workflow.js";
+import { CLIENT_KICKOFF_DAYS, KEY_COLLECTION_DAYS } from "./design-workflow-timing.js";
 
 export interface DesignStageInstructions {
   objective: string | null;
@@ -25,7 +26,7 @@ const reminderRules = [
   "Remind one day before the activity enters Yellow; after Yellow begins, remind every 3 hours until the activity is complete."
 ];
 const calendarRule = "All days count, including weekends. Each stage receives its full allowance when the preceding stage is complete; day ranges are measured from this stage's start.";
-const accessPause = "When the Client reports that site access prevents measurement, the entire workflow clock pauses until access is restored.";
+const accessPause = "When the Client reports that site access prevents measurement, affected stage clocks pause until access is restored.";
 
 /** The supplied stage rules; initial payment is the single mapping/finance-closure event. */
 const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = {
@@ -62,13 +63,13 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     sla: {
       enabled: true,
       bands: [
-        { label: "On track", description: "Within 4 days", tone: "success" },
-        { label: "Yellow", description: "4 to 5 days", tone: "warning" },
-        { label: "Late", description: "5 to 6 days", tone: "warning" },
-        { label: "Overdue", description: "Beyond 6 days", tone: "danger" }
+        { label: "On track", description: `Within ${CLIENT_KICKOFF_DAYS} days`, tone: "success" },
+        { label: "Yellow", description: "2 to 3 days", tone: "warning" },
+        { label: "Late", description: "3 to 4 days", tone: "warning" },
+        { label: "Overdue", description: "Beyond 4 days", tone: "danger" }
       ],
       clockOwner: "Designer, then Client where applicable",
-      clockRule: `${calendarRule} After the request is sent, the Designer owns time through day 4. If the Client chooses a meeting beyond day 4, time after day 4 belongs to the Client. The clock stops when kick-off is completed.`,
+      clockRule: `${calendarRule} After the request is sent, the Designer owns time through day ${CLIENT_KICKOFF_DAYS}. If the Client chooses a later meeting, time beyond the allowance belongs to the Client. The clock stops when kick-off is completed.`,
       pauseRule: accessPause
     },
     dependencies: ["Internal Kick off must be complete and the Client must have chosen an execution option.", "Complete Client Kick off to open Key Collection."],
@@ -81,9 +82,13 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     objective: null,
     owner: "Automatic · Client and Designer confirmations",
     trigger: "Client Kick off is complete.",
-    start: "After Client Kick off is complete.",
+    start: "A confirmed appointment starts its own countdown. Otherwise the stage starts after Client Kick off is complete.",
     completion: ["Client confirms keys handed over.", "Designer confirms keys received; both confirmations are required."],
-    sla: { enabled: false, bands: [], clockOwner: null, clockRule: "No SLA or time bands apply to Key Collection.", pauseRule: "No stage SLA applies." },
+    sla: {
+      enabled: true, bands: [], clockOwner: "Client and Designer",
+      clockRule: `The stage has ${KEY_COLLECTION_DAYS} calendar days. A confirmed Key Collection appointment uses its saved deadline.`,
+      pauseRule: "A confirmed appointment keeps counting during a site access pause."
+    },
     dependencies: ["Client Kick off must be complete first.", "Both key handover and receipt are required before On Site Actual Measurement starts."],
     clientExperience: ["Client handover and Designer receipt are recorded separately."],
     clientMessage: null,
@@ -99,13 +104,13 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     sla: {
       enabled: true,
       bands: [
-        { label: "On track", description: "Within 6 days", tone: "success" },
-        { label: "Yellow", description: "6 to 8 days", tone: "warning" },
-        { label: "Late", description: "8 to 9 days", tone: "warning" },
-        { label: "Overdue", description: "Beyond 9 days", tone: "danger" }
+        { label: "On track", description: "Within the measurement allowance", tone: "success" },
+        { label: "Yellow", description: "Up to 2 working days beyond the allowance", tone: "warning" },
+        { label: "Late", description: "2 to 3 working days beyond the allowance", tone: "warning" },
+        { label: "Overdue", description: "More than 3 working days beyond the allowance", tone: "danger" }
       ],
       clockOwner: "Designer",
-      clockRule: `${calendarRule} The clock continues unless the Client reports that access prevents measurement.`,
+      clockRule: "The allowance is 15% of the accepted Design Workdays. The clock counts local weekdays after both key confirmations.",
       pauseRule: accessPause
     },
     dependencies: ["Internal Kick off, Client Kick off and both key confirmations must be complete first.", "Client site access is required.", "Complete measurement to open Collection of existing furniture dimensions."],
@@ -134,9 +139,16 @@ const instructions: Partial<Record<DesignStageType, DesignStageInstructions>> = 
     start: "After initial payment, both kick-offs, both key confirmations and measurement are complete, with site access available.",
     completion: ["Upload the design, finish extraction and review the required drawing mappings.", "Submit at least one active drawing with a current revision for Client review.", "Before submission, Client must accept the furniture scope and approve the current dimensions for required rooms in the submission.", "Complete the linked space-planning tasks for every floor, with submission prerequisites cleared."],
     sla: {
-      enabled: false, bands: [], clockOwner: null,
-      clockRule: "This stage has no separate SLA allowance or time bands. Saved task deadlines remain unchanged.",
-      pauseRule: "Uploading and submitting designs are blocked while the Client has reported unavailable site access."
+      enabled: true,
+      bands: [
+        { label: "On track", description: "Within the upload allowance", tone: "success" },
+        { label: "Yellow", description: "Up to 1 working day beyond the allowance", tone: "warning" },
+        { label: "Late", description: "1 to 2 working days beyond the allowance", tone: "warning" },
+        { label: "Overdue", description: "More than 2 working days beyond the allowance", tone: "danger" }
+      ],
+      clockOwner: "Designer",
+      clockRule: "This stage receives the remaining Design Workdays after both kick-offs, key collection and measurement are allocated. It counts local weekdays and stops when the Designer submits for Client review.",
+      pauseRule: "The timer, upload and submission pause while site access is unavailable."
     },
     dependencies: ["Initial payment, both kick-offs, key handover and receipt, and actual measurement must be complete.", "The Client must accept the existing-furniture scope and approve current dimensions for required rooms included in a submission."],
     clientExperience: ["The Client reviews the submitted drawings and can approve them or request changes.", "The Designer updates requested changes and resubmits the drawings for review."],
@@ -180,7 +192,7 @@ export function instructionsForStage(type: DesignStageType, workflowVersion?: 2 
   }
   if (type === "space_planning_tentative_look_feel") {
     result.trigger = "The Designer-revised quotation is approved, both kick-off stages, key confirmations and site measurement are complete, and site access is available.";
-    result.start = "After quotation approval and the preceding design tasks are complete.";
+    result.start = "After quotation approval, both kick-offs, key confirmations and measurement are complete, with site access available.";
     result.dependencies = ["Keep the approved quotation locked while completing design work.", "The Client must confirm existing furniture details and approve assisted measurements for required rooms."];
   }
   return result;

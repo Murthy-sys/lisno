@@ -69,7 +69,7 @@ describe("project chat assistant integration", () => {
     expect(f.onNotificationsCommitted).toHaveBeenCalledWith(["electric-a"]);
     expect(f.generate).not.toHaveBeenCalled();
     expect((await f.service.summary(f.actor("client-a"), "a")).assistant?.available).toBe(false);
-    await expect(f.assistant.request(f.actor("client-a"), "a", sent.id, {expectedVersion: 1, idempotencyKey: "explicit-ask"})).rejects.toMatchObject({status: 503});
+    await expect(f.assistant.request(f.actor("client-a"), "a", sent.id, {expectedVersion: 1, idempotencyKey: "explicit-ask"})).rejects.toMatchObject({status: 503, message: "Latha is currently unavailable. Your project team can still reply."});
   });
   it("resolves the canonical Estimator and leaves the issue assignment unchanged", async () => {
     const f = fixture();
@@ -178,7 +178,8 @@ describe("project chat assistant integration", () => {
     f.advance(1); expect(await f.assistant.runtime.runOnce()).toBe(true);
     expect(f.generate).toHaveBeenCalledOnce();
     const answer = (await f.service.messages(f.actor("client-a"), "a", {})).items.find(row => row.author.kind === "service")!;
-    expect(answer.body).toBe("Lisno AI replied to your message.");
+    expect(answer.body).toBe("Latha replied to your message.");
+    expect(answer.author).toEqual({kind: "service", id: "lisno-ai", name: "Lisno AI"});
     expect(answer.body).not.toMatch(/could not verify|project team|Hello!/);
     expect((await f.assistant.result(f.actor("client-a"), "a", answer.assistant!.resultId!)).narrative).toEqual([{text: "Hello! How can I help with your project?", factIds: []}]);
     expect((await f.inbox("sales-a")).total).toBe(0);

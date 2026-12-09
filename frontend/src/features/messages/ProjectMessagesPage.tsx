@@ -121,7 +121,7 @@ function ProjectConversation({ projectId }: { projectId: string }) {
       <div className="project-chat-identity">
         <button ref={participantsTrigger} type="button" className="project-chat-identity__button" disabled={!summary.data || unavailable} onClick={showParticipants} aria-label={summary.data && !unavailable ? `${summary.data.participantCount} participants` : "Group information"} aria-haspopup="dialog">
           <span className="project-chat-avatar" aria-hidden="true">{chatInitials(name)}</span>
-          <span className="project-chat-identity__copy"><span className="project-chat-identity__name" aria-hidden="true">{name}</span><span className="project-chat-identity__summary">{summary.data && !unavailable ? `${summary.data.participantCount} participants${summary.data.assistant ? " · Lisno AI" : ""}` : "Project messages"}</span></span>
+          <span className="project-chat-identity__copy"><span className="project-chat-identity__name" aria-hidden="true">{name}</span><span className="project-chat-identity__summary">{summary.data && !unavailable ? `${summary.data.participantCount} participants${summary.data.assistant ? " · Latha" : ""}` : "Project messages"}</span></span>
         </button>
         <h1 id="project-chat-title" className="sr-only">{name}</h1>
         {summary.data && !unavailable ? <ProjectId projectNumber={summary.data.project.projectNumber} /> : null}

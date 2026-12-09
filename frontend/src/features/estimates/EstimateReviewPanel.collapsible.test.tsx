@@ -259,13 +259,13 @@ describe("EstimateReviewPanel client disclosures", () => {
     expect(ruleBody(mobileRules, ".client-plan-nav")).toMatch(/position:\s*static/);
   });
 
-  it("renders exactly one page-level Ask Lisno launcher outside estimate cards", async () => {
+  it("renders exactly one page-level ask latha launcher outside estimate cards", async () => {
     tokenStorage.set("client-token");
     installClientApi();
     await userEvent.click((renderApp(["/client?estimate="]), await screen.findByRole("button", { name: /Aurora Villa/i })));
 
     await screen.findByRole("complementary", { name: "Design tools" });
-    const launchers = screen.getAllByRole("button", { name: "Ask Lisno" });
+    const launchers = screen.getAllByRole("button", { name: "ask latha" });
     expect(launchers).toHaveLength(1);
     expect(launchers[0]).toBeEnabled();
     expect(within(launchers[0]!).getByText("Private AI chat")).toBeVisible();

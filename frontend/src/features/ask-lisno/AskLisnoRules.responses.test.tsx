@@ -52,7 +52,7 @@ describe("actual rules-service response rendering", () => {
     respondWith("toneGreeting"); mountPrivate("Asha Example");
     fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: "Hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+    const answer = await screen.findByRole("region", { name: "Latha answer" });
     expect(within(answer).getByText("Hello, Murthy! I can help with your project's progress, timelines, and published estimates. What would you like to know?")).toBeVisible();
     expect(within(answer).queryByText(/Asha/)).not.toBeInTheDocument();
     expect(within(answer).getAllByText(/Murthy/)).toHaveLength(1);
@@ -64,7 +64,7 @@ describe("actual rules-service response rendering", () => {
     const message = "I'm worried, may I know my project status?";
     fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: message } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+    const answer = await screen.findByRole("region", { name: "Latha answer" });
     expect(within(answer).getByText("I hear your concern, Murthy.")).toBeVisible();
     expect(within(answer).getAllByText(/Murthy/)).toHaveLength(1);
     expect(within(answer).getByText("Project status: active")).toBeVisible();
@@ -136,7 +136,7 @@ describe("actual rules-service response rendering", () => {
   it.each(["estimate", "restricted", "stale"])("parses and renders the shared %s result without restoring protected prices", name => {
     const result = parseAssistantResult(responses.shared[name], "a", "rules-result");
     render(<MemoryRouter><AssistantAnswerContent result={result} /></MemoryRouter>);
-    expect(screen.getByRole("region", { name: "Lisno AI answer" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Latha answer" })).toBeVisible();
     if (name === "estimate") {
       expect(screen.getByRole("region", { name: "Approved estimate" })).toBeVisible();
       expect(screen.getByText("₹271.40")).toBeVisible();
@@ -154,7 +154,7 @@ describe("actual rules-service response rendering", () => {
       <ChatAssistantResult projectId="a" resultId="rules-result" />
     </ProjectChatProvider></MemoryRouter></QueryClientProvider>);
     try {
-      const answer = await screen.findByRole("region", { name: "Lisno AI answer" });
+      const answer = await screen.findByRole("region", { name: "Latha answer" });
       expect(within(answer).getByText("I hear your concern, Murthy.")).toBeVisible();
       expect(within(answer).getAllByText(/Murthy/)).toHaveLength(1);
       expect(within(answer).queryByText(/Priya/)).not.toBeInTheDocument();

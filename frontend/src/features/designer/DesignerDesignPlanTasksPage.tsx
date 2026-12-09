@@ -42,7 +42,7 @@ import {
 } from "../workflow/projectWorkflowApi";
 import { useDesignWorkflowQuery } from "../workflow/useDesignWorkflowQuery";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
-import { currentProjectWorkflowStage, workflowStageNextStep, workflowStageStatus } from "../workflow/projectWorkflowSelectors";
+import { currentProjectWorkflowStage, workflowStageNextStep, workflowStageStatus, workflowTimingIsAccessPaused } from "../workflow/projectWorkflowSelectors";
 import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQueries";
 import { DesignTeamPicker } from "./DesignTeamPicker";
 import { DesignerEstimateChangeDrawer } from "./DesignerEstimateChangeDrawer";
@@ -89,7 +89,7 @@ function stageAction(workflow: DesignWorkflowView, stage: DesignWorkflowStage | 
     if (!operational) return "Project stage availability is unavailable";
     if (operational.blockingReasons.length) return operational.blockingReasons[0]!;
     if (!operational.spacePlanning || operational.spacePlanning.estimateId !== estimateId) return "Project design source is unavailable for this estimate";
-    if (operational.timing.state === "paused") return "Project work is paused";
+    if (workflowTimingIsAccessPaused(operational.timing)) return "Project work is paused";
     if (operational.timing.state === "waiting" || !["in_progress", "in_review"].includes(operational.status)) {
       return "Await project stage availability";
     }
@@ -166,24 +166,26 @@ export function DesignerDesignPlanTasksPage() {
   const canOpenEstimateDrawer = quotationApprovalState !== undefined &&
     ["initial_current", "revision_draft", "revision_changes_requested"].includes(quotationApprovalState);
   const currentQuotationApproved = task?.estimationWorkflowVersion !== 3 || currentQuotationIsApproved(task);
-  const atUploadStage = Boolean(uploadStage && currentStage?.id === uploadStage.id);
+  const uploadStageReady = Boolean(uploadOperational?.spacePlanning?.estimateId === task?.estimateId &&
+    ([2, 3].includes(savedWorkflow?.initialPayment?.workflowVersion ?? 0) ? savedWorkflow?.initialPayment?.designStartedAt : savedWorkflow?.initialPayment?.confirmedAt) &&
+    currentQuotationApproved && uploadOperational &&
+    ["in_progress", "in_review"].includes(uploadOperational.status) && uploadOperational.blockingReasons.length === 0 &&
+    uploadOperational.timing.state !== "waiting" && !workflowTimingIsAccessPaused(uploadOperational.timing));
+  // Furniture review can continue while the Designer prepares the upload.
+  const canPrepareDuringFurnitureReview = currentStage?.type === "existing_furniture_dimensions" && uploadStageReady;
+  const atUploadStage = Boolean(uploadStage && (currentStage?.id === uploadStage.id || canPrepareDuringFurnitureReview));
   const renderStatus = uploadOperational?.spacePlanning?.reviewStatus;
   const awaitingRenders = task?.designSignoff?.state === "awaiting_designer_renders" || renderStatus === "awaiting_designer_renders";
   const reviewPending = renderStatus === "awaiting_client_render_approval" ? "Awaiting Client render review" :
     renderStatus === "awaiting_client_layout_review" ? "Awaiting Client layout review" : "Awaiting Client design review";
   const showDesignSection = Boolean(awaitingRenders || (uploadStage && (atUploadStage || workflowStageStatus(uploadStage) === "completed")));
-  const canWorkOnUploadStage = Boolean(atUploadStage && uploadOperational?.spacePlanning?.estimateId === task?.estimateId &&
-    ([2, 3].includes(savedWorkflow?.initialPayment?.workflowVersion ?? 0) ? savedWorkflow?.initialPayment?.designStartedAt : savedWorkflow?.initialPayment?.confirmedAt) &&
-    currentQuotationApproved && uploadOperational &&
-    ["in_progress", "in_review"].includes(uploadOperational.status) && uploadOperational.blockingReasons.length === 0 &&
-    !["waiting", "paused"].includes(uploadOperational.timing.state) &&
-    !workflow.isError && !workflow.isFetching && !tasks.isFetching);
+  const canWorkOnUploadStage = atUploadStage && uploadStageReady && !workflow.isError && !workflow.isFetching && !tasks.isFetching;
   const canStartRenders = Boolean(awaitingRenders && canWorkOnUploadStage && task?.status === "approved");
   const canEditDesign = Boolean(canWorkOnUploadStage && task && ["assigned", "in_progress", "changes_requested"].includes(task.status));
   const canWithdrawRenderReview = Boolean(task?.status === "ready_for_client" &&
-    (canWorkOnUploadStage || (uploadOperational?.spacePlanning?.estimateId === task.estimateId &&
+    ((canWorkOnUploadStage && !canPrepareDuringFurnitureReview) || (uploadOperational?.spacePlanning?.estimateId === task.estimateId &&
       (renderStatus === "awaiting_client_render_approval" || renderStatus === "awaiting_client_layout_review") &&
-      uploadOperational.blockingReasons.length === 0 && uploadOperational.timing.state !== "paused" &&
+      uploadOperational.blockingReasons.length === 0 && !workflowTimingIsAccessPaused(uploadOperational.timing) &&
       currentQuotationApproved && !workflow.isError && !workflow.isFetching && !tasks.isFetching)));
   const workflowNextAction = !task ? "" : workflow.isError ? "Refresh the project workflow" : !savedWorkflow ? "Loading project workflow…" :
     workflow.isFetching || tasks.isFetching ? "Checking the latest project workflow…" :
@@ -339,7 +341,10 @@ export function DesignerDesignPlanTasksPage() {
                       ? "open"
                       : "none"}
               readOnly={!canEditDesign}
-              allowDeletion={canWithdrawRenderReview || canEditDesign}
+              workflowSubmissionBlocker={canPrepareDuringFurnitureReview
+                ? uploadOperational?.spacePlanning?.completionBlockingReasons?.[0] ?? "Complete furniture review before submitting drawings for Client review."
+                : undefined}
+              allowDeletion={canWithdrawRenderReview || (canEditDesign && !canPrepareDuringFurnitureReview)}
             /> : null}
           </section>
         </div>

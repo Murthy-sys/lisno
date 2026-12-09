@@ -634,7 +634,7 @@ export const ChatGroupInfo = forwardRef<ChatGroupInfoHandle, ChatGroupInfoProps>
               {participants.data?.setupWarnings.map((warning, index) => (
                 <Text accessibilityLiveRegion="polite" key={`${index}-${warning}`} style={styles.warning}>{warning}</Text>
               ))}
-              {participants.data?.assistant ? <View accessibilityLabel="Project AI assistant" style={styles.participantRow}><View style={styles.rowCopy}><Text style={styles.rowName}>Lisno AI</Text><Text style={styles.rowRole}>Project assistant{participants.data.assistant.available ? "" : " · Currently unavailable"}</Text></View></View> : null}
+              {participants.data?.assistant ? <View accessibilityLabel="Project AI assistant" style={styles.participantRow}><View style={styles.rowCopy}><Text style={styles.rowName}>{participants.data.assistant.name}</Text><Text style={styles.rowRole}>Project assistant{participants.data.assistant.available ? "" : " · Currently unavailable"}</Text></View></View> : null}
               {participants.data?.items.length ? (
                 <View accessibilityLabel="Participants" style={styles.participantList}>
                   {participants.data.items.map((person) => <ParticipantRow key={person.id} participant={person} />)}

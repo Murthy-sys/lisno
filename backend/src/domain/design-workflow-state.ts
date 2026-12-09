@@ -160,12 +160,6 @@ export function workflowElapsedMs(state: DesignWorkflowState, at: number): numbe
 export function workflowIsPaused(state: DesignWorkflowState): boolean {
   return state.pauses.some((pause) => pause.endedAt === null);
 }
-export const WORKFLOW_STAGE_CLOCKS: Partial<Record<DesignStageType, { bands: readonly [number, number, number] }>> = {
-  internal_kickoff: { bands: [3, 4, 5] },
-  client_kickoff: { bands: [4, 5, 6] },
-  site_measurement: { bands: [6, 8, 9] }
-};
-
 const precedingStages: Partial<Record<DesignStageType, DesignStageType[]>> = {
   internal_kickoff: [],
   client_kickoff: ["internal_kickoff"],
@@ -229,6 +223,21 @@ export function workflowStageTimingStartAt(state: DesignWorkflowState, type: Des
     if (establishedStart) return establishedStart;
   }
   return rawStageStartAt(state, type, at);
+}
+
+export function workflowKeyCollectionConfirmedAt(state: DesignWorkflowState): string | null {
+  const keys = state.stages.key_collection;
+  const confirmedAt = Math.max(Date.parse(keys?.handedOverAt ?? ""), Date.parse(keys?.receivedAt ?? ""));
+  return Number.isFinite(confirmedAt) ? new Date(confirmedAt).toISOString() : null;
+}
+
+/** The upload gate accepts both key confirmations on older records without a separate completion stamp. */
+export function workflowUploadTimingStartAt(state: DesignWorkflowState, at: number): string | null {
+  const confirmedAt = workflowKeyCollectionConfirmedAt(state);
+  if (!confirmedAt) return null;
+  const keys = state.stages.key_collection!;
+  const timingState = keys.completedAt ? state : { ...state, stages: { ...state.stages, key_collection: { ...keys, completedAt: confirmedAt } } };
+  return workflowStageTimingStartAt(timingState, "existing_furniture_dimensions", at);
 }
 
 /** Validate already-recorded downstream completion without undoing valid historical work. */

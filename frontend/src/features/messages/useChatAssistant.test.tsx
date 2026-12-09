@@ -51,7 +51,7 @@ describe("AI result read recovery", () => {
     vi.mocked(projectChatApi.assistantResult).mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "Private provider text"));
     mount();
     expect(screen.getByRole("status")).toHaveTextContent("Checking current access");
-    await screen.findByRole("region", { name: "Lisno AI answer" });
+    await screen.findByRole("region", { name: "Latha answer" });
     expect(projectChatApi.assistantResult).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/Private provider/)).not.toBeInTheDocument();
@@ -66,7 +66,7 @@ describe("AI result read recovery", () => {
   });
 
   it("keeps the old price hidden throughout retry and clears it when the result becomes denied", async () => {
-    const { client } = mount(); await screen.findByRole("region", { name: "Lisno AI answer" });
+    const { client } = mount(); await screen.findByRole("region", { name: "Latha answer" });
     expect(screen.getAllByText("₹8,250.00").length).toBeGreaterThan(0);
     let reject!: (error: unknown) => void;
     vi.mocked(projectChatApi.assistantResult).mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "Temporary"))
@@ -88,7 +88,7 @@ describe("AI result read recovery", () => {
     mount();
     expect(await screen.findByText("This AI answer is unavailable for your current access.")).toHaveAttribute("role", "status");
     expect(projectChatApi.assistantResult).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("region", { name: "Lisno AI answer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Latha answer" })).not.toBeInTheDocument();
     if (status === 401) expect(access.verifyAccess).toHaveBeenCalledWith("project-a");
   });
 

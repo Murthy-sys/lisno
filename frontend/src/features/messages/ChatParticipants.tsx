@@ -1,3 +1,4 @@
+import { chatAuthorName } from "./chatAssistantPresentation";
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ROLE_LABELS } from "../../api/authorization-contract";
@@ -22,7 +23,7 @@ export function ChatParticipants({ projectId, participants, removed = [], warnin
     <ul>{participants.map(person => <li key={person.id}><div><strong>{person.name}</strong><span>{ROLE_LABELS[person.role]}</span>{canManage ? <small>{[...new Set(person.sources.map(source => sourceLabels[source.kind]))].join(" · ")}</small> : null}</div>
       {canManage && person.canRemove ? <Button variant="destructive-outline" size="compact" onClick={() => setEditing({ mode: "remove", person })} aria-label={`Remove participant ${person.name}`}>Remove participant</Button> : canManage && person.removalBlockedReason ? <small>{person.removalBlockedReason}</small> : null}
     </li>)}</ul>
-    {assistant ? <section className="project-chat-assistant-participant" aria-label="Project AI assistant">{assistant.kind === "service" && assistant.id === "lisno-ai" ? <LisnoChatMark /> : null}<strong>{assistant.name}</strong></section> : null}
+    {assistant ? <section className="project-chat-assistant-participant" aria-label="Project AI assistant">{assistant.kind === "service" && assistant.id === "lisno-ai" ? <LisnoChatMark /> : null}<strong>{chatAuthorName(assistant)}</strong></section> : null}
     {canManage ? <p className="project-chat-muted">Removal blocks conversation access while keeping project assignments and message history unchanged.</p> : null}
     {canManage && removed.length ? <section aria-label="Removed participants"><h3>Removed participants</h3><ul>{removed.map(person => <li key={person.id}><div><strong>{person.name}</strong><span>{ROLE_LABELS[person.role]}</span></div>{person.canRestore ? <Button variant="secondary" size="compact" onClick={() => setEditing({ mode: "restore", person })} aria-label={`Restore participant ${person.name}`}>Restore participant</Button> : <small>Currently unavailable for restoration</small>}</li>)}</ul></section> : null}
     {editing ? <ParticipantDialog projectId={projectId} mode={editing === "add" ? "add" : editing.mode} participant={editing === "add" ? null : editing.mode === "remove" ? participants.find(person => person.id === editing.person.id) ?? null : removed.find(person => person.id === editing.person.id) ?? null} onClose={() => setEditing(null)} /> : null}
