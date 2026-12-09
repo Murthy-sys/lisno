@@ -20,7 +20,13 @@ export interface VendorPaymentCheck {
   evidence: Array<{ id: string; fileName: string; mimeType: string }>;
   pmc: { requestId: string; expectedVersion: number; expectedRequestVersion: number } | null;
 }
+export interface VendorPaymentChecksSummary {
+  totalAmountPaise: number;
+  acknowledged: number;
+  pending: number;
+}
 export interface VendorPaymentChecksPage {
+  summary?: VendorPaymentChecksSummary;
   items: VendorPaymentCheck[];
   total: number;
   limit: number;

@@ -1,0 +1,36 @@
+/* Project-specific layout uses the existing vendor My work reference styles. */
+.vendor-projects { display: grid; min-width: 0; gap: 14px; color: var(--vendor-reference-ink, var(--color-text-strong)); }
+.vendor-projects .vendor-projects__header { margin: 0; }
+.vendor-projects .vendor-reference__heading h1 { overflow-wrap: anywhere; }
+.vendor-projects .vendor-reference__heading p { margin-bottom: 0; }
+.vendor-projects .vendor-reference__section-header h2 { margin: 0; min-width: 0; font: inherit; }
+.vendor-projects .vendor-reference__section-header > :is(span, h2):not(.vendor-reference__count) { overflow-wrap: anywhere; }
+.vendor-projects .vendor-reference__body { gap: 16px; }
+.vendor-projects .vendor-reference__body > * { min-width: 0; }
+.vendor-projects .vendor-projects__filters { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr); gap: 16px; align-items: end; min-width: 0; margin: 0; }
+.vendor-projects .vendor-projects__filters > * { min-width: 0; }
+.vendor-projects .vendor-projects__filters .ui-field__label { font-size: 13px; }
+.vendor-projects .vendor-projects__filters .ui-control { font-size: 14px; }
+.vendor-projects .vendor-projects__table-wrap { min-width: 0; overflow-x: auto; border: 1px solid var(--vendor-reference-border); border-radius: 12px 12px 0 0; background: #fcfdff; }
+.vendor-projects .vendor-projects__table-wrap table { width: 100%; min-width: 700px; border-collapse: collapse; text-align: left; color: #19283f; font-size: 14px; }
+.vendor-projects .vendor-projects__table-wrap th, .vendor-projects .vendor-projects__table-wrap td { padding: 11px 14px; border: 0; border-top: 1px solid #e6ebf4; vertical-align: middle; line-height: 1.45; }
+.vendor-projects .vendor-projects__table-wrap thead th { border-top: 0; color: #111c31; background: #eef2fa; font-weight: 700; }
+.vendor-projects .vendor-projects__table-wrap tbody th { font-weight: 400; max-width: 360px; overflow-wrap: anywhere; }
+.vendor-projects .vendor-projects__table-wrap tbody th strong { color: #111c32; font-size: 14px; font-weight: 700; }
+.vendor-projects .vendor-projects__table-wrap :is(th, td):last-child { width: 1%; white-space: nowrap; }
+.vendor-projects .vendor-projects__table-wrap small { display: block; margin-top: 2px; color: var(--vendor-reference-muted); font-size: 12px; line-height: 1.45; }
+.vendor-projects .vendor-projects__states { display: flex; flex-wrap: wrap; gap: 5px 12px; max-width: 340px; color: var(--vendor-reference-muted); font-size: 12px; }
+.vendor-projects .vendor-projects__details { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 9px 14px; border: 1px solid #c8d1df; border-radius: 8px; background: #fcfdff; color: #14223a; font-size: 14px; font-weight: 650; line-height: 1.4; text-decoration: none; white-space: nowrap; }
+.vendor-projects .vendor-projects__pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: -16px; min-height: 48px; padding: 12px 16px; border: 1px solid var(--vendor-reference-border); border-top: 0; border-radius: 0 0 12px 12px; color: #2d415a; background: #fcfdff; font-size: 13px; }
+.vendor-projects .vendor-projects__pagination > span:first-child { margin-inline-end: auto; }
+.vendor-projects .vendor-projects__pagination .ui-button { min-height: 36px; font-size: 13px; border-radius: 8px; }
+.vendor-projects .vendor-projects__back { justify-self: start; color: var(--vendor-reference-teal); font-size: 13px; padding-block: 6px; }
+.vendor-projects .vendor-projects__work-summary { margin: 0; }
+.vendor-projects .vendor-projects__work-summary p { margin: 0; color: var(--vendor-reference-muted); font-size: 13px; line-height: 1.5; }
+.vendor-projects :is(a, button, input, select, summary):focus-visible, .vendor-projects .vendor-projects__table-wrap:focus-visible { outline: 3px solid #137584; outline-offset: 3px; }
+@media (max-width: 600px) {
+  .vendor-projects .vendor-projects__filters { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .vendor-projects .vendor-projects__pagination { padding: 12px 8px; }
+  .vendor-projects .vendor-projects__pagination > span:first-child { flex-basis: 100%; }
+  .vendor-projects .vendor-reference__heading h1 { font-size: 24px; }
+}

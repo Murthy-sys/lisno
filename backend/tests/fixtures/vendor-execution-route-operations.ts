@@ -5,6 +5,8 @@ export const EXPECTED_VENDOR_EXECUTION_OPERATIONS = [
   { key: "POST /projects/:projectId/vendor-access/orders/:orderId/send", permission: "execution.access.retry", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "project_workflow" },
 
   { key: "GET /vendor/work/execution", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/projects", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/projects/:projectId", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "GET /execution/work/:assignmentId", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "global_read", availability: "project_workflow" },
   { key: "GET /execution/work/:assignmentId/history", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "global_read", availability: "project_workflow" },
   { key: "GET /projects/:projectId/execution", permission: "execution.tracker.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "read", superAdminBehavior: "global_read", availability: "project_workflow" },

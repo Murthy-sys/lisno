@@ -104,6 +104,7 @@ describe("vendor payment checks", () => {
   const before = await order(a);
   const page = await checks.list(a.vendor);
   expect(page.total).toBe(1);
+  expect(page.summary).toEqual({ totalAmountPaise: 10000, acknowledged: 0, pending: 1 });
   expect(page.items[0]).toMatchObject({ id: a.id, amountPaise: 10000, status: "pending", canAcknowledge: true, source: "lisno" });
   expect(JSON.stringify(page)).not.toContain("opaque-proof");
   await expect(checks.file(b.vendor, a.id, `${a.id}-evidence`)).rejects.toMatchObject({ status: 404 });
@@ -120,6 +121,9 @@ describe("vendor payment checks", () => {
   expect((await checks.list(a.vendor, { status: "acknowledged" })).total).toBe(1);
   await command(a, { action: "reverse", transactionId: a.id, reason: "Bank transfer reversed" });
   expect(await checks.acknowledge(a.vendor, a.id, input)).toMatchObject({ status: "reversed", acknowledgedAt: lifecycleAt.toISOString(), canAcknowledge: false });
+  const reversed = await checks.list(a.vendor, { status: "acknowledged" });
+  expect(reversed.total).toBe(1); // Existing historical filter semantics remain unchanged.
+  expect(reversed.summary).toEqual({ totalAmountPaise: 0, acknowledged: 0, pending: 0 });
  });
  it("blocks reversal-first acknowledgement and treats a replacement independently", async () => {
   const f = await paidFixture("reversal");
@@ -191,12 +195,52 @@ it("paginates PMC receipts and Lisno transactions together and reuses PMC acknow
  r = await pmcService.submit(pmc.client, pmc.projectId, r.id, { expectedVersion: r.version, sourceDigest: r.sourceDigest, amountPaise: 12000, paidOn: '2026-11-27', method: 'upi', reference: 'combined-reference', idempotencyKey: 'combined-submit-key' }, file('proof'));
  const page = await checks.list(pmc.vendor);
  expect(page.total).toBe(2);
+ expect(page.summary).toEqual({ totalAmountPaise: 29000, acknowledged: 0, pending: 2 });
  expect(new Set(page.items.map(row => row.source))).toEqual(new Set(['pmc', 'lisno']));
  const first = await checks.list(pmc.vendor, { limit: 1 });
  const second = await checks.list(pmc.vendor, { limit: 1, offset: 1 });
  expect([first.items[0]?.id, second.items[0]?.id]).toEqual(page.items.map(row => row.id));
+ expect(first.summary).toEqual(page.summary);
+ expect(second.summary).toEqual(page.summary);
+ const searched = await checks.list(pmc.vendor, { search: " COMBINED-REFERENCE " });
+ expect(searched.total).toBe(1);
+ expect(searched.items[0]?.source).toBe("pmc");
+ expect(searched.summary).toEqual(page.summary);
  const row = page.items.find(row => row.source === 'pmc')!;
  expect(row.pmc).toEqual({ requestId: r.id, expectedVersion: r.receipts[0]!.version, expectedRequestVersion: r.version });
  await pmcService.acknowledge(pmc.vendor, row.id, { expectedVersion: row.pmc!.expectedVersion, expectedRequestVersion: row.pmc!.expectedRequestVersion, idempotencyKey: 'combined-ack-key' });
- expect((await checks.list(pmc.vendor, { status: 'acknowledged' })).items[0]?.id).toBe(row.id);
+ const acknowledged = await checks.list(pmc.vendor, { status: 'acknowledged' });
+ expect(acknowledged.items[0]?.id).toBe(row.id);
+ expect(acknowledged.summary).toEqual({ totalAmountPaise: 29000, acknowledged: 1, pending: 1 });
+});
+
+
+it("searches beyond page one without changing full authorized totals", async () => {
+ const f = await paidFixture("search-pages", 10001);
+ await paidFixture("unrelated-vendor", 19007);
+ const original = await ProcurementPaymentTransactionModel.collection.findOne({ _id: f.id });
+ for (let index = 0; index < 22; index++) {
+   await ProcurementPaymentTransactionModel.collection.insertOne({ ...original, _id: `page-payment-${index}`, normalizedReference: `PAGE-PAYMENT-${index}`, reference: index === 21 ? "Unique [Late] Reference" : `Page payment ${index}`, recordedAt: new Date(lifecycleAt.getTime() - (index + 1) * 1000), amountPaise: 100 + index, allocations: [{ milestoneId: "advance", amountPaise: 100 + index }] } as any);
+ }
+ // An invalid authorization is visible as unavailable but must not inflate totals.
+ await ProcurementPaymentTransactionModel.collection.insertOne({ ...original, _id: "unavailable-payment", normalizedReference: "UNAVAILABLE-PAYMENT", authorizationId: "missing-authorization", amountPaise: 88888, reference: "unavailable" } as any);
+ const page = await checks.list(f.vendor);
+ expect(page.total).toBe(24);
+ expect(page.items).toHaveLength(20);
+ expect(page.items.some(row => row.reference === "Unique [Late] Reference")).toBe(false);
+ const summary = { totalAmountPaise: 10001 + 22 * 100 + 231, acknowledged: 0, pending: 23 };
+ expect(page.summary).toEqual(summary);
+ const search = await checks.list(f.vendor, { search: "[late]", status: "pending" });
+ expect(search.items.map(row => row.id)).toEqual(["page-payment-21"]);
+ expect(search.total).toBe(1);
+ expect(search.summary).toEqual(summary);
+ const noRegex = await checks.list(f.vendor, { search: "Unique.*" });
+ expect(noRegex.total).toBe(0);
+ expect(noRegex.summary).toEqual(summary);
+ const orderSearch = await checks.list(f.vendor, { search: page.items[0]!.orderNumber, offset: 20 });
+ expect(orderSearch.total).toBe(24);
+ expect(orderSearch.items).toHaveLength(4);
+ expect(orderSearch.summary).toEqual(summary);
+ const projectSearch = await checks.list(f.vendor, { search: page.items[0]!.projectName.toUpperCase() });
+ expect(projectSearch.total).toBe(24);
 });

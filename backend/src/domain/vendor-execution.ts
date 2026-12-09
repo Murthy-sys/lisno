@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { ExecutionPolicy, ExecutionQuery } from "../contracts/vendor-execution.js";
+import type { ExecutionPolicy, ExecutionQuery, ExecutionWork, VendorExecutionSort, VendorExecutionSummary } from "../contracts/vendor-execution.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(value => Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value, "Date must be a valid calendar date.");
 const note = z.string().trim().min(1).max(2_000);
@@ -33,6 +33,7 @@ export const executionCommandSchema = z.object({
   if (value.imageIds && new Set(value.imageIds).size !== value.imageIds.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["imageIds"], message: "Evidence identifiers must be unique." });
 });
 export const executionQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), offset: z.coerce.number().int().min(0).max(100_000).default(0), q: z.string().trim().max(200).optional(), vendorId: z.string().min(1).max(500).optional(), status: z.string().max(50).optional(), flag: z.string().max(50).optional() }).strict();
+export const vendorExecutionQuerySchema = executionQuerySchema.extend({ sort: z.enum(["due_asc", "due_desc", "work_name_asc"]).optional() }).strict();
 export const executionPortfolioQuerySchema = executionQuerySchema.extend({ projectScope: z.enum(["current", "all"]).default("all") }).strict();
 export function executionDigest(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 export function executionLocalDate(at: Date, timezone = "Asia/Kolkata"): string { return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at); }
@@ -61,3 +62,33 @@ export function executionCutoff(localDate: string, time: string, timezone: strin
 }
 export function defaultExecutionPolicy(projectId: string, at = new Date()): ExecutionPolicy { return { projectId, version: 0, timezone: "Asia/Kolkata", reminderTime: "09:00", deadlineTime: "18:00", escalationTime: "19:00", effectiveDate: executionLocalDate(at) }; }
 export function executionQuery(value: ExecutionQuery) { return executionQuerySchema.parse(value); }
+
+
+/** Milestone counts intentionally overlap and are computed before user filters. */
+export function vendorExecutionSummary(items: readonly ExecutionWork[]): VendorExecutionSummary {
+  return { total: items.length, inProgress: items.filter(item => item.status === "in_progress").length,
+    acknowledged: items.filter(item => item.acknowledgedAt !== null).length,
+    scheduled: items.filter(item => item.schedule !== null).length };
+}
+
+/** Sort all matching rows before pagination; unknown effective dates stay last. */
+export function sortVendorExecution(items: readonly ExecutionWork[], sort?: VendorExecutionSort): ExecutionWork[] {
+  if (!sort) return [...items];
+  const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return [...items].sort((a, b) => {
+    let comparison = 0;
+    if (sort === "work_name_asc") comparison = compareText(a.itemName.toLocaleLowerCase("en-IN"), b.itemName.toLocaleLowerCase("en-IN"));
+    else {
+      const aDue = a.schedule?.finishDate ?? a.proposedSchedule?.finishDate;
+      const bDue = b.schedule?.finishDate ?? b.proposedSchedule?.finishDate;
+      if (!aDue && bDue) return 1;
+      if (aDue && !bDue) return -1;
+      if (aDue && bDue) comparison = compareText(aDue, bDue) * (sort === "due_desc" ? -1 : 1);
+    }
+    return comparison || compareText(a.id, b.id);
+  });
+}
+
+export const vendorProjectsQuerySchema = z.object({ q: z.string().trim().max(200).optional(), activity: z.enum(["all", "active"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(20), offset: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
+export const vendorProjectWorkQuerySchema = vendorExecutionQuerySchema.omit({ vendorId: true }).strict();
+export const executionDetailQuerySchema = z.object({ projectId: z.string().trim().min(1).max(500).optional() }).strict();

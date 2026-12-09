@@ -3,22 +3,24 @@ import type { ExecutionWork } from "../execution/executionApi";
 import { executionTime } from "../execution/executionPresentation";
 import { currentVendorReport, vendorWorkflowPresentation } from "./vendorWorkflowPresentation";
 
-export function VendorWorkflowSummary({ work, disabled, onAction }: {
+export function VendorWorkflowSummary({ work, disabled, onAction, updateVisible = false, section = "all" }: {
   work: ExecutionWork;
   disabled: boolean;
   onAction: () => void;
+  updateVisible?: boolean;
+  section?: "all" | "stage" | "report";
 }) {
   const workflow = vendorWorkflowPresentation(work);
   const report = currentVendorReport(work);
-  return <section className="vendor-workflow" aria-label="Vendor workflow">
-    <div className="vendor-workflow__heading">
+  return <section className="vendor-workflow" aria-label={section === "report" ? "Work updates" : "Vendor workflow"}>
+    {section !== "report" ? <div className="vendor-workflow__heading">
       <div><h3>{workflow.stageLabel}</h3>
         {workflow.reviewLabel ? <p className="vendor-workflow__review">{workflow.reviewLabel}</p> : null}
-        <p className="vendor-workflow__guidance">{workflow.guidance}</p>
+        {!updateVisible || work.status === "changes_requested" || work.status === "blocked" ? <p className="vendor-workflow__guidance">{workflow.guidance}</p> : null}
       </div>
-      {workflow.primaryAction ? <Button className="vendor-workflow__action-link" variant="secondary" size="compact" disabled={disabled} onClick={onAction}>Go to next action</Button> : null}
-    </div>
-    <section className="vendor-workflow__report" aria-label="Latest vendor report">
+      {workflow.primaryAction && !updateVisible ? <Button className="vendor-workflow__action-link" variant="secondary" size="compact" disabled={disabled} onClick={onAction}>Go to next action</Button> : null}
+    </div> : null}
+    {section !== "stage" ? <><section className="vendor-workflow__report" aria-label="Latest vendor report">
       <h3>Last update</h3>
       {report ? <>
         <p className="vendor-workflow__report-meta"><time dateTime={report.reportedAt}>{executionTime(report.reportedAt, work.timezone)}</time></p>
@@ -30,6 +32,6 @@ export function VendorWorkflowSummary({ work, disabled, onAction }: {
     {work.latestNote && work.latestNote !== report?.note ? <details className="vendor-workflow__activity ui-expansion-panel">
       <summary className="ui-expansion-trigger">Latest workflow activity</summary>
       <section aria-label="Latest workflow activity"><p>{work.latestNote}</p></section>
-    </details> : null}
+    </details> : null}</> : null}
   </section>;
 }

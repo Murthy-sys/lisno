@@ -24,11 +24,13 @@ export interface VendorPaymentCheck {
   pmc: { requestId: string; expectedVersion: number; expectedRequestVersion: number } | null;
 }
 export type VendorPaymentFilter = "all" | "pending" | "acknowledged";
-export interface VendorPaymentChecksPage { items: VendorPaymentCheck[]; total: number; limit: number; offset: number; }
+export interface VendorPaymentChecksSummary { totalAmountPaise: number; acknowledged: number; pending: number; }
+export interface VendorPaymentChecksPage { items: VendorPaymentCheck[]; total: number; limit: number; offset: number; summary?: VendorPaymentChecksSummary; }
 export const vendorPaymentCheckKeys = ["vendor-payment-checks"] as const;
 const encode = encodeURIComponent;
-export function getVendorPaymentChecks(status: VendorPaymentFilter, offset: number, signal?: AbortSignal) {
+export function getVendorPaymentChecks(status: VendorPaymentFilter, offset: number, signal?: AbortSignal, search?: string) {
   const params = new URLSearchParams({ status, offset: String(offset), limit: "20" });
+  if (search?.trim()) params.set("search", search.trim());
   return apiClient.get<VendorPaymentChecksPage>(`/vendor/payment-checks?${params}`, { signal, showGlobalLoader: false });
 }
 export async function acknowledgeVendorPayment(payment: VendorPaymentCheck, idempotencyKey: string): Promise<void> {

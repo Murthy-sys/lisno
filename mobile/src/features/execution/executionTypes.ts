@@ -135,11 +135,12 @@ export interface ExecutionCounts {
   setupRequired: number;
 }
 
-export interface ExecutionQuery { limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
+export interface VendorExecutionSummary { total: number; inProgress: number; acknowledged: number; scheduled: number }
+export interface ExecutionQuery { sort?: "due_asc" | "due_desc" | "work_name_asc"; limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
 
 export interface ExecutionPortfolioQuery extends ExecutionQuery { projectScope?: "current" | "all" }
 
-export interface ExecutionPage { project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
+export interface ExecutionPage { vendorSummary?: VendorExecutionSummary; project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
 
 export interface ExecutionHistoryPage { items: ExecutionHistoryEvent[]; total: number; limit: number; offset: number }
 

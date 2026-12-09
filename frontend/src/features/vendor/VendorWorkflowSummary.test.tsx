@@ -22,6 +22,13 @@ describe("vendor work summary", () => {
     expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
+  it("keeps the visible update form as the primary action", () => {
+    render(<VendorWorkflowSummary work={executionFixture} disabled={false} onAction={vi.fn()} updateVisible />);
+    expect(screen.queryByRole("button", { name: "Go to next action" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Update your work below/)).not.toBeInTheDocument();
+    expect(screen.getByText("Frame installed")).toBeVisible();
+  });
+
   it("shows repeated photo updates as In progress at the existing internal progress", () => {
     render(<VendorWorkflowSummary work={{ ...executionFixture, progress: 0, latestVendorReport: { ...executionFixture.latestVendorReport!, updateType: "progress", progress: 0, note: "New site photos" } }} disabled={false} onAction={vi.fn()} />);
     expect(screen.getByRole("heading", { name: "In progress" })).toBeVisible();
@@ -47,4 +54,14 @@ describe("vendor work summary", () => {
     render(<VendorWorkflowSummary work={executionFixture} disabled onAction={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Go to next action" })).toBeDisabled();
   });
+  it("splits stage and report without duplicating status or action controls", () => {
+    const { rerender } = render(<VendorWorkflowSummary work={executionFixture} disabled={false} onAction={vi.fn()} section="stage" />);
+    expect(screen.getByRole("heading", { name: "In progress" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Latest vendor report" })).not.toBeInTheDocument();
+    rerender(<VendorWorkflowSummary work={executionFixture} disabled={false} onAction={vi.fn()} section="report" />);
+    expect(screen.getByRole("region", { name: "Latest vendor report" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "In progress" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Go to next action" })).not.toBeInTheDocument();
+  });
+
 });

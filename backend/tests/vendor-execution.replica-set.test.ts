@@ -97,6 +97,45 @@ beforeEach(async () => {
 afterAll(async () => { await replica?.stop(); });
 
 describe("execution commitment and reporting", () => {
+  it("aggregates vendor-only milestones before filters and sorts all matching rows before pagination", async () => {
+    await schedule();
+    const assignment = await VendorWorkAssignmentModel.findById(id).lean();
+    const state = await VendorExecutionStateModel.findById(id).lean();
+    const order = await ProjectPurchaseOrderModel.findById("order-a").lean();
+    const revision = await ProjectPurchaseOrderRevisionModel.findById("revision-order-a").lean();
+    for (let index = 1; index <= 30; index++) {
+      const suffix = String(index).padStart(2, "0");
+      const orderId = `ordered-${suffix}`;
+      const workId = `ordered-work-${suffix}`;
+      await ProjectPurchaseOrderModel.collection.insertOne({ ...order, _id: orderId, orderNumber: orderId, approvedRevisionId: `revision-${orderId}` } as any);
+      await ProjectPurchaseOrderRevisionModel.collection.insertOne({ ...revision, _id: `revision-${orderId}`, orderId, orderNumber: orderId } as any);
+      await VendorWorkAssignmentModel.collection.insertOne({ ...assignment, _id: workId, orderId, itemName: `Work ${suffix}`, targetDate: `2026-11-${String(31 - index).padStart(2, "0")}` } as any);
+      await VendorExecutionStateModel.collection.insertOne({ ...state, _id: workId, assignmentId: workId, status: index % 2 ? "in_progress" : "not_started", schedule: { ...state!.schedule!, finishDate: `2026-11-${suffix}` } } as any);
+    }
+    // The superseded assignment must never enter the summary or result set.
+    await VendorWorkAssignmentModel.collection.insertOne({ ...assignment, _id: "retired-work", lineId: "retired-line", status: "superseded" } as any);
+    const first = await service.listMine(vendor, { limit: 25, sort: "due_asc" });
+    const second = await service.listMine(vendor, { limit: 25, offset: 25, sort: "due_asc" });
+    expect(first.vendorSummary).toEqual({ total: 31, inProgress: 15, acknowledged: 31, scheduled: 31 });
+    expect(first.total).toBe(31);
+    expect(first.items[0]?.id).toBe(id);
+    expect(first.items.at(-1)?.id).toBe("ordered-work-24");
+    expect(second.items.map(item => item.id)).toEqual(["ordered-work-25", "ordered-work-26", "ordered-work-27", "ordered-work-28", "ordered-work-29", "ordered-work-30"]);
+    expect((await service.listMine(vendor, { limit: 2, sort: "due_desc" })).items.map(item => item.id)).toEqual(["ordered-work-30", "ordered-work-29"]);
+    const filtered = await service.listMine(vendor, { status: "in_progress", sort: "work_name_asc", limit: 2 });
+    expect(filtered.total).toBe(15);
+    expect(filtered.items.map(item => item.id)).toEqual(["ordered-work-01", "ordered-work-03"]);
+    expect(filtered.vendorSummary).toEqual(first.vendorSummary);
+    const empty = await service.listMine(vendor, { q: "no matching work", flag: "blocked" });
+    expect(empty.items).toEqual([]);
+    expect(empty.vendorSummary).toEqual(first.vendorSummary);
+    expect((await service.listMine(otherVendor)).vendorSummary).toEqual({ total: 1, inProgress: 0, acknowledged: 0, scheduled: 0 });
+    expect((await service.project(site, "project-a")).vendorSummary).toBeUndefined();
+    // Omitted sort still uses the stored target order, which differs from confirmed dates.
+    expect((await service.listMine(vendor, { offset: 1, limit: 1 })).items[0]?.id).toBe("ordered-work-30");
+    await expect(service.listMine(vendor, { sort: "invalid" as any })).rejects.toMatchObject({ status: 400 });
+  });
+
   it("projects live Project IDs in one portfolio batch and retains them on commands", async () => {
     await LeadModel.collection.insertMany([
       { _id: "lead-a", projectId: "project-a", projectNumber: "Lisno000012" },
