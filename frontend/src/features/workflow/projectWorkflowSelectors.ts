@@ -9,10 +9,15 @@ export function workflowStageStatus(stage: DesignWorkflowStage) {
   return stage.operational?.status ?? stage.status;
 }
 
+export function workflowTimingIsAccessPaused(timing: DesignStageOperational["timing"] | undefined) {
+  return timing?.state === "paused" && !Number.isFinite(Date.parse(timing.nextTransitionAt ?? ""));
+}
+
 function activeFurniturePhase(stage: DesignWorkflowStage) {
   const status = workflowStageStatus(stage);
   if (stage.type !== "existing_furniture_dimensions" || status !== "in_progress" ||
-    stage.operational?.blockingReasons.length || ["waiting", "paused"].includes(stage.operational?.timing.state ?? "")) return undefined;
+    stage.operational?.blockingReasons.length || stage.operational?.timing.state === "waiting" ||
+    workflowTimingIsAccessPaused(stage.operational?.timing)) return undefined;
   return stage.operational?.furniture?.phase;
 }
 

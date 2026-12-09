@@ -319,7 +319,7 @@ describe("Mongo operational workflow state", () => {
     input.expectedVersion = (await chooseExecution(service, client, stages, 2)).version;
     input.data = { reviewedDocumentEventId: (await repository.findDesignWorkflowState(PROJECT_ID))!.history.find((event) => event.action === "internal_kickoff_complete")!.id };
     const view = await createProjectService(repository, audit, () => DAY_TWO).designWorkflow(client, PROJECT_ID);
-    expect(view.projectStages![1]!.operational).toMatchObject({ availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 } });
+    expect(view.projectStages![1]!.operational).toMatchObject({ availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 2 * 86_400_000 } });
     expect(view.projectStages![1]!.operational!.submittedDocument).toEqual({ eventId: input.data.reviewedDocumentEventId, filename: PROOF.originalFilename, mimeType: PROOF.mimeType, uploadedAt: DAY_TWO.toISOString() });
     await expect(service.proof(client, PROJECT_ID, input.data.reviewedDocumentEventId as string)).resolves.toEqual(PROOF);
     expect(view.notices).toContainEqual(expect.objectContaining({ id: `${PROJECT_ID}:kickoff-pending` }));
@@ -344,7 +344,7 @@ describe("Mongo operational workflow state", () => {
     await expect(service.act(client, PROJECT_ID, { ...input, idempotencyKey: event.idempotencyKey }, null)).resolves.toEqual({ version: 4, replayed: true });
     expect(await repository.findDesignWorkflowState(PROJECT_ID)).toEqual(saved);
     const closed = await createProjectService(repository, audit, () => new Date("2026-09-19T10:00:00.000Z")).designWorkflow(client, PROJECT_ID);
-    expect(closed.projectStages![1]!.operational!.timing).toMatchObject({ state: "completed", endsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 });
+    expect(closed.projectStages![1]!.operational!.timing).toMatchObject({ state: "completed", endsAt: DAY_TWO.toISOString(), remainingMs: 2 * 86_400_000 });
     expect(closed.projectStages![2]!.operational!.availableActions).toContainEqual(expect.objectContaining({ id: "keys_handed_over" }));
     expect(closed.notices).not.toContainEqual(expect.objectContaining({ id: `${PROJECT_ID}:kickoff-pending` }));
     expect(await AuditEventModel.findOne({ "newValues.action": "client_kickoff_complete" }).lean()).toMatchObject({ actorId: client.id, newValues: { onBehalfOfClient: false, version: 4, reviewedDocumentEventId: input.data.reviewedDocumentEventId } });
@@ -386,13 +386,13 @@ describe("Mongo approved room source", () => {
     await approvedEstimate("independent-estimate", 99, "independent-room");
     expect(await repository.findDesignWorkflowRoomContext(PROJECT_ID, true)).toEqual(expected);
     const projectView = () => createProjectService(repository, audit, () => DAY_TWO).designWorkflow(designer, PROJECT_ID);
-    expect((await projectView()).projectStages![1]!.operational!.timing).toMatchObject({ state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 4 * 86_400_000 });
+    expect((await projectView()).projectStages![1]!.operational!.timing).toMatchObject({ state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 2 * 86_400_000 });
     const transition = async (actor: PublicUser, action: WorkflowActionInput["action"], type: string, data: Record<string, unknown> = {}, proof: typeof PROOF | null = null) => service.act(actor, PROJECT_ID, { action, expectedVersion: (await repository.findDesignWorkflowState(PROJECT_ID))!.version, idempotencyKey: `canonical-${action}`, note: "Recorded confirmation", stageId: stages.find((stage) => stage.type === type)!.id, data }, proof, action === "measurement_complete" ? [MEDIA] : []);
     await transition(client, "client_kickoff_complete", "client_kickoff", { reviewedDocumentEventId: (await repository.findDesignWorkflowState(PROJECT_ID))!.history.find(event => event.action === "internal_kickoff_complete")!.id });
     await transition(client, "keys_handed_over", "key_collection");
-    expect((await projectView()).projectStages![3]!.operational!.timing).toMatchObject({ state: "waiting", startsAt: null, remainingMs: null });
+    expect((await projectView()).projectStages![3]!.operational!.timing).toMatchObject({ state: "not_applicable", startsAt: null, remainingMs: null });
     await transition(designer, "keys_received", "key_collection");
-    expect((await projectView()).projectStages![3]!.operational!.timing).toMatchObject({ state: "running", startsAt: DAY_TWO.toISOString(), remainingMs: 6 * 86_400_000 });
+    expect((await projectView()).projectStages![3]!.operational!.timing).toMatchObject({ state: "not_applicable", startsAt: DAY_TWO.toISOString(), remainingMs: null });
     await transition(designer, "measurement_assign", "site_measurement", { designerId: designer.id });
     await transition(designer, "measurement_complete", "site_measurement", {}, null);
     expect((await repository.findDesignWorkflowState(PROJECT_ID))!.stages).toMatchObject({ internal_kickoff: { timingBasis: "sequential" }, client_kickoff: { timingBasis: "sequential" }, site_measurement: { timingBasis: "sequential" } });

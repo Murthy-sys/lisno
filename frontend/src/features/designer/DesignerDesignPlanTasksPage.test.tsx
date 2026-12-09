@@ -250,15 +250,15 @@ describe("DesignerDesignPlanTasksPage", () => {
     );
     const view = renderPage();
     expect(await screen.findByText("32 days")).toBeVisible();
-    const stageTimer = screen.getByRole("group", { name: "Current stage timer" });
+    const stageTimer = screen.getByRole("timer", { name: "Internal Kick off timer" });
     const overallTiming = screen.getByLabelText("Overall design timing");
     const workflowTitle = screen.getByRole("heading", { name: "Project workflow" });
     const workspaceTitle = screen.getByRole("heading", { name: "Design plan workspace" });
     expect(workspaceTitle.compareDocumentPosition(overallTiming) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(overallTiming.compareDocumentPosition(workflowTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(workflowTitle.parentElement?.nextElementSibling).toBe(stageTimer);
+    expect(screen.getByRole("list", { name: "Project workflow stages" })).toContainElement(stageTimer);
     expect(within(overallTiming).getByRole("timer")).toBeVisible();
-    expect(within(stageTimer).getByRole("timer")).toBeVisible();
+    expect(stageTimer).toBeVisible();
     expect(screen.getAllByRole("timer")).toHaveLength(2);
 
     await act(() => view.navigate("/designer/design-plans?estimate=estimate-2"));
@@ -423,7 +423,7 @@ describe("DesignerDesignPlanTasksPage", () => {
     const save = screen.getByRole("button", { name: "Complete and save Internal Kick off" });
     expect(save).toBeVisible();
     expect(save).toBeDisabled();
-    expect(within(screen.getByRole("group", { name: "Current stage timer" })).getByRole("timer")).toHaveAttribute("dateTime", "2026-09-14T09:00:00.000Z");
+    expect(screen.getByRole("timer", { name: "Internal Kick off timer" })).toHaveAttribute("dateTime", "2026-09-14T09:00:00.000Z");
     expect(screen.getAllByRole("timer")).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Internal Kick off details" })).queryByRole("timer")).not.toBeInTheDocument();
     const progress = screen.getByRole("region", { name: "Stage actions" });
@@ -688,6 +688,50 @@ describe("DesignerDesignPlanTasksPage", () => {
     if (state === "foreign_source") expect(screen.getByText("Project design source is unavailable for this estimate", { selector: "dd" })).toBeVisible();
     if (state === "unconfirmed_payment") expect(screen.getByText("Await initial payment confirmation", { selector: "dd" })).toBeVisible();
     if (state === "unassigned") expect(screen.getByText("Await Designer assignment", { selector: "dd" })).toBeVisible();
+  });
+
+  it.each([false, true])("uses upload eligibility independently of pending furniture review when upload blockers are present: %s", async (blocked) => {
+    const workflow = uploadWorkflow();
+    const furniture = workflow.projectStages!.find((stage) => stage.type === "existing_furniture_dimensions")!;
+    const upload = workflow.projectStages!.find((stage) => stage.type === "space_planning_tentative_look_feel")!.operational!;
+    furniture.status = "in_progress";
+    furniture.operational!.status = "in_progress";
+    furniture.operational!.timing.state = "not_applicable";
+    const submissionBlocker = "Obtain Client approval of furniture dimensions before submission.";
+    upload.spacePlanning!.completionBlockingReasons = [submissionBlocker];
+    if (blocked) upload.blockingReasons = ["Restore site access before preparing the upload."];
+    serveKickoffWorkspace(() => workflow);
+    server.use(
+      http.get("/api/v1/estimates/estimate-1/design-uploads", () => HttpResponse.json({ data: extractedWorkspace("estimate-1") })),
+      http.get("/api/v1/estimate-design-revisions/:revisionId/image", () => new HttpResponse(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } }))
+    );
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Client Kick off — Completed" })).toBeVisible();
+    if (blocked) {
+      expect(screen.queryByLabelText("3D layout file")).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByLabelText("3D layout file")).toBeEnabled();
+      expect(screen.getByRole("heading", { name: "Upload design" })).toBeVisible();
+      const submit = await screen.findByRole("button", { name: "Submit drawings to client" });
+      expect(submit).toBeDisabled();
+      expect(submit).toHaveAccessibleDescription(submissionBlocker);
+    }
+  });
+
+  it("allows design upload while the stage timer is paused for the weekend", async () => {
+    const workflow = uploadWorkflow();
+    const upload = workflow.projectStages![5]!.operational!;
+    workflow.serverNow = "2026-09-12T09:00:00.000Z";
+    upload.timing = { ...upload.timing, state: "paused", nextTransitionAt: "2026-09-14T00:00:00.000Z",
+      remainingMs: 86_400_000, slaAllowanceMs: 172_800_000, targetAt: "2026-09-15T00:00:00.000Z" };
+    serveKickoffWorkspace(() => workflow);
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Upload design" })).toBeVisible();
+    expect(screen.getByText("Paused for weekend")).toBeVisible();
+    expect(await screen.findByLabelText("3D layout file")).toBeEnabled();
+    expect(screen.queryByText("Project work is paused", { selector: "dd" })).not.toBeInTheDocument();
   });
 
   it("keeps existing extracted images but removes editing after a background workflow refresh fails", async () => {

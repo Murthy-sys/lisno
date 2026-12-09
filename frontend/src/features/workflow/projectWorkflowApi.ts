@@ -273,6 +273,9 @@ export interface DesignStageOperational {
     originalTargetAt: string | null;
     endsAt: string | null;
     slaAllowanceMs?: number | null;
+    nextTransitionAt?: string | null;
+    tentative?: boolean;
+    unavailableReason?: string;
     remainingMs: number | null;
     band: string | null;
     clockOwner: string | null;

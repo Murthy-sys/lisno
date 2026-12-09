@@ -36,7 +36,8 @@ function fixture(): DesignWorkflowView {
     {
       id: "project-a:client", type: "client_kickoff", name: "Client Kick off", order: 2,
       status: "not_started", progress: 0, dependencyStageIds: ["project-a:internal"], deadlineAt: null, deadlineTaskId: null, tasks: [],
-      operational: operational({ status: "not_started", availableActions: [], blockingReasons: ["Complete Internal Kick off first."] })
+      operational: operational({ status: "not_started", availableActions: [], blockingReasons: ["Complete Internal Kick off first."],
+        timing: { ...operational().timing, state: "waiting", remainingMs: null, slaAllowanceMs: 172_800_000 } })
     }
   ];
   return {
@@ -141,7 +142,7 @@ describe("Designer workflow stage panels", () => {
     expect(view).toBeVisible();
     expect(download).toHaveBeenCalledExactlyOnceWith("/projects/project-a/design-workflow/history/saved-internal-event/proof");
     expect(screen.getAllByRole("timer")).toHaveLength(1);
-    expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
+    expect(screen.getByRole("timer", { name: "Client Kick off timer" })).toBeVisible();
   });
 
   it("preserves the whole unsaved kickoff form when its header is collapsed by keyboard and the workflow refreshes", async () => {
@@ -175,7 +176,7 @@ describe("Designer workflow stage panels", () => {
     expect(meeting).toHaveValue("2026-09-11T14:30");
   });
 
-  it("toggles the selected timeline stage without losing its draft or the single top timer", async () => {
+  it("toggles the selected timeline stage without losing its draft or the single stage timer", async () => {
     const user = userEvent.setup();
     setup();
     const navigation = screen.getByRole("region", { name: "Top workflow navigation" });
@@ -207,7 +208,7 @@ describe("Designer workflow stage panels", () => {
     expect(within(client).getByRole("button", { name: "Collapse Client Kick off" })).toHaveAttribute("aria-expanded", "true");
     expect(within(client).getByText("Complete Internal Kick off first.")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Internal Kick off details" })).not.toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Internal Kick off");
+    expect(screen.getByRole("timer", { name: "Internal Kick off timer" })).toBeVisible();
   });
 
   it("opens the next current stage after saved completion even when the completed stage was collapsed", async () => {
@@ -226,7 +227,7 @@ describe("Designer workflow stage panels", () => {
     const details = await screen.findByRole("region", { name: "Client Kick off details" });
     expect(within(details).getByRole("button", { name: "Collapse Client Kick off" })).toHaveAttribute("aria-expanded", "true");
     expect(within(details).getByRole("button", { name: "Request Client Kick off" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
+    expect(screen.getByRole("timer", { name: "Client Kick off timer" })).toBeVisible();
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 
@@ -253,7 +254,11 @@ describe("Designer workflow stage panels", () => {
     data.projectStages = stageTypes.map((type, index) => ({
       ...data.projectStages![0]!, id: `project-a:${type}`, type, name: names[index]!, order: index + 1,
       status: index === 0 ? "completed" : index === 1 ? "in_progress" : "blocked",
-      operational: operational({ status: index === 0 ? "completed" : index === 1 ? "in_progress" : "blocked", availableActions: [] }),
+      operational: operational({
+        status: index === 0 ? "completed" : index === 1 ? "in_progress" : "blocked", availableActions: [],
+        timing: { ...operational().timing, state: index === 0 ? "completed" : index === 1 ? "running" : "waiting",
+          remainingMs: index === 1 ? 172_800_000 : null }
+      }),
       instructions: {
         objective: `Purpose of ${names[index]}`, owner: "Designer", trigger: "The preceding stage is complete.", start: "Follow the saved workflow order.",
         completion: [`Required evidence for ${names[index]}`],
@@ -295,7 +300,7 @@ describe("Designer workflow stage panels", () => {
         expect(within(requirements).queryByText(removed)).not.toBeInTheDocument();
       }
       expect(within(region).queryByRole("form")).not.toBeInTheDocument();
-      expect(screen.getByRole("group", { name: "Current stage timer" })).toHaveTextContent("Client Kick off");
+      expect(screen.getByRole("timer", { name: "Client Kick off timer" })).toBeVisible();
       expect(screen.getAllByRole("timer")).toHaveLength(1);
       if (measurement) {
         const toggle = within(region).getByRole("button", { name: `Collapse ${name}` });

@@ -208,6 +208,24 @@
 .workflow-progress__deadline[data-urgency="comfortable"] :is(time, strong) { color: var(--color-success); }
 .workflow-progress__deadline[data-urgency="approaching"] :is(time, strong) { color: #a6470b; }
 .workflow-progress__deadline[data-urgency="urgent"] :is(time, strong) { color: var(--color-danger); }
+.workflow-progress__stage-timing { margin-block: var(--space-1) var(--space-2); }
+.workflow-progress__stage-timing .workflow-progress__deadline,
+.workflow-progress__timing-status {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-block-size: 0;
+  text-align: start;
+  font-size: var(--text-xs);
+}
+.workflow-progress__stage-timing time {
+  font-size: var(--text-sm);
+  letter-spacing: normal;
+}
+.workflow-progress__stage-timing small { color: var(--color-text-muted); font: inherit; }
+.workflow-progress__timing-status { color: var(--color-text-muted); }
+.workflow-progress__timing-status > strong { font-weight: 600; }
+
 .workflow-progress__primary-action { margin-block-end: var(--space-5); }
 .workflow-progress__primary-action .workflow-stage-actions { margin-block-start: var(--space-2); }
 
@@ -300,6 +318,10 @@
   .workflow-requirements__timing { padding: var(--space-3); }
   .workflow-requirements__facts--essentials > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
   .workflow-requirements__group-heading { align-items: flex-start; }
+}
+
+@media (pointer: coarse) {
+  .workflow-progress__step:has(.workflow-progress__stage-timing) > .workflow-progress__stage { min-block-size: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

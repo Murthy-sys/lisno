@@ -9,6 +9,7 @@ import type { AuthService } from "../src/services/auth.service.js";
 import { describe, expect, it, vi } from "vitest";
 import { createProjectDesignWorkflow } from "../src/domain/design-workflow.js";
 import { CALENDAR_DAY_MS as DAY, emptyDesignWorkflowState, workflowSubmissionBlockers } from "../src/domain/design-workflow-state.js";
+import { DESIGN_STAGE_ALLOCATION_POLICY } from "../src/domain/design-workflow-timing.js";
 import { sha256Hex } from "../src/domain/estimate-client-review.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { RepositoryConflictError } from "../src/repositories/types.js";
@@ -348,7 +349,7 @@ describe("operational design workflow", () => {
     const view = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.designer!, project.id);
     const kickoff = view.projectStages![0]!.operational!;
     expect(kickoff.timing.state).toBe("paused");
-    expect(kickoff.blockingReasons).toContain("Site access is unavailable. All workflow clocks are paused.");
+    expect(kickoff.blockingReasons).toContain("Site access is unavailable. Access-dependent workflow clocks are paused.");
     expect(kickoff.availableActions.find((action) => action.id === "internal_kickoff_complete")).not.toHaveProperty("disabledReason");
     await act("designer", "internal_kickoff_complete", { designHandoverAcknowledged: true, meetingAt: now().toISOString() }, document);
     expect((await state())!.pauses).toEqual([{ startedAt: new Date(BASE + DAY / 24).toISOString(), endedAt: null }]);
@@ -360,7 +361,7 @@ describe("operational design workflow", () => {
     await act("estimator_sales", "sales_calendar_accept");
     await expect(service.preflight({ ...users.estimator_sales!, id: "missing-sales" }, project.id)).rejects.toMatchObject({ status: 401 });
   });
-  it("gives the Client a completion task and four-day timer immediately after Internal completion", async () => {
+  it("gives the Client a completion task and two-day timer immediately after Internal completion", async () => {
     const { act, state, repository, project, users, now, prepareClientKickoff, advance } = setup();
     const projects = createProjectService(repository, createAuditService(repository), now);
     const view = () => projects.designWorkflow(users.client!, project.id);
@@ -372,19 +373,21 @@ describe("operational design workflow", () => {
     await expect(act("client", "client_kickoff_complete")).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     advance(6); await prepareClientKickoff();
     const active = await view();
-    expect(active.projectStages![1]!.operational).toMatchObject({ status: "in_progress", availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: now().toISOString(), remainingMs: 4 * DAY } });
+    expect(active.projectStages![1]!.operational).toMatchObject({ status: "in_progress", availableActions: [{ id: "client_kickoff_complete", label: "Complete Client Kick off", actor: "client", requiresProof: false }], timing: { state: "running", startsAt: now().toISOString(), remainingMs: 2 * DAY } });
     expect(active.notices).toContainEqual(expect.objectContaining({ id: `${project.id}:kickoff-pending`, stageId: project.designWorkflowStages![1]!.id }));
     expect((await state())!.stages.client_kickoff?.requestedAt).toBeUndefined();
     await expect(act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 9 * DAY).toISOString() })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     advance(7); await act("client", "client_kickoff_complete", { reviewedDocumentEventId: active.projectStages![1]!.operational!.submittedDocument!.eventId });
     const closed = await view();
-    expect(closed.projectStages![1]!.operational).toMatchObject({ status: "completed", availableActions: [], timing: { state: "completed", remainingMs: 3 * DAY, endsAt: now().toISOString() } });
+    expect(closed.projectStages![1]!.operational).toMatchObject({ status: "completed", availableActions: [], timing: { state: "completed", remainingMs: DAY, endsAt: now().toISOString() } });
     expect(closed.projectStages![2]!.operational!.availableActions).toContainEqual(expect.objectContaining({ id: "keys_handed_over", actor: "client" }));
     expect(closed.notices).not.toContainEqual(expect.objectContaining({ id: `${project.id}:kickoff-pending` }));
     expect(closed.notices).toContainEqual(expect.objectContaining({ id: `${project.id}:kickoff-complete` }));
-    expect((await state())!.history.at(-1)).toMatchObject({ action: "client_kickoff_complete", actorId: users.client!.id, actorRole: "client", onBehalfOfClient: false, proof: null });
+    expect((await state())!.history.at(-1)).toMatchObject({ action: "client_kickoff_complete", actorId: users.client!.id,
+      actorRole: "client", onBehalfOfClient: false, proof: null, data: { timingPolicy: DESIGN_STAGE_ALLOCATION_POLICY } });
+    expect(closed.projectStages![1]!.operational!.timing.originalTargetAt).toBe(new Date(BASE + 8 * DAY).toISOString());
     advance(12);
-    expect((await view()).projectStages![1]!.operational!.timing.remainingMs).toBe(3 * DAY);
+    expect((await view()).projectStages![1]!.operational!.timing.remainingMs).toBe(DAY);
   });
 
   it.each(["admin", "super_admin"])("requires evidence and records %s completion on behalf of Client", async (role) => {
@@ -450,6 +453,9 @@ describe("operational design workflow", () => {
     const kickoff = view.projectStages![1]!.operational!;
     expect(kickoff.status).toBe("in_progress");
     expect(kickoff.availableActions.map(action => action.id)).toEqual(["client_kickoff_complete"]);
+    expect(kickoff.timing).toMatchObject({
+      state: "running", startsAt: old.stages.internal_kickoff!.completedAt, slaAllowanceMs: 2 * DAY
+    });
     expect(kickoff.facts).not.toContainEqual(expect.objectContaining({ value: "Not necessary" }));
     expect(view.notices).toContainEqual(expect.objectContaining({ id: `${f.project.id}:kickoff-pending` }));
     expect(view.notices).not.toContainEqual(expect.objectContaining({ id: `${f.project.id}:kickoff-complete` }));
@@ -604,15 +610,15 @@ describe("operational design workflow", () => {
     expect(await state()).toEqual(before);
   });
 
-  it("starts Client kickoff after Internal completion and transfers clock responsibility after four stage days", async () => {
+  it("starts Client kickoff after Internal completion and transfers clock responsibility after two stage days", async () => {
     const { act, advance, state, project, users, now, prepareClientKickoff } = setup();
     await act("finance_head", "confirm_initial_payment");
     advance(3); await prepareClientKickoff();
     await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 4 * DAY).toISOString() });
     await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 9 * DAY).toISOString() });
-    advance(8);
+    advance(6);
     const dto = projectOperationalStage(project.designWorkflowStages![1]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id);
-    expect(dto.timing).toMatchObject({ clockOwner: "Client", designerElapsedMs: 4 * DAY, clientElapsedMs: DAY, band: "Yellow" });
+    expect(dto.timing).toMatchObject({ clockOwner: "Client", designerElapsedMs: 2 * DAY, clientElapsedMs: DAY, band: "Yellow" });
     await act("client", "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find((event) => event.action === "internal_kickoff_complete")!.id });
   });
   it("requires two different-role key confirmations after both kickoffs", async () => {
@@ -633,14 +639,52 @@ describe("operational design workflow", () => {
   });
   it("pauses the active Measurement clock and preserves its original SLA target", async () => {
     const { act, advance, state, project, users, now, openMeasurement } = setup();
-    await act("finance_head", "confirm_initial_payment"); advance(2); await openMeasurement();
-    await act("client", "measurement_access_block"); advance(4);
-    let dto = projectOperationalStage(project.designWorkflowStages![3]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id);
-    expect(dto.timing).toMatchObject({ state: "paused", remainingMs: 6 * DAY, originalTargetAt: new Date(BASE + 8 * DAY).toISOString(), targetAt: new Date(BASE + 10 * DAY).toISOString() });
-    await act("client", "measurement_access_restore"); advance(5);
-    dto = projectOperationalStage(project.designWorkflowStages![3]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id);
-    expect(dto.timing).toMatchObject({ remainingMs: 5 * DAY, band: "On track" });
+    await act("finance_head", "confirm_initial_payment"); advance(3); await openMeasurement();
+    advance(4); await act("client", "measurement_access_block"); advance(6);
+    const projectStage = async () => projectOperationalStage(project.designWorkflowStages![3]!, (await state())!,
+      { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id, undefined,
+      { paymentStatus: "received", designTiming: { duration: { workdays: 20, status: "calculated" }, timezone: "Asia/Kolkata" } });
+    const paused = await projectStage();
+    expect(paused.timing).toMatchObject({ state: "paused", remainingMs: 2 * DAY, originalTargetAt: new Date(BASE + 6 * DAY).toISOString(), targetAt: new Date(BASE + 10 * DAY).toISOString() });
+    expect(paused.timing.nextTransitionAt).toBeUndefined();
+    await act("client", "measurement_access_restore"); advance(7);
+    expect((await projectStage()).timing).toMatchObject({ remainingMs: DAY, band: "On track" });
   });
+  it("excludes overlapping site access and weekend pauses from measurement in a DST time zone", () => {
+    const { project, users } = setup();
+    const source = emptyDesignWorkflowState(project.id);
+    const start = "2026-03-26T10:00:00.000Z";
+    source.initialPaymentAt = start;
+    source.stages = {
+      internal_kickoff: { completedAt: start }, client_kickoff: { completedAt: start },
+      key_collection: { completedAt: start, handedOverAt: start, receivedAt: start }
+    };
+    const projectStage = (at: string) => projectOperationalStage(project.designWorkflowStages![3]!, source,
+      { designer: true, client: false, sales: false, finance: false, representative: false, manager: false },
+      new Date(at), users.designer!.id, undefined,
+      { paymentStatus: "received", designTiming: { duration: { workdays: 20, status: "calculated" }, timezone: "Asia/Jerusalem" } });
+    const HOUR = DAY / 24;
+    const weekend = projectStage("2026-03-28T10:00:00.000Z");
+    expect(weekend.timing).toMatchObject({ state: "paused", remainingMs: 37 * HOUR,
+      targetAt: "2026-03-31T10:00:00.000Z", nextTransitionAt: "2026-03-29T21:00:00.000Z" });
+    expect(weekend.status).toBe("in_progress");
+    expect(weekend.blockingReasons).toEqual([]);
+
+    source.pauses = [{ startedAt: "2026-03-27T20:00:00.000Z", endedAt: null }];
+    const sitePaused = projectStage("2026-03-28T10:00:00.000Z");
+    expect(sitePaused.timing).toMatchObject({ state: "paused", remainingMs: 38 * HOUR });
+    expect(sitePaused.timing.nextTransitionAt).toBeUndefined();
+    expect(sitePaused.blockingReasons).toContain("Site access is unavailable. Access-dependent workflow clocks are paused.");
+
+    source.pauses[0]!.endedAt = "2026-03-30T00:00:00.000Z";
+    expect(projectStage("2026-03-30T00:00:00.000Z").timing).toMatchObject({
+      state: "running", remainingMs: 38 * HOUR, originalTargetAt: "2026-03-31T10:00:00.000Z",
+      targetAt: "2026-03-31T14:00:00.000Z"
+    });
+    expect(projectStage("2026-03-31T14:00:00.000Z").timing).toMatchObject({ state: "running", remainingMs: 0, band: "On track" });
+    expect(projectStage("2026-03-31T14:00:00.001Z").timing).toMatchObject({ state: "running", remainingMs: 0, band: "Yellow" });
+  });
+
   it("assigns measurement only within the project team and requires the assigned Designer’s media and makes sketch optional", async () => {
     const { act, users, advance, state, openMeasurement } = setup();
     await act("finance_head", "confirm_initial_payment"); await openMeasurement();
@@ -736,7 +780,7 @@ describe("operational design workflow", () => {
     expect(projectFurniture(missingPrerequisite)).toMatchObject({ status: "not_started", availableActions: [], furniture: { phase: "awaiting_client_acceptance" }, blockingReasons: ["Complete On Site Actual Measurement before starting this stage."] });
     const paused = structuredClone(saved);
     paused.pauses.push({ startedAt: now().toISOString(), endedAt: null });
-    expect(projectFurniture(paused)).toMatchObject({ status: "blocked", timing: { state: "paused" }, furniture: { phase: "awaiting_client_acceptance" }, blockingReasons: ["Site access is unavailable. All workflow clocks are paused."] });
+    expect(projectFurniture(paused)).toMatchObject({ status: "blocked", timing: { state: "paused" }, furniture: { phase: "awaiting_client_acceptance" }, blockingReasons: ["Site access is unavailable. Access-dependent workflow clocks are paused."] });
     const legacyCompleted = structuredClone(saved);
     legacyCompleted.stages.existing_furniture_dimensions!.completedAt = now().toISOString();
     expect(projectFurniture(legacyCompleted)).toMatchObject({ status: "completed", availableActions: [], furniture: { phase: "completed" } });
@@ -991,10 +1035,10 @@ describe("operational design workflow", () => {
   });
   it("keeps a Client date inside the pause-adjusted allowance in the Designer bucket", async () => {
     const { act, advance, state, project, users, now, prepareClientKickoff, legacyPause } = setup();
-    await act("finance_head", "confirm_initial_payment"); await prepareClientKickoff(); advance(3);
-    await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 5 * DAY).toISOString() });
-    await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 5 * DAY).toISOString() });
-    await legacyPause(); advance(6);
+    await act("finance_head", "confirm_initial_payment"); await prepareClientKickoff(); advance(1);
+    await act("designer", "client_kickoff_request", { preferredAt: new Date(BASE + 3 * DAY).toISOString() });
+    await act("client", "client_kickoff_schedule", { scheduledAt: new Date(BASE + 3 * DAY).toISOString() });
+    advance(1.5); await legacyPause(); advance(6);
     await act("client", "measurement_access_restore"); advance(7.5);
     const dto = projectOperationalStage(project.designWorkflowStages![1]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(), users.designer!.id);
     expect(dto.timing).toMatchObject({ clockOwner: "Designer", clientElapsedMs: 0 });
@@ -1007,30 +1051,42 @@ describe("operational design workflow", () => {
     const runningTypes = async () => (await view()).projectStages!.filter((stage) => stage.operational!.timing.state === "running").map((stage) => stage.type);
     await act("super_admin", "confirm_initial_payment"); advance(20);
     expect(await runningTypes()).toEqual(["internal_kickoff"]);
-    const waiting = (await view()).projectStages!.filter((stage) => ["client_kickoff", "site_measurement"].includes(stage.type));
+    const waiting = (await view()).projectStages!.filter((stage) => ["client_kickoff", "key_collection"].includes(stage.type));
     for (const stage of waiting) expect(stage.operational).toMatchObject({ status: "not_started", availableActions: [], timing: { state: "waiting", startsAt: null, targetAt: null, originalTargetAt: null, remainingMs: null, band: null, clockOwner: null } });
     expect((await projects.designWorkflow(users.client!, project.id)).notices).not.toContainEqual(expect.objectContaining({ id: `${project.id}:key-handover` }));
     for (const [role, action] of [["client", "client_kickoff_complete"], ["client", "keys_handed_over"], ["designer", "keys_received"], ["designer", "measurement_assign"], ["client", "measurement_access_block"], ["designer", "furniture_scope"]] as const) await expect(act(role, action)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     await prepareClientKickoff();
     expect(await runningTypes()).toEqual(["client_kickoff"]);
-    expect((await view()).projectStages![1]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), originalTargetAt: new Date(BASE + 24 * DAY).toISOString(), remainingMs: 4 * DAY });
+    expect((await view()).projectStages![1]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), originalTargetAt: new Date(BASE + 22 * DAY).toISOString(), remainingMs: 2 * DAY });
     await act("estimator_sales", "sales_calendar_accept");
     advance(25); await act("client", "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(event => event.action === "internal_kickoff_complete")!.id });
-    expect(await runningTypes()).toEqual([]);
+    expect(await runningTypes()).toEqual(["key_collection"]);
+    expect((await view()).projectStages![2]!.operational!.timing).toMatchObject({
+      state: "running", startsAt: now().toISOString(), remainingMs: 2 * DAY,
+      targetAt: new Date(BASE + 27 * DAY).toISOString()
+    });
     expect((await projects.designWorkflow(users.client!, project.id)).notices).toContainEqual(expect.objectContaining({ id: `${project.id}:key-handover` }));
     await act("designer", "keys_received");
     expect((await view()).projectStages![3]!.operational!.timing.remainingMs).toBeNull();
     await expect(act("designer", "measurement_assign", { designerId: users.designer!.id })).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     advance(40); await act("client", "keys_handed_over");
-    expect(await runningTypes()).toEqual(["site_measurement"]);
-    expect((await view()).projectStages![3]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), remainingMs: 6 * DAY, originalTargetAt: new Date(BASE + 46 * DAY).toISOString() });
+    expect(await runningTypes()).toEqual([]);
+    expect((await view()).projectStages![3]!.operational!.timing).toMatchObject({ state: "not_applicable",
+      startsAt: now().toISOString(), remainingMs: null, originalTargetAt: null, unavailableReason: expect.stringContaining("unavailable") });
     await act("designer", "measurement_assign", { designerId: users.designer!.id });
     advance(41); await act("designer", "measurement_complete", {}, null);
     expect(await runningTypes()).toEqual([]);
     expect((await view()).projectStages![4]!.operational).toMatchObject({ status: "in_progress", timing: { state: "not_applicable", startsAt: now().toISOString(), remainingMs: null } });
-    expect((await view()).projectStages![3]!.operational!.timing).toMatchObject({ state: "completed", startsAt: new Date(BASE + 40 * DAY).toISOString(), originalTargetAt: new Date(BASE + 46 * DAY).toISOString(), remainingMs: 5 * DAY, designerElapsedMs: DAY });
+    expect((await view()).projectStages![3]!.operational!.timing).toMatchObject({ state: "completed",
+      startsAt: new Date(BASE + 40 * DAY).toISOString(), originalTargetAt: null, remainingMs: null, endsAt: now().toISOString() });
     expect((await state())!.stages.site_measurement).toMatchObject({ timingBasis: "sequential", completedAt: now().toISOString() });
-    expect((await state())!.history.at(-1)!.data).toMatchObject({ timingBasis: "sequential" });
+    expect((await state())!.history.at(-1)!.data).toMatchObject({ timingBasis: "sequential", timingPolicy: DESIGN_STAGE_ALLOCATION_POLICY });
+    const measurement = projectOperationalStage(project.designWorkflowStages![3]!, (await state())!,
+      { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, now(),
+      users.designer!.id, undefined, { paymentStatus: "received",
+        designTiming: { duration: { workdays: 20, status: "calculated" }, timezone: "Asia/Kolkata" } });
+    expect(measurement.timing).toMatchObject({ state: "completed", slaAllowanceMs: 3 * DAY,
+      originalTargetAt: new Date(BASE + 45 * DAY).toISOString(), remainingMs: 2 * DAY });
   });
 
   it("clips pause time to the new stage start and anchors manager reminders to that stage", async () => {
@@ -1040,17 +1096,17 @@ describe("operational design workflow", () => {
     advance(4); await legacyPause(); advance(5); await finishInternal();
     const dto = async () => projectOperationalStage(project.designWorkflowStages![1]!, (await state())!, { designer: true, client: false, sales: false, finance: false, representative: false, manager: true }, now(), users.designer!.id);
     advance(7);
-    expect((await dto()).timing).toMatchObject({ state: "paused", startsAt: new Date(BASE + 5 * DAY).toISOString(), originalTargetAt: new Date(BASE + 9 * DAY).toISOString(), targetAt: new Date(BASE + 11 * DAY).toISOString(), remainingMs: 4 * DAY, designerElapsedMs: 0 });
+    expect((await dto()).timing).toMatchObject({ state: "paused", startsAt: new Date(BASE + 5 * DAY).toISOString(), originalTargetAt: new Date(BASE + 7 * DAY).toISOString(), targetAt: new Date(BASE + 9 * DAY).toISOString(), remainingMs: 2 * DAY, designerElapsedMs: 0 });
     expect((await dto()).reminders).toEqual([]);
     // Restore remains reachable while Measurement is still a future stage.
     const clientView = await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.client!, project.id);
     expect(clientView.projectStages![3]!.operational!.availableActions).toContainEqual(expect.objectContaining({ id: "measurement_access_restore" }));
-    await act("client", "measurement_access_restore"); advance(9);
-    expect((await dto()).timing).toMatchObject({ remainingMs: 2 * DAY, designerElapsedMs: 2 * DAY, targetAt: new Date(BASE + 11 * DAY).toISOString() });
+    await act("client", "measurement_access_restore"); advance(7.5);
+    expect((await dto()).timing).toMatchObject({ remainingMs: 1.5 * DAY, designerElapsedMs: 0.5 * DAY, targetAt: new Date(BASE + 9 * DAY).toISOString() });
     expect((await dto()).reminders).toEqual([]);
-    advance(10);
+    advance(8);
     expect((await dto()).reminders).toContainEqual(expect.objectContaining({ dueAt: now().toISOString(), label: "Stage approaches Yellow in one day" }));
-    advance(11.25);
+    advance(9.25);
     expect((await dto()).reminders).toContainEqual(expect.objectContaining({ dueAt: now().toISOString(), label: "Stage SLA needs attention" }));
   });
 
@@ -1066,9 +1122,32 @@ describe("operational design workflow", () => {
     expect(saved).toEqual(before);
   });
 
-  it("does not invent a clock for key collection, furniture or the unspecified sixth stage", () => {
+  it("preserves pre-allocation sequential deadlines for completed kickoff and measurement", () => {
     const { project, users } = setup();
-    for (const stage of [project.designWorkflowStages![2]!, project.designWorkflowStages![4]!, project.designWorkflowStages![5]!]) {
+    const dateAt = (days: number) => new Date(BASE + days * DAY).toISOString();
+    const saved = emptyDesignWorkflowState(project.id);
+    saved.initialPaymentAt = dateAt(0);
+    saved.stages = {
+      internal_kickoff: { completedAt: dateAt(3), timingBasis: "sequential" },
+      client_kickoff: { completedAt: dateAt(4), timingBasis: "sequential" },
+      key_collection: { completedAt: dateAt(6), handedOverAt: dateAt(5), receivedAt: dateAt(6) },
+      site_measurement: { completedAt: dateAt(7), timingBasis: "sequential" }
+    };
+    const before = structuredClone(saved);
+    const projectStage = (index: number) => projectOperationalStage(project.designWorkflowStages![index]!, saved,
+      { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, new Date(dateAt(30)),
+      users.designer!.id, undefined, { paymentStatus: "received",
+        designTiming: { duration: { workdays: 20, status: "calculated" }, timezone: "Asia/Kolkata" } });
+    expect(projectStage(1).timing).toMatchObject({ state: "completed", startsAt: dateAt(3),
+      originalTargetAt: dateAt(7), targetAt: dateAt(7), slaAllowanceMs: 4 * DAY, remainingMs: 3 * DAY });
+    expect(projectStage(3).timing).toMatchObject({ state: "completed", startsAt: dateAt(6),
+      originalTargetAt: dateAt(12), targetAt: dateAt(12), slaAllowanceMs: 6 * DAY, remainingMs: 5 * DAY });
+    expect(saved).toEqual(before);
+  });
+
+  it("does not invent a clock for furniture or upload without an accepted Design duration", () => {
+    const { project, users } = setup();
+    for (const stage of [project.designWorkflowStages![4]!, project.designWorkflowStages![5]!]) {
       const dto = projectOperationalStage(stage, emptyDesignWorkflowState(project.id), { designer: true, client: false, sales: false, finance: false, representative: false, manager: false }, new Date(BASE), users.designer!.id);
       expect(dto.timing.targetAt).toBeNull();
       expect(dto.timing.remainingMs).toBeNull();

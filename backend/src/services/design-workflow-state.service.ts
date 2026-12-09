@@ -1,3 +1,5 @@
+import type { DesignerAssignmentDesignTiming, KeyCollectionAppointmentView } from "../contracts/designer-assignment.js";
+import { DESIGN_STAGE_ALLOCATION_POLICY, KEY_COLLECTION_DAYS, projectWorkflowStageTiming } from "../domain/design-workflow-timing.js";
 import { FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
 import { FURNITURE_DIMENSION_UNITS } from "../contracts/furniture-dimension-units.js";
 import { CLIENT_KICKOFF_SIGNOFF_REQUIRED, clientKickoffChecklistInput, validateClientKickoffAnswers } from "../domain/client-kickoff-checklist.js";
@@ -13,7 +15,7 @@ import { normalizeKnowledgeIdentity } from "../domain/ai-estimator-knowledge.js"
 import type { WorkflowEstimateRoomContext } from "../domain/workflow-estimate-items.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CALENDAR_DAY_MS as DAY, DESIGN_WORKFLOW_ACTIONS, emptyDesignWorkflowState, WORKFLOW_STAGE_CLOCKS, workflowStageElapsedMs, workflowStageStartAt, workflowStageTimingStartAt, workflowClientKickoffCompleted, workflowDesignStartAt, workflowStagePrerequisiteBlockers, workflowIsPaused, workflowPausedMs, workflowSubmissionBlockers, workflowFurnitureRoomReady, type DesignWorkflowAction, type DesignWorkflowState, type WorkflowStageState, type StoredWorkflowMedia, type WorkflowRoom, type DesignWorkflowHistoryEvent } from "../domain/design-workflow-state.js";
+import { CALENDAR_DAY_MS as DAY, DESIGN_WORKFLOW_ACTIONS, emptyDesignWorkflowState, workflowStageStartAt, workflowStageTimingStartAt, workflowUploadTimingStartAt, workflowKeyCollectionConfirmedAt, workflowClientKickoffCompleted, workflowDesignStartAt, workflowStagePrerequisiteBlockers, workflowIsPaused, workflowSubmissionBlockers, workflowFurnitureRoomReady, type DesignWorkflowAction, type DesignWorkflowState, type WorkflowStageState, type StoredWorkflowMedia, type WorkflowRoom, type DesignWorkflowHistoryEvent } from "../domain/design-workflow-state.js";
 import type { DesignStageType, ProjectDesignWorkflowStage } from "../domain/design-workflow.js";
 import { sha256Hex, type StoredEstimateClientResponseProof } from "../domain/estimate-client-review.js";
 import { ApiError } from "../middleware/errors.js";
@@ -77,7 +79,7 @@ const ACTIONS: Record<Exclude<DesignWorkflowAction, "confirm_initial_payment" | 
 function missing(): never { throw new ApiError(404, "NOT_FOUND", "The requested resource was not found."); }
 function blocked(reasons: string[]): never { throw new ApiError(409, "DESIGN_WORKFLOW_BLOCKED", reasons.join(" ")); }
 export type WorkflowPaymentStatus = "awaiting_estimate_approval" | "awaiting_payment" | "received";
-type WorkflowStageContext = { clientKickoffDesigner?: { id: string; name: string; clientName: string; handoffSignedAt: string | null }; salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; projectClientId?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; furnitureRoomSource?: WorkflowEstimateRoomContext | null; furnitureRoomSourceIssue?: boolean; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
+type WorkflowStageContext = { designTiming?: DesignerAssignmentDesignTiming; keyCollectionAppointment?: KeyCollectionAppointmentView | null; legacySpacePlanningCompletedAt?: string; clientKickoffDesigner?: { id: string; name: string; clientName: string; handoffSignedAt: string | null }; salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; projectClientId?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; furnitureRoomSource?: WorkflowEstimateRoomContext | null; furnitureRoomSourceIssue?: boolean; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
 const PAYMENT_APPROVAL_REQUIRED = "The project needs a confirmed approved estimate before Initial payment received can be recorded.";
 const PAYMENT_SOURCE_ISSUE = "Reconcile the project's approved estimate source before confirming Initial payment received.";
 const KICKOFF_DOCUMENT_UNAVAILABLE = "The submitted Internal Kick off document is unavailable. Contact your Designer to resolve the missing document.";
@@ -762,7 +764,7 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
             const current = state.stages.key_collection ??= {};
             if (current.appointment) throw new ApiError(409, "KEY_COLLECTION_ALREADY_SCHEDULED", "The key collection appointment is already confirmed.");
             if (!projectDesignerHandoff(source, project, state, actor, at).canSchedule || !source.approval || !source.designer || !source.assignmentRevision) blocked(["An approved initial estimate and an accepted Designer assignment are required to schedule key collection."]);
-            const deadline = parsed.data.mode === "within_48_hours" ? at.getTime() + 2 * DAY : Date.parse(parsed.data.scheduledAt);
+            const deadline = parsed.data.mode === "within_48_hours" ? at.getTime() + KEY_COLLECTION_DAYS * DAY : Date.parse(parsed.data.scheduledAt);
             if (!Number.isFinite(deadline) || deadline <= at.getTime()) throw new ApiError(400, "INVALID_WORKFLOW_DATE", "Choose a future date and time for key collection.");
             const deadlineAt = new Date(deadline).toISOString();
             current.appointment = { mode: parsed.data.mode, confirmedById: actor.id, confirmedAt: timestamp,
@@ -1056,11 +1058,12 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
               }
               case "furniture_proceed": blocked(["Required furniture dimensions need Client approval before proceeding."]);
             }
-            if (["internal_kickoff_complete", "client_kickoff_complete", "measurement_complete"].includes(input.action) &&
-              !(input.action === "client_kickoff_complete" && (recordedData.supersededClientKickoff as { timingBasis?: string } | undefined)?.timingBasis === "legacy")) {
+            if (["internal_kickoff_complete", "client_kickoff_complete", "measurement_complete"].includes(input.action)) {
               current.timingBasis = "sequential";
-              recordedData = { ...recordedData, timingBasis: "sequential" };
-              auditDetails = { ...auditDetails, timingBasis: "sequential" };
+              const usesStageAllocation = input.action === "measurement_complete" || input.action === "client_kickoff_complete";
+              const timingPolicy = usesStageAllocation ? { timingPolicy: DESIGN_STAGE_ALLOCATION_POLICY } : {};
+              recordedData = { ...recordedData, timingBasis: "sequential", ...timingPolicy };
+              auditDetails = { ...auditDetails, timingBasis: "sequential", ...timingPolicy };
             }
           }
           if (state.estimationWorkflowVersion === 3 && input.action !== "execution_path_select") {
@@ -1098,17 +1101,6 @@ export function createDesignWorkflowStateService(repository: AppRepository, audi
   };
 }
 
-function wallAt(state: DesignWorkflowState, startsAt: string | null, offset: number, now: number): string | null {
-  if (!startsAt) return null;
-  const start = Date.parse(startsAt);
-  let target = start + offset;
-  for (const pause of state.pauses) {
-    const pauseStart = Math.max(start, Date.parse(pause.startedAt));
-    const pauseEnd = pause.endedAt ? Math.min(Date.parse(pause.endedAt), now) : now;
-    if (pauseStart < target) target += Math.max(0, pauseEnd - pauseStart);
-  }
-  return new Date(target).toISOString();
-}
 type FurnitureReviewEvidence = { eventId: string; mediaId?: string; filename: string; mimeType: string; byteSize: number; source: "site_measurement" | "furniture_requirements" | "furniture_dimensions" };
 
 type FurnitureRequirementsSubmission = { kind: "client" } | { kind: "reconciled" } | { kind: "legacy" } | { kind: "invalid" } | { kind: "combined"; event: DesignWorkflowHistoryEvent };
@@ -1236,35 +1228,40 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
   const validKickoffCompletion = stage.type !== "client_kickoff" || workflowClientKickoffCompleted(state);
   const currentApprovalClient = spacePlanning?.portalApproverId === undefined || spacePlanning.portalApproverId === context?.projectClientId;
   const submittedAt = currentApprovalClient && spacePlanning?.submittedAt && Date.parse(spacePlanning.submittedAt) <= now.getTime() ? spacePlanning.submittedAt : undefined;
-  const current = validSpaceCompletion && validKickoffCompletion ? stored :
-    submittedAt ? { ...stored, completedAt: submittedAt, timingBasis: "sequential" as const } : { ...stored, completedAt: undefined };
+  const keyConfirmedAt = stage.type === "key_collection" ? workflowKeyCollectionConfirmedAt(state) : null;
+  const current = stage.type === "key_collection"
+    ? { ...stored, completedAt: keyConfirmedAt && Date.parse(keyConfirmedAt) <= now.getTime() ? keyConfirmedAt : undefined }
+    : validSpaceCompletion && validKickoffCompletion ? stored :
+      submittedAt ? { ...stored, completedAt: submittedAt, timingBasis: "sequential" as const } : { ...stored, completedAt: undefined };
   const at = current.completedAt ? Date.parse(current.completedAt) : now.getTime();
-  const clock = WORKFLOW_STAGE_CLOCKS[stage.type];
-  const legacyCompleted = Boolean(clock && stored.completedAt && !stored.timingBasis);
-  const legacyStartDays = legacyCompleted && stage.type !== "internal_kickoff" ? 3 : 0;
+  const legacyCompleted = Boolean(current.completedAt && !stored.timingBasis &&
+    (stage.type === "internal_kickoff" || stage.type === "client_kickoff" || stage.type === "site_measurement"));
+  const completionAction = stage.type === "client_kickoff" ? "client_kickoff_complete" :
+    stage.type === "site_measurement" ? "measurement_complete" : null;
+  // Old completions can use a sequential start while retaining their original calendar-day allowance.
+  const historicalAllowance = Boolean(completionAction && current.completedAt &&
+    !state.history.some(event => event.action === completionAction && event.stageId === stage.id &&
+      event.at === current.completedAt && event.data?.timingPolicy === DESIGN_STAGE_ALLOCATION_POLICY));
   const startsAt = legacyCompleted ? workflowDesignStartAt(state) : workflowStageTimingStartAt(state, stage.type, at);
-  const elapsed = workflowStageElapsedMs(state, startsAt, at);
-  const paused = Boolean(startsAt) && workflowIsPaused(state) && !current.completedAt;
-  const activeElapsed = clock ? Math.max(0, elapsed - legacyStartDays * DAY) : 0;
-  let clientElapsed = 0;
-  let owner = "Designer";
-  if (stage.type === "client_kickoff" && startsAt && current.requestedAt) {
-    const requestedElapsed = workflowStageElapsedMs(state, startsAt, Date.parse(current.requestedAt));
-    const choices: Array<{ at: string; data?: Record<string, unknown> }> = state.history.filter((event) => event.action === "client_kickoff_schedule" && Date.parse(event.at) <= at);
-    if (choices.length === 0 && current.scheduledAt) choices.push({ at: current.requestedAt, data: { scheduledAt: current.scheduledAt } });
-    choices.forEach((choice, index) => {
-      const selected = choice.data?.scheduledAt ?? (index === choices.length - 1 ? current.scheduledAt : undefined);
-      if (typeof selected !== "string") return;
-      const selectedAt = Date.parse(selected);
-      const selectedElapsed = selectedAt - Date.parse(startsAt) - workflowPausedMs(state, Math.min(selectedAt, at), Date.parse(startsAt));
-      if (selectedElapsed <= 4 * DAY) return;
-      const segmentStart = Math.max(4 * DAY, requestedElapsed, workflowStageElapsedMs(state, startsAt, Date.parse(choice.at)));
-      const nextChoice = choices[index + 1];
-      const segmentEnd = nextChoice ? workflowStageElapsedMs(state, startsAt, Date.parse(nextChoice.at)) : elapsed;
-      clientElapsed += Math.max(0, segmentEnd - segmentStart);
-      if (!nextChoice && elapsed > segmentStart) owner = "Client";
-    });
-  }
+  const isUploadStage = stage.type === "space_planning_tentative_look_feel";
+  const uploadCompletedAt = submittedAt ?? current.completedAt ?? context?.legacySpacePlanningCompletedAt;
+  // The upload gate opens after measurement. Furniture review gates submission.
+  const uploadStartsAt = isUploadStage && (workflowClientKickoffCompleted(state) || uploadCompletedAt)
+    ? workflowUploadTimingStartAt(state, uploadCompletedAt ? Date.parse(uploadCompletedAt) : at)
+    : null;
+  const statusStartsAt = isUploadStage && (spacePlanning || context?.spacePlanningIssue) ? uploadStartsAt ?? startsAt : startsAt;
+  const usesCalendarAppointment = stage.type === "key_collection" && Boolean(context?.keyCollectionAppointment);
+  const paused = Boolean(statusStartsAt) && workflowIsPaused(state) && !current.completedAt && !usesCalendarAppointment;
+  const uploadSourceReady = (state.estimationWorkflowVersion !== 3 || state.quotationLocked) &&
+    !context?.spacePlanningIssue && !spacePlanning?.entryBlockingReasons.length;
+  const timingStart = isUploadStage ? uploadSourceReady ? uploadStartsAt : null : startsAt;
+  const { timing, reminder } = projectWorkflowStageTiming({
+    state, type: stage.type, now: now.getTime(), startsAt: timingStart,
+    completedAt: (isUploadStage ? uploadCompletedAt : current.completedAt) ?? null,
+    legacyCompleted, historicalAllowance, notApplicable: Boolean(current.noExistingFurniture), designTiming: context?.designTiming,
+    appointment: stage.type === "key_collection" ? context?.keyCollectionAppointment : undefined,
+    manager: capabilities.manager
+  });
   const furnitureSubmission = stage.type === "existing_furniture_dimensions" ? furnitureRequirementsSubmission(state, stage.id) : undefined;
   const actions = workflowAvailableActions(state, stage.type, capabilities, now.getTime(), actorId, context).map(action => {
     if (furnitureSubmission?.kind !== "combined") return action;
@@ -1309,10 +1306,10 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
     ["existing_furniture_dimensions", "client_kickoff"].includes(stage.type))) reasons.push("Awaiting Client approval of the Designer-revised quotation.");
   else if (!workflowDesignStartAt(state)) reasons.push(state.estimationWorkflowVersion === 2 ? "Awaiting Client pre-estimate approval before design starts." : paymentBlockingReason(context));
   if (stage.type === "internal_kickoff" && !current.completedAt && capabilities.designer && context?.salesDesignHandoffRequired) reasons.push(HANDOFF_REQUIRED);
-  if (paused) reasons.push("Site access is unavailable. All workflow clocks are paused.");
+  if (paused) reasons.push("Site access is unavailable. Access-dependent workflow clocks are paused.");
   if (stage.type === "existing_furniture_dimensions" && state.estimationWorkflowVersion === 3 && state.designApprovalLocked) reasons.push("Reopen design review before changing furniture information.");
   if (furnitureReview) reasons.push(furnitureReview.status === "source_issue" ? furnitureReview.reason : "Awaiting Client furniture confirmation.");
-  if (!current.completedAt && (stage.type !== "space_planning_tentative_look_feel" || spacePlanning || context?.spacePlanningIssue || stored.spacePlanningApproval)) {
+  if (!current.completedAt && !isUploadStage) {
     const prerequisiteStage = stage.type === "existing_furniture_dimensions" && state.estimationWorkflowVersion === 3 ? "client_kickoff" : stage.type;
     reasons.push(...workflowStagePrerequisiteBlockers(state, prerequisiteStage));
   }
@@ -1344,28 +1341,15 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
   if (current.managerHandedOverAt) facts.push({ label: "Previous manager handover", value: current.handoverManagerName ?? "Design Manager" }, { label: "Previous manager handover recorded at", value: current.managerHandedOverAt });
   if (current.noExistingFurniture) facts.push({ label: "Existing furniture", value: current.acceptedAt ? "Not applicable — accepted by Client" : "Not applicable — Client confirmation required" });
   const history = state.history.filter((event) => event.stageId === stage.id).map((event) => ({ id: event.id, action: event.action, actorName: event.actorName, actorRole: event.actorRole, onBehalfOfClient: event.onBehalfOfClient, at: event.at, mediaFiles: canReadProof ? (event.mediaFiles ?? []).map(({ id, originalFilename, mimeType, byteSize, kind }) => ({ id, filename: originalFilename, mimeType, byteSize, kind })) : [], note: event.action === "internal_kickoff_complete" && actorId && !capabilities.designer && !capabilities.sales && !capabilities.manager ? "" : event.note, proofAvailable: Boolean(event.proof) && (event.action !== "internal_kickoff_complete" || capabilities.designer || capabilities.sales || capabilities.manager || capabilities.client && submitted?.id === event.id) }));
-  const reminders: Array<{ id: string; label: string; dueAt: string }> = [];
-  if (capabilities.manager && clock && !current.completedAt && startsAt && !paused) {
-    const greenEnd = clock.bands[0] * DAY;
-    const reminderAt = elapsed >= greenEnd ? greenEnd + Math.floor((elapsed - greenEnd) / 10_800_000) * 10_800_000 : greenEnd - DAY;
-    if (elapsed >= reminderAt) reminders.push({ id: `${state.projectId}:${stage.id}:${reminderAt}`, label: elapsed >= greenEnd ? "Stage SLA needs attention" : "Stage approaches Yellow in one day", dueAt: wallAt(state, startsAt, reminderAt, at)! });
-  }
+  const reminders = reminder ? [
+    { id: `${state.projectId}:${stage.id}:${reminder.offset}`, label: reminder.label, dueAt: reminder.dueAt }
+  ] : [];
   return {
     ...(state.estimationWorkflowVersion === 3 ? { workflowVersion: 3 as const } : {}),
-    status: (furnitureReview ? "blocked" : current.completedAt ? "completed" : !startsAt ? "not_started" : reasons.length ? "blocked" : "in_progress") as "completed" | "blocked" | "not_started" | "in_progress",
+    status: (furnitureReview ? "blocked" : current.completedAt ? "completed" : !statusStartsAt ? "not_started" : reasons.length ? "blocked" : "in_progress") as "completed" | "blocked" | "not_started" | "in_progress",
     version: state.version, availableActions: actions,
     ...(furnitureReview ? { furnitureReview } : {}),
-    timing: {
-      state: current.completedAt ? current.noExistingFurniture ? "not_applicable" : "completed" : !startsAt ? "waiting" : paused ? "paused" : clock ? "running" : "not_applicable",
-      startsAt: legacyCompleted ? wallAt(state, startsAt, legacyStartDays * DAY, at) : startsAt,
-      originalTargetAt: startsAt && clock ? new Date(Date.parse(startsAt) + clock.bands[0] * DAY).toISOString() : null,
-      targetAt: clock ? wallAt(state, startsAt, clock.bands[0] * DAY, at) : null,
-      endsAt: current.completedAt ?? null,
-      slaAllowanceMs: clock ? clock.bands[0] * DAY : null,
-      remainingMs: clock && startsAt ? Math.max(0, clock.bands[0] * DAY - elapsed) : null,
-      band: clock && startsAt ? elapsed <= clock.bands[0] * DAY ? "On track" : elapsed <= clock.bands[1] * DAY ? "Yellow" : elapsed <= clock.bands[2] * DAY ? "Late" : "Overdue" : null,
-      clockOwner: clock && startsAt ? owner : null, designerElapsedMs: Math.max(0, activeElapsed - clientElapsed), clientElapsedMs: clientElapsed
-    }, blockingReasons: [...new Set(reasons)], facts, history, reminders,
+    timing, blockingReasons: [...new Set(reasons)], facts, history, reminders,
     ...(spacePlanning && canReadProof ? { spacePlanning: { estimateId: spacePlanning.estimateId, designPlanVersion: spacePlanning.designPlanVersion, reviewRoundId: spacePlanning.reviewRoundId, totalImages: spacePlanning.totalImages, approvedImages: spacePlanning.approvedImages, readyForCompletion: false, reviewStatus: currentApprovalClient && (spacePlanning.reviewStatus !== "awaiting_client_render_approval" || submittedAt) && (spacePlanning.reviewStatus !== "awaiting_client_layout_review" || Date.parse(spacePlanning.layoutSubmittedAt ?? "") <= now.getTime()) ? spacePlanning.reviewStatus : undefined, completedAt: current.completedAt ?? null, completionBlockingReasons: [...new Set(completionReasons)] } } : {}),
     ...(stage.type === "existing_furniture_dimensions" ? { furniture: projectFurnitureProgress(current, projectFurnitureEvidence(stage.id, state, canReadProof, context), canReadFurnitureDetails, furnitureSubmission?.kind === "combined" ? furnitureSubmission.event.id : undefined),
       ...(current.clientFurnitureRequest && canReadFurnitureDetails ? { clientFurnitureRequest: { ...structuredClone(current.clientFurnitureRequest),

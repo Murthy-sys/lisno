@@ -63,6 +63,7 @@ interface EstimateDesignUploadsProps {
   title?: string;
   designPlanVersion?: number;
   planChangeRequestState?: "loading" | "open" | "none" | "error";
+  workflowSubmissionBlocker?: string;
   onUploaded?: () => void;
   onSubmitted?: () => void;
 }
@@ -140,6 +141,7 @@ function EstimateDesignUploadsForEstimate({
   title,
   designPlanVersion,
   planChangeRequestState,
+  workflowSubmissionBlocker,
   onUploaded,
   onSubmitted
 }: EstimateDesignUploadsProps) {
@@ -190,7 +192,7 @@ function EstimateDesignUploadsForEstimate({
   const renderReview = workspace.data?.originalRenderReview;
   const showRenderPdfUpload = variant === "designer" && ((!readOnly && renderSubmission) || Boolean(renderPdfDraft || renderReview));
   const layoutRequired = requirements?.status !== "not_applicable" && (variant === "designer" || Boolean(workspace.data?.layoutRequirements));
-  const layoutBlocker = layoutRequired ? layoutSubmissionBlocker(requirements) : null;
+  const submissionBlocker = workflowSubmissionBlocker ?? (layoutRequired ? layoutSubmissionBlocker(requirements) : null);
   const upload = useMutation({
     mutationFn: (nextFile: File) => uploadEstimateDesign(estimateId, nextFile, setUploadProgress),
     onSuccess: () => {
@@ -390,7 +392,7 @@ function EstimateDesignUploadsForEstimate({
 
   if (showRenderPdfUpload) return <DesignerRenderPdfUpload
     estimateId={estimateId} designPlanVersion={designPlanVersion} draft={renderPdfDraft} review={renderReview} readOnly={readOnly}
-    refreshing={workspace.isFetching} refreshFailed={workspace.isError} onRefresh={() => void refreshSubmissionReadiness()} submissionBlocker={layoutBlocker}
+    refreshing={workspace.isFetching} refreshFailed={workspace.isError} onRefresh={() => void refreshSubmissionReadiness()} submissionBlocker={submissionBlocker}
     onUploaded={onUploaded} onSubmitted={onSubmitted}
   />;
 
@@ -681,8 +683,8 @@ function EstimateDesignUploadsForEstimate({
                     ? `${returnedDrawings.length} returned drawing${returnedDrawings.length === 1 ? "" : "s"} must be resolved before submission.`
                   : designerExperience && workspace.isError
                     ? "Refresh design plans before submitting."
-                  : layoutBlocker
-                    ? layoutBlocker
+                  : submissionBlocker
+                    ? submissionBlocker
                   : extractionPending
                     ? "Wait for every uploaded plan to finish extracting before submission."
                     : designerExperience && !planDocuments.ready
@@ -697,7 +699,7 @@ function EstimateDesignUploadsForEstimate({
                 <button
                   type="button"
                   className="button button--primary"
-                  disabled={extractionPending || submit.isPending || returnedDrawingsPending || Boolean(layoutBlocker) || ((designerExperience || layoutRequired) && (workspace.isFetching || workspace.isError || (designerExperience && !planDocuments.ready)))}
+                  disabled={extractionPending || submit.isPending || returnedDrawingsPending || Boolean(submissionBlocker) || ((designerExperience || layoutRequired) && (workspace.isFetching || workspace.isError || (designerExperience && !planDocuments.ready)))}
                   aria-describedby={[submitStatusId, returnedDrawingsPending ? readinessDescriptionId : null].filter(Boolean).join(" ")}
                   onClick={() => submit.mutate()}
                 >
