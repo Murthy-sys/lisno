@@ -1,3 +1,4 @@
+import { chatAuthorName, chatMessageBody } from "./chatAssistantPresentation";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,11 +49,11 @@ function messagePreview(conversation: ChatConversation, userId?: string) {
   const message = conversation.lastMessage;
   if (message === null && !conversation.lastMessageAt) return "No messages yet";
   if (!message) return "Message preview unavailable";
-  const author = message.author.id === userId ? "You" : message.author.name;
+  const author = message.author.id === userId ? "You" : chatAuthorName(message.author);
   const attachments = message.attachmentCount > 0
     ? message.attachmentCount === 1 ? message.attachments[0]?.filename ?? "1 attachment" : `${message.attachmentCount} attachments`
     : "";
-  const content = [message.excerpt, attachments].filter(Boolean).join(" · ");
+  const content = [chatMessageBody(message.author, message.excerpt), attachments].filter(Boolean).join(" · ");
   return content ? `${author}: ${content}` : "Message preview unavailable";
 }
 

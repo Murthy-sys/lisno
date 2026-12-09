@@ -51,7 +51,7 @@ describe("ClientFullPlanNav", () => {
     expect(screen.getByText("PDF")).toBeVisible();
     expect(screen.getByText("6 pages")).toBeVisible();
     expect(screen.getByRole("button", { name: /open uploaded plan/i })).toHaveTextContent("PDF · 6 pages");
-    expect(screen.queryByRole("button", { name: "Ask Lisno" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "ask latha" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /open uploaded plan/i }));
     expect(onSelect).toHaveBeenCalledWith(workspace.pages[0]);
   });

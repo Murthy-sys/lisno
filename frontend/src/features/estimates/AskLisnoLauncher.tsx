@@ -19,9 +19,9 @@ function AskLisnoSession({ scope, displayName }: { scope: string; displayName: s
   const launcher = useRef<HTMLButtonElement>(null);
   const projectId = useMatch("/client/projects/:projectId")?.params.projectId;
   return <>
-    <button ref={launcher} className="ask-lisno-launcher" type="button" aria-label="Ask Lisno" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "ask-lisno-panel" : undefined} onClick={() => setOpen(current => !current)}>
+    <button ref={launcher} className="ask-lisno-launcher" type="button" aria-label="ask latha" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "ask-lisno-panel" : undefined} onClick={() => setOpen(current => !current)}>
       <span className="ask-lisno-launcher__icon"><LisnoChatMark /></span>
-      <span><strong>Ask Lisno</strong><small>Private AI chat</small></span>
+      <span><strong>ask latha</strong><small>Private AI chat</small></span>
     </button>
     <AskLisnoPanel open={open} onClose={() => setOpen(false)} routeProjectId={projectId} scope={scope} returnFocusRef={launcher} displayName={displayName} />
   </>;

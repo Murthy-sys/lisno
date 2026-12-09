@@ -8,14 +8,14 @@ describe("project chat assistant participant branding", () => {
   it.each([true, false])("brands the service participant when availability is %s", (available) => {
     render(<ChatParticipants projectId="project-a" participants={chatTestPeople} warnings={[]} canManage={false} assistant={{ ...LISNO_AI, available }} />);
     const assistant = screen.getByRole("region", { name: "Project AI assistant" });
-    expect(within(assistant).getByText("Lisno AI")).toBeVisible();
+    expect(within(assistant).getByText("Latha")).toBeVisible();
     const mark = assistant.querySelector("img.lisno-chat-mark")!;
     expect(mark).toHaveAttribute("src", "/lisno-chat-mark.svg");
     expect(mark).toHaveAttribute("alt", "");
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(screen.queryByText(/Read-only project information|AI replies are currently unavailable/)).not.toBeInTheDocument();
     fireEvent.error(mark);
-    expect(within(assistant).getByText("Lisno AI")).toBeVisible();
+    expect(within(assistant).getByText("Latha")).toBeVisible();
     expect(assistant.querySelector("img")).toBeNull();
   });
 

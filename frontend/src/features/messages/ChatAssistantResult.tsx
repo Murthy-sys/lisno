@@ -44,18 +44,18 @@ export function ChatAssistantResult({ projectId, resultId }: { projectId: string
 }
 
 export function AssistantAnswerContent({ result }: { result: Omit<AssistantResult, "id" | "projectId" | "messageId"> }) {
-  if (result.disclosurePolicy !== "project-publication-v1") return <p role="status" className="project-chat-assistant__note">This answer needs to be refreshed. Ask Lisno again for current information.</p>;
+  if (result.disclosurePolicy !== "project-publication-v1") return <p role="status" className="project-chat-assistant__note">This answer needs to be refreshed. Ask Latha again for current information.</p>;
   const narrative = result.narrative?.filter(paragraph => paragraph.text.trim()) ?? [];
   const hasDetails = result.facts.length > 0 || result.missingInputs.length > 0 || result.stale || result.commercialAccess === "restricted" || (result.commercialAccess === "allowed" && Boolean(result.projectPricing));
   const facts = result.facts.length ? <dl className="project-chat-assistant__facts">{result.facts.map(fact => <div key={fact.id}><dt>{fact.label}</dt><dd>{fact.value}<Source source={fact.source} /></dd></div>)}</dl> : null;
-  return <section className="project-chat-assistant__result" aria-label="Lisno AI answer">
-    <h2 className="sr-only">Lisno AI answer</h2>
+  return <section className="project-chat-assistant__result" aria-label="Latha answer">
+    <h2 className="sr-only">Latha answer</h2>
     {narrative.length ? <div className="project-chat-assistant__narrative">{narrative.map((paragraph, index) => <p key={index}>{paragraph.text}</p>)}</div> : null}
     {result.stale ? <p role="status" className="project-chat-assistant__notice">Project information has changed since this answer. Use the options menu on your original message to refresh the AI reply before relying on these details.</p> : null}
     {narrative.length ? hasDetails ? <details className="ui-expansion-panel project-chat-assistant__details"><summary className="ui-expansion-trigger">Sources and details</summary>{facts}<p className="project-chat-assistant__note">Checked <time dateTime={result.checkedAt}>{checkedTime(result.checkedAt)}</time> India time</p></details> : null : <>{facts}<p className="project-chat-assistant__note">Checked <time dateTime={result.checkedAt}>{checkedTime(result.checkedAt)}</time> India time</p></>}
     {result.missingInputs.length ? <section aria-label="Details needed"><h3>Details needed</h3><ul>{result.missingInputs.map((item, index) => <li key={index}>{item}</li>)}</ul><p className="project-chat-assistant__note">Reply in this conversation with these details.</p></section> : null}
     {result.commercialAccess === "allowed" && !result.stale && result.projectPricing?.policy === "published-project-estimate-v1" ? <Price price={result.projectPricing} /> : null}
-    {result.kind === "price" && !result.stale && result.commercialAccess !== "restricted" && !result.projectPricing ? <p className="project-chat-assistant__note">Published estimate details are unavailable. Ask Lisno again to check the latest information.</p> : null}
+    {result.kind === "price" && !result.stale && result.commercialAccess !== "restricted" && !result.projectPricing ? <p className="project-chat-assistant__note">Published estimate details are unavailable. Ask Latha again to check the latest information.</p> : null}
     {result.commercialAccess === "restricted" ? <p className="project-chat-assistant__note">Price details are restricted to authorised project users.</p> : null}
     {!narrative.length && (result.kind === "handoff" || result.kind === "no_answer") ? <p className="project-chat-assistant__note">The project team needs to confirm this request.</p> : null}
   </section>;
@@ -63,10 +63,10 @@ export function AssistantAnswerContent({ result }: { result: Omit<AssistantResul
 
 function stateLabel(state: ChatAssistantMessageState) {
   switch (state.status) {
-    case "waiting_for_human": return "Lisno AI is waiting for the project team. It can respond after 2 minutes without a human reply.";
-    case "ready": case "leased": return "Lisno AI is checking your project.";
-    case "failed": return "Lisno AI is temporarily unavailable. Your message is still with the project team.";
-    case "no_answer": return "Lisno AI has replied. See its message for details.";
+    case "waiting_for_human": return "Latha is waiting for the project team. It can respond after 2 minutes without a human reply.";
+    case "ready": case "leased": return "Latha is checking your project.";
+    case "failed": return "Latha is temporarily unavailable. Your message is still with the project team.";
+    case "no_answer": return "Latha has replied. See its message for details.";
     case "suppressed": return "No automatic AI answer is pending for this message.";
     default: return null;
   }
@@ -79,9 +79,9 @@ export function ChatAssistantMessage({ projectId, message }: { projectId: string
   if (!state) return null;
   if (message.author.kind === "service") return state.resultId ? <ChatAssistantResult projectId={projectId} resultId={state.resultId} /> : null;
   if (user?.role === "client") {
-    if (state.status === "leased") return <p className="project-chat-assistant__note" role="status">Lisno AI is replying…</p>;
+    if (state.status === "leased") return <p className="project-chat-assistant__note" role="status">Latha is replying…</p>;
     if (state.status !== "failed") return null;
-    return <div className="project-chat-assistant__failure"><p role="status">Lisno AI couldn’t reply. Your message is with the team.</p>{action.canRequest ? <Button variant="quiet" size="compact" busy={action.busy} onClick={action.request}>Retry AI reply</Button> : null}{action.error ? <p role="alert">{action.error}</p> : null}</div>;
+    return <div className="project-chat-assistant__failure"><p role="status">Latha couldn’t reply. Your message is with the team.</p>{action.canRequest ? <Button variant="quiet" size="compact" busy={action.busy} onClick={action.request}>Retry AI reply</Button> : null}{action.error ? <p role="alert">{action.error}</p> : null}</div>;
   }
   const label = stateLabel(state);
   return <div className="project-chat-assistant__state">

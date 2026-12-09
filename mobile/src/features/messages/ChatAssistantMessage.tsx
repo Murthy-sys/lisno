@@ -58,16 +58,16 @@ function AssistantDetails({ message, onDenied }: { readonly message: PresentedMe
  }
  const answer = open && foreground && canRead && !result.isFetching && !result.isError && result.data && "result" in result.data ? result.data.result : null;
  return <View style={{ gap: 6 }}>
-  {message.authorRole !== "service" && ["leased", "ready"].includes(state.status) ? <KnowledgeText>Lisno AI is checking your project.</KnowledgeText> : null}
+  {message.authorRole !== "service" && ["leased", "ready"].includes(state.status) ? <KnowledgeText>Latha is checking your project.</KnowledgeText> : null}
   {message.authorRole !== "service" && state.status === "failed" ? <KnowledgeText>{assistantFailureNotice(state.failureCode)} Your message remains in Project messages.</KnowledgeText> : null}
   {session.user.role !== "client" && state.routing === "notified" && state.notified ? <KnowledgeText>Alert sent to {state.notified.name}.</KnowledgeText> : null}
   {session.user.role !== "client" && state.routing === "unroutable" ? <KnowledgeText>No responsible team member is currently available for this request.</KnowledgeText> : null}
-  {state.resultId && canRead ? <Button label="View Lisno AI answer" variant="quiet" onPress={() => setOpen(true)} /> : null}
+  {state.resultId && canRead ? <Button label="View Latha answer" variant="quiet" onPress={() => setOpen(true)} /> : null}
   {canRequest ? <Button label={state.resultId ? "Refresh AI answer" : state.status === "failed" ? "Retry AI reply" : "Request AI answer"} variant="quiet" loading={busy} onPress={() => void request()} /> : null}
   {error ? <KnowledgeText error>{error}</KnowledgeText> : null}
-  {open ? <KnowledgeModal title="Lisno AI answer" onClose={() => setOpen(false)}>
+  {open ? <KnowledgeModal title="Latha answer" onClose={() => setOpen(false)}>
    {!foreground ? <KnowledgeText>Checking current access to the AI answer…</KnowledgeText> : !canRead ? <KnowledgeText>This AI answer is unavailable for your current access.</KnowledgeText> : result.isFetching || result.isPending ? <KnowledgeText>Checking current access to the AI answer…</KnowledgeText> : result.data && "denied" in result.data ? <KnowledgeText>This AI answer is unavailable for your current access.</KnowledgeText> : result.isError ? <><KnowledgeText error>The AI answer could not be loaded.</KnowledgeText><Button label="Retry AI answer" onPress={() => void result.refetch()} /></> : null}
-   {answer && answer.disclosurePolicy !== "project-publication-v1" ? <KnowledgeText>This answer needs to be refreshed. Ask Lisno again for current information.</KnowledgeText> : null}
+   {answer && answer.disclosurePolicy !== "project-publication-v1" ? <KnowledgeText>This answer needs to be refreshed. Ask Latha again for current information.</KnowledgeText> : null}
    {answer?.disclosurePolicy === "project-publication-v1" ? <>
     {answer.narrative?.map((paragraph, index) => <KnowledgeText key={index}>{paragraph.text}</KnowledgeText>)}
     {answer.stale ? <KnowledgeText>Project information has changed since this answer. Refresh the AI answer from the original message before relying on it.</KnowledgeText> : null}
@@ -76,7 +76,7 @@ function AssistantDetails({ message, onDenied }: { readonly message: PresentedMe
     {answer.missingInputs.map((value, index) => <KnowledgeText key={index}>Details needed: {value}</KnowledgeText>)}
     {answer.commercialAccess === "restricted" ? <KnowledgeText>Price details are restricted to authorised project users.</KnowledgeText> : null}
     {answer.commercialAccess === "allowed" && !answer.stale && answer.projectPricing ? <AssistantProjectPrice price={answer.projectPricing} /> : null}
-    {answer.kind === "price" && !answer.stale && answer.commercialAccess !== "restricted" && !answer.projectPricing ? <KnowledgeText>Published estimate details are unavailable. Ask Lisno again to check the latest information.</KnowledgeText> : null}
+    {answer.kind === "price" && !answer.stale && answer.commercialAccess !== "restricted" && !answer.projectPricing ? <KnowledgeText>Published estimate details are unavailable. Ask Latha again to check the latest information.</KnowledgeText> : null}
     {(answer.kind === "handoff" || answer.kind === "no_answer" && !answer.narrative?.length) ? <KnowledgeText>The project team needs to confirm this request.</KnowledgeText> : null}
    </> : null}
   </KnowledgeModal> : null}

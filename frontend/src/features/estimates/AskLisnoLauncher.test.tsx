@@ -21,7 +21,7 @@ function mount(path = "/client") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><button type="button">Page action</button><AskLisnoLauncher /><Location /></MemoryRouter></QueryClientProvider>);
 }
-async function open() { await userEvent.click(screen.getByRole("button", { name: "Ask Lisno" })); await waitFor(() => expect(screen.getByLabelText("Your question")).toHaveFocus()); }
+async function open() { await userEvent.click(screen.getByRole("button", { name: "ask latha" })); await waitFor(() => expect(screen.getByLabelText("Your question")).toHaveFocus()); }
 async function ask(message = "What is the status?") { await userEvent.clear(screen.getByLabelText("Your question")); await userEvent.type(screen.getByLabelText("Your question"), message); await userEvent.click(screen.getByRole("button", { name: "Send" })); }
 beforeEach(() => {
   vi.restoreAllMocks(); identity.id = "client-a"; identity.role = "client"; identity.name = "Murthy Rao"; tokenStorage.clear();
@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.spyOn(askLisnoApi, "ask").mockImplementation(async input => response(input.projectId));
 });
 
-describe("Ask Lisno conversational window", () => {
+describe("ask latha conversational window", () => {
   it("personalizes the welcome without an AI request and keeps it out of request history", async () => {
     mount(); await open();
     expect(screen.getByRole("heading", {name: "Hi Murthy!"})).toBeVisible();
@@ -47,24 +47,24 @@ describe("Ask Lisno conversational window", () => {
   });
   it("expands the same conversation and restores size without a request or lost draft", async () => {
     mount(); await open();
-    const dialog = screen.getByRole("dialog", {name: "Ask Lisno"});
+    const dialog = screen.getByRole("dialog", {name: "ask latha"});
     await userEvent.type(screen.getByLabelText("Your question"), "My unsent question");
-    await userEvent.click(screen.getByRole("button", {name: "Expand Ask Lisno"}));
+    await userEvent.click(screen.getByRole("button", {name: "Expand ask latha"}));
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(dialog).toHaveClass("ask-lisno-panel--expanded");
     expect(screen.getByLabelText("Your question")).toHaveValue("My unsent question");
-    expect(screen.getByRole("button", {name: "Restore Ask Lisno size"})).toHaveFocus();
+    expect(screen.getByRole("button", {name: "Restore ask latha size"})).toHaveFocus();
     expect(askLisnoApi.ask).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", {name: "Restore Ask Lisno size"}));
+    await userEvent.click(screen.getByRole("button", {name: "Restore ask latha size"}));
     expect(dialog).not.toHaveClass("ask-lisno-panel--expanded");
     expect(dialog).toHaveAttribute("aria-modal", "false");
   });
   it("minimizes with focus return and retains a draft and verified conversation on reopen", async () => {
     mount(); await open(); await ask("Villa status"); await screen.findByText("Execution in progress");
     await userEvent.type(screen.getByLabelText("Your question"), "Follow-up draft");
-    await userEvent.click(screen.getByRole("button", {name: "Minimize Ask Lisno"}));
+    await userEvent.click(screen.getByRole("button", {name: "Minimize ask latha"}));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", {name: "Ask Lisno"})).toHaveFocus();
+    expect(screen.getByRole("button", {name: "ask latha"})).toHaveFocus();
     await open();
     expect(screen.getByText("Villa status")).toBeVisible();
     expect(screen.getByLabelText("Your question")).toHaveValue("Follow-up draft");
@@ -120,7 +120,7 @@ describe("Ask Lisno conversational window", () => {
   });
   it("opens a non-modal popup without querying a project list and sends the page only as a hint", async () => {
     mount("/client/projects/project-a"); await open();
-    expect(screen.getByRole("dialog", { name: "Ask Lisno" })).toHaveAttribute("aria-modal", "false");
+    expect(screen.getByRole("dialog", { name: "ask latha" })).toHaveAttribute("aria-modal", "false");
     expect(screen.getByLabelText("Current route")).toHaveTextContent("/client/projects/project-a");
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument(); expect(askLisnoApi.projects).not.toHaveBeenCalled(); expect(askLisnoApi.verifyProject).not.toHaveBeenCalled();
     expect(document.documentElement.style.overflow).not.toBe("hidden");
@@ -189,7 +189,7 @@ describe("Ask Lisno conversational window", () => {
     let finish!: (value: AskLisnoResponse) => void;
     vi.mocked(askLisnoApi.ask).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     mount(); await open(); await ask(); expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     expect(vi.mocked(askLisnoApi.ask).mock.calls[0][1].aborted).toBe(true);
     await act(async () => finish(response("project-a", "Outdated answer"))); await open();
     expect(screen.queryByText("Outdated answer")).not.toBeInTheDocument(); expect(screen.getByRole("button", { name: "Retry answer" })).toBeEnabled();
@@ -232,18 +232,18 @@ describe("Ask Lisno conversational window", () => {
     await userEvent.keyboard("{Enter}"); await screen.findByText("Execution in progress"); expect(askLisnoApi.ask).toHaveBeenCalledTimes(1);
   });
   it("closes with Escape and restores focus, while Escape on the page leaves it open", async () => {
-    mount(); await open(); const launcher = screen.getByRole("button", { name: "Ask Lisno" });
+    mount(); await open(); const launcher = screen.getByRole("button", { name: "ask latha" });
     await userEvent.click(screen.getByRole("button", { name: "Page action" })); await userEvent.keyboard("{Escape}"); expect(screen.getByRole("dialog")).toBeVisible();
     screen.getByLabelText("Your question").focus(); await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(); expect(launcher).toHaveFocus();
   });
   it("preserves temporary history on close and reopen", async () => {
     mount(); await open(); await ask("Temporary question"); await screen.findByText("Execution in progress");
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close Ask Lisno" })); await open(); expect(screen.getByText("Temporary question")).toBeVisible();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close ask latha" })); await open(); expect(screen.getByText("Temporary question")).toBeVisible();
   });
   it.each([401, 403, 404])("hides cached project answers on reopen and clears them after access denial %s", async (status) => {
     mount("/client/projects/project-a"); await open(); await ask("Private Villa question"); await screen.findByText("Execution in progress");
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     let reject!: (reason: unknown) => void;
     vi.mocked(askLisnoApi.verifyProject).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
     await open(); expect(screen.getByText("Checking access to your conversation…")).toBeVisible();
@@ -256,7 +256,7 @@ describe("Ask Lisno conversational window", () => {
   });
   it("keeps cached answers hidden after a verification network error until retry succeeds", async () => {
     mount("/client/projects/project-a"); await open(); await ask("Private Villa question"); await screen.findByText("Execution in progress");
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     vi.mocked(askLisnoApi.verifyProject).mockRejectedValueOnce(new Error("Offline"));
     await open(); expect(await screen.findByText("Your conversation access could not be checked.")).toBeVisible();
     expect(screen.queryByText("Execution in progress")).not.toBeInTheDocument(); expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -266,10 +266,10 @@ describe("Ask Lisno conversational window", () => {
   });
   it("aborts old reopen verification and cannot resurrect answers after a later denial", async () => {
     mount("/client/projects/project-a"); await open(); await ask("Private Villa question"); await screen.findByText("Execution in progress");
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     let finish!: () => void;
     vi.mocked(askLisnoApi.verifyProject).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockRejectedValueOnce(new ApiError(403, "FORBIDDEN", "Denied"));
-    await open(); await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await open(); await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     expect(vi.mocked(askLisnoApi.verifyProject).mock.calls[0][1].aborted).toBe(true);
     await open(); await screen.findByText(/no longer available for your current access/);
     await act(async () => finish()); expect(screen.queryByText("Execution in progress")).not.toBeInTheDocument(); expect(screen.queryByText("Private Villa question")).not.toBeInTheDocument();
@@ -277,23 +277,23 @@ describe("Ask Lisno conversational window", () => {
   it("revalidates only distinct projects referenced by cached answers or clarification choices", async () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValueOnce({ ...response(null), resolution: { state: "clarification", project: null, question: "Which Villa?", choices: [{ id: "project-a", name: "Villa one", detail: null }, { id: "project-b", name: "Villa two", detail: null }] } });
     mount(); await open(); await ask("Villa progress"); await screen.findByText("Which Villa?");
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" })); await open(); await screen.findByText("Which Villa?");
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" })); await open(); await screen.findByText("Which Villa?");
     expect(vi.mocked(askLisnoApi.verifyProject).mock.calls.map(call => call[0])).toEqual(["project-a", "project-b"]); expect(askLisnoApi.projects).not.toHaveBeenCalled();
   });
-  it("does not expose the launcher to vendor accounts", () => { identity.role = "vendor"; mount(); expect(screen.queryByRole("button", { name: "Ask Lisno" })).not.toBeInTheDocument(); });
+  it("does not expose the launcher to vendor accounts", () => { identity.role = "vendor"; mount(); expect(screen.queryByRole("button", { name: "ask latha" })).not.toBeInTheDocument(); });
 });
 
-describe("Ask Lisno project directory", () => {
+describe("ask latha project directory", () => {
   it("brands the launcher, header and AI reply with the Lisno mark while retaining text if the image fails", async () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValueOnce(socialResponse("Hello!"));
     mount();
-    expect(screen.getByRole("button", { name: "Ask Lisno" }).querySelector("img")).toHaveAttribute("src", "/lisno-chat-mark.svg");
+    expect(screen.getByRole("button", { name: "ask latha" }).querySelector("img")).toHaveAttribute("src", "/lisno-chat-mark.svg");
     await open(); await ask("Hi"); await screen.findByText("Hello!");
     const headerMark = document.querySelector(".ask-lisno-panel__header .lisno-chat-mark")!;
     const speakerMark = document.querySelector(".ask-lisno-panel__speaker .lisno-chat-mark")!;
     expect(headerMark).toHaveAttribute("alt", ""); expect(speakerMark).toHaveAttribute("aria-hidden", "true");
-    fireEvent.error(speakerMark); expect(screen.getByText("Lisno AI")).toBeVisible();
-    expect(screen.getByRole("dialog", { name: "Ask Lisno" })).toBeVisible();
+    fireEvent.error(speakerMark); expect(screen.getByText("Latha")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "ask latha" })).toBeVisible();
   });
   it("offers Show my projects and renders an honest empty response without a picker", async () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValueOnce(projectListResponse([]));
@@ -328,8 +328,8 @@ describe("Ask Lisno project directory", () => {
     await act(async () => finish(response("project-a", "Selected progress")));
     await screen.findByText("Selected progress"); expect(screen.getByLabelText("Your question")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Ask Lisno" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ask Lisno" })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "ask latha" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ask latha" })).toHaveFocus();
   });
   it("does not reclaim body focus after deliberate outside interaction while a selected project loads", async () => {
     let finish!: (value: AskLisnoResponse) => void;
@@ -414,7 +414,7 @@ describe("Ask Lisno project directory", () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValueOnce(projectListResponse(undefined, 20)).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     mount(); await open(); await ask("show all projects"); await userEvent.click(await screen.findByRole("button", { name: "Show more" }));
     expect(screen.getByText("Loading projects…")).toBeVisible(); expect(screen.getByRole("button", { name: "Show more" })).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     expect(vi.mocked(askLisnoApi.ask).mock.calls[1][1].aborted).toBe(true);
     await open(); await screen.findByRole("button", { name: "View progress for Villa, Phase one" });
     await act(async () => finish(projectListResponse([{ id: "project-old", name: "Late project", detail: "Old site" }], null, 20)));
@@ -441,7 +441,7 @@ describe("Ask Lisno project directory", () => {
   it("checks every displayed page ID before showing reopened lists and clears all cached rows on denial", async () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValueOnce(projectListResponse(undefined, 20)).mockResolvedValueOnce(projectListResponse([{ id: "project-b", name: "Loft", detail: "Phase two" }], null, 20));
     mount(); await open(); await ask("show all projects"); await userEvent.click(await screen.findByRole("button", { name: "Show more" })); await screen.findByText("Loft");
-    await userEvent.click(screen.getByRole("button", { name: "Close Ask Lisno" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close ask latha" }));
     let reject!: (reason: unknown) => void;
     vi.mocked(askLisnoApi.verifyProject).mockImplementation(id => id === "project-b" ? new Promise((_, fail) => { reject = fail; }) : Promise.resolve());
     await open(); expect(screen.queryByText("Villa")).not.toBeInTheDocument(); expect(screen.queryByText("Loft")).not.toBeInTheDocument();

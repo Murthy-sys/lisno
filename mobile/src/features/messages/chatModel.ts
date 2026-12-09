@@ -47,7 +47,7 @@ export interface PresentedChatParticipant {
 
 export interface PresentedRemovedParticipant extends PresentedChatPerson { readonly removalVersion: number; readonly canRestore: boolean; }
 export interface PresentedChatParticipantPage {
-  readonly assistant?: { readonly kind: "service"; readonly id: "lisno-ai"; readonly name: "Lisno AI"; readonly available: boolean };
+  readonly assistant?: { readonly kind: "service"; readonly id: "lisno-ai"; readonly name: "Latha"; readonly available: boolean };
   readonly removed?: readonly PresentedRemovedParticipant[];
   readonly items: readonly PresentedChatParticipant[];
   readonly setupWarnings: readonly string[];
@@ -236,12 +236,22 @@ function nullableString(value: unknown): string | null | undefined {
   return value === null ? null : nonEmptyString(value) ?? undefined;
 }
 
+function isAssistantAuthor(value: unknown): boolean {
+  return isRecord(value) && value.kind === "service" && value.id === "lisno-ai";
+}
+
+function presentAssistantBody(author: unknown, body: string): string {
+  return isAssistantAuthor(author) && body === "Lisno AI replied to your message."
+    ? "Latha replied to your message."
+    : body;
+}
+
 function presentPerson(value: unknown): PresentedChatPerson | null {
   if (!isRecord(value)) return null;
   const id = nonEmptyString(value.id);
   const name = nonEmptyString(value.name);
   const role = value.kind === "service" && id === "lisno-ai" && name === "Lisno AI" ? "service" : nonEmptyString(value.role);
-  return id && name && role ? { id, name, role } : null;
+  return id && name && role ? { id, name: isAssistantAuthor(value) ? "Latha" : name, role } : null;
 }
 
 function presentCanonicalPerson(value: unknown): Pick<PresentedChatParticipant, "id" | "name" | "role"> | null {
@@ -299,7 +309,7 @@ export function presentChatParticipantPage(value: unknown): PresentedChatPartici
   let assistant: PresentedChatParticipantPage["assistant"];
   if (value.assistant !== undefined) {
     if (!isRecord(value.assistant) || value.assistant.kind !== "service" || value.assistant.id !== "lisno-ai" || value.assistant.name !== "Lisno AI" || typeof value.assistant.available !== "boolean") return null;
-    assistant = { kind: "service", id: "lisno-ai", name: "Lisno AI", available: value.assistant.available };
+    assistant = { kind: "service", id: "lisno-ai", name: "Latha", available: value.assistant.available };
   }
   if (new Set(removed.map(person => person.id)).size !== removed.length) return null;
   return { items, setupWarnings, ...(value.removed !== undefined ? { removed } : {}), ...(assistant ? { assistant } : {}) };
@@ -431,7 +441,7 @@ export function presentMessage(value: unknown): PresentedMessage | null {
       author: replyAuthor.name,
       authorId: replyAuthor.id,
       authorRole: replyAuthor.role,
-      body: value.replyTo.body,
+      body: presentAssistantBody(value.replyTo.author, value.replyTo.body),
       attachmentSummary
     };
   }
@@ -471,7 +481,7 @@ export function presentMessage(value: unknown): PresentedMessage | null {
     ...(value.mentions !== undefined ? { mentions } : {}), ...(value.action !== undefined ? { action } : {}), ...(value.responsible !== undefined ? { responsible } : {}),
     id,
     projectId,
-    body: value.body,
+    body: presentAssistantBody(value.author, value.body),
     author: author.name,
     authorId: author.id,
     authorRole: author.role,
@@ -563,8 +573,8 @@ function presentLastMessage(value: unknown): PresentedLastMessage | null | undef
   const reportedCount = naturalNumber(value.attachmentCount);
   return {
     id,
-    author: { id: authorId, name: authorName.trim(), role: nonEmptyString(value.author.role) },
-    excerpt: value.excerpt.replace(/\s+/g, " ").trim(),
+    author: { id: authorId, name: isAssistantAuthor(value.author) ? "Latha" : authorName.trim(), role: nonEmptyString(value.author.role) },
+    excerpt: presentAssistantBody(value.author, value.excerpt.replace(/\s+/g, " ").trim()),
     createdAt,
     attachments,
     attachmentCount: Math.max(reportedCount ?? 0, attachments.length)

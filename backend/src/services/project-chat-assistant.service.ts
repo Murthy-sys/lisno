@@ -128,12 +128,12 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
       const id = `chat-message-${randomUUID()}`, resultId = `assistant-result-${randomUUID()}`;
       // Prices and answers are returned only through the authenticated structured-result reader.
       const sourceFreeReply = Boolean(generated.narrative?.length) && !generated.facts.length && !generated.candidates.length && !generated.commercial && !generated.projectPricing && !generated.missingInputs.length && generated.kind !== "clarification";
-      const body = sourceFreeReply ? "Lisno AI replied to your message."
+      const body = sourceFreeReply ? "Latha replied to your message."
         : generated.kind === "no_answer" ? "I could not verify an answer from the available project information. Please ask the project team."
         : generated.kind === "clarification" ? "I need a few details to check this request."
         : generated.projectPricing ? "I checked the available customer estimate for this project."
         : generated.facts.length ? "I checked the available project information for this request."
-        : "Lisno AI replied to your message.";
+        : "Latha replied to your message.";
       const sequence = await tx.allocate(run.projectId, checkedAt);
       await tx.saveMessage({id, projectId: run.projectId, author: LISNO_AI, body, attachments: [], mentions: [], createdAt: checkedAt,
         sequence, clientMessageId: `assistant:${run.id}`, replyTo: {id: question.id, author: question.author, body: question.body},
@@ -170,7 +170,7 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
       const result = await store.mutate(async tx => {
         const context = await projectChatContext(tx, actor, projectId, clock, "chat.assistant.request");
         if (actor.role !== "client" || context.sources.project.clientId !== actor.id) chatNotFound();
-        if (!options.enabled) throw new ApiError(503, "ASSISTANT_UNAVAILABLE", "Lisno AI is currently unavailable. Your project team can still reply.");
+        if (!options.enabled) throw new ApiError(503, "ASSISTANT_UNAVAILABLE", "Latha is currently unavailable. Your project team can still reply.");
         const question = await tx.message(projectId, messageId);
         if (!question || question.author.kind === "service" || question.author.id !== actor.id || question.author.role !== "client") chatNotFound();
         if (question.version !== value.expectedVersion) chatConflict();
@@ -179,7 +179,7 @@ export function createProjectChatAssistantService(options: ProjectChatAssistantO
         const resolved = await resolveOwner(tx, context.sources, question);
         const run = await runtime.enqueueAssistant(tx, {projectId, messageId, messageVersion: question.version, clientId: actor.id, sessionVersion: actor.sessionVersion,
           hasOwner: resolved.recipients.length > 0 && !resolved.fallback, notified: previous?.notified ?? null, routing: previous?.routing ?? "not_required", explicit: true, idempotencyKey: value.idempotencyKey});
-        if (!run) throw new ApiError(503, "ASSISTANT_UNAVAILABLE", "Lisno AI is currently unavailable.");
+        if (!run) throw new ApiError(503, "ASSISTANT_UNAVAILABLE", "Latha is currently unavailable.");
         return assistantMessageState(run, assistantTerminal(run.status));
       });
       runtime.wake(); return result;

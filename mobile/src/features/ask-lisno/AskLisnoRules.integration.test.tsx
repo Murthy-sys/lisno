@@ -148,7 +148,7 @@ it.each([
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const view = await render(<QueryClientProvider client={client}><ChatAssistantMessage message={sharedQuestion()} onDenied={jest.fn()} /></QueryClientProvider>);
   try {
-    await fireEvent.press(view.getByRole("button", { name: "View Lisno AI answer" }));
+    await fireEvent.press(view.getByRole("button", { name: "View Latha answer" }));
     await waitFor(() => expect(view.getByText(expected)).toBeTruthy());
     expect(get).toHaveBeenCalledWith("/projects/a/chat/assistant/results/rules-result", expect.objectContaining({ safeRetryCount: 0 }));
     if (showPrice) expect(view.getByText("Estimate version 2 · Review version 1")).toBeTruthy();
@@ -172,7 +172,7 @@ it("shows the original requester's name to a different staff viewer of the share
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const view = await render(<QueryClientProvider client={client}><ChatAssistantMessage message={message} onDenied={jest.fn()} /></QueryClientProvider>);
   try {
-    await fireEvent.press(view.getByRole("button", { name: "View Lisno AI answer" }));
+    await fireEvent.press(view.getByRole("button", { name: "View Latha answer" }));
     await waitFor(() => expect(view.getByText("I hear your concern, Murthy.")).toBeTruthy());
     expect(view.getAllByText(/Murthy/)).toHaveLength(1);
     expect(view.queryByText(/Priya/)).toBeNull();

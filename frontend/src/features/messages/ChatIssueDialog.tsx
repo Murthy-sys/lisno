@@ -1,3 +1,4 @@
+import { chatAuthorName, chatMessageBody } from "./chatAssistantPresentation";
 import { chatDueDate, isChatDueDate } from "./ChatTrackedAction";
 import { attachmentSummary, attachmentSummaryText } from "./chatAttachments";
 import { useEffect, useId, useState } from "react";
@@ -61,7 +62,7 @@ export function ChatIssueDialog({ projectId, message: initialMessage, participan
   return <Dialog title="Manage discussion issue" eyebrow="Project discussion" description="Issue updates are shared with the client and project team." onClose={onClose} busy={mutation.busy}>
     <form className="project-chat-form ui-dialog__form" onSubmit={event => { event.preventDefault(); save(); }}>
       <div className="ui-dialog__body">
-        <blockquote className="project-chat-quote"><strong>{message.author.name}</strong><p>{message.body || attachmentSummaryText(attachmentSummary(message.attachments ?? []))}</p></blockquote>
+        <blockquote className="project-chat-quote"><strong>{chatAuthorName(message.author)}</strong><p>{chatMessageBody(message.author, message.body) || attachmentSummaryText(attachmentSummary(message.attachments ?? []))}</p></blockquote>
         {message.priority !== "normal" ? <div className="project-chat-issue-details"><span className={`project-chat-priority project-chat-priority--${message.priority}`}>{message.priority === "critical" ? "Critical" : "Important"} · {message.issueStatus === "resolved" ? "Resolved" : "Open"}</span><p>{message.responsible ? `Responsible: ${message.responsible.name}${message.responsible.available ? "" : " (unavailable)"}` : "Unassigned"}</p>{message.raisedBy ? <p>Raised by {message.raisedBy.name}</p> : null}</div> : null}
         {message.action ? <div className="project-chat-tracked-details"><strong>{message.action.typeName}</strong><span>Due <time dateTime={message.action.dueDate}>{chatDueDate(message.action.dueDate)}</time></span><span>Original due date: <time dateTime={message.action.originalDueDate}>{chatDueDate(message.action.originalDueDate)}</time></span></div> : null}
         {message.issueHistory.length ? <section className="project-chat-history" aria-label="Recent issue history"><h3>Recent issue history</h3><ol>{message.issueHistory.map(event => <li key={event.id}><strong>{event.actor.name}</strong> · {ROLE_LABELS[event.actor.role]} · {event.action}<br /><time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString()}</time>{event.actionMetadata ? <p>Due {chatDueDate(event.actionMetadata.dueDate)} · Original due {chatDueDate(event.actionMetadata.originalDueDate)}</p> : null}{event.note ? <p>{event.note}</p> : null}</li>)}</ol></section> : null}

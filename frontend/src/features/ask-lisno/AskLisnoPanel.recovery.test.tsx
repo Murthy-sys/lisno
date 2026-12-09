@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.spyOn(askLisnoApi, "verifyProject").mockResolvedValue(undefined);
 });
 
-describe("Ask Lisno recoverable failures", () => {
+describe("ask latha recoverable failures", () => {
   it("discards prices on background and requires a deliberate refresh after membership is rechecked", async () => {
     vi.mocked(askLisnoApi.ask).mockResolvedValue({ ...answer, answer: { ...answer.answer, projectPricing: publishedPriceFixture() } });
     mount(); send("What is my estimate?");
