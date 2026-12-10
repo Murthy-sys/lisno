@@ -245,3 +245,6 @@
   .lc-pm-inspection-form .lc-pm-inspection-footer { align-items: stretch; }
   .lc-pm-inspection-form .lc-pm-inspection-footer .lc-actions { margin-left: auto; }
 }
+
+.lc-main-line-context { max-width: 100%; overflow-wrap: anywhere; }
+.lc-main-line-context select { max-width: 100%; }

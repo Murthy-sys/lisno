@@ -1,3 +1,6 @@
+import { INSPECTION_NOTIFICATION_KINDS, isInspectionNotification, currentInspectionNotificationFacts } from "./procurement-inspection-notification-delivery.js";
+import { ProcurementInspectionScheduleModel } from "../models/ProcurementInspectionSchedule.js";
+import { eligibleInspectionOwners } from "./procurement-inspection-schedule.service.js";
 import type { ClientSession } from "mongoose";
 import type { LifecycleBlocker, LifecycleTab } from "../contracts/procurement-lifecycle.js";
 import type { ProcurementNotification, ProcurementNotificationFacts, ProcurementNotificationKind, ProcurementNotificationPage, ProcurementSchedulerHealth } from "../contracts/procurement-notifications.js";
@@ -110,12 +113,21 @@ export async function readProcurementSchedulerHealth(at = new Date()): Promise<P
 }
 
 async function requireFeedActor(actor: PublicUser, session: ClientSession): Promise<void> {
-  if (!["procurement", "super_admin"].includes(actor.role)) lcMissing();
+  if (!["procurement", "super_admin", "site_manager", "designer"].includes(actor.role)) lcMissing();
   if (!await UserModel.exists({ _id: actor.id, role: actor.role, active: true, deletedAt: null }).session(session)) lcMissing();
 }
 async function feedScope(actor: PublicUser, session: ClientSession): Promise<Record<string, unknown>> {
   await requireFeedActor(actor, session);
   if (actor.role === "super_admin") return { recipientId: actor.id, recipientRole: actor.role };
+  if (actor.role === "site_manager" || actor.role === "designer") {
+    const schedules = await ProcurementInspectionScheduleModel.find({ ownerId: actor.id, scopeId: { $type: "string" } }).select("projectId scopeId").session(session).lean();
+    const eligible: string[] = [];
+    for (const projectId of new Set(schedules.map(row => String(row.projectId)))) {
+      if ((await eligibleInspectionOwners(projectId, session)).some(owner => owner.id === actor.id)) eligible.push(projectId);
+    }
+    return { recipientId: actor.id, recipientRole: actor.role, kind: { $in: INSPECTION_NOTIFICATION_KINDS },
+      projectId: { $in: eligible }, scopeId: { $in: schedules.filter(row => eligible.includes(String(row.projectId))).map(row => row.scopeId) } };
+  }
   const assigned = await ProjectWorkflowTaskModel.aggregate([{ $match: { kind: "procurement", assigneeRole: "procurement", supersededAt: null } }, { $group: { _id: "$projectId", assignees: { $push: "$assigneeUserId" }, count: { $sum: 1 } } }, { $match: { count: 1, assignees: actor.id } }]).session(session);
   return { recipientId: actor.id, recipientRole: actor.role, projectId: { $in: assigned.map(row => row._id) } };
 }
@@ -127,40 +139,50 @@ export function createProcurementLifecycleNotificationsService(deps: { now?: () 
       const page = lcParse(procurementNotificationsQuery, query); const at = now();
       const result = await lcTransaction(async session => {
         const scope = await feedScope(actor, session);
-        if (page.projectId) await requireLifecycleProject(actor, page.projectId, session, false, ["procurement", "super_admin"]);
+        if (page.projectId) await requireLifecycleProject(actor, page.projectId, session, false, ["procurement", "super_admin", "site_manager", "designer"]);
         const filter = { ...scope, ...(page.projectId ? { projectId: page.projectId } : {}), ...(page.unreadOnly ? { readAt: null } : {}) };
         const rows = await ProcurementLifecycleNotificationModel.find(filter).sort({ createdAt: -1, _id: -1 }).skip(page.offset).limit(page.limit).session(session).lean() as LifecycleRow[];
         const total = await ProcurementLifecycleNotificationModel.countDocuments(filter).session(session);
         const unreadCount = await ProcurementLifecycleNotificationModel.countDocuments({ ...scope, ...(page.projectId ? { projectId: page.projectId } : {}), readAt: null }).session(session);
         const contexts = new Map<string, { project: LifecycleRow; conditions: LifecycleAlertCondition[] | null; responsibleName: string | null }>();
         for (const projectId of new Set(rows.map(row => row.projectId))) {
-          const project = await requireLifecycleProject(actor, projectId, session, false, ["procurement", "super_admin"]);
+          const project = await requireLifecycleProject(actor, projectId, session, false, ["procurement", "super_admin", "site_manager", "designer"]);
           let conditions: LifecycleAlertCondition[] | null;
-          try { conditions = await readLifecycleAlertConditions(project, session, at); } catch { conditions = null; }
+          try { conditions = rows.some(row => row.projectId === projectId && !isInspectionNotification(row.kind)) ? await readLifecycleAlertConditions(project, session, at) : []; } catch { conditions = null; }
           const recipients = await lifecycleAlertRecipients(projectId, session);
           if (conditions?.length && !recipients.procurement) conditions.push({ key: `assignment:${projectId}`, kind: "procurement_assignment", entityId: projectId, tab: "vendors", title: "Procurement assignment needs attention", message: "Assign one active Procurement person to this project.", localDate: lcLocalDate(at, "Asia/Kolkata"), timezone: "Asia/Kolkata", facts: facts() });
           contexts.set(projectId, { project, conditions, responsibleName: recipients.procurement?.name ?? null });
         }
-        const items: ProcurementNotification[] = rows.map(row => {
+        const items: ProcurementNotification[] = [];
+        for (const row of rows) {
           const context = contexts.get(row.projectId)!; const current = context.conditions?.find(condition => condition.key === row.conditionKey && condition.kind === row.kind);
-          return { id: String(row._id), projectId: row.projectId, projectName: context.project.name, kind: row.kind, entityId: row.entityId, tab: row.tab,
+          let inspectionCurrent: ProcurementNotificationFacts | null = null;
+          let inspectionStale = false;
+          if (isInspectionNotification(row.kind)) {
+            try { inspectionCurrent = await currentInspectionNotificationFacts(row, session, at); } catch { inspectionStale = true; }
+          }
+          const inspection = isInspectionNotification(row.kind);
+          items.push({ id: String(row._id), projectId: row.projectId, projectName: context.project.name, kind: row.kind, entityId: row.entityId, tab: row.tab,
             title: row.title, message: row.message, createdAt: iso(row.createdAt)!, readAt: iso(row.readAt), localDate: row.localDate,
-            status: context.conditions === null ? "stale" : current ? "active" : "resolved", deepLink: procurementNotificationLink(actor.role, row.projectId, row.tab, row.entityId), responsibleName: context.responsibleName,
-            snapshot: row.snapshot, current: current?.facts ?? null };
-        });
+            status: inspection ? inspectionStale ? "stale" : inspectionCurrent ? "active" : "resolved" : context.conditions === null ? "stale" : current ? "active" : "resolved", deepLink: procurementNotificationLink(actor.role, row.projectId, row.tab, row.entityId, inspection ? { basketId: row.basketId, scopeId: row.scopeId, scheduleId: row.scheduleId, taskId: row.taskId } : undefined), responsibleName: context.responsibleName,
+            snapshot: row.snapshot, current: inspection ? inspectionCurrent : current?.facts ?? null });
+        }
         return { items, total, unreadCount, limit: page.limit, offset: page.offset, serverNow: at.toISOString() };
       });
-      return { ...result, health: await readHealth() };
+      return { ...result, health: actor.role === "site_manager" || actor.role === "designer" ? {
+        status: "not_started", channel: "internal_feed", cadenceSeconds: 60, targetDelaySeconds: 900,
+        lastAttemptAt: null, lastSuccessAt: null, lastSweepAt: null, backlog: 0, failureCode: null
+      } : await readHealth() };
     },
     async read(actor: PublicUser, id: string): Promise<{ id: string; readAt: string }> {
       return lcTransaction(async session => {
         const scope = await feedScope(actor, session);
         const row = await ProcurementLifecycleNotificationModel.findOne({ ...scope, _id: id }).session(session).lean(); if (!row) lcMissing();
-        await requireLifecycleProject(actor, row.projectId, session, true, ["procurement", "super_admin"], true);
+        await requireLifecycleProject(actor, row.projectId, session, true, ["procurement", "super_admin", "site_manager", "designer"], true);
         const at = row.readAt ?? now(); await ProcurementLifecycleNotificationModel.updateOne({ _id: id, recipientId: actor.id }, { $set: { readAt: at } }, { session });
         return { id, readAt: new Date(at).toISOString() };
       });
     },
-    async health(actor: PublicUser): Promise<ProcurementSchedulerHealth> { await lcTransaction(session => requireFeedActor(actor, session)); return readHealth(); }
+    async health(actor: PublicUser): Promise<ProcurementSchedulerHealth> { if (!["procurement", "super_admin"].includes(actor.role)) lcMissing(); await lcTransaction(session => requireFeedActor(actor, session)); return readHealth(); }
   };
 }

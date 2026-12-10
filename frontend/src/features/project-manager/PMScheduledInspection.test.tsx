@@ -139,4 +139,20 @@ describe("PM scheduled inspection form", () => {
     } finally { upload.mockRestore(); }
   });
 
+  it("records only the selected Main Line task and sends exact scope identity", async () => {
+    const data = fixture(); const user = userEvent.setup(); let recorded: Record<string, unknown> | undefined;
+    const item = data.summary.source.items[0]!;
+    const scope = { id: "scope-ceiling", projectId: "project-a", estimateId: "estimate-a", estimateVersion: 2, estimateReviewRoundId: null, sourceLineItemKey: item.sourceLineItemKey, mainLineId: item.mainLineId, basketId: item.basketId, itemName: item.itemName, roomName: item.roomName, roomId: item.roomId };
+    data.summary.source.itemScopes = [scope]; item.scopeId = scope.id;
+    data.inspections.scope = scope; data.inspections.schedule!.scope = scope; data.inspections.schedule!.id = "inspection-schedule:scope-ceiling";
+    server.use(http.post(`${path}/inspections`, async ({ request }) => { recorded = await request.json() as Record<string, unknown>; return HttpResponse.json({ data: { id: recorded.visitId } }); }));
+    show("?inspectionScope=scope-ceiling&inspectionSchedule=inspection-schedule%3Ascope-ceiling&inspectionTask=task-current");
+    await screen.findByRole("textbox", { name: "Inspection notes" });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: /Ceiling framework/ })).toBeChecked();
+    await user.type(screen.getByRole("textbox", { name: "Inspection notes" }), "Checked the selected Main Line only.");
+    await user.click(screen.getByRole("button", { name: "Submit inspection" }));
+    await waitFor(() => expect(recorded).toMatchObject({ scopeId: scope.id, taskId: "task-current", itemIds: [item.id], expectedVersion: 0, scheduleVersion: 2, slotId: null }));
+  });
+
 });

@@ -1,3 +1,4 @@
+import type { ProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
 import type { MaterialVendorPrice } from "../services/material-vendor-pricing.service.js";
 import type { MaterialDemandProjection } from "./material-demand.js";
 import { createHash } from "node:crypto";
@@ -10,6 +11,7 @@ import { projectInHouseComponentBreakdown, type ProcurementInHouseComponentBreak
 import { projectProcurementModeResolution } from "./procurement-in-house-visibility.js";
 
 export interface ProcurementBasketLineDto {
+  biddingReference?: ProcurementBiddingBase;
   materialDemand?: MaterialDemandProjection;
   materialVendorPrices?: readonly MaterialVendorPrice[];
   materialVendorPriceIssue?: string;

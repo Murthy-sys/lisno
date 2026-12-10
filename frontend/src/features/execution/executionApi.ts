@@ -158,9 +158,10 @@ export interface ExecutionCounts {
   awaitingVerification: number;
   setupRequired: number;
 }
-export interface ExecutionQuery { limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
+export interface VendorExecutionSummary { total: number; inProgress: number; acknowledged: number; scheduled: number }
+export interface ExecutionQuery { sort?: "due_asc" | "due_desc" | "work_name_asc"; limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
 export interface ExecutionPortfolioQuery extends ExecutionQuery { projectScope?: "current" | "all" }
-export interface ExecutionPage { project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean; unissuedPriorityDeadlines?: UnissuedPriorityDeadline[] }
+export interface ExecutionPage { vendorSummary?: VendorExecutionSummary; project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean; unissuedPriorityDeadlines?: UnissuedPriorityDeadline[] }
 export interface ExecutionHistoryPage { items: ExecutionHistoryEvent[]; total: number; limit: number; offset: number }
 export interface ExecutionProjectSummary {
   readonly projectNumber?: string | null;
@@ -184,8 +185,16 @@ export interface ExecutionNotificationDto {
 export interface ExecutionNotificationPage { items: ExecutionNotificationDto[]; total: number; unreadCount: number; limit: number; offset: number }
 
 
+export interface VendorProjectsQuery { q?: string; activity?: "all" | "active"; limit?: number; offset?: number; }
+export interface VendorProjectSummary { projectId: string; projectName: string; projectNumber: string | null; workCount: number; counts: ExecutionCounts; }
+export interface VendorProjectsPage { items: VendorProjectSummary[]; total: number; limit: number; offset: number; }
+export interface VendorProjectPage { project: VendorProjectSummary; items: ExecutionWork[]; total: number; limit: number; offset: number; }
+
 export const executionKeys = {
   all: ["execution"] as const,
+  vendorProjects: (identity: string, query: VendorProjectsQuery = {}) => ["execution", "vendor-projects", identity, query] as const,
+  vendorProject: (identity: string, id: string, query: ExecutionQuery = {}) => ["execution", "vendor-project", identity, id, query] as const,
+  vendorDetail: (identity: string, projectId: string, id: string) => ["execution", "vendor-detail", identity, projectId, id] as const,
   mine: (query: ExecutionQuery = {}, signal?: AbortSignal) => ["execution", "mine", query] as const,
   project: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => ["execution", "project", id, query] as const,
   projects: (query: ExecutionPortfolioQuery = {}, signal?: AbortSignal) => ["execution", "projects", query] as const,
@@ -202,10 +211,12 @@ const queryString = (query: ExecutionQuery = {}) => {
 };
 export type ExecutionPolicyInput = Omit<ExecutionPolicy, "projectId" | "version"> & {expectedVersion:number;idempotencyKey:string;reason:string};
 export const executionApi = {
+  vendorProjects: (query: VendorProjectsQuery = {}, signal?: AbortSignal) => apiClient.get<VendorProjectsPage>(`/vendor/projects${queryString(query)}`, { showGlobalLoader: false, signal }),
+  vendorProject: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => apiClient.get<VendorProjectPage>(`/vendor/projects/${idPath(id)}${queryString(query)}`, { showGlobalLoader: false, signal }),
   mine: (query: ExecutionQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionPage>(`/vendor/work/execution${queryString(query)}`, { showGlobalLoader: false, signal }),
   project: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionPage>(`/projects/${idPath(id)}/execution${queryString(query)}`, { showGlobalLoader: false, signal }),
   projects: (query: ExecutionPortfolioQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionPortfolio>(`/execution/projects${queryString(query)}`, { showGlobalLoader: false, signal }),
-  detail: (id: string, signal?: AbortSignal) => apiClient.get<ExecutionWork>(`/execution/work/${idPath(id)}`, { showGlobalLoader: false, signal }),
+  detail: (id: string, signal?: AbortSignal, projectId?: string) => apiClient.get<ExecutionWork>(`/execution/work/${idPath(id)}${projectId ? `?projectId=${idPath(projectId)}` : ""}`, { showGlobalLoader: false, signal }),
   history: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionHistoryPage>(`/execution/work/${idPath(id)}/history${queryString(query)}`, { showGlobalLoader: false, signal }),
   vendorCommand: (id: string, input: ExecutionCommand) => apiClient.post<ExecutionWork>(`/vendor/work/${idPath(id)}/execution`, input),
   staffCommand: (projectId: string, id: string, input: ExecutionCommand) => apiClient.post<ExecutionWork>(`/projects/${idPath(projectId)}/execution/${idPath(id)}`, input),

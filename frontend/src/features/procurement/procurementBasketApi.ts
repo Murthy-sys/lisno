@@ -144,7 +144,20 @@ export interface ProcurementBasketSummary {
   state: string;
 }
 
+export interface ProcurementBiddingBaseReady {
+  state: "ready"; version: 1; mode: "sub_vendor" | "in_house";
+  sourceKind: "configuration" | "designer_approved_base";
+  unitRatePaise: number; totalPaise: number; currency: "INR"; quantity: string; uomCode: string;
+  provenance: { sourceLineItemKey: string; mainLineId: string; revisionId: string; revisionDigest: string;
+    modeDecisionId: string; modeDecisionVersion: number; designerDecisionId?: string; configurationScope?: "default"; breakdownVisibility?: "visible" | "hidden";
+    components: Array<{ componentId?: string; kind: "labour" | "material" | "unit"; baseRatePaise: number }> };
+}
+export type ProcurementBiddingBase = ProcurementBiddingBaseReady | { state: "unavailable"; code: string; message: string };
+export type PublicProcurementBiddingBase = Pick<ProcurementBiddingBaseReady,
+  "version" | "mode" | "unitRatePaise" | "totalPaise" | "currency" | "quantity" | "uomCode">;
+
 export interface ProcurementBasketLine {
+  biddingReference?: ProcurementBiddingBase;
   materialDemand?: MaterialDemandProjection;
   materialVendorPrices?: readonly MaterialVendorPrice[];
   materialVendorPriceIssue?: string;
@@ -329,6 +342,7 @@ export interface BasketBoqLineInput {
   sourceLineItemKey: string;
 }
 export interface BasketBoqLine extends BasketBoqLineInput {
+  biddingReference?: ProcurementBiddingBaseReady;
   materialRequirements?: readonly MaterialDemandSnapshot[];
   description: string;
   quantityMilliUnits: number;
@@ -568,7 +582,7 @@ export interface VendorBoqInspection {
   projectName: string;
   basketName: string;
   expiresAt: string;
-  lines: Array<{ id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string; materialRequirements?: readonly VendorMaterialRequirement[] }>;
+  lines: Array<{ biddingReference?: PublicProcurementBiddingBase; id: string; description: string; quantityMilliUnits: number; approvedQuantity: string; approvedUnit: string | null; approvedQuoteAmountPaise: number | null; uomCode: string; scopeType?: BasketBoqScope; targetDate?: string; deliveryLocation?: string; materialRequirements?: readonly VendorMaterialRequirement[] }>;
 }
 export interface VendorBoqReceipt { bidId: string; submittedAt: string; totals: { netPaise: number; gstPaise: number; totalPaise: number } }
 

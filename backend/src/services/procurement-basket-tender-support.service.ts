@@ -142,6 +142,10 @@ export function buildBasketBoqLines(basket: ProcurementBasketDetailDto, input: r
     const mode = source.mode;
     if (!procurementBasketLineBoqReady(basket, source) || !mode?.uom)
       tenderConflict("PROCUREMENT_BASKET_MODE_REQUIRED", source.mode?.issues[0]?.message ?? "Confirm a valid saved mode before preparing this BOQ line.");
+    const biddingReference = mode.executionPolicy?.intent === "execution" ? source.biddingReference : undefined;
+    if (mode.executionPolicy?.intent === "execution" && biddingReference?.state !== "ready")
+      tenderConflict("PROCUREMENT_BIDDING_BASE_UNAVAILABLE", biddingReference?.state === "unavailable" ? biddingReference.message
+        : "The configured base costs are unavailable. Refresh this basket before preparing its bidding reference.");
     const description = source.mainLineName?.trim();
     if (!description || description.length > 2_000)
       tenderConflict("PROCUREMENT_BASKET_LINE_UNAVAILABLE", "An approved line has no valid description for the vendor BOQ.");
@@ -154,6 +158,7 @@ export function buildBasketBoqLines(basket: ProcurementBasketDetailDto, input: r
       (candidate.quantityMilliUnits !== undefined && candidate.quantityMilliUnits !== quantityMilliUnits))
       tenderConflict("PROCUREMENT_BASKET_SOURCE_CHANGED", "The approved description or quantity changed. Refresh this basket.");
     return { sourceLineItemKey: source.sourceLineItemKey, description, quantityMilliUnits,
+      ...(biddingReference?.state === "ready" ? { biddingReference } : {}),
       id: previousIds.get(source.sourceLineItemKey) ?? tenderId("boq-line"),
       roomId: source.roomId, roomName: source.roomName,
       subBasketId: source.subBasketId, subBasketName: source.subBasketName,

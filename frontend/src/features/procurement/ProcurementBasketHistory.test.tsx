@@ -12,6 +12,7 @@ const base = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquir
 const boqLine = { id: "line-one", sourceLineItemKey: "room-one:paint-one", roomId: "room-one", roomName: "Living Room",
   subBasketId: "sub-one", subBasketName: "Paint", mainLineId: "main-one", mainLineName: "Primer coat", approvedQuantity: "2",
   approvedUnit: "sq-ft", uomId: "uom-one", uomCode: "sq-ft", uomDecimalScale: 2, description: "Primer coat",
+  biddingReference: { unitRatePaise: 12000, totalPaise: 24000, uomCode: "sq-ft" },
   quantityMilliUnits: 2000, scopeType: "execution", targetDate: "2026-11-30", deliveryLocation: "Site" };
 const bidLine = { boqLineId: "line-one", description: "Primer coat", quantityMilliUnits: 2000, uomCode: "sq-ft",
   unitPricePaise: 25000, gstBasisPoints: 0, netPaise: 50000, gstPaise: 0, totalPaise: 50000 };
@@ -46,6 +47,7 @@ describe("prior basket BOQ history", () => {
     await user.click(await screen.findByRole("button", { name: "View revision 3" }));
     const detail = await screen.findByRole("region", { name: "BOQ revision 3" });
     expect(within(detail).getAllByText("Primer coat").length).toBeGreaterThan(0);
+    expect(within(detail).getByText("Frozen total ₹240.00")).toBeVisible();
     expect(within(detail).getByText("Please review the revised scope.")).toBeVisible();
     await user.click(within(detail).getByText(/Sharma Interiors · Bid 1/u));
     expect(within(detail).getAllByText("₹500.00").length).toBeGreaterThan(0);

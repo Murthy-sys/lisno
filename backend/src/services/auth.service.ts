@@ -67,7 +67,7 @@ export interface AuthPayload {
 }
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-12-07.vendor-payment-checks.v1" as const;
+  "2026-12-09.inspection-followup.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

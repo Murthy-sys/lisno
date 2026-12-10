@@ -133,6 +133,8 @@ export const PERMISSION_CODES = [
   "procurement.lifecycle.evidence.read",
   "procurement.lifecycle.evidence.manage",
   "procurement.lifecycle.notifications.read",
+  "inspection.tasks.read",
+  "inspection.tasks.record",
   "projects.initiation_defaults.read",
   "projects.initiation_defaults.manage",
   "pm.estimates.read", "pm.vendor_suggestions.read", "pm.vendor_suggestions.manage",
@@ -354,7 +356,7 @@ export const PERMISSION_CODES = [
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-11-28.custom-costing.v1" as const;
+  "2026-12-09.inspection-followup.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

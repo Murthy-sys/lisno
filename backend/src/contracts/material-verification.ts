@@ -1,5 +1,5 @@
 import type { MATERIAL_VERIFICATION_STAGES, MaterialVerificationRole } from "../domain/material-verification.js";
-import type { LifecyclePage } from "./procurement-lifecycle.js";
+import type { LifecyclePage, LifecycleItemScope } from "./procurement-lifecycle.js";
 
 export type MaterialVerificationStage = (typeof MATERIAL_VERIFICATION_STAGES)[number];
 
@@ -49,6 +49,7 @@ export interface MaterialVerificationItem extends IssuedMaterialVerification {
 }
 
 export interface MaterialVerificationPage extends LifecyclePage<MaterialVerificationItem> {
+  scope?: LifecycleItemScope;
   projectId: string;
   sourceDigest: string;
   findingOwners: Array<{ id: string; name: string; role: string }>;

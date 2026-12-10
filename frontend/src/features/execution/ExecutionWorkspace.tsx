@@ -24,6 +24,8 @@ import { SiteManagerProjectPage } from "../site-manager/SiteManagerProjectPage";
 import { AssignedProjectOverview } from "../projects/AssignedProjectOverview";
 import { useAssignedProject } from "../projects/projectReadQueries";
 import { ProjectWorkflowPanel } from "../workflow/ProjectWorkflowPanel";
+import { VendorExecutionSummary } from "../vendor/VendorExecutionSummary";
+import { VendorExecutionIcon } from "../vendor/VendorExecutionIcon";
 import { VendorAssignmentList } from "../vendor/VendorAssignmentList";
 import "./execution.css";
 
@@ -58,7 +60,7 @@ function ExecutionWorkspace({ projectId, projectName, showProjectIdentity = fals
   const connection = suppliedConnection ?? liveConnection;
   const routed = useInRouterContext();
   const id = useId();
-  const [filters, setFilters] = useState<ExecutionQuery>({ limit: 25, offset: 0 });
+  const [filters, setFilters] = useState<ExecutionQuery>({ limit: 25, offset: 0, ...(vendor ? { sort: "due_asc" as const } : {}) });
   const [selected, setSelected] = useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const query = useQuery({ queryKey: vendor ? executionKeys.mine(filters) : executionKeys.project(projectId!, filters), queryFn: ({ signal }) => vendor ? executionApi.mine(filters, signal) : executionApi.project(projectId!, filters, signal), enabled: vendor || Boolean(projectId), refetchInterval: current => {
@@ -68,23 +70,48 @@ function ExecutionWorkspace({ projectId, projectName, showProjectIdentity = fals
   const denied = query.error instanceof ApiError && [401,403].includes(query.error.status);
   const data = denied ? undefined : query.data;
   function filter(key: keyof ExecutionQuery, value: string) { setFilters(old => ({ ...old, [key]: value || undefined, offset: 0 })); }
+  if (vendor) return <section className="execution vendor-execution-reference" aria-label="Vendor execution workspace">
+    {routed ? <NotificationSelection onSelect={setSelected} /> : null}
+    <header className="vendor-reference__heading">
+      <span className="vendor-reference__heading-icon"><VendorExecutionIcon name="package" /></span>
+      <div><h1>Execution &amp; Work Summary</h1><p>Track works, execution status and pending actions</p></div>
+      <Button className="vendor-reference__refresh" busy={query.isFetching} onClick={() => void query.refetch()}><VendorExecutionIcon name="refresh" />Refresh</Button>
+    </header>
+    {["offline", "denied"].includes(connection) ? <ExecutionConnection state={connection} /> : null}
+    <details className="vendor-reference__section" open>
+      <summary className="vendor-reference__section-header"><VendorExecutionIcon name="chevron" /><VendorExecutionIcon name="package" /><span>Work Execution List{data ? ` (${data.total})` : ""}</span><span className="vendor-reference__count">{data ? `${data.total} Works` : query.isPending ? "Loading" : "Unavailable"}</span></summary>
+      <div className="vendor-reference__body">
+        <VendorExecutionSummary summary={query.isError ? undefined : data?.vendorSummary} loading={query.isPending} unavailable={query.isError || (!query.isPending && !data?.vendorSummary)} />
+        <div className="execution__filters vendor-reference__filters">
+          <div className="vendor-reference__search"><VendorExecutionIcon name="search" /><label className="sr-only" htmlFor={`${id}-search`}>Search Main Lines</label><Input id={`${id}-search`} type="search" placeholder="Search by work / main line / room..." value={filters.q ?? ""} onChange={event => filter("q", event.target.value)} /></div>
+          <Field id={`${id}-status`} label="Execution Status">{props => <Select {...props} value={filters.status ?? ""} onChange={event => filter("status", event.target.value)}><option value="">All Status</option>{Object.entries(executionStatusLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</Select>}</Field>
+          <Field id={`${id}-flag`} label="Needs Attention">{props => <Select {...props} value={filters.flag ?? ""} onChange={event => filter("flag", event.target.value)}><option value="">All</option><option value="missing_update">Missing update</option><option value="overdue">Overdue work</option><option value="blocked">Blocked</option><option value="setup_required">Needs setup</option></Select>}</Field>
+          <Field id={`${id}-sort`} label="Sort by">{props => <Select {...props} value={filters.sort ?? "due_asc"} onChange={event => filter("sort", event.target.value)}><option value="due_asc">Due Date (Earliest)</option><option value="due_desc">Due Date (Latest)</option><option value="work_name_asc">Work Name (A–Z)</option></Select>}</Field>
+        </div>
+        {query.isPending ? <PageState state="loading" message="Loading Main Line assignments…" /> : denied ? <PageState state="error" message="You no longer have access to this execution tracker." /> : !data ? <PageState state="error" message={procurementError(query.error,"Assignments could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <>
+          {query.isError ? <InlineMessage tone="warning">Refresh failed. The assignments shown may be out of date. Retry before making a decision.</InlineMessage> : null}
+          {data.items.length ? <VendorAssignmentList items={data.items} offset={data.offset} onOpen={setSelected} /> : <PageState state="empty" message={filters.q || filters.flag || filters.status ? "No assignments match these filters." : "No issued Main Line work is available here yet."} />}
+          <div className="execution__pagination vendor-reference__pagination"><span>Showing {data.total ? `${data.offset + 1} – ${data.offset + data.items.length} of ${data.total}` : "0 of 0"}</span>{data.offset > 0 || data.offset + data.items.length < data.total ? <div><Button size="compact" variant="secondary" disabled={data.offset === 0 || query.isFetching} onClick={() => setFilters(old => ({ ...old, offset: Math.max(0, data.offset - 25) }))}>Previous</Button><Button size="compact" variant="secondary" disabled={data.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters(old => ({ ...old, offset: data.offset + data.items.length }))}>Next</Button></div> : null}</div>
+        </>}
+      </div>
+    </details>
+    {selected && !denied ? <ExecutionDetailPanel key={selected} assignmentId={selected} vendor timezone={data?.policy?.timezone} onClose={() => setSelected(null)} renderLegacy={renderLegacy} /> : null}
+  </section>;
   return <section className="execution" aria-label={vendor ? "Vendor execution workspace" : `${projectName ?? "Project"} execution tracker`}>
     {routed ? <NotificationSelection onSelect={setSelected} /> : null}
-    <div className="execution__heading"><div><h2>{vendor ? "Main Line assignments" : "Execution tracker"}</h2>{showProjectIdentity && projectId && data?.project?.id === projectId ? <p>{data.project.name} · <ProjectId projectNumber={data.project.projectNumber} /></p> : null}<p>Vendor reports, Project Manager verification and Client acceptance remain separate.</p></div><div className="execution__actions"><ExecutionConnection state={connection} /><Button size="compact" variant="secondary" busy={query.isFetching} onClick={() => void query.refetch()}>Refresh</Button>{data?.canManagePolicy && projectId ? <Button size="compact" variant="secondary" onClick={() => setPolicyOpen(true)}>Reporting schedule</Button> : null}</div></div>
+    <div className="execution__heading"><div>{!vendor ? <h2>Execution tracker</h2> : null}{showProjectIdentity && projectId && data?.project?.id === projectId ? <p>{data.project.name} · <ProjectId projectNumber={data.project.projectNumber} /></p> : null}{!vendor ? <p>Vendor reports, Project Manager verification and Client acceptance remain separate.</p> : null}</div><div className="execution__actions">{!vendor || ["offline", "denied"].includes(connection) ? <ExecutionConnection state={connection} /> : null}<Button size="compact" variant="secondary" busy={query.isFetching} onClick={() => void query.refetch()}>Refresh</Button>{data?.canManagePolicy && projectId ? <Button size="compact" variant="secondary" onClick={() => setPolicyOpen(true)}>Reporting schedule</Button> : null}</div></div>
     {data ? <ExecutionSummary counts={data.counts} /> : null}
-    {vendor && data?.items.length ? <div className="vendor-work__projects" aria-label="Project status controls">{[...new Map(data.items.map(work => [work.projectId,work])).entries()].map(([id,project]) => <div key={id}><span>{project.projectName}</span><ProjectId projectNumber={project.projectNumber} /><ProjectStatusButton projectId={id} participant /></div>)}</div> : null}
+
     <div className="execution__toolbar"><div className="execution__filters">
-      <Field id={`${id}-search`} label="Search Main Lines">{props => <Input {...props} type="search" placeholder="Main Line, vendor, room, order…" value={filters.q ?? ""} onChange={event => filter("q", event.target.value)} />}</Field>
+      <Field id={`${id}-search`} label="Search Main Lines">{props => <Input {...props} type="search" placeholder={vendor ? "Work, project, room…" : "Main Line, vendor, room, order…"} value={filters.q ?? ""} onChange={event => filter("q", event.target.value)} />}</Field>
       <Field id={`${id}-status`} label="Execution status">{props => <Select {...props} value={filters.status ?? ""} onChange={event => filter("status", event.target.value)}><option value="">All statuses</option>{Object.entries(executionStatusLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</Select>}</Field>
       <Field id={`${id}-flag`} label="Needs attention">{props => <Select {...props} value={filters.flag ?? ""} onChange={event => filter("flag", event.target.value)}><option value="">All assignments</option><option value="missing_update">Missing update</option><option value="overdue">Overdue work</option><option value="blocked">Blocked</option><option value="setup_required">Needs setup</option></Select>}</Field>
     </div></div>
     {query.isPending ? <PageState state="loading" message="Loading Main Line assignments…" /> : denied ? <PageState state="error" message="You no longer have access to this execution tracker." /> : query.isError && !data ? <PageState state="error" message={procurementError(query.error,"Assignments could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : data ? <>
       {query.isError ? <InlineMessage tone="warning">Refresh failed. The assignments shown may be out of date. Retry before making a decision.</InlineMessage> : null}
-      {data.policy ? <p className="execution__policy-summary">{data.policy.timezone} · Reminder {data.policy.reminderTime} · Update deadline {data.policy.deadlineTime} · Escalation {data.policy.escalationTime}</p> : null}
+      {!vendor && data.policy ? <p className="execution__policy-summary">{data.policy.timezone} · Reminder {data.policy.reminderTime} · Update deadline {data.policy.deadlineTime} · Escalation {data.policy.escalationTime}</p> : null}
       {!vendor ? <ExecutionUnissuedPriorityDeadlines items={data.unissuedPriorityDeadlines} /> : null}
-      {data.items.length ? vendor
-        ? <VendorAssignmentList items={data.items} onOpen={setSelected} />
-        : <div className="execution__table-wrap" role="region" aria-label="Main Line assignments" tabIndex={0}><table className="execution__table"><thead><tr><th scope="col">Main Line / issued scope</th><th scope="col">Vendor</th><th scope="col">Execution</th><th scope="col">Daily update</th><th scope="col">Commitment</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>{data.items.map(work => <WorkRow key={work.id} work={work} vendor={false} onOpen={() => setSelected(work.id)} />)}</tbody></table></div>
+      {data.items.length ? <div className="execution__table-wrap" role="region" aria-label="Main Line assignments" tabIndex={0}><table className="execution__table"><thead><tr><th scope="col">Main Line / issued scope</th><th scope="col">Vendor</th><th scope="col">Execution</th><th scope="col">Daily update</th><th scope="col">Commitment</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>{data.items.map(work => <WorkRow key={work.id} work={work} vendor={false} onOpen={() => setSelected(work.id)} />)}</tbody></table></div>
         : <PageState state="empty" message={filters.q || filters.flag || filters.status ? "No assignments match these filters." : "No issued Main Line work is available here yet."} />}
       <ExecutionPagination offset={data.offset} count={data.items.length} total={data.total} busy={query.isFetching} onChange={offset => setFilters(old => ({ ...old, offset }))} />
     </> : null}

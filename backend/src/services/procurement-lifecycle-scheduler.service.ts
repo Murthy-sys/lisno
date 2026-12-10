@@ -1,3 +1,4 @@
+import { INSPECTION_NOTIFICATION_KINDS, reconcileInspectionNotifications } from "./procurement-inspection-notification-delivery.js";
 import { randomUUID } from "node:crypto";
 import { lcDigest, lcLocalDate } from "../domain/procurement-lifecycle.js";
 import { ProcurementLifecycleNotificationModel } from "../models/ProcurementLifecycleNotification.js";
@@ -46,6 +47,7 @@ export function createProcurementLifecycleScheduler(deps: ProcurementSchedulerDe
       if (project) {
         await ProjectWorkflowTaskModel.updateMany({ projectId, kind: "procurement", supersededAt: null }, { $inc: { awardApprovalEpoch: 1 } }, { session, timestamps: false });
         if (project.status !== "completed") await ensureReviewRoundInSession(projectId, session, at);
+        await reconcileInspectionNotifications(project, session, at, deps.audit);
         const conditions = await readLifecycleAlertConditions(project, session, at);
         const people = await lifecycleAlertRecipients(projectId, session);
         if (!people.procurement && conditions.length) {
@@ -53,7 +55,7 @@ export function createProcurementLifecycleScheduler(deps: ProcurementSchedulerDe
           conditions.push({ key: `assignment:${projectId}`, kind: "procurement_assignment", entityId: projectId, tab: "vendors", title: "Procurement assignment needs attention", message: "Assign exactly one active Procurement person. Existing signed history remains attributed to its original actor.", localDate: lcLocalDate(at, timezone), timezone,
             facts: { dueDate: null, remainingPaise: null, daysOverdue: 0, blockers: [] } });
         }
-        await ProcurementLifecycleNotificationModel.updateMany({ projectId, resolvedAt: null,
+        await ProcurementLifecycleNotificationModel.updateMany({ projectId, resolvedAt: null, kind: { $nin: INSPECTION_NOTIFICATION_KINDS },
           ...(conditions.length ? { $nor: conditions.map(condition => ({ conditionKey: condition.key, kind: condition.kind })) } : {}) },
           { $set: { resolvedAt: at, lastEvaluatedAt: at } }, { session });
         for (const condition of conditions) for (const recipient of people.recipients) {

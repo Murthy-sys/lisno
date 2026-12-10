@@ -12,9 +12,10 @@ export const procurementProgressObservationSchema = z.object({
   recoveryAction: text.nullable().default(null), recoveryDate: lcDate.nullable().default(null),
   forecastDate: lcDate.nullable().default(null), forecastReason: lcReason.nullable().default(null)
 }).strict();
-const base = { ...lcCommand, roundId: lcId };
+const scope = { scopeId: lcId.optional() };
+const base = { ...lcCommand, ...scope, roundId: lcId };
 export const procurementProgressCommandSchema = z.discriminatedUnion("action", [
-  z.object({ ...lcCommand, action: z.literal("open") }).strict(),
+  z.object({ ...lcCommand, ...scope, action: z.literal("open") }).strict(),
   z.object({ ...base, action: z.literal("check"), itemId: lcId, observation: procurementProgressObservationSchema }).strict(),
   z.object({ ...base, action: z.literal("correct"), itemId: lcId, checkId: lcId, reason: lcReason, observation: procurementProgressObservationSchema }).strict(),
   z.object({ ...base, action: z.literal("reconcile"), reason: lcReason }).strict(),
@@ -36,7 +37,7 @@ export type ProcurementProgressCommand = z.infer<typeof procurementProgressComma
 
 /** Operational vendor reports do not invalidate a Procurement observation's source binding. */
 export function reviewMemberDigest(item: LifecycleItem): string {
-  const { vendorProgress: _progress, vendorNote: _note, vendorStatus: _status, ...source } = item;
+  const { vendorProgress: _progress, vendorNote: _note, vendorStatus: _status, scopeId: _scopeId, ...source } = item;
   return lcDigest(source);
 }
 export function priorityRank(priority: LifecycleItem["priority"]): number { return priority === "P1" ? 1 : priority === "P2" ? 2 : priority === "P3" ? 3 : 4; }

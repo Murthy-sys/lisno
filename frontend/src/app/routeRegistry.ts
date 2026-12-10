@@ -57,6 +57,8 @@ export interface RegisteredFrontendRoute {
 }
 
 export const ROUTE_REGISTRY = [
+  { path: "/inspections", permission: "inspection.tasks.read", presentationRoles: ["site_manager", "designer"], navigation: { roles: ["site_manager", "designer"], item: { label: "Inspection tasks", to: "/inspections", end: true, icon: ClipboardCheck } } },
+  { path: "/projects/:projectId/inspections", permission: "inspection.tasks.read", presentationRoles: ["site_manager", "designer"], navigation: null },
   { path: "/execution", permission: "execution.tracker.read", presentationRoles: ["super_admin", "site_manager", "procurement"], navigation: { roles: ["super_admin", "site_manager", "procurement"], labels: { site_manager: "Dashboard" }, item: { label: "Execution", to: "/execution", end: true, icon: ClipboardCheck } } },
   { path: "/projects/:projectId/estimations", permission: "pm.estimates.read", presentationRoles: ["site_manager"], navigation: null },
   { path: "/projects/:projectId/execution", permission: "execution.tracker.read", presentationRoles: ["super_admin", "site_manager", "procurement"], navigation: null },
@@ -83,6 +85,8 @@ export const ROUTE_REGISTRY = [
   { path: "/client/projects/:projectId", permission: "projects.read", presentationRoles: ["client"], navigation: null },
   { path: "/projects/:projectId/quotation", permission: "estimation.quotation.read", rolePermissions: { client: "estimation.client_estimate.list" }, presentationRoles: ["client", "designer"], navigation: null },
   { path: "/vendor", permission: "procurement.vendor_work.read", presentationRoles: ["vendor"], navigation: { roles: ["vendor"], item: { label: "My work", to: "/vendor", end: true, icon: ClipboardCheck } } },
+  { path: "/vendor/projects", permission: "procurement.vendor_work.read", presentationRoles: ["vendor"], navigation: { roles: ["vendor"], item: { label: "All Projects", to: "/vendor/projects", end: false, icon: FolderKanban } } },
+  { path: "/vendor/projects/:projectId", permission: "procurement.vendor_work.read", presentationRoles: ["vendor"], navigation: null },
   { path: "/admin/dashboard", permission: "admin.dashboard.read", presentationRoles: ["super_admin"], navigation: { roles: ["super_admin"], item: { label: "Dashboard", to: "/admin/dashboard", end: true, icon: LayoutDashboard } } },
   { path: "/admin/projects", permission: "projects.list", presentationRoles: ["admin", "super_admin"], navigation: { roles: ["admin", "super_admin"], item: { label: "My Projects", to: "/admin/projects", end: true, icon: FolderKanban }, labels: { super_admin: "All Projects" } } },
   { path: "/admin/projects/:projectId", permission: "projects.read", presentationRoles: ["admin", "super_admin"], navigation: null },

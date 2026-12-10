@@ -1,0 +1,81 @@
+- generic [ref=e2]:
+  - main [ref=e3]:
+    - heading "False Ceiling Painting in Royal Emulsion" [level=1] [ref=e4]
+    - paragraph [ref=e5]: Kitchen
+    - generic [ref=e6]:
+      - generic [ref=e7]:
+        - generic [ref=e13]:
+          - heading "Inspection Schedule" [level=3] [ref=e14]
+          - paragraph [ref=e15]: Set inspection frequency, assign owner and track inspection history.
+        - group "Inspection schedule" [ref=e17]:
+          - generic [ref=e19]:
+            - generic [ref=e20]:
+              - generic [ref=e21]:
+                - text: Inspection interval
+                - generic [aria-hidden] [ref=e22]: "*"
+              - combobox "Inspection interval" [ref=e23] [cursor=pointer]:
+                - option "Every 2 days" [selected]
+                - option "Every 3 days"
+            - generic [ref=e24]:
+              - generic [ref=e25]:
+                - text: Inspection owner
+                - generic [aria-hidden] [ref=e26]: "*"
+              - combobox "Inspection owner" [disabled] [ref=e27]:
+                - option "Assigned Designer · Designer" [selected]
+                - option "Assigned Project Manager · Project Manager"
+            - generic [ref=e28]:
+              - generic [ref=e29]:
+                - generic [ref=e30]: Next inspection
+                - strong [ref=e31]:
+                  - time [ref=e32]: 8 Dec 2026
+              - generic [ref=e33]:
+                - generic [ref=e34]: Status
+                - strong [ref=e35]: Overdue
+          - generic [ref=e36]:
+            - generic [ref=e37]:
+              - text: Reason
+              - generic [aria-hidden] [ref=e38]: "*"
+            - textbox "Reason" [ref=e39]:
+              - /placeholder: Enter reason for inspection (e.g. quality check, material verification).
+          - generic [ref=e40]:
+            - button "Cancel" [ref=e41] [cursor=pointer]
+            - button "Save" [ref=e45] [cursor=pointer]
+        - generic [ref=e49]:
+          - generic [ref=e50]:
+            - term [ref=e51]: Interval
+            - definition [ref=e52]: Every 2 days
+          - generic [ref=e53]:
+            - term [ref=e54]: Owner
+            - definition [ref=e55]: Assigned Designer
+          - generic [ref=e56]:
+            - term [ref=e57]: Next inspection
+            - definition [ref=e58]:
+              - time [ref=e59]: 8 Dec 2026
+          - generic [ref=e60]:
+            - term [ref=e61]: Latest completed visit
+            - definition [ref=e62]: No visit recorded
+      - region "Inspection follow-up" [ref=e63]:
+        - paragraph [ref=e64]: Inspection reminders continue until the vendor marks this Main Line complete and the Project Manager verifies completion.
+        - generic [ref=e65]:
+          - generic [ref=e66]:
+            - term [ref=e67]: Last reminder
+            - definition [ref=e68]: 9 Dec 2026, 9:00 am
+          - generic [ref=e69]:
+            - term [ref=e70]: Last escalation
+            - definition [ref=e71]: Not recorded
+        - generic [ref=e72]:
+          - button "Remind inspector" [ref=e73] [cursor=pointer]
+          - button "Escalate inspection" [ref=e77] [cursor=pointer]
+          - button "Reassign inspector" [ref=e81] [cursor=pointer]
+        - group [ref=e85]:
+          - generic "Inspection follow-up history (0)" [ref=e86]
+      - group [ref=e87]:
+        - generic "Visit history No physical inspection recorded yet." [ref=e88]:
+          - text: Visit history
+          - generic [ref=e89]: No physical inspection recorded yet.
+      - group [ref=e90]:
+        - generic "Inspection plan and action history No activity recorded yet." [ref=e91]:
+          - text: Inspection plan and action history
+          - generic [ref=e92]: No activity recorded yet.
+  - status "Application announcements" [ref=e93]
+  - region "Notifications"

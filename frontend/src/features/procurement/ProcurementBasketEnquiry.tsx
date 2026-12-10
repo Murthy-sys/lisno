@@ -1,3 +1,5 @@
+import type { LocalModeRefresh } from "./ProcurementAutomaticMode";
+import { formatPaise } from "../finance/ProjectFinancePanel";
 import type { WorkOrderIssueReadiness } from "../../api/types";
 import { BasketSourceReconciliation } from "./BasketSourceReconciliation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +21,7 @@ import {
 import { procurementError, procurementRequestKey } from "./procurementPresentation";
 import "./procurementBasketEnquiry.css";
 
-function sameBoqLines(saved: BasketEnquiry, draft: BasketBoqLineInput[], basket: ProcurementBasketDetail) {
+function sameBoqLines(saved: BasketEnquiry, draft: BasketBoqLineInput[], basket: Pick<ProcurementBasketDetail, "lines">) {
   const current = new Map(basket.lines.map(line => [line.sourceLineItemKey, line.materialDemand?.snapshots]));
   const signature = (items: NonNullable<BasketEnquiry["lines"][number]["materialRequirements"]> = []) =>
     JSON.stringify(items.map(item => Object.entries(item).sort(([left], [right]) => left.localeCompare(right))));
@@ -29,10 +31,10 @@ function sameBoqLines(saved: BasketEnquiry, draft: BasketBoqLineInput[], basket:
 }
 
 function BasketBoqEditor({ projectId, basket, enquiry, frozen, reviseSent, preparationDigest,
-  vendorFrozenReason, afterChange }: {
+  vendorFrozenReason, afterChange, localModeRefresh }: {
   projectId: string; basket: ProcurementBasketDetail; enquiry: BasketEnquiry | null;
   frozen: boolean; reviseSent: boolean; preparationDigest: string | null;
-  vendorFrozenReason: string | null; afterChange: () => Promise<void>;
+  vendorFrozenReason: string | null; afterChange: () => Promise<void>; localModeRefresh?: LocalModeRefresh | null;
 }) {
   const [savedDraft, setSavedDraft] = useState<BasketEnquiry | null>(null);
   const currentEnquiry = savedDraft && (!enquiry || enquiry.id === savedDraft.id && enquiry.version < savedDraft.version)
@@ -45,6 +47,22 @@ function BasketBoqEditor({ projectId, basket, enquiry, frozen, reviseSent, prepa
   const basisChanged = loadedBasis.enquiryId !== (currentEnquiry?.id ?? null) ||
     loadedBasis.version !== (currentEnquiry?.version ?? 0) ||
     loadedBasis.preparationDigest !== preparationDigest;
+  const consumedRefresh = useRef<string | null>(null);
+  useEffect(() => {
+    if (!localModeRefresh || consumedRefresh.current === localModeRefresh.id || frozen) return;
+    consumedRefresh.current = localModeRefresh.id;
+    const untouched = !currentEnquiry || currentEnquiry.status === "draft" && !currentEnquiry.boqRevisionId &&
+      !currentEnquiry.sourceReconciliation && !currentEnquiry.invitations.length &&
+      !currentEnquiry.lines.some(line => line.scopeType || line.targetDate || line.deliveryLocation) &&
+      sameBoqLines(currentEnquiry, localModeRefresh.beforeLines.filter(line => line.included).map(line => ({ sourceLineItemKey: line.sourceLineItemKey })), { lines: localModeRefresh.beforeLines });
+    if (!reviseSent && untouched && loadedBasis.enquiryId === (currentEnquiry?.id ?? null) &&
+      loadedBasis.version === (currentEnquiry?.version ?? 0) && loadedBasis.preparationDigest === localModeRefresh.beforeDigest &&
+      preparationDigest === localModeRefresh.afterDigest) {
+      setLoadedBasis({ ...loadedBasis, preparationDigest });
+      saveCommand.current = null;
+      setMessage("");
+    }
+  }, [localModeRefresh, frozen, currentEnquiry, loadedBasis, preparationDigest, reviseSent, basket]);
   const sentSameRevision = currentEnquiry?.status === "sent" && !reviseSent;
   const canEdit = !frozen && !basisChanged &&
     (!currentEnquiry || currentEnquiry.status === "draft" && (!currentEnquiry.boqRevisionId || reviseSent) ||
@@ -416,8 +434,8 @@ function unreadyBasketReason(basket: ProcurementBasketDetail): string {
   return "Review the current basket readiness before sending bid invitations.";
 }
 
-export function ProcurementBasketEnquiry({ projectId, projectName, basket, frozen, issueReadiness }: {
-  projectId: string; projectName: string; basket: ProcurementBasketDetail; frozen: boolean; issueReadiness?: WorkOrderIssueReadiness;
+export function ProcurementBasketEnquiry({ projectId, projectName, basket, frozen, issueReadiness, localModeRefresh }: {
+  projectId: string; projectName: string; basket: ProcurementBasketDetail; frozen: boolean; issueReadiness?: WorkOrderIssueReadiness; localModeRefresh?: LocalModeRefresh | null;
 }) {
   const queryClient = useQueryClient();
   const stageId = useId();
@@ -443,7 +461,17 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
     return policy && policy.intent !== "unrecorded" && savedMode && policy.allowedModes.includes(savedMode) &&
       line.mode?.state === "ready" && preview?.mode === savedMode && preview.quantity === line.mode.decision?.quantity;
   });
-  const readinessReason = basket.boqReady && policyReady ? null : unreadyBasketReason(basket);
+  const referenceBlocker = !enquiry?.boqRevisionId || revisionRequested ? basket.lines.find(line => {
+    if (!line.included || line.mode?.executionPolicy?.intent !== "execution") return false;
+    const reference = line.biddingReference;
+    return reference?.state !== "ready" || reference.mode !== line.mode.decision?.mode ||
+      reference.provenance.modeDecisionId !== line.mode.decision.id ||
+      reference.provenance.modeDecisionVersion !== line.mode.decision.version ||
+      Number(reference.quantity) !== Number(line.approvedQuantity) || reference.uomCode !== line.mode.uom?.code;
+  }) : undefined;
+  const readinessReason = !basket.boqReady || !policyReady ? unreadyBasketReason(basket) : referenceBlocker
+    ? `${referenceBlocker.mainLineName}: ${referenceBlocker.biddingReference?.state === "unavailable"
+      ? referenceBlocker.biddingReference.message : "Current configured bidding base costs are unavailable. Refresh this basket before sending invitations."}` : null;
   const staleActionReason = staleSentBoq ? "The saved execution choice or pricing changed. Revise and resend the BOQ before sending further invitations." : null;
   const vendorFrozenReason = sourceChanged ? "The approved estimate changed. Refresh the basket before sending invitations." :
     preparation.isError ? "The approved estimate could not be checked. Retry loading the basket before sending." :
@@ -488,7 +516,13 @@ export function ProcurementBasketEnquiry({ projectId, projectName, basket, froze
             ? "Internal basket pricing changed. Existing vendor links remain valid; revise and resend before awarding."
             : "Approved BOQ scope changed. Existing vendor links are unavailable; revise and resend."
           : revisionRequested ? "Sending this revised BOQ will supersede current vendor links and bids for the sent revision." : "Revising this BOQ supersedes current vendor links and bids for that revision."}</p><button type="button" disabled={paused} onClick={() => setRevisionRequested((current) => !current)}>{revisionRequested ? "Cancel revision" : "Start BOQ revision"}</button></section></details> : null}
-        {preparation.isPending ? null : <BasketBoqEditor key={`${basket.id}:${enquiry?.id ?? "new"}:${revisionRequested ? "revise" : "view"}`} projectId={projectId} basket={basket} enquiry={enquiry} frozen={paused} reviseSent={revisionRequested} preparationDigest={basket.preparationDigest} vendorFrozenReason={vendorFrozenReason} afterChange={async () => { await refresh(); setRevisionRequested(false); }} />}
+        {enquiry?.lines.some(line => line.biddingReference) ? <details className="procurement-basket__boq-disclosure ui-expansion-panel"><summary className="ui-expansion-trigger">BOQ bidding references</summary>
+          <ul>{enquiry.lines.filter(line => line.biddingReference).map(line => <li key={line.id}>
+            <strong>{line.description}</strong> · Bidding base per unit {formatPaise(line.biddingReference!.unitRatePaise)} / {line.biddingReference!.uomCode}
+            {" · "}Bidding reference total {formatPaise(line.biddingReference!.totalPaise)}
+          </li>)}</ul><p>Recorded with this BOQ. Later Configuration changes do not rewrite a sent reference.</p>
+        </details> : null}
+        {preparation.isPending ? null : <BasketBoqEditor key={`${basket.id}:${enquiry?.id ?? "new"}:${revisionRequested ? "revise" : "view"}`} projectId={projectId} basket={basket} enquiry={enquiry} frozen={paused} reviseSent={revisionRequested} preparationDigest={basket.preparationDigest} vendorFrozenReason={vendorFrozenReason} localModeRefresh={localModeRefresh} afterChange={async () => { await refresh(); setRevisionRequested(false); }} />}
       </div>
       {enquiry && hasDelivery ? <div id={stageTargets[1]} className="procurement-basket__stage-content" tabIndex={-1}><details className="procurement-basket__delivery ui-expansion-panel"><summary className="ui-expansion-trigger">Invitation status and WhatsApp</summary><BasketInvitationDelivery projectId={projectId} basketId={basket.id} enquiry={enquiry} frozen={paused || enquiry.vendorScopeCurrent === false} readinessReason={staleActionReason || readinessReason} afterResend={refresh} /></details></div> : null}
       {enquiry && hasComparison ? <div id={stageTargets[2]} className="procurement-basket__stage-content" tabIndex={-1}>

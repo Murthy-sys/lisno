@@ -95,7 +95,7 @@ beforeEach(async () => {
     lineItems, subtotal: 250, gst: 0, total: 250, approvalRequired: false, projectId: "project-a", reviews: [{ actorId: admin.id, action: "client_approved", note: "Approved", occurredAt: now }],
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now, designPlanApprovedById: admin.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now });
   await seedApprovedDesignSignoff("project-a", now);
-  await EstimateClientReviewRoundModel.create({ _id: "round-a", estimateId: "estimate-a", leadId: "lead-a", projectId: null, estimateVersion: 1, sendGeneration: 1,
+  await EstimateClientReviewRoundModel.create({ _id: "round-a", estimateId: "estimate-a", leadId: "lead-a", projectId: "project-a", estimateVersion: 1, sendGeneration: 1,
     dedupeKey: "a".repeat(64), recipientEmail: client.email, recipientEmailNormalized: client.email,
     estimateSnapshot: { clientName: client.name, projectName: "Project", location: "Bengaluru", propertyType: "villa", lineItems, subtotal: 250, gst: 0, total: 250 },
     pdfFilename: "approved.pdf", pdfMimeType: "application/pdf", pdfByteSize: 1, pdfSha256: "b".repeat(64), pdfStorageReference: "approved.pdf",

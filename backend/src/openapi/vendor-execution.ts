@@ -29,6 +29,7 @@ export const EXECUTION_SCHEMAS = {
   ExecutionPolicy: object({ projectId: text, version: integer, ...policyFields }),
   ExecutionPolicyUpdate: object({ ...policyFields, expectedVersion: integer, idempotencyKey: { ...text, minLength: 8, maxLength: 128 }, reason: { ...text, minLength: 1, maxLength: 2000 } }),
   ExecutionCounts: counts,
+  VendorExecutionSummary: { ...object({ total: integer, inProgress: integer, acknowledged: integer, scheduled: integer }), description: "Vendor-scoped totals before search/status/attention filters and pagination. In Progress counts current in_progress status; Acknowledged counts recorded acknowledgedAt; Scheduled counts confirmed schedules only. Milestone counts may overlap." },
   ExecutionProjectMetadata: object({ projectNumber: PROJECT_NUMBER_SCHEMA, id: text, name: text, status: { ...text, enum: ["planning", "active", "on_hold", "completed"] }, completionAuthority: { ...text, enum: ["legacy_staff", "vendor_client"] } }),
   ExecutionVendorReport: object({ updateType, eventId: text, executionRound: integer, reportedAt: dateTime, note: text, reason: nullableText, nextAction: nullableText, progress: { type: "integer", minimum: 0, maximum: 100 }, status: { ...text, enum: ["not_started", "in_progress", "blocked"] } }, ["eventId", "executionRound", "reportedAt", "note", "reason", "nextAction", "progress", "status"]),
   ExecutionDailyStatus: object({ localDate: date, dueAt: { ...dateTime, nullable: true }, state: { ...text, enum: ["not_due", "due", "on_time", "late", "missing", "exempt"] }, reportedAt: { ...dateTime, nullable: true } }),
@@ -49,7 +50,10 @@ export const EXECUTION_SCHEMAS = {
     evidenceExemption: { ...object({ reason: text, grantedById: text }), nullable: true, deprecated: true, description: "Always null. Photo exemptions are disabled; historical records remain available in audit history." }, imageIds: ids, daily: ref("ExecutionDailyStatus"), flags: ids,
     nextOwner: { ...text, enum: ["vendor", "site_manager", "program_manager", "client", "super_admin", "none"] }, allowedActions: { type: "array", items: { ...text, enum: actions } }, canSubmitToClient: { type: "boolean" }
   })),
-  ExecutionPage: page("ExecutionWork", { project: { allOf: [ref("ExecutionProjectMetadata")], nullable: true }, projectCounts: { allOf: [ref("ExecutionCounts")], nullable: true }, counts: ref("ExecutionCounts"), policy: { allOf: [ref("ExecutionPolicy")], nullable: true }, canManagePolicy: { type: "boolean" } }, { unissuedPriorityDeadlines: { type: "array", items: object({ id: text, mainLineId: text, sourceLineItemKey: text, itemName: text, roomName: text, priorityDeadline }) } }),
+  VendorProjectSummary: object({ projectId: text, projectName: text, projectNumber: PROJECT_NUMBER_SCHEMA, workCount: integer, counts: ref("ExecutionCounts") }),
+  VendorProjectsPage: page("VendorProjectSummary"),
+  VendorProjectDetail: page("ExecutionWork", { project: ref("VendorProjectSummary") }),
+  ExecutionPage: page("ExecutionWork", { project: { allOf: [ref("ExecutionProjectMetadata")], nullable: true }, projectCounts: { allOf: [ref("ExecutionCounts")], nullable: true }, counts: ref("ExecutionCounts"), policy: { allOf: [ref("ExecutionPolicy")], nullable: true }, canManagePolicy: { type: "boolean" } }, { vendorSummary: ref("VendorExecutionSummary"), unissuedPriorityDeadlines: { type: "array", items: object({ id: text, mainLineId: text, sourceLineItemKey: text, itemName: text, roomName: text, priorityDeadline }) } }),
   ExecutionProject: object({ projectNumber: PROJECT_NUMBER_SCHEMA, id: text, name: text, status: text, counts: ref("ExecutionCounts") }),
   ExecutionDeliveryHealth: object({ schedulerEnabled: { type: "boolean" }, accessDeliveryEnabled: { type: "boolean" }, lastSchedulerSuccessAt: { ...dateTime, nullable: true }, lastSchedulerFailureCode: nullableText, pendingEmails: integer, failedEmails: integer }),
   ExecutionPortfolio: page("ExecutionProject", { deliveryHealth: { allOf: [ref("ExecutionDeliveryHealth")], nullable: true, description: "Super Admin only. Other roles receive null." } }),
@@ -67,6 +71,7 @@ export const EXECUTION_REQUESTS = {
   "POST /projects/:projectId/vendor-access/:intentId/retry": json("VendorAccessRetry")
 };
 export const EXECUTION_RESPONSES = {
+  "GET /vendor/projects": "VendorProjectsPage", "GET /vendor/projects/:projectId": "VendorProjectDetail",
   "GET /vendor/work/execution": "ExecutionPage", "GET /execution/projects": "ExecutionPortfolio", "GET /projects/:projectId/execution": "ExecutionPage",
   "GET /execution/work/:assignmentId": "ExecutionWork", "GET /execution/work/:assignmentId/history": "ExecutionHistoryPage",
   "POST /vendor/work/:assignmentId/execution": "ExecutionWork", "POST /projects/:projectId/execution/:assignmentId": "ExecutionWork",
@@ -79,4 +84,13 @@ const queries = [
   { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, maximum: 100000, default: 0 } },
   ...["q", "vendorId", "status", "flag"].map(name => ({ name, in: "query", required: false, schema: text }))
 ];
-export const EXECUTION_QUERIES = Object.fromEntries(["GET /vendor/work/execution", "GET /execution/projects", "GET /projects/:projectId/execution", "GET /execution/work/:assignmentId/history", "GET /execution/notifications"].map(key => [key, key === "GET /execution/projects" ? [...queries, { name: "projectScope", in: "query", required: false, schema: { type: "string", enum: ["current", "all"], default: "all" } }] : queries]));
+export const EXECUTION_QUERIES: Record<string, Array<{ name: string; in: string; required: boolean; schema: Record<string, unknown>; description?: string }>> = Object.fromEntries(["GET /vendor/work/execution", "GET /execution/projects", "GET /projects/:projectId/execution", "GET /execution/work/:assignmentId/history", "GET /execution/notifications"].map(key => [key, key === "GET /execution/projects" ? [...queries, { name: "projectScope", in: "query", required: false, schema: { type: "string", enum: ["current", "all"], default: "all" } }] : key === "GET /vendor/work/execution" ? [...queries, { name: "sort", in: "query", required: false, description: "Optional global ordering before pagination. Due date uses confirmed finish, otherwise proposed finish; unknown dates sort last in either direction, ties use assignment ID. Omitted sort retains existing ordering.", schema: { type: "string", enum: ["due_asc", "due_desc", "work_name_asc"] } }] : queries]));
+
+EXECUTION_QUERIES["GET /vendor/projects"] = [
+  { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+  { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, maximum: 1000000, default: 0 } },
+  { name: "q", in: "query", required: false, schema: { type: "string", maxLength: 200 } },
+  { name: "activity", in: "query", required: false, schema: { type: "string", enum: ["all", "active"], default: "all" } }
+];
+EXECUTION_QUERIES["GET /vendor/projects/:projectId"] = EXECUTION_QUERIES["GET /vendor/work/execution"]!.filter(query => query.name !== "vendorId");
+EXECUTION_QUERIES["GET /execution/work/:assignmentId"] = [{ name: "projectId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 500 } }];

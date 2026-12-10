@@ -2030,11 +2030,13 @@ export async function assertProcurementProjectAccess(
 }
 
 /** Reuses the immutable approved source; the coordination write prevents stale-source item commits. */
-export async function procurementItemSourceSnapshot(projectId: string, session: ClientSession, forWrite = false): Promise<ApprovedProcurementSnapshot> {
+export async function procurementItemSourceSnapshot(projectId: string, session: ClientSession, forWrite = false,
+  options: { allowBeforeDesignSignoff?: boolean } = {}): Promise<ApprovedProcurementSnapshot> {
   if (!session.inTransaction()) throw new Error("Procurement source resolution requires an active transaction.");
   const resolved = await resolveProcurementProject(projectId, session);
   if (forWrite) {
-    await assertDesignSignoffForProcurement(projectId, session);
+    // Schedule configuration already permits pre-signoff setup; it still needs the source write fence.
+    if (!options.allowBeforeDesignSignoff) await assertDesignSignoffForProcurement(projectId, session);
     if (resolved.snapshot.preparationSource) {
       const estimate = await EstimateModel.findById(resolved.snapshot.estimateId).session(session).lean();
       if (!estimate) procurementLineageConflict();

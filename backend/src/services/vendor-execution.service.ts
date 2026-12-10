@@ -2,9 +2,9 @@ import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readines
 import { enrollIssuedExecutionDeadlines, listUnissuedPriorityDeadlines } from "./execution-priority-deadlines.js";
 import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
-import type { ExecutionCommand, ExecutionPage, ExecutionPolicy, ExecutionQuery, ExecutionHistoryPage, ExecutionPortfolio, ExecutionPortfolioQuery, ExecutionWork } from "../contracts/vendor-execution.js";
+import type { VendorProjectsQuery, VendorProjectSummary, VendorProjectsPage, VendorProjectDetail, ExecutionCommand, ExecutionPage, ExecutionPolicy, ExecutionQuery, ExecutionHistoryPage, ExecutionPortfolio, ExecutionPortfolioQuery, ExecutionWork } from "../contracts/vendor-execution.js";
 import type { ApprovedPurchaseOrderLine } from "../domain/project-purchase-order.js";
-import { defaultExecutionPolicy, executionCommandSchema, executionDigest, executionLocalDate, executionPortfolioQuerySchema, executionQuerySchema, nextExecutionDate } from "../domain/vendor-execution.js";
+import { vendorProjectsQuerySchema, vendorProjectWorkQuerySchema, executionDetailQuerySchema, defaultExecutionPolicy, executionCommandSchema, executionDigest, executionLocalDate, executionPortfolioQuerySchema, executionQuerySchema, vendorExecutionQuerySchema, vendorExecutionSummary, sortVendorExecution, nextExecutionDate } from "../domain/vendor-execution.js";
 import { vendorWorkAssignmentId } from "../domain/vendor-work.js";
 import { ApiError } from "../middleware/errors.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
@@ -105,7 +105,9 @@ export interface VendorExecutionService {
   listMine(actor: PublicUser, query?: ExecutionQuery): Promise<ExecutionPage>;
   project(actor: PublicUser, projectId: string, query?: ExecutionQuery): Promise<ExecutionPage>;
   portfolio(actor: PublicUser, query?: ExecutionPortfolioQuery): Promise<ExecutionPortfolio>;
-  detail(actor: PublicUser, assignmentId: string): Promise<ExecutionWork>;
+  vendorProjects(actor: PublicUser, query?: VendorProjectsQuery): Promise<VendorProjectsPage>;
+  vendorProject(actor: PublicUser, projectId: string, query?: ExecutionQuery): Promise<VendorProjectDetail>;
+  detail(actor: PublicUser, assignmentId: string, projectId?: string): Promise<ExecutionWork>;
   history(actor: PublicUser, assignmentId: string, query?: ExecutionQuery): Promise<ExecutionHistoryPage>;
   command(actor: PublicUser, assignmentId: string, command: ExecutionCommand, projectId?: string): Promise<ExecutionWork>;
   /** Composes an authorized execution command into an existing transaction. */
@@ -135,7 +137,8 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
     await executionCached(cache, `state:${row._id}`, async () => VendorExecutionStateModel.findById(row._id).session(session).lean()) as Row | null,
     actor, await executionCached(cache, `policy:${row.projectId}`, () => readPolicy(row.projectId, session)), now(), session, readDaily, cache);
   async function page(actor: PublicUser, filter: Row, query: ExecutionQuery, session: ClientSession, project?: Row, cache: ExecutionProjectionCache = new Map()): Promise<ExecutionPage> {
-    const parsed = executionQuerySchema.safeParse(query); if (!parsed.success) invalid("Execution filters are invalid.");
+    const vendorList = actor.role === "vendor" && !project;
+    const parsed = (vendorList ? vendorExecutionQuerySchema : executionQuerySchema).safeParse(query); if (!parsed.success) invalid("Execution filters are invalid.");
     const { limit, offset, q, vendorId, status, flag } = parsed.data;
     const rows = await VendorWorkAssignmentModel.find({ ...filter, status: { $ne: "superseded" } }).sort({ targetDate: 1, _id: 1 }).session(session).lean() as Row[];
     await cacheExecutionProjectNumbers([...rows.map(row => String(row.projectId)), ...(project ? [String(project._id)] : [])], session, cache);
@@ -156,10 +159,38 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       if (q && ![item.itemName, item.roomName, item.vendorName, item.orderNumber, item.mainBasketName ?? "", item.subBasketName ?? ""].join(" ").toLocaleLowerCase().includes(q.toLocaleLowerCase())) continue;
       items.push(item);
     }
-    return { project: project ? { id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, completionAuthority: project.completionAuthority ?? "legacy_staff" } : null,
-      projectCounts: project ? executionCounts(projectItems) : null, items: items.slice(offset, offset + limit), total: items.length, limit, offset, counts: executionCounts(items), policy: project ? await readPolicy(String(project._id), session) : null,
+    const sortedItems = vendorList ? sortVendorExecution(items, query.sort) : items;
+    return { ...(vendorList ? { vendorSummary: vendorExecutionSummary(projectItems) } : {}), project: project ? { id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, completionAuthority: project.completionAuthority ?? "legacy_staff" } : null,
+      projectCounts: project ? executionCounts(projectItems) : null, items: sortedItems.slice(offset, offset + limit), total: items.length, limit, offset, counts: executionCounts(items), policy: project ? await readPolicy(String(project._id), session) : null,
       ...(project ? { unissuedPriorityDeadlines: await listUnissuedPriorityDeadlines(String(project._id), issuedKeys, now(), session) } : {}),
       canManagePolicy: Boolean(project && ["site_manager", "super_admin"].includes(actor.role)) };
+  }
+  // Reuse the execution projection and issued-order visibility, without staff project DTOs.
+  async function vendorProjectWork(actor: PublicUser, session: ClientSession, projectId?: string): Promise<ExecutionWork[]> {
+    await requireExecutionActor(actor, session);
+    if (actor.role !== "vendor") executionNotFound();
+    const rows = await VendorWorkAssignmentModel.find({ vendorId: actor.vendorId, ...(projectId ? { projectId } : {}), status: { $ne: "superseded" } }).sort({ targetDate: 1, _id: 1 }).session(session).lean() as Row[];
+    const cache: ExecutionProjectionCache = new Map();
+    const projectIds = [...new Set(rows.map(row => String(row.projectId)))];
+    const projects = await ProjectModel.find({ _id: { $in: projectIds } }).session(session).lean() as Row[];
+    const existing = new Set(projects.map(project => String(project._id)));
+    for (const project of projects) cache.set(`project:${project._id}`, Promise.resolve(project));
+    await cacheExecutionProjectNumbers(projectIds, session, cache);
+    const states = await VendorExecutionStateModel.find({ _id: { $in: rows.map(row => row._id) } }).session(session).lean() as Row[];
+    const stateById = new Map(states.map(state => [String(state._id), state]));
+    for (const row of rows) cache.set(`state:${row._id}`, Promise.resolve(stateById.get(String(row._id)) ?? null));
+    await cacheLatestVendorReports(rows, stateById, session, cache);
+    const items: ExecutionWork[] = [];
+    for (const row of rows) {
+      if (!existing.has(String(row.projectId))) continue;
+      const item = await dto(actor, row, session, cache);
+      if (item.status !== "superseded") items.push(item);
+    }
+    return items;
+  }
+  function vendorProjectSummary(items: ExecutionWork[]): VendorProjectSummary {
+    const first = items[0]!;
+    return { projectId: first.projectId, projectName: first.projectName, projectNumber: first.projectNumber ?? null, workCount: items.length, counts: executionCounts(items) };
   }
   async function commandInSession(actor: PublicUser, assignmentId: string, value: ExecutionCommand, projectId: string | undefined, session: ClientSession): Promise<ExecutionWork> {
     if (!session.inTransaction()) throw new Error("Execution commands require an active transaction.");
@@ -251,6 +282,26 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
 
   return {
     listMine(actor, query = {}) { return transaction(async session => { await requireExecutionActor(actor, session); if (actor.role !== "vendor") executionNotFound(); return page(actor, { vendorId: actor.vendorId }, query, session); }); },
+    vendorProjects(actor, query = {}) { return transaction(async session => {
+      const parsed = vendorProjectsQuerySchema.safeParse(query); if (!parsed.success) invalid("Project filters are invalid.");
+      const { q, activity, limit, offset } = parsed.data;
+      const work = await vendorProjectWork(actor, session);
+      const groups = new Map<string, ExecutionWork[]>();
+      for (const item of work) { const group = groups.get(item.projectId) ?? []; group.push(item); groups.set(item.projectId, group); }
+      const needle = q?.toLocaleLowerCase("en-IN");
+      const items = [...groups.values()].map(vendorProjectSummary).filter(project =>
+        (activity !== "active" || project.counts.open > 0) && (!needle || [project.projectName, project.projectNumber ?? ""].some(value => value.toLocaleLowerCase("en-IN").includes(needle))))
+        .sort((a, b) => a.projectName.localeCompare(b.projectName, "en-IN") || a.projectId.localeCompare(b.projectId));
+      return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
+    }); },
+    vendorProject(actor, projectId, query = {}) { return transaction(async session => {
+      const parsed = vendorProjectWorkQuerySchema.safeParse(query); if (!parsed.success) invalid("Execution filters are invalid.");
+      const { limit, offset, q, status, flag, sort } = parsed.data;
+      const work = await vendorProjectWork(actor, session, projectId);
+      if (!work.length) executionNotFound();
+      const matching = work.filter(item => (!status || item.status === status) && (!flag || item.flags.includes(flag)) && (!q || [item.itemName, item.roomName, item.orderNumber, item.mainBasketName ?? "", item.subBasketName ?? ""].join(" ").toLocaleLowerCase().includes(q.toLocaleLowerCase())));
+      return { project: vendorProjectSummary(work), items: sortVendorExecution(matching, sort).slice(offset, offset + limit), total: matching.length, limit, offset };
+    }); },
     project(actor, projectId, query = {}) { return transaction(async session => { const project = await requireExecutionProject(actor, projectId, session); return page(actor, { projectId }, query, session, project); }); },
     portfolio(actor, query = {}) { return transaction(async session => {
       if (actor.role === "vendor") executionNotFound(); const ids = await executionProjectIds(actor, session);
@@ -265,7 +316,12 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       for (const project of pageProjects) { const work = await page(actor, { projectId: project._id }, { ...workFilters, offset: 0, limit: 1 }, session, project, cache); items.push({ id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, counts: work.counts }); }
       return { items, total: matching.length, limit, offset, deliveryHealth: actor.role === "super_admin" ? await input.readDeliveryHealth?.() ?? null : null };
     }); },
-    detail(actor, assignmentId) { return transaction(async session => dto(actor, await assignmentFor(actor, assignmentId, session), session)); },
+    detail(actor, assignmentId, projectId) { return transaction(async session => {
+      const context = executionDetailQuerySchema.safeParse({ projectId }); if (!context.success) invalid("Project context is invalid.");
+      const assignment = await assignmentFor(actor, assignmentId, session);
+      if (context.data.projectId && assignment.projectId !== context.data.projectId) executionNotFound();
+      return dto(actor, assignment, session);
+    }); },
     history(actor, assignmentId, query = {}) { return transaction(async session => {
       await assignmentFor(actor, assignmentId, session); const parsed = executionQuerySchema.safeParse(query); if (!parsed.success) invalid("History pagination is invalid.");
       const { limit, offset } = parsed.data;

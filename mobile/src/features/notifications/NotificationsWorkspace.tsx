@@ -14,23 +14,24 @@ import { ExecutionWorkspace } from "../execution/ExecutionWorkspace";
 import { useDeliveryContext } from "../execution/executionNative";
 import { BasketRequestDetailWorkspace } from "../vendor-requests/MyRequestsWorkspace";
 import { FEATURE_DEFINITIONS } from "../workspace/featureDefinitions";
+import { InspectionNotifications } from "./InspectionNotifications";
 import { NotificationsScreen } from "./NotificationsScreen";
 import type { ChatNotification } from "./notificationPresentation";
 
-type Source = "chat" | "execution" | "baskets";
+type Source = "chat" | "execution" | "baskets" | "inspections";
 interface Page<T> { items: T[]; unreadCount: number; pagination: { offset: number; limit: number; total: number; hasMore: boolean } }
 interface BasketNotification { id: string; requestId: string; proposedName: string; target: { kind: string }; requester: { id: string; name: string }; vendorName: string | null; createdAt: string; readAt: string | null; status: string }
-const labels = { chat: "Project messages", execution: "Execution", baskets: "Basket requests" };
+const labels = { inspections: "Inspections", chat: "Project messages", execution: "Execution", baskets: "Basket requests" };
 export function NotificationsWorkspace({ session }: { session: AuthenticatedSession }) {
   const context = useConfiguredRuntime();
   return <NotificationSession key={`${context.environment.environment.id}:${session.user.id}:${context.session.generation}`} session={session} />;
 }
 function NotificationSession({ session }: { session: AuthenticatedSession }) {
   const context = useConfiguredRuntime(); const blocked = useScaffoldNavigationBlocked();
-  const available: Source[] = (["baskets", "execution", "chat"] as const).filter(source => canPerformOperation(session, source === "baskets" ? "GET /admin/ai-estimator-knowledge/basket-request-notifications" : source === "execution" ? "GET /execution/notifications" : "GET /notifications"));
+  const available: Source[] = (["inspections", "baskets", "execution", "chat"] as const).filter(source => (source !== "inspections" || ["site_manager", "designer"].includes(session.user.role)) && canPerformOperation(session, source === "inspections" ? "GET /procurement-lifecycle/notifications" : source === "baskets" ? "GET /admin/ai-estimator-knowledge/basket-request-notifications" : source === "execution" ? "GET /execution/notifications" : "GET /notifications"));
   const [selected, setSelected] = useState<Source>(available[0] ?? "chat"); const source = available.includes(selected) ? selected : available[0];
   if (!source) return <StateView title="Notifications unavailable" message="There are no notification sources for this account." tone="denied" />;
-  return <View style={{ flex: 1 }}><View accessibilityRole="tablist" style={s.sources}>{available.map(value => <Button key={value} label={labels[value]} variant={value === source ? "primary" : "secondary"} disabled={blocked} onPress={() => setSelected(value)} />)}</View>{source === "chat" ? <ChatInbox key={session.user.id} session={session} /> : source === "baskets" ? <BasketInbox session={session} /> : <ExecutionInbox session={session} />}</View>;
+  return <View style={{ flex: 1 }}><View accessibilityRole="tablist" style={s.sources}>{available.map(value => <Button key={value} label={labels[value]} variant={value === source ? "primary" : "secondary"} disabled={blocked} onPress={() => setSelected(value)} />)}</View>{source === "inspections" ? <InspectionNotifications session={session} /> : source === "chat" ? <ChatInbox key={session.user.id} session={session} /> : source === "baskets" ? <BasketInbox session={session} /> : <ExecutionInbox session={session} />}</View>;
 }
 function NotificationPager({ page, offset, disabled, onChange }: { page: Page<unknown>; offset: number; disabled: boolean; onChange: (offset: number) => void }) {
   if (!offset && !page.pagination.hasMore) return null;

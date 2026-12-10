@@ -14,6 +14,7 @@ import { ProcurementAwardPanel } from "./ProcurementAwardPanel";
 import { ProcurementItemsPanel } from "./ProcurementItemsPanel";
 import { ProcurementModeEditor } from "./ProcurementModeEditor";
 import type { ProcurementBasketDetail, ProcurementBasketLine, BasketEnquiry, BasketBidComparisonRow } from "./procurementBasketApi";
+import { ProcurementEnquiryPanel } from "./ProcurementEnquiryPanel";
 import { ProcurementBasketsPanel } from "./ProcurementBasketsPanel";
 import { ProcurementApprovalScreen } from "./ProcurementApprovalScreen";
 import { ProcurementOrdersPanel } from "./ProcurementOrdersPanel";
@@ -104,6 +105,7 @@ it("previews and saves the current line mode with explicit configuration/source 
  expect(await view.findByText("Cost ₹987.65 · Selling ₹1,456.78")).toBeTruthy();
  await fireEvent.press(view.getByRole("button", { name: "Save mode" }));
  await waitFor(() => expect(post).toHaveBeenCalledWith("/procurement/projects/project-a/purchase-order-mode-decisions", expect.objectContaining({ expectedVersion: 5, sourceLineItemKey: "stable-line/one", expectedRevisionDigest: "config-a", expectedEstimateSource: source, quantity: "2", discountBps: 29 })));
+ await waitFor(() => expect(refresh).toHaveBeenCalled());
 });
 it("creates an item from native fields with positive paise and exact approved source", async () => {
  get.mockImplementation(async (path: string) => path.includes("purchase-order-preparation") ? preparation : path === "/procurement/uoms" ? [{ id: "uom-a", name: "Square feet", code: "sqft" }] : { items: [], total: 0 });
@@ -234,4 +236,56 @@ it("does not retain protected approval rows when refresh denies access during re
  await fireEvent.press(await view.findByRole("button", { name: "Approve submitted revision" })); await view.findByRole("button", { name: "Retry same request" });
  deny = true; await act(async () => { await view.client.invalidateQueries(); });
  await waitFor(() => expect(view.queryByText("PRIVATE-ORDER")).toBeNull()); expect(view.queryByRole("button", { name: "Retry same request" })).toBeNull();
+});
+
+const reference = (mode: "sub_vendor" | "in_house", unitRatePaise: number, totalPaise: number) => ({
+ state: "ready" as const, version: 1 as const, mode, sourceKind: "configuration" as const,
+ unitRatePaise, totalPaise, currency: "INR" as const, quantity: "1500", uomCode: "sq-ft",
+ provenance: { sourceLineItemKey: "stable-line/one", mainLineId: "line-a", revisionId: "revision-a", revisionDigest: "saved-config",
+  modeDecisionId: "decision-a", modeDecisionVersion: 1, components: [] }
+});
+it.each([
+ ["sub_vendor" as const, 12000, 18000000, "₹120.00", "₹1,80,000.00", "Common configured Main Line base price"],
+ ["in_house" as const, 8000, 12000000, "₹80.00", "₹1,20,000.00", "Material + Labour base costs"]
+])("shows the backend %s reference separately from approved and adjusted amounts", async (mode, unit, total, unitLabel, totalLabel, sourceLabel) => {
+ const detail = { ...basket, approvedEstimatePaise: 60000000, lines: [{ ...basket.lines[0], approvedQuantity: "1500", approvedAmountPaise: 60000000,
+  standardCost: { adjustedCostPaise: 77700000 }, biddingReference: reference(mode, unit, total) }] };
+ get.mockImplementation(async (path: string) => path.endsWith("/baskets") ? { projectId: "project-a", estimateSource: source, baskets: [detail] } : path.endsWith("/basket-a") ? detail : []);
+ const view = await mount(<Context>{c => <ProcurementBasketsPanel context={c} projectId="project-a" />}</Context>);
+ await fireEvent.press(await view.findByRole("radio", { name: /Carpentry/ }));
+ expect(await view.findByText(`Bidding base per unit: ${unitLabel} / sq-ft`)).toBeTruthy();
+ expect(view.getByText(`Bidding reference total: ${totalLabel}`)).toBeTruthy();
+ expect(view.getByText(sourceLabel)).toBeTruthy();
+ expect(view.getByText(/Approved ₹6,00,000.00 · Cost ₹7,77,000.00/)).toBeTruthy();
+ expect(view.queryByText("Bidding reference total: ₹7,77,000.00")).toBeNull();
+});
+it("shows an unavailable reference without using the existing adjusted or customer price", async () => {
+ const detail = { ...basket, lines: [{ ...basket.lines[0], biddingReference: { state: "unavailable", code: "MISSING_MATERIAL", message: "Configured Material base cost is missing." } }] };
+ get.mockImplementation(async (path: string) => path.endsWith("/baskets") ? { projectId: "project-a", estimateSource: source, baskets: [detail] } : path.endsWith("/basket-a") ? detail : []);
+ const view = await mount(<Context>{c => <ProcurementBasketsPanel context={c} projectId="project-a" />}</Context>);
+ await fireEvent.press(await view.findByRole("radio", { name: /Carpentry/ }));
+ expect(await view.findByText("Bidding reference unavailable")).toBeTruthy();
+ expect(view.getByText("Configured Material base cost is missing.")).toBeTruthy();
+ expect(view.queryByText(/Bidding reference total:/)).toBeNull();
+});
+it("retains the frozen BOQ reference when the current basket price differs and does not invent a legacy reference", async () => {
+ const detail = { ...basket, lines: [{ ...basket.lines[0], biddingReference: reference("sub_vendor", 12000, 18000000) }] } as unknown as ProcurementBasketDetail;
+ const enquiry = { id: "enquiry-a", projectId: "project-a", mainBasketId: "basket-a", version: 2, status: "sent", awardId: null,
+  lines: [{ id: "frozen-line", sourceLineItemKey: "stable-line/one", description: "Frozen painting", biddingReference: reference("in_house", 8000, 12000000) },
+   { id: "legacy-line", sourceLineItemKey: "legacy-source", description: "Historical line", approvedQuoteAmountPaise: 60000000 }] } as unknown as BasketEnquiry;
+ const view = await mount(<Context>{c => <ProcurementEnquiryPanel context={c} basket={detail} enquiry={enquiry} refresh={refresh} />}</Context>);
+ expect(view.getByText("Frozen bidding reference")).toBeTruthy();
+ expect(view.getByText("Bidding reference total: ₹1,20,000.00")).toBeTruthy();
+ expect(view.queryByText("Bidding reference total: ₹1,80,000.00")).toBeNull();
+ expect(view.getByText("No bidding reference was recorded for this historical BOQ.")).toBeTruthy();
+});
+
+it("keeps PMC rows free of Non-PMC bidding-reference placeholders", async () => {
+ const detail = { ...basket, lines: [{ ...basket.lines[0], mode: { state: "ready", decision: { mode: "pmc" } } }] };
+ get.mockImplementation(async (path: string) => path.endsWith("/baskets") ? { projectId: "project-a", estimateSource: source, baskets: [detail] } : path.endsWith("/basket-a") ? detail : []);
+ const view = await mount(<Context>{c => <ProcurementBasketsPanel context={c} projectId="project-a" />}</Context>);
+ await fireEvent.press(await view.findByRole("radio", { name: /Carpentry/ }));
+ await view.findByRole("checkbox", { name: /Bedroom 1 · Wardrobe/ });
+ expect(view.queryByText("Bidding reference unavailable")).toBeNull();
+ expect(view.queryByText("Saved bidding reference")).toBeNull();
 });

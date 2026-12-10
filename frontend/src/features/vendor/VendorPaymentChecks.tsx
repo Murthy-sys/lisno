@@ -12,6 +12,7 @@ import { refreshPmcPayments } from "../pmc-payments/pmcPaymentApi";
 import { procurementRequestKey } from "../procurement/procurementPresentation";
 import { acknowledgeVendorPayment, getVendorPaymentChecks, getVendorPaymentEvidence, vendorPaymentCheckKeys,
   type VendorPaymentCheck, type VendorPaymentFilter } from "./vendorPaymentChecksApi";
+import { VendorExecutionIcon } from "./VendorExecutionIcon";
 import "./vendorPaymentChecks.css";
 
 const paymentKey = (row: VendorPaymentCheck) => `${row.source}:${row.id}`;
@@ -39,59 +40,97 @@ function PaymentChecks({ actorId, vendorId, sessionId, canAcknowledgeLisno, canA
   const id = useId();
   const client = useQueryClient();
   const [filter, setFilter] = useState<VendorPaymentFilter>("all");
+  const [search, setSearch] = useState("");
+  const [detailOnly, setDetailOnly] = useState(false);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<VendorPaymentCheck | null>(null);
   const [notice, setNotice] = useState("");
-  const query = useQuery({ queryKey: [...vendorPaymentCheckKeys, actorId, vendorId, sessionId, filter, offset],
-    queryFn: ({ signal }) => getVendorPaymentChecks(filter, offset, signal), retry: false, refetchOnWindowFocus: "always" });
+  const query = useQuery({ queryKey: [...vendorPaymentCheckKeys, actorId, vendorId, sessionId, filter, offset, search.trim()],
+    queryFn: ({ signal }) => getVendorPaymentChecks(filter, offset, signal, search.trim()), retry: false, refetchOnWindowFocus: "always" });
   const page = query.data;
   const mismatch = Boolean(page?.items.some(row => vendorId && row.vendorId !== vendorId));
   const blocked = query.isFetching || query.isError || mismatch;
   const canAct = (row: VendorPaymentCheck) => row.canAcknowledge && row.status === "pending"
     && (row.source === "pmc" ? canAcknowledgePmc && Boolean(row.pmc) : canAcknowledgeLisno);
   const current = selected ? page?.items.find(row => paymentKey(row) === paymentKey(selected)) : undefined;
+  useEffect(() => {
+    if (selected || query.isFetching || query.isError || mismatch || !page || page.offset !== offset || page.limit <= 0) return;
+    const lastOffset = page.total > 0 ? Math.floor((page.total - 1) / page.limit) * page.limit : 0;
+    if (offset > lastOffset) setOffset(lastOffset);
+  }, [selected, query.isFetching, query.isError, mismatch, page, offset]);
+  const summary = query.isError ? undefined : page?.summary;
   const refresh = async () => { await query.refetch(); };
   if (denied(query.error) || mismatch) return <section className="vendor-payments" aria-labelledby={id}>
     <h2 id={id}>Payment checks</h2><p role="alert">Payment information is not available to your account. Refresh your access before continuing.</p>
   </section>;
   return <section className="vendor-payments" aria-labelledby={id} aria-busy={query.isFetching}>
-    <header className="vendor-payments__head"><div><h2 id={id}>Payment checks</h2><p>Review payments from the Client or Lisno and confirm receipt.</p></div>
+    <header className="vendor-payments__head"><div className="vendor-payments__intro"><h2 id={id}>Payment checks</h2><p>Review payments from the Client or Lisno and confirm receipt.</p></div>
+      <dl className="vendor-payments__summary" aria-label="Payment summary">
+        <div className="vendor-payments__metric vendor-payments__metric--amount"><VendorExecutionIcon name="coins" /><div><dt>Total Amount</dt><dd aria-describedby={`${id}-amount-scope`}>{query.isPending ? "Loading…" : summary ? formatPaise(summary.totalAmountPaise) : "Unavailable"}</dd></div></div>
+        <div className="vendor-payments__metric vendor-payments__metric--acknowledged"><VendorExecutionIcon name="check" /><div><dt>Acknowledged</dt><dd>{query.isPending ? "Loading…" : summary?.acknowledged ?? "Unavailable"}</dd></div></div>
+        <div className="vendor-payments__metric vendor-payments__metric--pending"><VendorExecutionIcon name="clock" /><div><dt>Pending</dt><dd>{query.isPending ? "Loading…" : summary?.pending ?? "Unavailable"}</dd></div></div>
+      </dl>
+      <p id={`${id}-amount-scope`} className="sr-only">Total Amount includes all pending and acknowledged receipts, excluding reversed and unavailable payments. Summary values are unaffected by search or filters.</p>
+    </header>
+    <div className="vendor-payments__toolbar">
+      <label className="vendor-payments__search"><VendorExecutionIcon name="search" /><span className="sr-only">Search payments</span><input type="search" placeholder="Search by project, order or PO…" maxLength={200} value={search} disabled={Boolean(selected)} onChange={event => { setSearch(event.target.value); setOffset(0); setNotice(""); }} /></label>
       <div className="vendor-payments__tools"><label htmlFor={`${id}-filter`}>Show</label>
         <Select id={`${id}-filter`} value={filter} disabled={Boolean(selected)} onChange={event => { setFilter(event.target.value as VendorPaymentFilter); setOffset(0); setNotice(""); }}>
           <option value="all">All payments</option><option value="pending">Awaiting acknowledgement</option><option value="acknowledged">Acknowledged</option>
-        </Select><Button variant="secondary" size="compact" disabled={query.isFetching} onClick={() => void refresh()}>Refresh payments</Button>
+        </Select><Button variant="secondary" size="compact" disabled={query.isFetching} onClick={() => void refresh()}><VendorExecutionIcon name="refresh" />Refresh payments</Button>
       </div>
-    </header>
+    </div>
     {notice ? <p role="status">{notice}</p> : null}
     {query.isPending ? <p role="status">Loading payment checks…</p> : null}
     {query.isError ? <p role="alert">{errorMessage(query.error)} Refresh payments before taking action.</p> : null}
-    {page && !page.items.length ? <p>{filter === "pending" ? "No payments awaiting acknowledgement." : filter === "acknowledged" ? "No acknowledged payments." : "No payments recorded yet."}</p> : null}
+    {page && !page.items.length ? <p>{search.trim() ? "No payments match your search." : filter === "pending" ? "No payments awaiting acknowledgement." : filter === "acknowledged" ? "No acknowledged payments." : "No payments recorded yet."}</p> : null}
     {page?.items.length ? <div className="vendor-payments__table-wrap" role="region" aria-label="Vendor payments" tabIndex={0}>
-      <table><caption className="sr-only">Payments received for your work</caption><thead><tr><th scope="col">Project / order</th><th scope="col">Paid by</th><th scope="col">Payment</th><th scope="col">Amount</th><th scope="col">Status / action</th></tr></thead>
+      <table><caption className="sr-only">Payments received for your work</caption><thead><tr><th scope="col">Project / order</th><th scope="col">Paid by</th><th scope="col">Payment Details</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>{page.items.map(row => <tr key={paymentKey(row)}>
-          <th scope="row"><strong>{row.projectName}</strong><span>{row.orderNumber}</span><span>{row.milestones.map(item => item.name).join(", ")}</span></th>
-          <td><strong>{payerLabel(row)}</strong><span>{row.source === "pmc" ? "PMC" : "Non-PMC"}</span></td>
-          <td><span>{dateLabel(row.paidAt)} · {methodLabel(row.method)}</span><span>{row.reference}</span>
+          <th scope="row"><div className="vendor-payments__project"><span className="vendor-payments__project-icon"><VendorExecutionIcon name="building" /></span><div><strong>{row.projectName}</strong><span>{row.orderNumber}</span><div className="vendor-payments__milestones">{row.milestones.map(item => <span key={item.id}>{item.name}</span>)}</div></div></div></th>
+          <td><span className="vendor-payments__metadata"><VendorExecutionIcon name="person" />{payerLabel(row)}</span><span className="vendor-payments__metadata"><VendorExecutionIcon name="building" />{row.source === "pmc" ? "PMC" : "Non-PMC"}</span></td>
+          <td><span className="vendor-payments__metadata"><VendorExecutionIcon name="calendar" />{dateLabel(row.paidAt)} · {methodLabel(row.method)}</span><span className="vendor-payments__metadata"><VendorExecutionIcon name="payment" />{row.reference}</span>
             {row.evidence.length ? <details className="vendor-payments__evidence"><summary>Transaction evidence ({row.evidence.length})</summary>
               {!blocked ? row.evidence.map(file => <PaymentEvidence key={file.id} payment={row} file={file} />) : <p>Refresh payment access to view evidence.</p>}
             </details> : <small>No transaction evidence available.</small>}</td>
           <td className="vendor-payments__amount">{formatPaise(row.amountPaise)}</td>
-          <td><span>{statuses[row.status]}</span>{row.acknowledgedAt ? <small>Acknowledged {dateLabel(row.acknowledgedAt)}</small> : null}
+          <td><span className={`vendor-payments__status vendor-payments__status--${row.status}`}><VendorExecutionIcon name={row.status === "acknowledged" ? "check" : "clock"} />{statuses[row.status]}</span>{row.acknowledgedAt ? <small>Acknowledged {dateLabel(row.acknowledgedAt)}</small> : null}
             {row.blockers.map(blocker => <small key={blocker.code}>{blocker.message}</small>)}
-            {canAct(row) ? <Button size="compact" disabled={blocked || Boolean(selected)} aria-label={`Check payment ${row.reference}`} onClick={() => { setNotice(""); setSelected(row); }}>Check payment</Button> : null}
+          </td><td className="vendor-payments__row-actions">
+            {canAct(row) ? <Button size="compact" disabled={blocked || Boolean(selected)} aria-label={`Check payment ${row.reference}`} onClick={() => { setNotice(""); setDetailOnly(false); setSelected(row); }}>Check payment</Button> : <Button variant="secondary" size="compact" disabled={blocked || Boolean(selected)} aria-label={`View details for payment ${row.reference}`} onClick={() => { setNotice(""); setDetailOnly(true); setSelected(row); }}><VendorExecutionIcon name="eye" />View Details</Button>}
           </td>
         </tr>)}</tbody></table>
     </div> : null}
-    {page ? <nav className="vendor-payments__pagination" aria-label="Payment checks pages"><span>{page.total} payments</span>
-      <Button variant="secondary" size="compact" disabled={offset === 0 || query.isFetching || Boolean(selected)} onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous payments</Button>
-      <Button variant="secondary" size="compact" disabled={page.offset + page.items.length >= page.total || query.isFetching || Boolean(selected)} onClick={() => setOffset(offset + page.limit)}>Next payments</Button>
+    {page ? <nav className="vendor-payments__pagination" aria-label="Payment checks pages"><span>{page.total} {page.total === 1 ? "payment" : "payments"}</span>
+      <Button variant="secondary" size="compact" disabled={offset === 0 || query.isFetching || Boolean(selected)} onClick={() => setOffset(Math.max(0, offset - page.limit))} aria-label="Previous payments">Previous</Button>
+      <span className="vendor-payments__page-number">Page {page.total ? Math.floor(page.offset / page.limit) + 1 : 0} of {Math.ceil(page.total / page.limit)}</span>
+      <Button variant="secondary" size="compact" disabled={page.offset + page.limit >= page.total || query.isFetching || Boolean(selected)} onClick={() => setOffset(offset + page.limit)} aria-label="Next payments">Next</Button>
     </nav> : null}
-    {selected ? <AcknowledgePayment key={paymentKey(selected)} selected={selected} current={current} blocked={blocked || !current || !canAct(current)}
+    {selected && detailOnly ? <PaymentDetails selected={selected} current={current} blocked={blocked} onClose={() => setSelected(null)} onRefresh={refresh} /> : selected ? <AcknowledgePayment key={paymentKey(selected)} selected={selected} current={current} blocked={blocked || !current || !canAct(current)}
       onClose={() => setSelected(null)} onRefresh={refresh} onSaved={async () => {
         setSelected(null); setNotice("Payment receipt acknowledged.");
         await Promise.all([client.invalidateQueries({ queryKey: vendorPaymentCheckKeys }), refreshPmcPayments(client)]);
       }} /> : null}
   </section>;
+}
+
+function PaymentDetails({ selected, current, blocked, onClose, onRefresh }: {
+  selected: VendorPaymentCheck; current?: VendorPaymentCheck; blocked: boolean; onClose: () => void; onRefresh: () => Promise<void>;
+}) {
+  const stale = !current || JSON.stringify(current) !== JSON.stringify(selected);
+  return <Dialog title="Payment details" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} onClose={onClose}>
+    <div className="vendor-payments__confirmation">
+      <p>Paid by <strong>{payerLabel(selected)}</strong> · <strong>{formatPaise(selected.amountPaise)}</strong></p>
+      <p>{dateLabel(selected.paidAt)} · {methodLabel(selected.method)} · {selected.reference}</p>
+      <p>{statuses[selected.status]}{selected.acknowledgedAt ? ` · ${dateLabel(selected.acknowledgedAt)}` : ""}</p>
+      {selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
+      {selected.blockers.map(blocker => <p key={blocker.code}>{blocker.message}</p>)}
+      {stale ? <p role="alert">This payment changed. Close these details and review the latest payment.</p> : null}
+      {blocked ? <p role="status">Refresh payment access to view evidence.</p> : null}
+      {!blocked && !stale ? selected.evidence.map(file => <PaymentEvidence key={file.id} payment={selected} file={file} />) : null}
+      <div className="vendor-payments__actions"><Button variant="secondary" onClick={onClose}>Close</Button>{blocked ? <Button variant="secondary" onClick={() => void onRefresh()}>Refresh payment</Button> : null}</div>
+    </div>
+  </Dialog>;
 }
 
 function AcknowledgePayment({ selected, current, blocked, onClose, onRefresh, onSaved }: {

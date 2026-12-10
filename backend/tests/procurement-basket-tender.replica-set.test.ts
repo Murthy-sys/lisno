@@ -1,3 +1,4 @@
+import type { ProcurementBiddingBaseReady } from "../src/contracts/procurement-bidding-base.js";
 import { vendorActivation } from "../src/services/vendor-readiness.service.js";
 import { seedApprovedWorkOrderInduction } from "./fixtures/work-order-induction.js";
 import { VendorInductionRequestModel, VendorInductionReviewModel, VendorInductionSubmissionModel } from "../src/models/VendorInduction.js";
@@ -148,6 +149,10 @@ beforeEach(async () => {
   basket.lines = [firstLine];
   delete firstLine.specification;
   firstLine.mainLineName = "Two coats of interior paint";
+  firstLine.biddingReference = { state: "ready", version: 1, mode: "sub_vendor", sourceKind: "configuration",
+    unitRatePaise: 50_000, totalPaise: 500_000, quantity: "10", uomCode: "SQFT", currency: "INR",
+    provenance: { sourceLineItemKey: "line-a", mainLineId: "main-a", revisionId: "revision-a", revisionDigest: digest,
+      modeDecisionId: "mode-a", modeDecisionVersion: 1, configurationScope: "default", components: [{ kind: "unit", baseRatePaise: 50_000 }] } };
   basket.includedLineCount = 1;
   basket.classification = "special";
   basket.automaticSubVendor = false;
@@ -335,7 +340,8 @@ describe("procurement basket tender transaction flow", () => {
       description: "Revised primer", requiredQuantity: "1.25", materialUnit: "kg",
       packSize: "1.25 kg pack", orderPacks: "2", verificationBeforeDelivery: true, verificationAfterDelivery: false
     }]);
-    expect(publicBoq.lines[0]?.approvedQuoteAmountPaise).toBe(basket.approvedEstimatePaise);
+    expect(publicBoq.lines[0]?.approvedQuoteAmountPaise).toBeNull();
+    expect(publicBoq.lines[0]?.biddingReference).toMatchObject({ unitRatePaise: 50000, totalPaise: 500000 });
   });
 
   it("preserves vendor bid history and exact retries while unsigned projects reject new tender work", async () => {
@@ -808,7 +814,7 @@ describe("procurement basket tender transaction flow", () => {
         idempotencyKey: "derived-boq-dispatch", vendorIds: ["vendor-a"] });
     const publicBoq = await enquiries.inspectVendorBoq(sent[0]!.rawToken);
     expect(publicBoq.lines[0]).toMatchObject({ description: "Two coats of interior paint",
-      quantityMilliUnits: 10_000, approvedQuoteAmountPaise: 10_000_000 });
+      quantityMilliUnits: 10_000, approvedQuoteAmountPaise: null });
     expect(publicBoq.lines[0]).not.toHaveProperty("scopeType");
     expect(publicBoq.lines[0]).not.toHaveProperty("targetDate");
     expect(publicBoq.lines[0]).not.toHaveProperty("deliveryLocation");
@@ -882,7 +888,7 @@ describe("procurement basket tender transaction flow", () => {
     expect(await AiEstimatorKnowledgeUomModel.findById("uom-a").lean()).toMatchObject({ version: 1, dependencyEpoch: 1 });
     const vendorBoq = await enquiries.inspectVendorBoq(sent[0]!.rawToken);
     expect(vendorBoq.lines[0]).toMatchObject({ description: "Updated POP scope", uomCode: "SQFT",
-      approvedQuantity: "10", approvedQuoteAmountPaise: 10_000_000 });
+      approvedQuantity: "10", approvedQuoteAmountPaise: null });
     expect(vendorBoq.lines[0]).not.toHaveProperty("baseCostPaise");
     expect(vendorBoq.lines[0]).not.toHaveProperty("adjustedCostPaise");
   });
@@ -904,7 +910,7 @@ describe("procurement basket tender transaction flow", () => {
       const forA = await enquiries.inspectVendorBoq(sent[0]!.rawToken);
       const forB = await enquiries.inspectVendorBoq(sent[1]!.rawToken);
       expect(forA.lines.map(line => [line.description, line.approvedQuantity, line.approvedQuoteAmountPaise]))
-        .toEqual([["Two coats of interior paint", "10", 10_000_000], ["Primer coat", "3", 1_234_567]]);
+        .toEqual([["Two coats of interior paint", "10", null], ["Primer coat", "3", null]]);
       expect(forB.lines).toEqual(forA.lines);
       expect(JSON.stringify(forA)).not.toMatch(/baseCost|adjustedCost|workingTotal|kpi|vendorId|otherVendor/iu);
       secondLine.approvedAmountPaise = 9_999_999;
@@ -1208,7 +1214,7 @@ describe("procurement basket tender transaction flow", () => {
     expect(await enquiries.get(buyer, "project-a", "basket-a", enquiry.id)).toMatchObject({
       vendorScopeCurrent: true, status: "sent" });
     const publicBoq = await enquiries.inspectVendorBoq(token);
-    expect(publicBoq.lines[0]).toMatchObject({ approvedQuoteAmountPaise: 10_000_000, approvedUnit: "sq-ft" });
+    expect(publicBoq.lines[0]).toMatchObject({ approvedQuoteAmountPaise: null, approvedUnit: "sq-ft", biddingReference: { unitRatePaise: 50_000 } });
     await enquiries.submitVendorBid({ token, idempotencyKey: "price-only-drift-bid",
       lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise: 100_000, gstBasisPoints: 0 }] });
     expect((await awards.comparison(buyer, "project-a", "basket-a", enquiry.id)).rows).toHaveLength(1);
@@ -2222,5 +2228,47 @@ describe("induction before vendor award approval", () => {
     await VendorInductionSubmissionModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { vendorId: "vendor-b" } });
     await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
       { expectedVersion: award.version, idempotencyKey: "foreign-induction" })).rejects.toMatchObject({ code: "VENDOR_AWARD_INDUCTION_REQUIRED" });
+  });
+});
+
+
+describe("common configured bidding references", () => {
+  it("freezes one common reference for unequal vendor quotations and keeps its provenance private", async () => {
+    const created = await enquiries.create(buyer, "project-a", "basket-a", boqInput);
+    const dispatched = await enquiries.dispatch(buyer, "project-a", "basket-a", created.id, {
+      expectedVersion: created.version, expectedPreparationDigest: digest,
+      idempotencyKey: "common-reference-dispatch", vendorIds: ["vendor-a", "vendor-b"] });
+    const a = await enquiries.inspectVendorBoq(sent[0]!.rawToken);
+    const b = await enquiries.inspectVendorBoq(sent[1]!.rawToken);
+    expect(a.lines[0]!.biddingReference).toEqual(b.lines[0]!.biddingReference);
+    expect(a.lines[0]!.biddingReference).toEqual({ version: 1, mode: "sub_vendor", unitRatePaise: 50000,
+      totalPaise: 500000, quantity: "10", uomCode: "SQFT", currency: "INR" });
+    expect(a.lines[0]!.approvedQuoteAmountPaise).toBeNull();
+    expect(JSON.stringify(a)).not.toMatch(/provenance|configurationScope|revisionDigest|components|baseRatePaise|modeDecisionId/);
+    expect((await ProcurementBasketBoqRevisionModel.findById(dispatched.boqRevisionId).lean())?.lines[0])
+      .toMatchObject({ approvedQuoteAmountPaise: 10_000_000, biddingReference: firstLine.biddingReference });
+    firstLine.biddingReference = { ...(firstLine.biddingReference as ProcurementBiddingBaseReady), unitRatePaise: 99999, totalPaise: 999990 };
+    expect((await enquiries.inspectVendorBoq(sent[0]!.rawToken)).lines[0]?.biddingReference).toEqual(a.lines[0]!.biddingReference);
+    const quoteA = await enquiries.submitVendorBid({ token: sent[0]!.rawToken, idempotencyKey: "common-reference-quote-a",
+      lines: [{ boqLineId: a.lines[0]!.id, unitPricePaise: 42000, gstBasisPoints: 0 }] });
+    const quoteB = await enquiries.submitVendorBid({ token: sent[1]!.rawToken, idempotencyKey: "common-reference-quote-b",
+      lines: [{ boqLineId: b.lines[0]!.id, unitPricePaise: 47000, gstBasisPoints: 0 }] });
+    expect(quoteA.totals.netPaise).toBe(420000); expect(quoteB.totals.netPaise).toBe(470000);
+  });
+  it("does not fabricate a reference when reading a historical BOQ without its snapshot", async () => {
+    const created = await enquiries.create(buyer, "project-a", "basket-a", boqInput);
+    const dispatched = await enquiries.dispatch(buyer, "project-a", "basket-a", created.id, {
+      expectedVersion: created.version, expectedPreparationDigest: digest,
+      idempotencyKey: "legacy-reference-dispatch", vendorIds: ["vendor-a"] });
+    await ProcurementBasketBoqRevisionModel.collection.updateOne({ _id: dispatched.boqRevisionId! }, { $unset: { "lines.0.biddingReference": "" } });
+    const original = await enquiries.inspectVendorBoq(sent[0]!.rawToken);
+    expect(original.lines[0]).not.toHaveProperty("biddingReference");
+    expect(original.lines[0]?.approvedQuoteAmountPaise).toBe(10_000_000);
+  });
+  it("blocks a new Non-PMC BOQ when the configured base is unavailable", async () => {
+    firstLine.biddingReference = { state: "unavailable", code: "MISSING_BASE", message: "Material base is missing." };
+    await expect(enquiries.create(buyer, "project-a", "basket-a", boqInput))
+      .rejects.toMatchObject({ code: "PROCUREMENT_BIDDING_BASE_UNAVAILABLE" });
+    expect(await ProcurementBasketEnquiryModel.countDocuments()).toBe(0);
   });
 });

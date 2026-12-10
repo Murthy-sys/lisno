@@ -1,3 +1,4 @@
+import type { ProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
 import { readDesignSignoff } from "./design-signoff.service.js";
 import { estimateDimensionSnapshotFields } from "../domain/estimate-dimension-snapshot.js";
 import { createHash } from "node:crypto";
@@ -51,7 +52,7 @@ export function createProjectPurchaseOrderPreparationService(): ProjectPurchaseO
 
 /** Canonical source, readiness, and amount view. Call only inside an already authorized snapshot transaction. */
 export async function buildProjectPurchaseOrderPreparation(projectId: string, session: ClientSession,
-  options: { at?: Date; digestVersion?: "current" | "legacy" } = {}): Promise<ProjectPurchaseOrderPreparationDto> {
+  options: { at?: Date; digestVersion?: "current" | "legacy"; biddingReferenceSink?: Map<string, ProcurementBiddingBase> } = {}): Promise<ProjectPurchaseOrderPreparationDto> {
   if (!session.inTransaction()) throw new Error("Purchase order preparation requires an active transaction.");
   const source = await procurementItemSourceSnapshot(projectId, session);
   const project = await ProjectModel.findById(projectId).select({ plannedEndAt: 1, location: 1 }).session(session).lean();
@@ -108,6 +109,7 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
     : await resolvePurchaseOrderModes(projectId, source, session, {
       at: options.at,
       standardSuggestionSink: standardSuggestions,
+      biddingReferenceSink: options.biddingReferenceSink,
       currentMainLineNameSink: currentMainLineNames,
       projectRates,
       children: rows.map((row) => ({ id: String(row._id), sourceLineItemKey: row.sourceLineItemKey ?? null,

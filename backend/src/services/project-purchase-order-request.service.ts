@@ -3,7 +3,7 @@ import type { DesignSignoffView } from "../contracts/design-signoff.js";
 import { readDesignSignoff, assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { assertDesignRequirementsPoAllowed } from "./design-requirements.service.js";
 import { notifyIssuedWorkCommitted } from "./issued-work-delivery.js";
-import { startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
+import { inspectionIssuedSource, startProcurementInspectionSchedule } from "./procurement-inspection-schedule.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { ZodType } from "zod";
@@ -244,7 +244,7 @@ export function createProjectPurchaseOrderRequestService(input: { audit: AuditSe
         lines: orderLines as ApprovedPurchaseOrderLine[] }, session);
       approvedOrderIds.push(orderId);
     }
-    await startProcurementInspectionSchedule(String(request.projectId), timestamp, session);
+    await startProcurementInspectionSchedule(String(request.projectId), timestamp, session, inspectionIssuedSource({ estimateId: revision.estimateId, estimateVersion: revision.estimateVersion, estimateReviewRoundId: revision.estimateReviewRoundId }, lines));
     return { collaborative, approvedOrderIds };
   }
 

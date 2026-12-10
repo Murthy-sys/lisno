@@ -1,0 +1,35 @@
+- generic [ref=f3e2]:
+  - main [ref=f3e3]:
+    - region "Assigned inspections" [ref=f3e4]:
+      - heading "Assigned inspections" [level=1] [ref=f3e5]
+      - heading "False Ceiling Painting in Royal Emulsion" [level=2] [ref=f3e6]
+      - paragraph [ref=f3e7]: Kitchen
+      - paragraph [ref=f3e8]: "Next inspection: 2026-12-08"
+      - group "Record physical inspection" [ref=f3e10]:
+        - paragraph [ref=f3e12]: Record the inspection for this Main Line item. Project inspection requirements are tracked separately.
+        - generic [ref=f3e14]:
+          - generic [ref=f3e15]: Actual inspection time
+          - textbox "Actual inspection time" [ref=f3e16]: 2026-12-09T23:13
+        - generic [ref=f3e17]:
+          - group "Items physically inspected" [ref=f3e18]:
+            - generic [ref=f3e20]:
+              - checkbox "False Ceiling Painting in Royal Emulsion Kitchen · Workshop A · P1" [checked] [ref=f3e21] [cursor=pointer]
+              - generic [ref=f3e22]:
+                - text: False Ceiling Painting in Royal Emulsion
+                - generic [ref=f3e23]: Kitchen · Workshop A · P1
+          - generic [ref=f3e24]:
+            - generic [ref=f3e25]: Inspection notes
+            - textbox "Inspection notes" [ref=f3e26]
+        - generic [ref=f3e28]:
+          - checkbox "Delay or blocked work" [ref=f3e29] [cursor=pointer]
+          - text: Delay or blocked work
+        - generic [ref=f3e30]:
+          - generic [ref=f3e31]:
+            - text: Inspection images (optional)
+            - button "Inspection images (optional)" [ref=f3e32]
+          - paragraph [ref=f3e33]: Photos, videos and one PDF per upload. Files stay private to this project.
+        - generic [ref=f3e34]:
+          - button "Add corrective finding" [ref=f3e35] [cursor=pointer]
+          - button "Submit inspection" [ref=f3e40] [cursor=pointer]
+  - status "Application announcements" [ref=f3e44]
+  - region "Notifications"

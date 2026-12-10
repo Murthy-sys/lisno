@@ -602,7 +602,7 @@ export interface DesignPlanReviewTask {
 }
 
 export interface ProjectWorkflowTask {
-  inspection?: { dueDate: string; originalDueDate: string };
+  inspection?: { dueDate: string; originalDueDate: string; scopeId?: string; scheduleId?: string; itemName?: string; roomName?: string };
   preparationOnly?: boolean;
   id: string;
   projectId: string;
@@ -623,7 +623,7 @@ export interface ProjectWorkflowTask {
     id: string;
     name: string;
     email: string;
-    role: WorkflowAssignmentRole;
+    role: WorkflowAssignmentRole | "designer";
     active: boolean;
   } | null;
   sourceSectionId: string | null;

@@ -15,7 +15,8 @@ export const VENDOR_PAYMENT_CHECK_SCHEMAS = {
     evidence: { type: "array", items: object({ id: text, fileName: text, mimeType: text }) },
     pmc: { anyOf: [{ type: "null" }, object({ requestId: text, expectedVersion: money, expectedRequestVersion: money })] }
   }),
-  VendorPaymentChecksPage: object({ items: { type: "array", items: ref("VendorPaymentCheck") }, total: money, limit: money, offset: money }),
+  VendorPaymentChecksSummary: object({ totalAmountPaise: money, acknowledged: money, pending: money }),
+  VendorPaymentChecksPage: { ...object({ items: { type: "array", items: ref("VendorPaymentCheck") }, total: money, limit: money, offset: money, summary: ref("VendorPaymentChecksSummary") }), required: ["items", "total", "limit", "offset"] },
   AcknowledgeVendorPayment: object({ idempotencyKey: { type: "string", minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" } })
 };
 export const VENDOR_PAYMENT_CHECK_REQUESTS = {
@@ -29,6 +30,7 @@ export const VENDOR_PAYMENT_CHECK_QUERIES = {
   "GET /vendor/payment-checks": [
     { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
     { name: "offset", in: "query", schema: { type: "integer", minimum: 0, maximum: 1_000_000, default: 0 } },
-    { name: "status", in: "query", schema: { type: "string", enum: ["all", "pending", "acknowledged"], default: "all" } }
+    { name: "status", in: "query", schema: { type: "string", enum: ["all", "pending", "acknowledged"], default: "all" } },
+    { name: "search", in: "query", required: false, description: "Literal case-insensitive project, order or payment reference search.", schema: { type: "string", maxLength: 200 } }
   ]
 };

@@ -111,3 +111,111 @@ it("requests the next server page and resets pagination when the filter changes"
   await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "acknowledged"); await screen.findByText("First page home");
   expect(queries.at(-1)?.searchParams.get("offset")).toBe("0"); expect(queries.at(-1)?.searchParams.get("status")).toBe("acknowledged");
 });
+
+it("shows complete server summaries independently of the visible page and filters", async () => {
+  server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => {
+    queries.push(new URL(request.url));
+    return HttpResponse.json({ data: { items: [base], total: 41, limit: 20, offset: 0, summary: { totalAmountPaise: 9876543, acknowledged: 25, pending: 16 } } });
+  }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await screen.findByText("Oak home");
+  const summary = within(screen.getByText("Total Amount").closest("dl")!);
+  expect(summary.getByText("₹98,765.43")).toBeVisible();
+  expect(summary.getByText("25")).toBeVisible(); expect(summary.getByText("16")).toBeVisible();
+  expect(screen.getByText("Page 1 of 3")).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "pending");
+  await waitFor(() => expect(queries.at(-1)?.searchParams.get("status")).toBe("pending"));
+  expect(summary.getByText("₹98,765.43")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Next payments" }));
+  await waitFor(() => expect(queries.at(-1)?.searchParams.get("offset")).toBe("20"));
+  expect(summary.getByText("₹98,765.43")).toBeVisible();
+  await user.type(screen.getByRole("searchbox", { name: "Search payments" }), "Oak");
+  await waitFor(() => expect(queries.at(-1)?.searchParams.get("search")).toBe("Oak"));
+  expect(summary.getByText("₹98,765.43")).toBeVisible();
+  expect(screen.getAllByRole("columnheader").map(item => item.textContent)).toEqual(["Project / order", "Paid by", "Payment Details", "Amount", "Status", "Action"]);
+});
+
+it("does not manufacture summary values when an older response omits them", async () => {
+  renderWithQuery(<VendorPaymentChecks />); await screen.findByText("Oak home");
+  expect(screen.getAllByText("Unavailable")).toHaveLength(3);
+  expect(screen.getByText("1 payment")).toBeVisible();
+});
+
+it("searches on the server and resets the current page", async () => {
+  server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => {
+    const url = new URL(request.url); queries.push(url);
+    const search = url.searchParams.get("search");
+    return HttpResponse.json({ data: { items: search ? [] : [base], total: search ? 0 : 41, limit: 20, offset: Number(url.searchParams.get("offset")) } });
+  }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await screen.findByText("Oak home"); await user.click(screen.getByRole("button", { name: "Next payments" }));
+  await waitFor(() => expect(screen.getByText("Page 2 of 3")).toBeVisible());
+  await user.type(screen.getByRole("searchbox", { name: "Search payments" }), "Oak[[2]");
+  await waitFor(() => expect(queries.at(-1)?.searchParams.get("search")).toBe("Oak[2]"));
+  expect(queries.at(-1)?.searchParams.get("offset")).toBe("0");
+  expect(await screen.findByText("No payments match your search.")).toBeVisible();
+  expect(screen.getByText("Page 0 of 0")).toBeVisible();
+});
+
+it("opens acknowledged payment details without exposing acknowledgement controls", async () => {
+  rows = [{ ...base, status: "acknowledged", canAcknowledge: false, acknowledgedAt: "2026-12-07T10:00:00Z" }];
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "View details for payment BANK-001" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Payment details" }));
+  expect(dialog.getByText("Advance: ₹1,234.56")).toBeVisible();
+  expect(dialog.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(dialog.queryByRole("button", { name: "Acknowledge payment received" })).not.toBeInTheDocument();
+  expect(screen.getByRole("searchbox", { name: "Search payments" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Show" })).toBeDisabled();
+  await user.click(dialog.getByRole("button", { name: /^Close$/ }));
+  expect(screen.getByRole("searchbox", { name: "Search payments" })).toBeEnabled();
+});
+
+it("removes protected evidence from read-only details after refresh fails", async () => {
+  rows = [{ ...base, status: "acknowledged", canAcknowledge: false, acknowledgedAt: "2026-12-07T10:00:00Z", evidence: [{ id: "evidence-one", fileName: "bank-proof.png", mimeType: "image/png" }] }];
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "View details for payment BANK-001" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Payment details" }));
+  expect(dialog.getByRole("button", { name: "View bank-proof.png" })).toBeVisible();
+  server.use(http.get("/api/v1/vendor/payment-checks", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Payments unavailable" } }, { status: 503 })));
+  await user.click(screen.getByRole("button", { name: "Refresh payments" }));
+  await screen.findByRole("alert");
+  expect(dialog.queryByRole("button", { name: "View bank-proof.png" })).not.toBeInTheDocument();
+  expect(dialog.getByRole("button", { name: "Refresh payment" })).toBeVisible();
+});
+
+it("blocks stale read-only evidence when the selected payment changes", async () => {
+  rows = [{ ...base, status: "acknowledged", canAcknowledge: false, acknowledgedAt: "2026-12-07T10:00:00Z", evidence: [{ id: "evidence-one", fileName: "bank-proof.png", mimeType: "image/png" }] }];
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await user.click(await screen.findByRole("button", { name: "View details for payment BANK-001" }));
+  rows = [{ ...rows[0], status: "reversed" }];
+  await user.click(screen.getByRole("button", { name: "Refresh payments" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This payment changed.");
+  const dialog = within(screen.getByRole("dialog", { name: "Payment details" }));
+  expect(dialog.queryByRole("button", { name: "View bank-proof.png" })).not.toBeInTheDocument();
+});
+
+
+it("returns to the last valid page when acknowledgement removes its final pending row", async () => {
+  let total = 21;
+  server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => {
+    const url = new URL(request.url); queries.push(url);
+    const offset = Number(url.searchParams.get("offset"));
+    return HttpResponse.json({ data: { items: offset >= total ? [] : [{ ...base, projectName: offset ? "Final pending home" : "Earlier pending home" }], total, limit: 20, offset } });
+  }), http.post("/api/v1/vendor/payment-checks/transaction-one/acknowledge", () => {
+    total = 20;
+    return HttpResponse.json({ data: { ...base, status: "acknowledged", canAcknowledge: false } });
+  }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await screen.findByText("Earlier pending home");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "pending");
+  await user.click(screen.getByRole("button", { name: "Next payments" }));
+  await screen.findByText("Final pending home");
+  await user.click(screen.getByRole("button", { name: "Check payment BANK-001" }));
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "Acknowledge payment received" }));
+  expect(await screen.findByText("Earlier pending home")).toBeVisible();
+  expect(screen.getByText("Page 1 of 1")).toBeVisible();
+  expect(queries.at(-1)?.searchParams.get("offset")).toBe("0");
+  expect(screen.getByRole("button", { name: "Next payments" })).toBeDisabled();
+});

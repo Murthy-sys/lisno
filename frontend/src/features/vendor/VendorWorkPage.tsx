@@ -1,18 +1,23 @@
+import { VendorExecutionIcon } from "./VendorExecutionIcon";
 import { VendorPaymentChecks } from "./VendorPaymentChecks";
 import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
-import { PageHeader } from "../../components/ui/PageHeader";
 import { PageState } from "../../components/ui/PageState";
 import { VendorExecutionWorkspace } from "../execution/ExecutionWorkspace";
-import { PMVendorCoordination } from "../project-manager/PMCounterpartPanel";
+import { Navigate, useSearchParams } from "react-router-dom";
 import "./vendorWork.css";
 
 export function VendorWorkPage() {
   const auth = useAuth();
+  const [params] = useSearchParams();
+  const canReadPayments = hasFrontendPermission(auth.authorization, "vendor.payments.read");
   const canRead = hasFrontendPermission(auth.authorization, "procurement.vendor_work.read");
-  return <section className="vendor-work" aria-labelledby="vendor-work-title">
-    <PageHeader id="vendor-work-title" eyebrow="Vendor workspace" title="Assigned work" description="Start work, share progress photos, report a hold or mark your work completed. The Project Manager verifies completion before Client acceptance." />
-    <VendorPaymentChecks />
-    {canRead ? <><PMVendorCoordination /><VendorExecutionWorkspace /></> : <PageState state="error" message="You do not have permission to view vendor work." />}
+  const legacyProject = params.get("pm");
+  if (canRead && auth.user?.role === "vendor" && params.has("pm") && !params.get("assignment")) {
+    return <Navigate replace to={legacyProject && legacyProject !== "1" ? `/vendor/projects/${encodeURIComponent(legacyProject)}` : "/vendor/projects"} />;
+  }
+  return <section className="vendor-work" aria-label="Execution & Work Summary">
+    {canRead ? <VendorExecutionWorkspace /> : <PageState state="error" message="You do not have permission to view vendor work." />}
+    {canReadPayments ? <details className="vendor-work__secondary vendor-payments-disclosure"><summary><VendorExecutionIcon name="chevron" className="vendor-payments-disclosure__chevron" /><span className="vendor-payments-disclosure__icon"><VendorExecutionIcon name="payment" /></span><span>Payments</span><VendorExecutionIcon name="chevron" className="vendor-payments-disclosure__end" /></summary><VendorPaymentChecks /></details> : null}
   </section>;
 }

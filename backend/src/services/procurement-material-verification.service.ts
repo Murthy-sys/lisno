@@ -3,7 +3,7 @@ import type { MaterialVerificationItem, MaterialVerificationPage, MaterialVerifi
 import type { LifecycleBlocker } from "../contracts/procurement-lifecycle.js";
 import { MATERIAL_VERIFICATION_ACTION, MATERIAL_VERIFICATION_ROLES, materialVerificationQuerySchema,
   materialVerificationResultSchema, type MaterialVerificationRole } from "../domain/material-verification.js";
-import { lcConflict, lcNewId, lcParse } from "../domain/procurement-lifecycle.js";
+import { lcConflict, lcId, lcMissing, lcNewId, lcPage, lcParse } from "../domain/procurement-lifecycle.js";
 import { ProjectPurchaseOrderModel } from "../models/ProjectPurchaseOrder.js";
 import type { PublicUser } from "./auth.service.js";
 import { readProjectSnagOwners } from "./project-manager/client.js";
@@ -16,6 +16,9 @@ import {
   type CurrentMaterialVerification
 } from "./procurement-lifecycle/material-verification-source.js";
 import { lcRunCommand, lcTransaction } from "./procurement-lifecycle/transaction.js";
+
+import { resolveLifecycleItemScope } from "./procurement-lifecycle/item-scope.js";
+import { readScopeIssuedLines, matchesScopeIssuedLine } from "./procurement-lifecycle/item-scope-issued.js";
 
 function stageIsLate(stage: CurrentMaterialVerification["check"]["stage"], performedAt: string, deliveryRecordedAt: string | null) {
   return stage === "before_delivery" && Boolean(deliveryRecordedAt && Date.parse(performedAt) >= Date.parse(deliveryRecordedAt));
@@ -54,9 +57,11 @@ export function createMaterialVerificationService(deps: FindingsDependencies) {
   const now = deps.now ?? (() => new Date());
 
   async function list(actor: PublicUser, projectId: string, input: unknown = {}): Promise<MaterialVerificationPage> {
-    const { limit, offset, stage } = lcParse(materialVerificationQuerySchema, input);
+    const { limit, offset, stage, scopeId } = lcParse(materialVerificationQuerySchema, input);
     return lcTransaction(async session => {
       const project = await requireLifecycleProject(actor, projectId, session, false, MATERIAL_VERIFICATION_ROLES);
+      const scope = await resolveLifecycleItemScope(projectId, scopeId, session);
+      const lines = scope ? await readScopeIssuedLines(scope, session) : null;
       const current = await readCurrentMaterialVerifications(projectId, session);
       const results = await readMaterialVerificationResults(projectId, session);
       const rows = new Map<string, MaterialVerificationItem>();
@@ -76,8 +81,8 @@ export function createMaterialVerificationService(deps: FindingsDependencies) {
           deliveryRecordedAt: latest.deliveryRecordedAt, version: latest.version, status: "historical",
           late: latest.late, canRecord: false, results: history });
       }
-      const matching = [...rows.values()].filter(row => !stage || row.stage === stage);
-      return { projectId, sourceDigest: materialVerificationDigest(current), items: matching.slice(offset, offset + limit),
+      const matching = [...rows.values()].filter(row => (!stage || row.stage === stage) && (!lines || matchesScopeIssuedLine(row, lines)));
+      return { projectId, ...(scope ? { scope } : {}), sourceDigest: materialVerificationDigest(current), items: matching.slice(offset, offset + limit),
         limit, offset, total: matching.length,
         findingOwners: matching.some(item => item.canRecord) ? await readProjectSnagOwners(project, session) : [] };
     });
@@ -88,6 +93,8 @@ export function createMaterialVerificationService(deps: FindingsDependencies) {
     return lcRunCommand(deps, actor, projectId, input, MATERIAL_VERIFICATION_ACTION, MATERIAL_VERIFICATION_ROLES, async session => {
       const rows = await readCurrentMaterialVerifications(projectId, session);
       const current = await requireCurrentMaterialVerification(actor, projectId, checkId, session, rows);
+      const scope = await resolveLifecycleItemScope(projectId, input.scopeId, session, true);
+      if (scope && !matchesScopeIssuedLine(current.check, await readScopeIssuedLines(scope, session))) lcMissing();
       if (materialVerificationDigest(rows) !== input.sourceDigest) lcConflict("Issued materials or the delivery receipt changed. Refresh before recording.");
       const prior = (await readMaterialVerificationResults(projectId, session, [checkId])).get(checkId)?.[0];
       if ((prior?.version ?? 0) !== input.expectedVersion) lcConflict("This verification has a newer result. Refresh before recording.");
@@ -128,13 +135,23 @@ export function createMaterialVerificationService(deps: FindingsDependencies) {
         late: stageIsLate(check.stage, performedAt.toISOString(), deliveryRecordedAt),
         findingId, correctionOf: prior?.id ?? null, correctionReason: input.correctionReason ?? null
       };
-    }, { entityId: checkId, reason: input.correctionReason ?? input.remarks, requestScope: checkId });
+    }, { entityId: checkId, reason: input.correctionReason ?? input.remarks, requestScope: input.scopeId ? `${checkId}:${input.scopeId}` : checkId });
   }
-  const authorizeEvidenceUpload = (actor: PublicUser, projectId: string, checkId: string) =>
-    lcTransaction(async session => {
+  async function authorizeEvidence(actor: PublicUser, projectId: string, checkId: string, query: unknown, mutation: boolean) {
+    const { scopeId } = lcParse(lcPage.pick({}).extend({ scopeId: lcId.optional() }), query);
+    return lcTransaction(async session => {
       const project = await requireLifecycleProject(actor, projectId, session, false, MATERIAL_VERIFICATION_ROLES);
-      if (project.status === "completed") lcConflict("This project is signed off. Its verification records are read-only.");
-      await requireCurrentMaterialVerification(actor, projectId, checkId, session);
+      if (mutation && project.status === "completed") lcConflict("This project is signed off. Its verification records are read-only.");
+      const scope = await resolveLifecycleItemScope(projectId, scopeId, session);
+      const current = mutation ? await requireCurrentMaterialVerification(actor, projectId, checkId, session)
+        : (await readCurrentMaterialVerifications(projectId, session)).find(row => row.check.id === checkId);
+      const check = current?.check ?? (await readMaterialVerificationResults(projectId, session, [checkId])).get(checkId)?.[0]?.check;
+      if (!check || scope && !matchesScopeIssuedLine(check, await readScopeIssuedLines(scope, session))) lcMissing();
     });
-  return { list, record, authorizeEvidenceUpload };
+  }
+  const authorizeEvidenceUpload = (actor: PublicUser, projectId: string, checkId: string, query: unknown = {}) =>
+    authorizeEvidence(actor, projectId, checkId, query, true);
+  const authorizeEvidenceRead = (actor: PublicUser, projectId: string, checkId: string, query: unknown = {}) =>
+    authorizeEvidence(actor, projectId, checkId, query, false);
+  return { list, record, authorizeEvidenceUpload, authorizeEvidenceRead };
 }

@@ -2,6 +2,8 @@ import { model, models, Schema } from "./mongoose.js";
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true }, handoverId: { type: String, required: true, immutable: true },
   projectId: { type: String, required: true, immutable: true }, version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
+  // Only explicitly item-scoped commands may attribute this revision to an occurrence.
+  scopeId: { type: String, immutable: true },
   sourceDigest: { type: String, required: true, immutable: true }, lifecycleSourceDigest: { type: String, required: true, immutable: true },
   status: { type: String, enum: ["draft", "submitted"], required: true, immutable: true },
   action: { type: String, enum: ["save", "submit", "correct", "reconcile"], required: true, immutable: true },

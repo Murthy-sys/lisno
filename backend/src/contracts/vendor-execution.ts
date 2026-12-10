@@ -140,9 +140,11 @@ export interface ExecutionCounts {
   awaitingVerification: number;
   setupRequired: number;
 }
-export interface ExecutionQuery { limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
+export type VendorExecutionSort = "due_asc" | "due_desc" | "work_name_asc";
+export interface VendorExecutionSummary { total: number; inProgress: number; acknowledged: number; scheduled: number }
+export interface ExecutionQuery { sort?: VendorExecutionSort; limit?: number; offset?: number; q?: string; vendorId?: string; status?: string; flag?: string }
 export interface ExecutionPortfolioQuery extends ExecutionQuery { projectScope?: "current" | "all" }
-export interface ExecutionPage { unissuedPriorityDeadlines?: Array<{ id: string; mainLineId: string; sourceLineItemKey: string; itemName: string; roomName: string; priorityDeadline: NonNullable<ExecutionWork["priorityDeadline"]> }>; project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
+export interface ExecutionPage { vendorSummary?: VendorExecutionSummary; unissuedPriorityDeadlines?: Array<{ id: string; mainLineId: string; sourceLineItemKey: string; itemName: string; roomName: string; priorityDeadline: NonNullable<ExecutionWork["priorityDeadline"]> }>; project: ExecutionProjectMetadata | null; projectCounts: ExecutionCounts | null; items: ExecutionWork[]; total: number; limit: number; offset: number; counts: ExecutionCounts; policy: ExecutionPolicy | null; canManagePolicy: boolean }
 export interface ExecutionHistoryPage { items: ExecutionHistoryEvent[]; total: number; limit: number; offset: number }
 export interface ExecutionProjectSummary {
   readonly projectNumber?: string | null;
@@ -164,3 +166,8 @@ export interface ExecutionNotificationDto {
   deliveryStatus: string;
 }
 export interface ExecutionNotificationPage { items: ExecutionNotificationDto[]; total: number; unreadCount: number; limit: number; offset: number }
+
+export interface VendorProjectsQuery { q?: string; activity?: "all" | "active"; limit?: number; offset?: number }
+export interface VendorProjectSummary { projectId: string; projectName: string; projectNumber: string | null; workCount: number; counts: ExecutionCounts }
+export interface VendorProjectsPage { items: VendorProjectSummary[]; total: number; limit: number; offset: number }
+export interface VendorProjectDetail { project: VendorProjectSummary; items: ExecutionWork[]; total: number; limit: number; offset: number }

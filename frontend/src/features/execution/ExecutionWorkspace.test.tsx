@@ -20,6 +20,18 @@ beforeEach(() => { authState.authorization = authorizationFor("site_manager", []
 vi.mock("./ExecutionLiveProvider",() => ({useExecutionConnection:() => "live"}));
 
 describe("execution project workflow", () => {
+  it("shows one vendor photo area with secondary details collapsed", async () => {
+    authState.authorization = authorizationFor("vendor", ["procurement.vendor_work.read", "procurement.vendor_work.media.read", "procurement.vendor_work.media.upload"]);
+    server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: executionFixture })));
+    renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor onClose={vi.fn()} /></MemoryRouter>);
+    const detail = await screen.findByRole("dialog", { name: executionFixture.itemName });
+    expect(await within(detail).findByRole("radio", { name: "In progress" })).toBeVisible();
+    expect(within(detail).queryByRole("button", { name: "Go to next action" })).not.toBeInTheDocument();
+    expect(within(detail).getByText("Work details & schedule").closest("details")).not.toHaveAttribute("open");
+    expect(within(detail).queryByText("Current round photos (0)")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Issued quantity")).not.toBeInTheDocument();
+  });
+
   it("shows an overdue selected line before it has an issued work order", async () => {
     const originalDueAt = "2026-11-24T09:00:00Z";
     const page = { ...executionPageFixture([]), unissuedPriorityDeadlines: [{
@@ -87,16 +99,14 @@ describe("execution project workflow", () => {
     }
   });
 
-  it("keeps vendor portfolio project controls in non-polling button presentation", async () => {
+  it("keeps project controls out of the vendor list while retaining row identity", async () => {
     authState.authorization = authorizationFor("site_manager", ["projects.status.read"]);
     let statusReads = 0;
     server.use(http.get("/api/v1/vendor/work/execution", () => HttpResponse.json({ data: executionPageFixture([executionFixture, { ...executionFixture, id: "work-two", projectId: "project-two" }]) })),
       http.get("/api/v1/projects/:projectId/status", () => { statusReads++; return HttpResponse.json({ data: null }); }));
     renderWithQuery(<MemoryRouter><VendorExecutionWorkspace /></MemoryRouter>);
     await screen.findByRole("region", { name: "Main Line assignments" });
-    const buttons = screen.getAllByRole("button", { name: "Project status" });
-    expect(buttons).toHaveLength(2);
-    for (const button of buttons) expect(button).not.toHaveClass("project-status-chip");
+    expect(screen.queryByRole("button", { name: "Project status" })).not.toBeInTheDocument();
     expect(statusReads).toBe(0);
   });
 
@@ -144,6 +154,15 @@ describe("execution project workflow", () => {
     expect(within(rows).getAllByText("Oak residence · Living room")).toHaveLength(2);
   });
 
+  it("does not invent summary counts when an older response lacks them", async () => {
+    server.use(http.get("/api/v1/vendor/work/execution", () => HttpResponse.json({ data: executionPageFixture() })));
+    renderWithQuery(<MemoryRouter><VendorExecutionWorkspace /></MemoryRouter>);
+    await screen.findByRole("region", { name: "Main Line assignments" });
+    expect(within(screen.getByLabelText("Work summary")).getAllByText("Unavailable")).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
+  });
+
   it("preserves vendor server pagination and counts while filters reset the loaded page", async () => {
     const requests: URLSearchParams[] = [];
     server.use(http.get("/api/v1/vendor/work/execution", ({ request }) => {
@@ -151,23 +170,29 @@ describe("execution project workflow", () => {
       requests.push(params);
       const offset = Number(params.get("offset") ?? 0);
       const items = Array.from({ length: offset === 0 ? 25 : 1 }, (_, index) => ({ ...executionFixture, id: `work-${offset + index + 1}` }));
-      return HttpResponse.json({ data: { ...executionPageFixture(items), offset, total: 26, counts: { ...executionPageFixture().counts, open: 26 } } });
+      return HttpResponse.json({ data: { ...executionPageFixture(items), offset, total: 26, vendorSummary: { total: 32, inProgress: 18, acknowledged: 25, scheduled: 21 }, counts: { ...executionPageFixture().counts, open: 26 } } });
     }));
     const user = userEvent.setup();
     renderWithQuery(<MemoryRouter><VendorExecutionWorkspace /></MemoryRouter>);
-    expect(await screen.findByText("1–25 of 26")).toBeVisible();
-    expect(screen.getByLabelText("Execution counts")).toHaveTextContent("Open26");
+    expect(await screen.findByText("Showing 1 – 25 of 26")).toBeVisible();
+    expect(screen.getByLabelText("Work summary")).toHaveTextContent("Total Works32");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText("26–26 of 26")).toBeVisible();
+    expect(await screen.findByText("Showing 26 – 26 of 26")).toBeVisible();
     expect(requests.at(-1)?.get("offset")).toBe("25");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Execution status" }), "blocked");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Execution Status" }), "blocked");
     await waitFor(() => expect(requests.at(-1)?.get("status")).toBe("blocked"));
     expect(requests.at(-1)?.get("offset")).toBe("0");
     await user.type(screen.getByRole("searchbox", { name: "Search Main Lines" }), "oak");
     await waitFor(() => expect(requests.at(-1)?.get("q")).toBe("oak"));
     expect(requests.at(-1)?.get("status")).toBe("blocked");
     expect(requests.at(-1)?.get("limit")).toBe("25");
-    expect(screen.getByLabelText("Execution counts")).toHaveTextContent("Open26");
+    expect(requests.at(-1)?.get("sort")).toBe("due_asc");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(requests.at(-1)?.get("offset")).toBe("25"));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "due_desc");
+    await waitFor(() => expect(requests.at(-1)?.get("sort")).toBe("due_desc"));
+    expect(requests.at(-1)?.get("offset")).toBe("0");
+    expect(screen.getByLabelText("Work summary")).toHaveTextContent("Total Works32");
   });
 
   it("retains vendor rows after a failed refresh and clears them when read access is denied", async () => {
@@ -189,16 +214,18 @@ describe("execution project workflow", () => {
     expect(screen.queryByRole("button", { name: /Open Oak/ })).not.toBeInTheDocument();
   });
 
-  it("shows assigned project details and pending progress before any work is issued", async () => {
+  it("shows assigned project details before work is issued without designer-only progress", async () => {
     authState.authorization = authorizationFor("site_manager", ["projects.read", "projects.design_workflow.read"]);
     server.use(http.get("/api/v1/projects/project-one", () => HttpResponse.json({ data: { id: "project-one", name: "Oak residence", clientName: "Oak client", location: "Pune", status: "planning", plannedStartAt: "", plannedEndAt: "", floors: [] } })),
       http.get("/api/v1/projects/project-one/design-workflow", () => HttpResponse.json({ data: { projectId: "project-one", projectName: "Oak residence", serverNow: "2026-10-13T09:00:00Z", estimateApprovalStatus: "awaiting_approval", floors: [], projectStages: [] } })),
+      http.get("/api/v1/projects/project-one/design-requirements", () => HttpResponse.json({ data: { entries: [], blockers: [], canReadInternal: false } })),
+      http.get("/api/v1/projects/project-one/material-selections", () => HttpResponse.json({ data: { items: [], canPrepare: false, readOnly: true } })),
       http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: executionPageFixture([]) })));
     renderWithQuery(<MemoryRouter><ProjectExecutionPage projectId="project-one" /></MemoryRouter>);
     expect(await screen.findByRole("heading", { level: 1, name: "Oak residence" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Project details" })).toHaveTextContent("Oak client");
     expect(screen.getByRole("region", { name: "Project details" })).toHaveTextContent("Pune");
-    expect(await screen.findByText("Estimate approval is pending. Project progress is available for review.")).toBeVisible();
+    expect(screen.queryByText("Estimate approval is pending. Project progress is available for review.")).not.toBeInTheDocument();
     expect(await screen.findByText("No issued vendor work for this project yet.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Approve|Confirm payment|Send invitation/ })).not.toBeInTheDocument();
   });

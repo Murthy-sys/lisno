@@ -1,6 +1,6 @@
 import type { ClientSession } from "mongoose";
 import type { HandoverAnswer, HandoverAuditContext, HandoverCheck, HandoverRevisionSummary, HandoverSourceChange, HandoverSupplyContext, HandoverWorkspace } from "../contracts/procurement-handover.js";
-import type { LifecycleBlocker, LifecycleItem, LifecycleReadiness, LifecycleSource } from "../contracts/procurement-lifecycle.js";
+import type { LifecycleBlocker, LifecycleItem, LifecycleItemScope, LifecycleReadiness, LifecycleSource } from "../contracts/procurement-lifecycle.js";
 import { handoverAnswerIssues, handoverCommandSchema, handoverCompletionIssues } from "../domain/procurement-handover.js";
 import { lcConflict, lcDigest, lcId, lcMissing, lcNewId, lcPage, lcParse } from "../domain/procurement-lifecycle.js";
 import { AiEstimatorKnowledgeBasketModel } from "../models/AiEstimatorKnowledgeBasket.js";
@@ -9,6 +9,11 @@ import { ProcurementHandoverRevisionModel } from "../models/ProcurementHandoverR
 import { ProcurementLifecycleEvidenceModel } from "../models/ProcurementLifecycleEvidence.js";
 import { ProcurementLifecycleStateModel } from "../models/ProcurementLifecycleState.js";
 import { ProjectQualityAuditModel } from "../models/ProjectQualityAudit.js";
+import { ProjectModel } from "../models/Project.js";
+import { mongoDesignRequirementsSource } from "../repositories/design-requirements-mongo.js";
+import { projectDesignRequirements } from "../domain/design-requirements.js";
+import { supplyRequiredReviewers } from "../domain/project-manager/requests.js";
+import { pmDigest } from "./project-manager/common.js";
 import { ProjectSupplyMilestoneModel } from "../models/ProjectSupplyMilestone.js";
 import { mandatoryQualityParameters, readBasketQualityRevision } from "./ai-estimator-knowledge-basket-quality.js";
 import type { PublicUser } from "./auth.service.js";
@@ -19,6 +24,9 @@ import { requireLifecycleProject, type LifecycleRow } from "./procurement-lifecy
 import { assertLifecycleEvidence } from "./procurement-lifecycle/evidence.js";
 import { readLifecycleSource } from "./procurement-lifecycle/source.js";
 import { lcHistory, lcRunCommand, lcTransaction } from "./procurement-lifecycle/transaction.js";
+
+import { resolveLifecycleItemScope } from "./procurement-lifecycle/item-scope.js";
+import { readScopeIssuedLines, matchesScopeIssuedLine, readScopedCommandHistory, readScopeAssignmentIds } from "./procurement-lifecycle/item-scope-issued.js";
 
 export interface HandoverDependencies extends FindingsDependencies {}
 interface Requirements { source: LifecycleSource; digest: string; checks: HandoverCheck[]; blockers: LifecycleBlocker[]; }
@@ -102,8 +110,10 @@ async function requirements(projectId: string, session: ClientSession, forWrite 
     quality: [...quality].map(([basketId, revision]) => ({ basketId, revisionId: revision?._id ?? null, digest: revision?.contentDigest ?? null })) }) };
 }
 
-async function context(projectId: string, req: Requirements, session: ClientSession): Promise<{ qualityAudits: HandoverAuditContext[]; supplyReviews: HandoverSupplyContext[] }> {
-  const audits = await ProjectQualityAuditModel.find({ projectId, status: "signed" }).sort({ signedAt: -1, _id: 1 }).session(session).lean() as LifecycleRow[];
+async function context(projectId: string, req: Requirements, session: ClientSession, scope?: LifecycleItemScope | null): Promise<{ qualityAudits: HandoverAuditContext[]; supplyReviews: HandoverSupplyContext[] }> {
+  const issued = scope ? await readScopeIssuedLines(scope, session) : null;
+  const auditFilter = issued ? { $or: issued.length ? issued.map(line => ({ orderId: line.orderId, orderRevisionId: line.orderRevisionId })) : [{ _id: { $in: [] } }] } : {};
+  const audits = await ProjectQualityAuditModel.find({ projectId, status: "signed", ...auditFilter }).sort({ signedAt: -1, _id: 1 }).session(session).lean() as LifecycleRow[];
   const corrected = new Set(audits.map(row => row.correctionOf).filter(Boolean));
   const qualityAudits: HandoverAuditContext[] = audits.map(row => {
     const current = req.source.items.some(item => item.orderId === row.orderId && item.orderRevisionId === row.orderRevisionId && item.basketId === row.basketId)
@@ -114,7 +124,17 @@ async function context(projectId: string, req: Requirements, session: ClientSess
       status: corrected.has(String(row._id)) ? "corrected" : !current ? "historical" : failedLabels.length ? "signed_with_findings" : "signed",
       signedById: row.signedById, signedAt: new Date(row.signedAt).toISOString(), failedLabels };
   });
-  const supplies = await ProjectSupplyMilestoneModel.find({ projectId }).sort({ createdAt: -1, _id: 1 }).session(session).lean() as LifecycleRow[];
+  let supplyFilter: Record<string, unknown> = {};
+  if (scope) {
+    const design = await mongoDesignRequirementsSource(projectId, session);
+    const project = await ProjectModel.findById(projectId).session(session).lean();
+    const required = supplyRequiredReviewers(project?.currentProjectManagerId ?? null, design?.designerIds ?? []);
+    const entries = design && !design.issues.length && design.estimateId === scope.estimateId && design.estimateVersion === scope.estimateVersion
+      ? projectDesignRequirements(design, { projectId, version: 0, history: [] }).filter(entry => entry.lineItemId === scope.sourceLineItemKey) : [];
+    supplyFilter = { sourceLineItemKey: scope.sourceLineItemKey, $or: entries.length
+      ? entries.map(entry => ({ sourceId: entry.id, sourceToken: pmDigest([entry.sourceDigest, required]) })) : [{ _id: { $in: [] } }] };
+  }
+  const supplies = await ProjectSupplyMilestoneModel.find({ projectId, ...supplyFilter }).sort({ createdAt: -1, _id: 1 }).session(session).lean() as LifecycleRow[];
   return { qualityAudits, supplyReviews: supplies.map(row => ({ id: String(row._id), sourceLineItemKey: row.sourceLineItemKey,
     title: row.title, round: row.round, signatureCount: row.signatures.length, requiredCount: row.requiredReviewerIds.length, meaning: "supply_review" })) };
 }
@@ -182,19 +202,25 @@ export async function readHandoverReadiness(projectId: string, session: ClientSe
 
 export function createProcurementHandoverService(deps: HandoverDependencies) {
   const now = deps.now ?? (() => new Date());
-  async function workspace(actor: PublicUser, projectId: string, session: ClientSession, page = { limit: 30, offset: 0 }): Promise<HandoverWorkspace> {
+  async function workspace(actor: PublicUser, projectId: string, session: ClientSession, page = { limit: 30, offset: 0 }, scopeId?: string): Promise<HandoverWorkspace> {
     const project = await requireLifecycleProject(actor, projectId, session, false, ["procurement", "super_admin"]);
     const req = await requirements(projectId, session);
+    const scope = await resolveLifecycleItemScope(projectId, scopeId, session);
+    const lines = scope ? await readScopeIssuedLines(scope, session) : null;
+    const itemIds = scope ? new Set(req.source.items.filter(item => matchesScopeIssuedLine(item, lines!)).map(item => item.id)) : null;
     const { state, revision } = await currentRevision(projectId, session);
     const contexts = await context(projectId, req, session);
     const blockers = await completionBlockers(projectId, req, revision, session, contexts.qualityAudits);
     const active = !!await ProcurementLifecycleStateModel.exists({ _id: projectId }).session(session);
     if (!active) blockers.push(block("LIFECYCLE_SETUP_REQUIRED", "Set up the procurement lifecycle before recording handover."));
     const changed = !!revision && revision.sourceDigest !== req.digest;
-    const rows = await ProcurementHandoverRevisionModel.find({ projectId }).sort({ version: -1 }).skip(page.offset).limit(page.limit).session(session).lean() as LifecycleRow[];
-    const total = await ProcurementHandoverRevisionModel.countDocuments({ projectId }).session(session);
+    // Every revision carries the full project snapshot. Membership in that snapshot
+    // does not establish which item was changed; legacy/unscoped history stays in the project view.
+    const filter = { projectId, ...(scope ? { scopeId: scope.id } : {}) };
+    const rows = await ProcurementHandoverRevisionModel.find(filter).sort({ version: -1 }).skip(page.offset).limit(page.limit).session(session).lean() as LifecycleRow[];
+    const total = await ProcurementHandoverRevisionModel.countDocuments(filter).session(session);
     const canWrite = actor.role === "procurement" && project.status !== "completed" && active && req.source.available && !req.blockers.length;
-    return { projectId, version: state?.version ?? 0, sourceDigest: req.digest, lifecycleSourceDigest: req.source.digest,
+    const result: HandoverWorkspace = { projectId, version: state?.version ?? 0, sourceDigest: req.digest, lifecycleSourceDigest: req.source.digest,
       evidenceEntityId: handoverEvidenceEntityId(projectId), serverNow: now().toISOString(),
       status: !req.source.available || req.blockers.length ? "unavailable" : changed ? "source_changed" : state?.status ?? "not_started",
       checks: req.checks, answers: revision?.answers ?? [], sourceChanges: changed ? sourceChanges(revision!, req) : [],
@@ -203,20 +229,40 @@ export function createProcurementHandoverService(deps: HandoverDependencies) {
       findings: await listLifecycleFindings(projectId, session), ...contexts,
       history: { items: rows.map((row): HandoverRevisionSummary => ({ id: String(row._id), version: row.version, status: row.status,
         sourceDigest: row.sourceDigest, action: row.action, actorId: row.actorId, at: new Date(row.occurredAt).toISOString(), reason: row.reason ?? null,
-        previousRevisionId: row.previousRevisionId ?? null })), total, ...page },
+        previousRevisionId: scope ? null : row.previousRevisionId ?? null })), total, ...page },
       auditHistory: (await lcHistory(projectId, session, handoverEvidenceEntityId(projectId))).items, blockers,
       allowedActions: !canWrite ? [] : changed ? ["reconcile"] : state?.status === "submitted" ? ["correct"] : ["save", "submit"] };
+    if (!scope) return result;
+    const checks = result.checks.filter(check => check.itemId && itemIds!.has(check.itemId));
+    const checkIds = new Set(checks.map(check => check.id));
+    const historicalItemIds = new Set(await readScopeAssignmentIds(scope, session, lines!));
+    const answers = result.answers.filter(answer => checkIds.has(answer.checkId));
+    // Project-wide audit actions/acknowledgement stay in the explicit project view.
+    return { ...result, scope, checks, answers,
+      sourceChanges: result.sourceChanges.filter(change => checkIds.has(change.entityId)),
+      findings: result.findings.filter(finding => finding.itemId && historicalItemIds.has(finding.itemId)),
+      ...(await context(projectId, req, session, scope)), auditHistory: await readScopedCommandHistory(projectId, handoverEvidenceEntityId(projectId), scope.id, session),
+      blockers: [ ...req.blockers.filter(blocker => !blocker.entityId || itemIds!.has(blocker.entityId) || blocker.entityId === scope.basketId),
+        ...(!active ? [block("LIFECYCLE_SETUP_REQUIRED", "Set up the project lifecycle before recording checks.")] : []),
+        ...(changed ? [block("HANDOVER_SOURCE_CHANGED", "Reconcile changed source in the project handover view.")] : []) ],
+      allowedActions: result.allowedActions.filter(action => action === "save") };
   }
 
   return {
     get: (actor: PublicUser, projectId: string, query: unknown = {}) => {
-      const { revisionId, ...page } = lcParse(lcPage.extend({ revisionId: lcId.optional() }), query);
+      const { revisionId, scopeId, ...page } = lcParse(lcPage.extend({ revisionId: lcId.optional(), scopeId: lcId.optional() }), query);
       return lcTransaction(async session => {
-        const result = await workspace(actor, projectId, session, page);
+        const result = await workspace(actor, projectId, session, page, scopeId);
         if (revisionId) {
-          const row = await ProcurementHandoverRevisionModel.findOne({ _id: revisionId, projectId }).session(session).lean() as LifecycleRow | null;
+          const row = await ProcurementHandoverRevisionModel.findOne({ _id: revisionId, projectId,
+            ...(result.scope ? { scopeId: result.scope.id } : {}) }).session(session).lean() as LifecycleRow | null;
           if (!row) lcMissing();
-          result.selectedRevision = { id: String(row._id), version: row.version, checks: row.checks, answers: row.answers, actorId: row.actorId, at: new Date(row.occurredAt).toISOString(), reason: row.reason ?? null };
+          const lines = result.scope ? await readScopeIssuedLines(result.scope, session) : null;
+          const ids = lines ? new Set((row.sourceSnapshot.items as LifecycleItem[]).filter(item => matchesScopeIssuedLine(item, lines)).map(item => item.id)) : null;
+          const checks = (row.checks as HandoverCheck[]).filter(check => !ids || check.itemId && ids.has(check.itemId));
+          if (ids && !checks.length) lcMissing();
+          const checkIds = new Set(checks.map(check => check.id));
+          result.selectedRevision = { id: String(row._id), version: row.version, checks, answers: (row.answers as HandoverAnswer[]).filter(answer => checkIds.has(answer.checkId)), actorId: row.actorId, at: new Date(row.occurredAt).toISOString(), reason: row.reason ?? null };
         }
         return result;
       });
@@ -225,6 +271,9 @@ export function createProcurementHandoverService(deps: HandoverDependencies) {
       const input = lcParse(handoverCommandSchema, value);
       return lcRunCommand(deps, actor, projectId, input, `handover.${input.action}`, ["procurement"], async session => {
         await requireLifecycleState(projectId, session);
+        const scope = await resolveLifecycleItemScope(projectId, input.scopeId, session, true);
+        if (scope && input.action !== "save") lcConflict("Manage project handover submission, reconciliation and correction from project-level controls.");
+        const scopeLines = scope ? await readScopeIssuedLines(scope, session) : null;
         const req = await requirements(projectId, session, true);
         if (req.digest !== input.sourceDigest) lcConflict("The handover checklist source changed. Refresh before recording this action.");
         if (req.blockers.length) lcConflict(req.blockers[0]!.message);
@@ -247,9 +296,17 @@ export function createProcurementHandoverService(deps: HandoverDependencies) {
           for (const answer of input.answers) {
             const check = req.checks.find(row => row.id === answer.checkId);
             if (!check) lcConflict("This answer does not belong to the current handover checklist.");
+            if (scopeLines && !req.source.items.some(item => item.id === check.itemId && matchesScopeIssuedLine(item, scopeLines))) lcMissing();
             const evidence = await assertLifecycleEvidence(projectId, handoverEvidenceEntityId(projectId), answer.evidenceIds, session, "handover");
-            const issues = handoverAnswerIssues(check, answer, evidence, false); if (issues.length) lcConflict(issues[0]);
             const prior = answers.find(row => row.checkId === check.id);
+            if (scope) {
+              // Preserve proof already attached to this exact check by an immutable revision.
+              // Unattributed uploads cannot be newly attached from an item-scoped screen.
+              const newIds = answer.evidenceIds.filter(id => !prior?.evidenceIds.includes(id));
+              await assertLifecycleEvidence(projectId, handoverEvidenceEntityId(projectId), newIds, session, "handover", { scopeId: scope.id });
+              if (evidence.some(row => row.scopeId && row.scopeId !== scope.id)) lcConflict("Evidence belongs to another Main Line.");
+            }
+            const issues = handoverAnswerIssues(check, answer, evidence, false); if (issues.length) lcConflict(issues[0]);
             let findingId = prior?.findingId ?? null;
             if (answer.answer === "fail") {
               if (prior?.answer === "fail" && prior.findingId) {
@@ -274,6 +331,7 @@ export function createProcurementHandoverService(deps: HandoverDependencies) {
         const revisionId = lcNewId("handover-revision"), handoverId = handoverEvidenceEntityId(projectId);
         const status = input.action === "submit" ? "submitted" : "draft";
         await ProcurementHandoverRevisionModel.create([{ _id: revisionId, handoverId, projectId, version,
+          ...(scope ? { scopeId: scope.id } : {}),
           sourceDigest: req.digest, lifecycleSourceDigest: req.source.digest, status, action: input.action,
           checks: req.checks, answers, sourceSnapshot: req.source, qualityAuditIds: contexts.qualityAudits.map(row => row.id), supplyReviewIds: contexts.supplyReviews.map(row => row.id),
           previousRevisionId: revision?._id ?? null, reason: "reason" in input ? input.reason : null, actorId: actor.id, occurredAt: at }], { session });
@@ -284,8 +342,8 @@ export function createProcurementHandoverService(deps: HandoverDependencies) {
           const updated = await ProcurementHandoverModel.updateOne({ _id: state._id, version: input.expectedVersion }, { $set: update }, { session, runValidators: true });
           if (updated.modifiedCount !== 1) lcConflict();
         }
-        return workspace(actor, projectId, session);
-      }, { entityId: handoverEvidenceEntityId(projectId), reason: "reason" in input ? input.reason : null });
+        return workspace(actor, projectId, session, undefined, input.scopeId);
+      }, { entityId: handoverEvidenceEntityId(projectId), reason: "reason" in input ? input.reason : null, ...(input.scopeId ? { requestScope: input.scopeId } : {}) });
     }
   };
 }

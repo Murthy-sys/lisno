@@ -155,7 +155,21 @@ describe("Procurement approved estimate mode groups", () => {
   });
 
   it("sends the exact existing whole-basket BOQ payload from an In-house subset", async () => {
-    const installed = install(); const user = userEvent.setup(); renderWorkspace();
+    const installed = install(); const user = userEvent.setup();
+    // These executable fixture lines have saved Default costs; PMC keeps its existing path.
+    for (const [key, rate] of [["living:standard", 8_000], ["living:special-vendor", 16_000], ["bedroom:in-house", 24_000]] as const) {
+      const line = installed.fixture.details[0]!.lines.find(item => item.sourceLineItemKey === key)!;
+      const decision = line.mode!.decision!;
+      const mode = decision.mode === "in_house" ? "in_house" : "sub_vendor";
+      line.biddingReference = { state: "ready", version: 1, mode, sourceKind: "configuration",
+        unitRatePaise: rate, totalPaise: rate, currency: "INR", quantity: "1", uomCode: "sq-ft",
+        provenance: { sourceLineItemKey: key, mainLineId: line.mainLineId!, revisionId: "revision-groups",
+          revisionDigest: "e".repeat(64), modeDecisionId: decision.id, modeDecisionVersion: decision.version,
+          configurationScope: "default", components: mode === "in_house"
+            ? [{ kind: "labour", baseRatePaise: 10_000 }, { kind: "material", baseRatePaise: 14_000 }]
+            : [{ kind: "unit", baseRatePaise: rate }] } };
+    }
+    renderWorkspace();
     await user.click((await openPop("In-house"))[0]!);
     await user.click(await screen.findByRole("checkbox", { name: /Synthetic vendor/ }));
     await user.click(screen.getByRole("button", { name: "Send bid invitations" }));

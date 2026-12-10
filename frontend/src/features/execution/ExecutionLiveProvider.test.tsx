@@ -59,7 +59,7 @@ describe("execution workspace live refresh", () => {
     expect(stream.signal.aborted).toBe(true);
   });
 
-  it("removes mounted Project Manager details and pending progress when the stream reports assignment denial", async () => {
+  it("removes mounted Project Manager details when the stream reports assignment denial", async () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     auth.user = { id: "manager-one", role: "site_manager" };
@@ -73,6 +73,8 @@ describe("execution workspace live refresh", () => {
         return revoked ? denied() : HttpResponse.json({ data: { id: "project-one", name: "Oak residence", clientName: "Oak client", location: "Pune", status: "planning", plannedStartAt: "", plannedEndAt: "", floors: [] } });
       }),
       http.get("/api/v1/projects/project-one/design-workflow", () => revoked ? denied() : HttpResponse.json({ data: { projectId: "project-one", projectName: "Oak residence", serverNow: "2026-10-13T09:00:00Z", estimateApprovalStatus: "awaiting_approval", floors: [], projectStages: [] } })),
+      http.get("/api/v1/projects/project-one/design-requirements", () => revoked ? denied() : HttpResponse.json({ data: { entries: [], blockers: [], canReadInternal: false } })),
+      http.get("/api/v1/projects/project-one/material-selections", () => revoked ? denied() : HttpResponse.json({ data: { items: [], canPrepare: false, readOnly: true } })),
       http.get("/api/v1/projects/project-one/execution", () => revoked ? denied() : HttpResponse.json({ data: executionPageFixture([]) }))
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } } });
@@ -80,7 +82,7 @@ describe("execution workspace live refresh", () => {
     render(<QueryClientProvider client={client}><MemoryRouter><ExecutionLiveProvider><ProjectExecutionPage projectId="project-one" /></ExecutionLiveProvider></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByRole("heading", { level: 1, name: "Oak residence" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Project details" })).toHaveTextContent("Oak client");
-    expect(await screen.findByText("Estimate approval is pending. Project progress is available for review.")).toBeVisible();
+    expect(screen.queryByText("Estimate approval is pending. Project progress is available for review.")).not.toBeInTheDocument();
     const readsBeforeRevocation = projectReads;
     const stream = vi.mocked(runExecutionStream).mock.calls.at(-1)![0];
     revoked = true;

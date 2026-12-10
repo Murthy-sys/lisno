@@ -1,3 +1,4 @@
+import type { ProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
 import { hasPermission } from "../domain/authorization.js";
 import { readCurrentMaterialVendorPrices } from "./material-vendor-pricing.service.js";
 import { readProjectMaterialDemand } from "./project-material-demand.service.js";
@@ -88,7 +89,8 @@ export async function preparedBaskets(projectId: string, session: ClientSession)
 }
 
 async function preparedBasketRead(projectId: string, session: ClientSession) {
-  const preparation = await buildProjectPurchaseOrderPreparation(projectId, session);
+  const biddingReferences = new Map<string, ProcurementBiddingBase>();
+  const preparation = await buildProjectPurchaseOrderPreparation(projectId, session, { biddingReferenceSink: biddingReferences });
   const approved = await ProjectPurchaseOrderModel.find({ projectId, approvedRevisionId: { $ne: null }, cancelledAt: null })
     .select({ approvedRevisionId: 1 }).session(session).lean();
   const revisions = await ProjectPurchaseOrderRevisionModel.find({ projectId,
@@ -123,7 +125,12 @@ async function preparedBasketRead(projectId: string, session: ClientSession) {
     return [procurementComponentTargetKey(basketId, subBasketId), { basketName,
       subBasketName: basketName && subBasket && String(subBasket.basketId) === basketId ? String(subBasket.name) : null }];
   }));
-  return { preparation, committedBySourceLine, baskets: projectProcurementBaskets(preparation, committedBySourceLine, componentTargetNames) };
+  const baskets = projectProcurementBaskets(preparation, committedBySourceLine, componentTargetNames);
+  for (const basket of baskets) for (const line of basket.lines) {
+    const reference = biddingReferences.get(line.sourceLineItemKey);
+    if (reference) line.biddingReference = reference;
+  }
+  return { preparation, committedBySourceLine, baskets };
 }
 
 const transaction = <T>(operation: (session: ClientSession) => Promise<T>) =>

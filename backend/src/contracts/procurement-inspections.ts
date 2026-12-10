@@ -1,6 +1,19 @@
-import type { LifecycleBlocker, LifecycleHistory, LifecycleItem } from "./procurement-lifecycle.js";
+import type { LifecycleBlocker, LifecycleHistory, LifecycleItem, LifecycleItemScope } from "./procurement-lifecycle.js";
 
 export interface ProcurementInspectionWindow { id: string; startsAt: string; endsAt: string; }
+export interface InspectionObligation {
+  state: "required" | "completed" | "unavailable";
+  reason: string | null;
+  completedAt: string | null;
+  reopenedAt: string | null;
+  verificationIds: string[];
+}
+export interface InspectionFollowupEvent {
+  id: string; action: "remind" | "escalate" | "reassign"; taskId: string;
+  actorId: string; actorName: string; at: string; reason: string | null;
+  recipientIds: string[]; previousOwnerId: string | null; ownerId: string;
+  dueDate: string; originalDueDate: string;
+}
 export interface ProcurementInspectionSlot extends ProcurementInspectionWindow {
   plannedAt: string; originalPlannedAt: string; visitId: string | null; late: boolean;
 }
@@ -15,6 +28,7 @@ export interface ProcurementInspectionFinding {
 export interface ProcurementInspectionVisit {
   id: string; projectId: string; planId: string | null; planVersion: number | null; slotId: string | null;
   taskId?: string | null;
+  scopeId?: string; scheduleId?: string; scope?: LifecycleItemScope; scopeArchived?: boolean;
   sourceDigest: string; inspectedAt: string; recordedAt: string; inspectorId: string; inspectorName: string;
   itemIds: string[]; items: LifecycleItem[]; notes: string; delayed: boolean;
   delayReason: string | null; responsibleParty: string | null; recoveryAction: string | null;
@@ -22,6 +36,7 @@ export interface ProcurementInspectionVisit {
   late: boolean; revision: number; correctionOf: string | null; correctionReason: string | null;
 }
 export interface ProcurementInspectionSchedule {
+  id?: string; scope?: LifecycleItemScope;
   version: number;
   intervalDays: 2 | 3;
   ownerId: string;
@@ -42,9 +57,15 @@ export interface ProcurementInspectionSchedule {
 }
 export interface ProcurementInspectionPage {
   projectId: string; serverNow: string; sourceDigest: string;
+  scope?: LifecycleItemScope;
   plan: ProcurementInspectionPlan | null; visits: ProcurementInspectionVisit[];
   total: number; limit: number; offset: number; completedCount: number; requiredCount: number;
   blockers: LifecycleBlocker[]; allowedActions: string[]; history: LifecycleHistory[];
   schedule?: ProcurementInspectionSchedule | null;
-  ownerChoices?: { id: string; name: string }[];
+  ownerChoices?: { id: string; name: string; role?: "site_manager" | "designer" }[];
+  followup?: {
+    obligation: InspectionObligation; setupRequired: boolean;
+    lastReminderAt: string | null; lastEscalatedAt: string | null;
+    history: InspectionFollowupEvent[];
+  };
 }

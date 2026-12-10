@@ -1,3 +1,4 @@
+import { ProcurementMainLineProvider } from "./ProcurementMainLineContext";
 import { MyPmcPayments } from "../pmc-payments/PmcPaymentsPanel";
 import { SidebarIcon } from "../../components/layout/SidebarIcon";
 import "./procurementProjectPage.css";
@@ -104,7 +105,7 @@ export function ProcurementProjectPage() {
         />
       ) : null}
       {visibleProject ? <DesignSignoffNotice projectId={projectId} view={visibleProject.designSignoff} /> : null}
-      {canRead && !accessRevoked && (visibleProject || details.project) ? <BiddingInductionProvider key={`${actor}:${projectId}`}><LifecycleWorkspace projectId={projectId} actorId={auth.user?.id ?? ""}
+      {canRead && !accessRevoked && (visibleProject || details.project) ? <BiddingInductionProvider key={`${actor}:${projectId}`}><ProcurementMainLineProvider projectId={projectId} actorId={auth.user?.id ?? ""}><LifecycleWorkspace projectId={projectId} actorId={auth.user?.id ?? ""}
         disabled={projectSourceStale || !designSignoffAllowed(visibleProject?.designSignoff, projectId)}
         pmcPayments={<MyPmcPayments audience="procurement" projectId={projectId} />}
         scheduleDisabled={Boolean(integrityError) || details.query.isError}
@@ -119,7 +120,7 @@ export function ProcurementProjectPage() {
       {canRead && !accessRevoked && visibleProject ? <ProcurementBasketWorkspace key={`basket-workspace-${projectId}`}
         projectId={projectId} projectName={visibleProject.projectName} projectSourceStale={projectSourceStale || !designSignoffAllowed(visibleProject.designSignoff, projectId)} issueReadiness={visibleProject.issueReadiness}
         currentEstimate={project && query.isSuccess && !integrityError ? { estimateId: project.estimateId, estimateVersion: project.estimateVersion } : undefined} /> : null}
-      </LifecycleWorkspace></BiddingInductionProvider> : null}
+      </LifecycleWorkspace></ProcurementMainLineProvider></BiddingInductionProvider> : null}
     </section>
   );
 }

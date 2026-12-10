@@ -26,6 +26,19 @@ function componentSchemas(): Record<string, OpenApiObject> {
 }
 
 describe("OpenAPI and Swagger UI", () => {
+  it("documents item scope for operational reads and exact inspection evidence without changing payment scope", () => {
+    const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;
+    for (const path of ["/procurement/projects/{projectId}/lifecycle/inspections", "/pm/projects/{projectId}/procurement-lifecycle/inspections",
+      "/procurement/projects/{projectId}/lifecycle/reviews/{roundId}"]) {
+      expect(paths[path]!.get!.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: "scopeId", in: "query" })]));
+    }
+    expect(paths["/procurement/projects/{projectId}/lifecycle/payments"]!.get!.parameters)
+      .not.toEqual(expect.arrayContaining([expect.objectContaining({ name: "scopeId" })]));
+    const schemas = componentSchemas();
+    expect(schemas.ProcurementInspectionScheduleCommand).toHaveProperty("properties.scopeId");
+    expect(schemas.ProcurementLifecycleEvidenceUpload).toHaveProperty("properties.scheduleId");
+    expect(schemas.ProcurementLifecycleEvidenceUpload).toHaveProperty("properties.taskId");
+  });
   it("documents the Procurement dashboard and inspection schedule", () => {
     const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;
     const schemas = componentSchemas();
@@ -727,6 +740,21 @@ describe("OpenAPI and Swagger UI", () => {
       .toBe("#/components/schemas/ProcurementBasketBaseRateSaved");
     expect(schemas.ProcurementBasketBaseRateSave!.required).toContain("expectedPreparationDigest");
     expect(schemas.ProcurementBasketBaseRateSave).toHaveProperty("properties.baseRatePaise.nullable", true);
+  });
+  it("documents common bidding references with a private provenance boundary", () => {
+    const schemas = componentSchemas();
+    expect(schemas.ProcurementBiddingBasePublic!.additionalProperties).toBe(false);
+    expect(Object.keys(schemas.ProcurementBiddingBasePublic!.properties)).toEqual([
+      "version", "mode", "unitRatePaise", "totalPaise", "currency", "quantity", "uomCode"
+    ]);
+    expect(schemas.ProcurementBiddingBaseReady!.properties).toHaveProperty("provenance");
+    const provenance = schemas.ProcurementBiddingBaseReady!.properties.provenance;
+    expect(provenance.properties.configurationScope.enum).toEqual(["default"]);
+    expect(provenance.required).not.toContain("configurationScope");
+    expect(schemas.ProcurementBasketPublicBoq!.properties.lines.items.properties.biddingReference.$ref)
+      .toBe("#/components/schemas/ProcurementBiddingBasePublic");
+    expect(schemas.ProcurementBasketPublicBoq!.properties.lines.items.required).not.toContain("biddingReference");
+    expect(schemas.ProcurementBasketBoqLineInput!.properties).not.toHaveProperty("biddingReference");
   });
   it("documents terms-free BOQ invitations, manual WhatsApp sharing, and optional award line terms", () => {
     const schemas = componentSchemas();

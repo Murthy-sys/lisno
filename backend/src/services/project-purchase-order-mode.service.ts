@@ -1,3 +1,5 @@
+import type { ProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
+import { createProcurementBiddingBase, unavailableBiddingBase } from "../domain/procurement-bidding-base.js";
 import { readInHouseComponents, selectedInHouseComponents } from "../domain/ai-estimator-knowledge-in-house-components.js";
 import { procurementInHouseVisibility, projectProcurementModeDecision, projectProcurementModePreview } from "../domain/procurement-in-house-visibility.js";
 import { readInHouseUsagePolicy } from "../domain/in-house-usage-policy.js";
@@ -222,6 +224,7 @@ export async function resolvePurchaseOrderModes(
   session: ClientSession,
   options: { at?: Date; children?: readonly PurchaseOrderModeChildReference[]; proposals?: ReadonlyMap<string, PurchaseOrderModeProposal>;
     standardSuggestionSink?: Map<string, PurchaseOrderModeStandardSuggestion>;
+    biddingReferenceSink?: Map<string, ProcurementBiddingBase>;
     currentMainLineNameSink?: Map<string, string>;
     projectRates?: ReadonlyMap<string, ProcurementBasketProjectRate> } = {}
 ): Promise<Map<string, PurchaseOrderModeResolution>> {
@@ -292,6 +295,8 @@ export async function resolvePurchaseOrderModes(
     const selected = proposal ?? decision;
     const executionPolicy = resolveProcurementExecutionPolicy(line);
     const custom = line.customizationType === "custom";
+    if (executionPolicy.intent === "execution") options.biddingReferenceSink?.set(line.key,
+      unavailableBiddingBase("BIDDING_MODE_REQUIRED", "Confirm a valid saved Non-PMC execution mode and complete base costs before bidding."));
     const designerCost = custom ? designerCosts.get(line.key) ?? null : undefined;
     const unavailable = (code: string, message: string, revision: PurchaseOrderModeResolution["revision"] = null): PurchaseOrderModeResolution => ({
       executionPolicy,
@@ -409,6 +414,63 @@ export async function resolvePurchaseOrderModes(
       uom, mode: selected?.mode ?? null,
       quantity: approvedQuantity, discountBps: selected?.discountBps ?? 0,
       markupBasis: selected?.markupBasis ?? "starting" });
+    // A dedicated read projection keeps shared Configuration pricing separate from project-only overrides.
+    const publishBiddingReference = async (ready: boolean) => {
+      if (!options.biddingReferenceSink || executionPolicy.intent !== "execution" || !ready || proposal ||
+        !decision || (decision.mode !== "sub_vendor" && decision.mode !== "in_house")) return;
+      const fail = (code: string, message: string) => options.biddingReferenceSink!.set(line.key, unavailableBiddingBase(code, message));
+      if (!custom && projectKnowledgeModeTierSection(advancedSection, "default").applicability !== "configured") {
+        fail("BIDDING_DEFAULT_UNAVAILABLE", "Configure the Default base costs for this Main Line before bidding.");
+        return;
+      }
+      const biddingAdvanced = custom ? advanced : knowledgeModeTierPayload(sectionPayload(advancedSection), "default");
+      const biddingComponents = readInHouseComponents(biddingAdvanced);
+      const biddingUsage = readInHouseUsagePolicy(biddingAdvanced);
+      let biddingComponentIds = selectedInHouseComponentIds;
+      let biddingReferencesAvailable = unavailableComponentIds.size === 0;
+      if (!custom && decision.mode === "in_house") {
+        if (biddingUsage.state === "invalid") {
+          fail("BIDDING_DEFAULT_COMPONENTS_UNAVAILABLE", "The Default In-house component configuration is invalid.");
+          return;
+        }
+        biddingComponentIds = selectedInHouseComponentIds?.length ? selectedInHouseComponentIds
+          : biddingUsage.state === "ready" && biddingUsage.usage === "execution" ? biddingUsage.componentIds : undefined;
+        const selectedDefault = biddingComponents === undefined ? [] : selectedInHouseComponents(biddingComponents, biddingComponentIds);
+        const incompatibleScope = selectedDefault?.some(component => {
+          const original = selectedComponents.find(candidate => candidate.id === component.id);
+          return original && (original.basketId !== component.basketId || original.subBasketId !== component.subBasketId);
+        });
+        if (selectedDefault === null || biddingComponents === undefined && biddingComponentIds?.length || incompatibleScope) {
+          fail("BIDDING_DEFAULT_COMPONENTS_UNAVAILABLE", "The selected In-house scope has no matching Default component base costs.");
+          return;
+        }
+        biddingReferencesAvailable = (await lockInHouseComponentReferences(selectedDefault, session)).size === 0;
+      }
+      const baseAnalysis = analyzePurchaseOrderModeSettings({ advanced: biddingAdvanced, quantityMargin,
+        selectedInHouseComponentIds: biddingComponentIds, designerCost,
+        inHouseComponentReferencesAvailable: biddingReferencesAvailable,
+        subVendorBaseRateOverridePaise: null, uom, mode: decision.mode, quantity: approvedQuantity,
+        discountBps: 0, markupBasis: "starting" });
+      if (!baseAnalysis.preview || baseAnalysis.issues.length) {
+        fail("BIDDING_BASE_UNAVAILABLE", "The saved bidding base costs are incomplete or unavailable for the selected mode.");
+        return;
+      }
+      const reference = createProcurementBiddingBase({ mode: decision.mode,
+        sourceKind: custom ? "designer_approved_base" : "configuration", quantity: approvedQuantity,
+        quantityScale: uom.decimalScale, uomCode: uom.code,
+        provenance: { sourceLineItemKey: line.key, mainLineId: line.mainLineId!, revisionId: revision.id,
+          revisionDigest: computedDigest, modeDecisionId: decision.id, modeDecisionVersion: decision.version,
+          ...(!custom ? { configurationScope: "default" as const } : {}),
+          ...(custom && line.customCostApproval ? { designerDecisionId: line.customCostApproval.decisionId } : {}),
+          components: baseAnalysis.preview.settings.scopes.map(scope => ({
+            ...(scope.componentId ? { componentId: scope.componentId } : {}),
+            kind: scope.scope === "in_house_labor" ? "labour" : scope.scope === "in_house_material" ? "material" : "unit",
+            baseRatePaise: scope.baseRatePaise })) }
+      });
+      if (reference.state === "ready" && decision.mode === "in_house" && procurementInHouseVisibility(biddingAdvanced).inHouseComponentVisibility === "hidden")
+        reference.provenance = { ...reference.provenance, components: [], breakdownVisibility: "hidden" };
+      options.biddingReferenceSink.set(line.key, reference);
+    };
     analysis.options = analysis.options.filter(option => procurementModeMatchesPolicy(executionPolicy, option.key));
     analysis.availability = analysis.availability.filter(option => procurementModeMatchesPolicy(executionPolicy, option.key));
     const standardSuggestion: PurchaseOrderModeStandardSuggestion | null = options.standardSuggestionSink &&
@@ -463,6 +525,7 @@ export async function resolvePurchaseOrderModes(
       // A proposal can be calculated for review, but only a saved basis makes the
       // project decision orderable. The save transaction creates that basis.
       const recoveredDecisionReady = !proposal && basisMatches;
+      await publishBiddingReference(recoveredDecisionReady);
       result.set(line.key, { executionPolicy, ...componentVisibility, state: recoveredDecisionReady ? "ready" : "unavailable",
         options: recoveredDecisionReady ? analysis.options : [],
         availability: recoveredDecisionReady ? analysis.availability : unavailableModeAvailability(mismatchIssue.code, mismatchIssue.message),
@@ -476,6 +539,7 @@ export async function resolvePurchaseOrderModes(
     const state: PurchaseOrderModeResolution["state"] = !custom && decision?.exceptionReason && analysis.options.length === 0 ? "exception"
       : issues.length || analysis.options.length === 0 ? "unavailable"
         : selected?.mode && analysis.preview ? "ready" : "selection_required";
+    await publishBiddingReference(state === "ready");
     result.set(line.key, { executionPolicy, ...componentVisibility, state, options: analysis.options, availability: analysis.availability, decision,
       preview: issues.length ? null : analysis.preview, issues, revision, uom, priceReferences: childRefs });
   }

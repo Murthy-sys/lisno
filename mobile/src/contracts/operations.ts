@@ -16,6 +16,15 @@ export interface ProtectedOperation extends ProtectedOperationPermission {
 }
 
 const PROTECTED_OPERATION_PERMISSIONS = [
+  {"operation":"GET /inspector/inspection-tasks","permission":"inspection.tasks.read"},
+  {"operation":"GET /inspector/projects/:projectId/procurement-lifecycle","permission":"inspection.tasks.read"},
+  {"operation":"GET /inspector/projects/:projectId/procurement-lifecycle/inspections","permission":"inspection.tasks.read"},
+  {"operation":"POST /inspector/projects/:projectId/procurement-lifecycle/inspections","permission":"inspection.tasks.record"},
+  {"operation":"POST /inspector/projects/:projectId/procurement-lifecycle/evidence","permission":"inspection.tasks.record"},
+  {"operation":"GET /inspector/projects/:projectId/procurement-lifecycle/evidence/:evidenceId","permission":"inspection.tasks.read"},
+  {"operation":"POST /procurement/projects/:projectId/lifecycle/inspection-schedule/remind","permission":"procurement.lifecycle.inspect"},
+  {"operation":"POST /procurement/projects/:projectId/lifecycle/inspection-schedule/escalate","permission":"procurement.lifecycle.inspect"},
+  {"operation":"POST /procurement/projects/:projectId/lifecycle/inspection-schedule/reassign","permission":"procurement.lifecycle.inspect"},
   {"operation":"GET /estimates/:estimateId/custom-costing","permission":"estimation.custom_costing.read"},
   {"operation":"GET /estimates/:estimateId/custom-costing/designer-suggestions","permission":"estimation.custom_costing.manage"},
   {"operation":"POST /estimates/:estimateId/custom-costing/requests","permission":"estimation.custom_costing.manage"},
@@ -608,6 +617,16 @@ const PROTECTED_OPERATION_PERMISSIONS = [
 ] as const satisfies readonly ProtectedOperationPermission[];
 
 const SUPER_ADMIN_BEHAVIORS = [
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+  "deny_personal",
+
   "global_read",
   "global_read",
   "admin_override",

@@ -1,3 +1,4 @@
+import { AssignedInspectionPage } from "../features/inspections/AssignedInspectionPage";
 import { ProcurementLifecycleOversightPage } from "../features/admin/ProcurementLifecycleOversightPage";
 import { ProjectManagerEstimationsPage } from "../features/project-manager/ProjectManagerEstimationsPage";
 import { ProjectManagerDashboard, ProjectManagerProjectPage } from "../features/project-manager/ProjectManagerWorkspace";
@@ -74,6 +75,8 @@ import { ProcurementRequestsPage } from "../features/procurement/ProcurementRequ
 import { ProcurementVendorDirectory } from "../features/procurement/ProcurementVendorDirectory";
 import { SuperAdminPurchaseOrdersPage } from "../features/procurement/SuperAdminPurchaseOrdersPage";
 import { ExecutionPortfolioPage, ProjectExecutionPage } from "../features/execution/ExecutionWorkspace";
+import { VendorProjectsPage } from "../features/vendor/VendorProjectsPage";
+import { VendorProjectDetailPage } from "../features/vendor/VendorProjectDetailPage";
 import { VendorWorkPage } from "../features/vendor/VendorWorkPage";
 import { VendorKpiStaffPage } from "../features/procurement/VendorKpiStaffPage";
 import { VendorKpiPublicPage } from "../features/procurement/VendorKpiPublicPage";
@@ -440,10 +443,14 @@ export function AppRoutes() {
         <Route path="/admin/project-completion" element={registeredElement("/admin/project-completion", <ProjectCompletionPage />)} />
         <Route path="/project-manager/leaderboard" element={registeredElement("/project-manager/leaderboard", <ProjectManagerLeaderboard />)} />
         <Route path="/project-manager/bonus" element={registeredElement("/project-manager/bonus", <ProjectManagerBonus />)} />
+        <Route path="/inspections" element={registeredElement("/inspections", <AssignedInspectionPage />)} />
+        <Route path="/projects/:projectId/inspections" element={registeredElement("/projects/:projectId/inspections", <AssignedInspectionPage />)} />
         <Route path="/execution" element={registeredElement("/execution", <ExecutionPortfolioRoute />)} />
         <Route path="/projects/:projectId/estimations" element={registeredElement("/projects/:projectId/estimations", <ProjectManagerEstimationsPage />)} />
         <Route path="/projects/:projectId/execution" element={registeredElement("/projects/:projectId/execution", <ProjectExecutionRoute />)} />
         <Route path="/vendor" element={registeredElement("/vendor", <VendorWorkPage />)} />
+        <Route path="/vendor/projects" element={registeredElement("/vendor/projects", <VendorProjectsPage />)} />
+        <Route path="/vendor/projects/:projectId" element={registeredElement("/vendor/projects/:projectId", <VendorProjectDetailPage />)} />
         <Route path="/procurement" element={registeredElement("/procurement", <ProcurementWorkspace />)} />
         <Route path="/work-order-approvals" element={registeredElement("/work-order-approvals", <ProcurementBasketApprovalQueue />)} />
         <Route path="/procurement/vendors" element={registeredElement("/procurement/vendors", <VendorDirectoryRoute />)} />

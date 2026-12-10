@@ -59,6 +59,14 @@ function navigationAuthorization(role: Role) {
 }
 
 describe("role navigation", () => {
+  it("adds vendor All Projects alongside My work without exposing it to other roles", () => {
+    const permissions = ["procurement.vendor_work.read"] as const;
+    const items = navigationForAuthorization("vendor", authorizationFor("vendor", [...permissions]));
+    expect(items.map(item => [item.label, "to" in item ? item.to : ""])).toEqual([["My work", "/vendor"], ["All Projects", "/vendor/projects"]]);
+    expect(navigationForAuthorization("vendor", authorizationFor("vendor", [])).some(item => item.label === "All Projects")).toBe(false);
+    expect(navigationForAuthorization("procurement", authorizationFor("procurement", [...permissions])).some(item => "to" in item && item.to === "/vendor/projects")).toBe(false);
+  });
+
   it.each(ROLE_CODES)("limits Cost approval history navigation to a permitted Designer: %s", role => {
     const permitted = navigationForAuthorization(role, authorizationFor(role, ["design.custom_costing.read"]));
     expect(permitted.some(item => item.label === "Cost approval history")).toBe(role === "designer");

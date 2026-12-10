@@ -1,7 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose";
 import { createHash } from "node:crypto";
 import type { VendorPaymentCheck, VendorPaymentChecksPage } from "../contracts/vendor-payment-checks.js";
-import { acknowledgeVendorPaymentInput, vendorPaymentChecksQuery } from "../domain/vendor-payment-checks.js";
+import { acknowledgeVendorPaymentInput, vendorPaymentChecksQuery, summarizeVendorPaymentChecks, matchesVendorPaymentSearch } from "../domain/vendor-payment-checks.js";
 import { lcDigest, lcParse } from "../domain/procurement-lifecycle.js";
 import { ApiError } from "../middleware/errors.js";
 import { ProcurementPaymentAccountModel } from "../models/ProcurementPaymentAccount.js";
@@ -106,11 +106,13 @@ export function createVendorPaymentChecksService(deps: { storage: FileStorage; a
         }
         const payments = await ProcurementPaymentTransactionModel.find({ vendorId: actor.vendorId }).session(session).lean() as Row[];
         for (const payment of payments) { const row = await lisnoRow(actor, payment, session); if (row) rows.push(row); }
+        const summary = summarizeVendorPaymentChecks(rows);
         // Apply filtering and one deterministic ordering before slicing either source.
         const matching = rows.filter(row => page.status === "all" || page.status === "pending" && row.canAcknowledge
           || page.status === "acknowledged" && row.acknowledgedAt !== null)
+          .filter(row => matchesVendorPaymentSearch(row, page.search))
           .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt) || a.source.localeCompare(b.source) || a.id.localeCompare(b.id));
-        return { items: matching.slice(page.offset, page.offset + page.limit), total: matching.length, limit: page.limit, offset: page.offset };
+        return { items: matching.slice(page.offset, page.offset + page.limit), total: matching.length, limit: page.limit, offset: page.offset, summary };
       });
     },
     async acknowledge(actor: PublicUser, transactionId: string, value: unknown): Promise<VendorPaymentCheck> {

@@ -75,7 +75,7 @@ const basketLineFields = { sourceLineItemKey: id, roomId: { ...id, nullable: tru
   projectRate: object({ version: { type: "integer", minimum: 0 }, overridePaise: { ...paise, nullable: true } }),
   mode: { ...ref("ProjectPurchaseOrderModeResolution"), nullable: true },
   standardCost: { ...standardLineCost, nullable: true } };
-const basketLine = object({ ...basketLineFields, customizationType: { type: "string", enum: ["custom"] },
+const basketLine = object({ ...basketLineFields, biddingReference: ref("ProcurementBiddingBase"), customizationType: { type: "string", enum: ["custom"] },
   materialDemand: ref("MaterialDemandProjection"),
   materialVendorPrices: { type: "array", items: ref("MaterialVendorPrice") },
   materialVendorPriceIssue: { type: "string" } },
@@ -105,7 +105,23 @@ const materialQualityFields = {
 const requiredMaterialFields = Object.keys(materialRequirementFields);
 const materialSnapshotList = { type: "array", items: ref("MaterialDemandSnapshot") };
 
+const biddingBasePublicFields = { version: { type: "integer", enum: [1] },
+  mode: { type: "string", enum: ["sub_vendor", "in_house"] }, unitRatePaise: paise, totalPaise: paise,
+  currency: { type: "string", enum: ["INR"] }, quantity: { type: "string" }, uomCode: { type: "string" } };
+
 export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
+  ProcurementBiddingBasePublic: object(biddingBasePublicFields),
+  ProcurementBiddingBaseReady: object({ ...biddingBasePublicFields, state: { type: "string", enum: ["ready"] },
+    sourceKind: { type: "string", enum: ["configuration", "designer_approved_base"] },
+    provenance: object({ sourceLineItemKey: id, mainLineId: id, revisionId: id, revisionDigest: digest,
+      modeDecisionId: id, modeDecisionVersion: version, designerDecisionId: id,
+      configurationScope: { type: "string", enum: ["default"] },
+      breakdownVisibility: { type: "string", enum: ["visible", "hidden"] },
+      components: { type: "array", items: object({ componentId: id, kind: { type: "string", enum: ["labour", "material", "unit"] },
+        baseRatePaise: paise }, ["kind", "baseRatePaise"]) } },
+      ["sourceLineItemKey", "mainLineId", "revisionId", "revisionDigest", "modeDecisionId", "modeDecisionVersion", "components"]) }),
+  ProcurementBiddingBase: { oneOf: [ref("ProcurementBiddingBaseReady"),
+    object({ state: { type: "string", enum: ["unavailable"] }, code: { type: "string" }, message: { type: "string" } })] },
   VendorMaterialRequirement: object({ ...materialRequirementFields, ...materialRequirementDetails, quoteKey: digest }, requiredMaterialFields),
   MaterialDemandSnapshot: object({ ...materialRequirementFields, ...materialRequirementDetails, materialItemId: id, revisionId: id,
     specificationDefinitionId: { ...id, nullable: true }, approvedWorkQuantity: { type: "string" },
@@ -210,7 +226,7 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       preparationDigest: digest, vendorScopeCurrent: { type: "boolean", nullable: true },
       boqRevisionId: { ...id, nullable: true }, boqDigest: { ...digest, nullable: true },
       lines: { type: "array", items: { type: "object", additionalProperties: true, properties: {
-        materialRequirements: materialSnapshotList
+        materialRequirements: materialSnapshotList, biddingReference: ref("ProcurementBiddingBaseReady")
       } } },
       invitations: { type: "array", items: { type: "object", additionalProperties: true } },
       bidCount: { type: "integer", minimum: 0 }, awardId: { ...id, nullable: true } } },
@@ -236,6 +252,7 @@ export const PROCUREMENT_BASKET_TENDER_SCHEMAS = {
       uomCode: { type: "string" }, approvedQuantity: { type: "string" },
       approvedUnit: { type: "string", nullable: true },
       approvedQuoteAmountPaise: { ...paise, nullable: true },
+      biddingReference: ref("ProcurementBiddingBasePublic"),
       scopeType: { type: "string" }, targetDate: date,
       deliveryLocation: { type: "string" }, materialRequirements: { type: "array", items: ref("VendorMaterialRequirement") } }, ["id", "description", "quantityMilliUnits", "uomCode",
       "approvedQuantity", "approvedUnit", "approvedQuoteAmountPaise"]) } }),

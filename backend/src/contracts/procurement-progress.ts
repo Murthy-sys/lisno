@@ -1,4 +1,4 @@
-import type { LifecycleBlocker, LifecycleHistory, LifecycleItem } from "./procurement-lifecycle.js";
+import type { LifecycleBlocker, LifecycleHistory, LifecycleItem, LifecycleItemScope } from "./procurement-lifecycle.js";
 
 export type ProcurementReviewStatus = "open" | "paused" | "submitted" | "missed";
 export type ProcurementCheckStatus = "not_started" | "in_progress" | "blocked" | "completed";
@@ -27,6 +27,7 @@ export interface ProcurementReviewMember {
   canCheck: boolean; blockingItemIds: string[];
 }
 export interface ProcurementReviewRound {
+  scope?: LifecycleItemScope;
   id: string; projectId: string; sequence: number; version: number;
   status: ProcurementReviewStatus; sourceDigest: string; currentSourceDigest: string;
   sourceChanged: boolean; opensAt: string; originalDueAt: string; effectiveDueAt: string;
@@ -36,6 +37,7 @@ export interface ProcurementReviewRound {
   blockers: LifecycleBlocker[]; allowedActions: string[];
 }
 export interface ProcurementReviewPage {
+  scope?: LifecycleItemScope;
   projectId: string; serverNow: string; sourceDigest: string;
   current: ProcurementReviewRound | null; items: ProcurementReviewRound[];
   total: number; limit: number; offset: number; blockers: LifecycleBlocker[];

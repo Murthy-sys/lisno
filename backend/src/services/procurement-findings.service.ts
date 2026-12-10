@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose";
 import type { LifecycleItem } from "../contracts/procurement-lifecycle.js";
 import type { ProcurementFinding } from "../contracts/procurement-handover.js";
 import { findingReportSchema } from "../domain/procurement-handover.js";
-import { lcConflict, lcDigest, lcParse } from "../domain/procurement-lifecycle.js";
+import { lcConflict, lcDigest, lcMissing, lcParse } from "../domain/procurement-lifecycle.js";
 import { ProcurementFindingModel } from "../models/ProcurementFinding.js";
 import { ProjectSnagModel } from "../models/ProjectSnag.js";
 import type { PublicUser } from "./auth.service.js";
@@ -11,6 +11,9 @@ import { assertLifecycleSource, readLifecycleSource } from "./procurement-lifecy
 import { lcRunCommand, type LifecycleDependencies } from "./procurement-lifecycle/transaction.js";
 import type { LifecycleRow } from "./procurement-lifecycle/access.js";
 
+import { resolveLifecycleItemScope } from "./procurement-lifecycle/item-scope.js";
+import { readScopeIssuedLines, matchesScopeIssuedLine } from "./procurement-lifecycle/item-scope-issued.js";
+
 export interface CreateLifecycleFindingInput {
   actor: PublicUser; projectId: string; findingId: string; sourceItem: LifecycleItem | null;
   title: string; note: string; ownerId: string; dueAt: string; evidenceIds: string[];
@@ -18,7 +21,7 @@ export interface CreateLifecycleFindingInput {
 }
 export type CreateLifecycleFinding = (input: CreateLifecycleFindingInput, session: ClientSession) => Promise<{ snagId: string }>;
 export interface FindingsDependencies extends LifecycleDependencies { createFindingInSession: CreateLifecycleFinding; }
-export interface RecordLifecycleFindingInput extends CreateLifecycleFindingInput { sourceDigest: string; evidenceEntityId?: string; }
+export interface RecordLifecycleFindingInput extends CreateLifecycleFindingInput { sourceDigest: string; evidenceEntityId?: string; evidenceScopeId?: string; }
 
 /** One immutable origin record points to the existing snag workflow. No resolution state is copied here. */
 export async function recordLifecycleFindingInSession(deps: FindingsDependencies, input: RecordLifecycleFindingInput, session: ClientSession): Promise<string> {
@@ -32,7 +35,8 @@ export async function recordLifecycleFindingInSession(deps: FindingsDependencies
     return String(existing._id);
   }
   await assertLifecycleEvidence(input.projectId, input.evidenceEntityId ?? input.origin.entityId, input.evidenceIds, session,
-    input.origin.kind === "inspection" || input.origin.kind === "material_verification" ? input.origin.kind : "handover");
+    input.origin.kind === "inspection" || input.origin.kind === "material_verification" ? input.origin.kind : "handover",
+    input.evidenceScopeId ? { scopeId: input.evidenceScopeId } : undefined);
   const result = await deps.createFindingInSession(input, session);
   const snag = await ProjectSnagModel.findOne({ _id: result.snagId, projectId: input.projectId, procurementFindingId: input.findingId }).session(session).lean();
   if (!snag) lcConflict("The corrective action could not be linked to its canonical snag.");
@@ -67,10 +71,12 @@ export function createProcurementFindingsService(deps: FindingsDependencies) {
         assertLifecycleSource(source, input.sourceDigest);
         const item = input.itemId ? source.items.find(row => row.id === input.itemId) : null;
         if (input.itemId && !item) lcConflict("Choose an appointed item from this project.");
+        const scope = await resolveLifecycleItemScope(projectId, input.scopeId, session, true);
+        if (scope && (!item || !matchesScopeIssuedLine(item, await readScopeIssuedLines(scope, session)))) lcMissing();
         await recordLifecycleFindingInSession(deps, { ...input, actor, projectId, findingId: input.recordId,
-          sourceItem: item ?? null, origin: { kind: "urgent", entityId: input.recordId } }, session);
+          sourceItem: item ?? null, ...(scope ? { evidenceScopeId: scope.id } : {}), origin: { kind: "urgent", entityId: input.recordId } }, session);
         return (await listLifecycleFindings(projectId, session)).find(row => row.id === input.recordId)!;
-      }, { entityId: input.recordId, reason: input.note });
+      }, { entityId: input.recordId, reason: input.note, ...(input.scopeId ? { requestScope: input.scopeId } : {}) });
     }
   };
 }

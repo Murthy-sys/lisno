@@ -16,9 +16,27 @@ const issuedMaterialCheck = {
   eligibleRoles: { type: "array", items: verificationRole, uniqueItems: true }
 };
 export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
+  AssignedInspectionTasks: { type: "array", items: { type: "object", additionalProperties: true,
+    required: ["id", "projectId", "kind", "inspection"], properties: { id, projectId: id,
+      kind: { type: "string", enum: ["scheduled_inspection"] }, inspection: { type: "object", additionalProperties: true,
+        required: ["dueDate", "originalDueDate"], properties: { scopeId: id, scheduleId: id,
+          dueDate: { type: "string", format: "date" }, originalDueDate: { type: "string", format: "date" } } } } } },
+  AssignedInspectionEvidenceUpload: { type: "object", additionalProperties: false,
+    required: ["entityId", "purpose", "scopeId", "scheduleId", "taskId"],
+    properties: { entityId:id, purpose:{type:"string",enum:["inspection"]}, scopeId:id, scheduleId:id, taskId:id,
+      mediaFiles:{type:"array",maxItems:12,items:{type:"string",format:"binary"}}, file:{type:"string",format:"binary"} } },
+  ProcurementInspectionFollowupCommand: { type: "object", additionalProperties: false,
+    required: ["expectedVersion", "sourceDigest", "idempotencyKey", "scopeId", "taskId"],
+    properties: { ...envelope, scopeId: id, taskId: id, reason: {type:"string",minLength:1,maxLength:2000}, ownerId:id },
+    description: "Escalation and reassignment require reason; reassignment also requires ownerId. Runtime per-action validation is authoritative." },
+
+  ProcurementLifecycleItemScope: { type: "object", additionalProperties: false,
+    required: ["id", "projectId", "estimateId", "estimateVersion", "estimateReviewRoundId", "sourceLineItemKey", "mainLineId", "basketId", "itemName", "roomId", "roomName"],
+    properties: { id, projectId: id, estimateId: id, estimateVersion: version, estimateReviewRoundId: { ...id, nullable: true },
+      sourceLineItemKey: id, mainLineId: { ...id, nullable: true }, basketId: id, itemName: { type: "string" }, roomId: { ...id, nullable: true }, roomName: { type: "string" } } },
   MaterialVerificationCommand: { type: "object", additionalProperties: false,
     required: ["expectedVersion", "sourceDigest", "idempotencyKey", "performedAt", "result", "remarks", "evidenceIds"],
-    properties: { ...envelope, performedAt: dateTime, result: { type: "string", enum: ["pass", "fail"] },
+    properties: { ...envelope, scopeId: id, performedAt: dateTime, result: { type: "string", enum: ["pass", "fail"] },
       remarks: { type: "string" }, evidenceIds: { type: "array", items: id }, correctionReason: { type: "string" },
       finding: { type: "object", required: ["ownerId", "dueAt"], additionalProperties: false, properties: { ownerId: id, dueAt: dateTime } } } },
   MaterialVerificationResult: { type: "object", additionalProperties: false,
@@ -30,7 +48,7 @@ export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
       deliveryRecordedAt: nullableDateTime, late: { type: "boolean" }, correctionOf: { ...id, nullable: true },
       correctionReason: { type: "string", nullable: true }, findingId: { ...id, nullable: true } } },
   MaterialVerificationPage: { type: "object", additionalProperties: false, required: ["projectId", "sourceDigest", "total", "limit", "offset", "items", "findingOwners"],
-    properties: { projectId: id, sourceDigest: digest, total: version, limit: version, offset: version,
+    properties: { scope: ref("ProcurementLifecycleItemScope"), projectId: id, sourceDigest: digest, total: version, limit: version, offset: version,
       findingOwners: { type: "array", items: { type: "object", required: ["id", "name", "role"], additionalProperties: false,
         properties: { id, name: { type: "string" }, role: { type: "string" } } } },
       items: { type: "array", items: { type: "object", additionalProperties: false,
@@ -44,19 +62,24 @@ export const PROCUREMENT_LIFECYCLE_SCHEMAS = {
   MaterialVerificationEvidence: { type: "object", required: ["items"], additionalProperties: false,
     properties: { items: { type: "array", items: { type: "object", additionalProperties: true } } } },
   ProcurementLifecycleCommand: { type: "object", required: ["expectedVersion", "sourceDigest", "idempotencyKey"], properties: {
-    ...envelope, action: { type: "string" }, reason: { type: "string", minLength: 3, maxLength: 2000 },
+    ...envelope, scopeId: id, scheduleId: id, taskId: id, action: { type: "string" }, reason: { type: "string", minLength: 3, maxLength: 2000 },
     orderId: id, amountPaise: amount, transactionId: id, supersedesReconciliationId: { ...id, description: "For Finance/Admin append-only opening corrections, the current opening reconciliation ID. The original record remains immutable; correction evidence and reason are required." },
     policy: { type: "object", additionalProperties: false, required: ["timezone", "reviewIntervalDays", "inspectionCount"], properties: { timezone: { type: "string" }, reviewIntervalDays: { type: "integer", minimum: 1, maximum: 7 }, inspectionCount: { type: "integer", enum: [2,3] } } }
   }, additionalProperties: true, description: "Endpoint-specific discriminated command. Runtime Zod schemas reject unknown fields and enforce role, version, source, evidence, money and priority invariants. Retry the identical payload with the same key; altered reuse returns 409. No command executes a bank transfer." },
   ProcurementLifecycleView: { type: "object", additionalProperties: true, description: "Current authorized project projection with server-derived blockers, allowedActions, immutable lineage and version/sourceDigest. Missing historical payment coverage is null, never a fabricated zero. Reads do not create records." },
   ProcurementLifecycleBlocker: { type: "object", required: ["code","message","tab"], properties: { code: id, message: { type: "string" }, tab: { type: "string", enum: ["vendors","payments","progress","handover","signoff"] }, entityId: id } },
-  ProcurementLifecycleEvidenceUpload: { type: "object", required: ["entityId","purpose"], properties: { entityId: id, purpose: { type: "string", enum: ["payment","inspection","handover"] }, mediaFiles: { type: "array", maxItems: 12, items: { type: "string", format: "binary" } }, file: { type: "string", format: "binary" } }, description: "Authenticated project/record-bound evidence. File signatures and limits are checked; no public storage URL is returned." },
+  ProcurementLifecycleEvidenceUpload: { type: "object", required: ["entityId","purpose"], properties: { entityId: id, scopeId: id, scheduleId: id, taskId: id, purpose: { type: "string", enum: ["payment","inspection","handover"] }, mediaFiles: { type: "array", maxItems: 12, items: { type: "string", format: "binary" } }, file: { type: "string", format: "binary" } }, description: "Authenticated project/record-bound evidence. File signatures and limits are checked; no public storage URL is returned." },
   ProcurementLifecycleNotificationRead: { type: "object", additionalProperties: false, properties: {} },
   ProcurementInspectionScheduleCommand: { type: "object", additionalProperties: false,
     required: ["expectedVersion", "sourceDigest", "idempotencyKey", "intervalDays", "ownerId", "reason"],
-    properties: { ...envelope, intervalDays: { type: "integer", enum: [2, 3] }, ownerId: id, reason: { type: "string", minLength: 3, maxLength: 2000 } } }
+    properties: { ...envelope, scopeId: id, intervalDays: { type: "integer", enum: [2, 3] }, ownerId: id, reason: { type: "string", minLength: 3, maxLength: 2000 } } }
 };
 export const PROCUREMENT_LIFECYCLE_REQUESTS: Record<string, unknown> = {
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/remind": {required:true,content:{"application/json":{schema:ref("ProcurementInspectionFollowupCommand")}}},
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/escalate": {required:true,content:{"application/json":{schema:ref("ProcurementInspectionFollowupCommand")}}},
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/reassign": {required:true,content:{"application/json":{schema:ref("ProcurementInspectionFollowupCommand")}}},
+  "POST /inspector/projects/:projectId/procurement-lifecycle/inspections": {required:true,content:{"application/json":{schema:ref("ProcurementLifecycleCommand")}}},
+  "POST /inspector/projects/:projectId/procurement-lifecycle/evidence": {required:true,content:{"multipart/form-data":{schema:ref("AssignedInspectionEvidenceUpload")}}},
   [`POST ${materialVerificationRoot}/:checkId/results`]: { required: true, content: { "application/json": { schema: ref("MaterialVerificationCommand") } } },
   [`POST ${materialVerificationRoot}/:checkId/evidence`]: { required: true, content: { "multipart/form-data": { schema: ref("MaterialVerificationEvidenceUpload") } } },
   "POST /procurement/projects/:projectId/lifecycle/setup": { required: true, content: { "application/json": { schema: ref("ProcurementLifecycleCommand") } } },
@@ -93,6 +116,14 @@ export const PROCUREMENT_LIFECYCLE_REQUESTS: Record<string, unknown> = {
   "POST /procurement-lifecycle/notifications/:notificationId/read": { required: false, content: { "application/json": { schema: ref("ProcurementLifecycleNotificationRead") } } },
 };
 export const PROCUREMENT_LIFECYCLE_RESPONSES: Record<string, string> = {
+  "GET /inspector/inspection-tasks": "AssignedInspectionTasks",
+  "GET /inspector/projects/:projectId/procurement-lifecycle": "ProcurementLifecycleView",
+  "GET /inspector/projects/:projectId/procurement-lifecycle/inspections": "ProcurementLifecycleView",
+  "POST /inspector/projects/:projectId/procurement-lifecycle/inspections": "ProcurementLifecycleView",
+  "POST /inspector/projects/:projectId/procurement-lifecycle/evidence": "ProcurementLifecycleView",
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/remind": "ProcurementLifecycleView",
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/escalate": "ProcurementLifecycleView",
+  "POST /procurement/projects/:projectId/lifecycle/inspection-schedule/reassign": "ProcurementLifecycleView",
   [`GET ${materialVerificationRoot}`]: "MaterialVerificationPage",
   [`POST ${materialVerificationRoot}/:checkId/results`]: "MaterialVerificationResult",
   [`POST ${materialVerificationRoot}/:checkId/evidence`]: "MaterialVerificationEvidence",
@@ -188,4 +219,26 @@ for (const suffix of ["", "/inspections", "/evidence", "/evidence/:evidenceId"])
     if (PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${source}`]) PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${target}`] = PROCUREMENT_LIFECYCLE_RESPONSES[`${method} ${source}`]!;
     if (PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${source}`]) PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${target}`] = PROCUREMENT_LIFECYCLE_QUERIES[`${method} ${source}`]!;
   }
+}
+
+// Item operational readers accept an opaque approved-source occurrence, never a display name.
+for (const prefix of ["/procurement/projects/:projectId/lifecycle", "/admin/projects/:projectId/procurement-lifecycle"]) {
+  for (const suffix of ["/reviews", "/reviews/:roundId", "/inspections", "/handover"]) {
+    const key = `GET ${prefix}${suffix}`;
+    PROCUREMENT_LIFECYCLE_QUERIES[key] = [...(PROCUREMENT_LIFECYCLE_QUERIES[key] ?? []),
+      { in: "query", name: "scopeId", schema: id, description: "Approved Main Line occurrence ID. Omit only for the explicit project/legacy view." }];
+  }
+}
+PROCUREMENT_LIFECYCLE_QUERIES[`GET ${materialVerificationRoot}`]!.push({ in: "query", name: "scopeId", schema: id });
+PROCUREMENT_LIFECYCLE_QUERIES["GET /pm/projects/:projectId/procurement-lifecycle/inspections"] =
+  PROCUREMENT_LIFECYCLE_QUERIES["GET /procurement/projects/:projectId/lifecycle/inspections"]!;
+
+for (const operation of [`POST ${materialVerificationRoot}/:checkId/evidence`, `GET ${materialVerificationRoot}/:checkId/evidence/:evidenceId`]) {
+  PROCUREMENT_LIFECYCLE_QUERIES[operation] = [{ in: "query", name: "scopeId", schema: id }];
+}
+
+for (const suffix of ["", "/inspections"]) {
+  PROCUREMENT_LIFECYCLE_QUERIES[`GET /inspector/projects/:projectId/procurement-lifecycle${suffix}`] = [
+    { in: "query", name: "scopeId", required: true, schema: id }
+  ];
 }

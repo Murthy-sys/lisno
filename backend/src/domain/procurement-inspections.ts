@@ -18,7 +18,7 @@ export const procurementInspectionPlanSchema = z.object({
 });
 export const procurementInspectionFindingSchema = z.object({ id: lcId, itemId: lcId.nullable(), title: z.string().trim().min(1).max(180), note: text, ownerId: lcId, dueAt: lcInstant, evidenceIds: lcEvidenceIds }).strict();
 export const procurementInspectionScheduleSchema = z.object({
-  ...lcCommand, intervalDays: z.union([z.literal(2), z.literal(3)]), ownerId: lcId, reason: lcReason
+  ...lcCommand, scopeId: lcId.optional(), intervalDays: z.union([z.literal(2), z.literal(3)]), ownerId: lcId, reason: lcReason
 }).strict();
 const visitFields = {
   inspectedAt: lcInstant, itemIds: z.array(lcId).min(1).max(500).refine(ids => new Set(ids).size === ids.length, "Inspect each item once per visit."),
@@ -30,14 +30,15 @@ const validateDelay = (value: { delayed: boolean; delayReason: string | null; re
   if (value.delayed && (!value.delayReason || !value.responsibleParty || !value.recoveryAction || !value.recoveryDate)) ctx.addIssue({ code: "custom", path: ["delayReason"], message: "A delayed inspection needs a reason, responsible party, recovery action, and recovery date." });
 };
 export const procurementInspectionRecordSchema = z.object({
-  ...lcCommand, visitId: lcId, slotId: lcId.nullable(), taskId: lcId.optional(), scheduleVersion: lcVersion.optional(), ...visitFields
+  ...lcCommand, scopeId: lcId.optional(), visitId: lcId, slotId: lcId.nullable(), taskId: lcId.optional(), scheduleVersion: lcVersion.optional(), ...visitFields
 }).strict().superRefine((value, ctx) => {
   validateDelay(value, ctx);
+  if (value.scopeId && (!value.taskId || value.slotId !== null)) ctx.addIssue({ code: "custom", path: ["scopeId"], message: "An item visit must complete its recurring task, not a project plan slot." });
   if (Boolean(value.taskId) !== (value.scheduleVersion !== undefined)) {
     ctx.addIssue({ code: "custom", path: ["taskId"], message: "Provide both the inspection task and its schedule version." });
   }
 });
-export const procurementInspectionCorrectionSchema = z.object({ ...lcCommand, correctionId: lcId, reason: lcReason, ...visitFields }).strict().superRefine(validateDelay);
+export const procurementInspectionCorrectionSchema = z.object({ ...lcCommand, scopeId: lcId.optional(), correctionId: lcId, reason: lcReason, ...visitFields }).strict().superRefine(validateDelay);
 export type ProcurementInspectionPlanInput = z.infer<typeof procurementInspectionPlanSchema>;
 export type ProcurementInspectionRecordInput = z.infer<typeof procurementInspectionRecordSchema>;
 export type ProcurementInspectionCorrectionInput = z.infer<typeof procurementInspectionCorrectionSchema>;
@@ -48,3 +49,9 @@ export function chooseInspectionInstant(window: ProcurementInspectionWindow, ran
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || !Number.isFinite(draw) || draw < 0 || draw >= 1) throw new RangeError("Invalid inspection date window or random source.");
   return new Date(start + Math.floor(draw * (end - start + 1))).toISOString();
 }
+
+export const procurementInspectionFollowupSchema = z.discriminatedUnion("action", [
+  z.object({ ...lcCommand, action: z.literal("remind"), scopeId: lcId, taskId: lcId }).strict(),
+  z.object({ ...lcCommand, action: z.literal("escalate"), scopeId: lcId, taskId: lcId, reason: lcReason }).strict(),
+  z.object({ ...lcCommand, action: z.literal("reassign"), scopeId: lcId, taskId: lcId, reason: lcReason, ownerId: lcId }).strict()
+]);

@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
 import { ProcurementBasketModeEditor } from "./ProcurementBasketModeEditor";
-import type { ProcurementBasketLine } from "./procurementBasketApi";
-import type { PurchaseOrderModeDraftPreview, PurchaseOrderModePreview, PurchaseOrderModeResolution } from "./purchaseOrderApi";
+import { procurementBasketKeys, type ProcurementBasketLine } from "./procurementBasketApi";
+import type { PurchaseOrderModeDraftPreview, PurchaseOrderModePreview } from "./purchaseOrderApi";
 
 const digest = "a".repeat(64);
 const estimateSource = { estimateId: "estimate-one", estimateVersion: 2, estimateReviewRoundId: null };
@@ -62,150 +62,114 @@ describe("basket configured mode editor", () => {
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 
-  it("names unavailable execution pricing and keeps both sources unselected until an explicit choice", async () => {
-    const user = userEvent.setup();
+  it("shows radios directly and explains unavailable choices", async () => {
     renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
       line={{ ...line, mode: { ...line.mode!, availability: [
         { key: "sub_vendor", label: "Sub-vendor", available: true, issues: [] },
         { key: "in_house", label: "In-house", available: false, issues: [{ code: "MISSING_PRESET", message: "Configure In-house components before choosing this source." }] }
       ] } }} classification="standard" frozen={false} />);
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
-    const vendor = screen.getByRole("radio", { name: "Sub-vendor" });
-    const inHouse = screen.getByRole("radio", { name: "In-house" });
-    expect(vendor).not.toBeChecked(); expect(inHouse).not.toBeChecked();
-    expect(inHouse).toBeDisabled(); expect(inHouse).toHaveAccessibleDescription("Configure In-house components before choosing this source.");
-    expect(screen.getByRole("button", { name: "Preview calculation" })).toBeDisabled();
-    vendor.focus(); await user.keyboard(" ");
-    expect(vendor).toBeChecked();
-    expect(screen.getByRole("button", { name: "Preview calculation" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "In-house" })).toHaveAccessibleDescription("Configure In-house components before choosing this source.");
+    expect(screen.queryByRole("button", { name: "Preview calculation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save mode" })).not.toBeInTheDocument();
   });
 
-  it("refreshes every affected basket cache after saving without invalidating another project", async () => {
+  it("automatically validates the clicked mode, saves and invalidates only affected project caches", async () => {
     let client!: QueryClient;
+    const previews: unknown[] = []; const saves: unknown[] = [];
     function Capture() { client = useQueryClient(); return <ProcurementBasketModeEditor projectId="project-one" basketId="basket-one"
       source={estimateSource} line={line} classification="special" frozen={false} />; }
-    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", () => HttpResponse.json({ data: previewResponse })),
-      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", () => HttpResponse.json({ data: { id: "saved", version: 1 } })));
-    const user = userEvent.setup(); renderWithQuery(<Capture />);
-    const keys = ["basket-enquiries", "basket-enquiry", "basket-comparison", "basket-award", "basket-monitor", "basket-invitation-preview"].map(key => ["procurement", key, "project-one", "basket-one", "record"]);
+    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
+      previews.push(await request.json()); return HttpResponse.json({ data: previewResponse });
+    }), http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+      saves.push(await request.json()); return HttpResponse.json({ data: { id: "saved", version: 1 } });
+    }));
+    const user = userEvent.setup(); const view = renderWithQuery(<Capture />);
+    const keys = ["basket-enquiries", "basket-enquiry", "basket-comparison", "basket-award", "basket-monitor", "basket-invitation-preview", "basket-vendors", "basket-vendor-suggestions"].map(key => ["procurement", key, "project-one", "basket-one", "record"]);
     const unrelated = ["procurement", "basket-comparison", "project-two", "basket-one", "record"];
     for (const key of [...keys, unrelated]) client.setQueryData(key, { current: true });
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
-    await user.click(screen.getByRole("radio", { name: "In-house" }));
-    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
-    await user.click(await screen.findByRole("button", { name: "Save mode" }));
+    screen.getByRole("radio", { name: "In-house" }).focus(); await user.keyboard(" ");
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(previews[0]).toMatchObject({ mode: "in_house", quantity: "2", expectedVersion: 0 });
+    expect(saves[0]).toMatchObject({ mode: "in_house", quantity: "2", expectedVersion: 0,
+      expectedEstimateSource: estimateSource, expectedRevisionDigest: digest, idempotencyKey: expect.any(String) });
+    expect(saves[0]).not.toHaveProperty("selectedInHouseComponentIds");
     await waitFor(() => { for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true); });
     expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+    expect(screen.queryByText("₹125.00")).not.toBeInTheDocument();
+    expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
   });
 
-  it("keeps the chooser read-only while the current source is frozen", () => {
+  it("keeps both radios read-only while the current source is frozen", () => {
     renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
       line={line} classification="special" frozen />);
-    expect(screen.getByRole("button", { name: "Choose mode for POP false ceiling" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
   });
 
-  it("discards a delayed preview after the execution choice changes", async () => {
-    let release!: () => void;
-    const responseReady = new Promise<void>(resolve => { release = resolve; });
-    const previews: unknown[] = [];
+  it("does not issue a second write while the first calculation is pending", async () => {
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    const previews: unknown[] = []; const saves: unknown[] = [];
     server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
-      previews.push(await request.json());
-      await responseReady;
+      previews.push(await request.json()); await gate;
       return HttpResponse.json({ data: { ...previewResponse, preview: { ...configuredPreview, mode: "sub_vendor" } } });
+    }), http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+      saves.push(await request.json()); return HttpResponse.json({ data: { id: "saved", version: 1 } });
     }));
     const user = userEvent.setup();
     renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
       line={line} classification="standard" frozen={false} />);
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
     await user.click(screen.getByRole("radio", { name: "Sub-vendor" }));
-    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
     await waitFor(() => expect(previews).toHaveLength(1));
+    expect(screen.getByText("Calculating and saving…")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeDisabled();
     await user.click(screen.getByRole("radio", { name: "In-house" }));
     release();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Preview calculation" })).toBeEnabled());
-    expect(screen.getByRole("radio", { name: "In-house" })).toBeChecked();
-    expect(screen.queryByRole("button", { name: "Save mode" })).not.toBeInTheDocument();
-    expect(screen.queryByText("₹125.00")).not.toBeInTheDocument();
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(previews).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ mode: "sub_vendor" });
   });
 
-  it("previews the selected execution source and saves its server calculation decision", async () => {
-    const previews: unknown[] = []; const saves: unknown[] = [];
-    server.use(
-      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
-        previews.push(await request.json()); return HttpResponse.json({ data: previewResponse });
-      }),
-      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
-        saves.push(await request.json()); return HttpResponse.json({ data: { id: "decision-one", version: 1,
-          sourceLineItemKey: line.sourceLineItemKey, mode: "in_house", quantity: "2", discountBps: 0,
-          markupBasis: "starting", exceptionReason: null, revisionId: "revision-one", revisionDigest: digest,
-          updatedAt: "2026-10-05T00:00:00Z" } });
-      })
-    );
-    const user = userEvent.setup();
-    const view = renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one"
-      source={estimateSource} line={line} classification="special" frozen={false} />);
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
+  it("rejects a delayed calculation after its approved source changes", async () => {
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    const saves: unknown[] = [];
+    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async () => {
+      await gate; return HttpResponse.json({ data: previewResponse });
+    }), http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+      saves.push(await request.json()); return HttpResponse.json({ data: {} });
+    }));
+    function Harness() {
+      const [currentLine, setLine] = useState(line);
+      return <><button onClick={() => setLine({ ...line, approvedQuantity: "3" })}>Receive changed quantity</button>
+        <ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
+          line={currentLine} classification="standard" frozen={false} /></>;
+    }
+    const user = userEvent.setup(); renderWithQuery(<Harness />);
     await user.click(screen.getByRole("radio", { name: "In-house" }));
-    expect(screen.getByRole("button", { name: "Preview calculation" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
-    await waitFor(() => expect(previews).toHaveLength(1));
-    expect(previews[0]).toMatchObject({ sourceLineItemKey: line.sourceLineItemKey, mode: "in_house", quantity: "2", expectedVersion: 0 });
-    expect(screen.getByText("Base amount")).toBeVisible();
-    expect(screen.getByText("₹100.00")).toBeVisible();
-    expect(screen.getByText("Total")).toBeVisible();
-    expect(screen.getByText("₹125.00")).toBeVisible();
-    expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();
-    expect(screen.queryByText("₹175.00")).not.toBeInTheDocument();
-    const report = await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } });
-    expect(report.violations).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "Save mode" }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0]).toMatchObject({ sourceLineItemKey: line.sourceLineItemKey, mode: "in_house", quantity: "2",
-      expectedEstimateSource: estimateSource, expectedRevisionDigest: digest });
-    expect(saves[0]).not.toHaveProperty("selectedInHouseComponentIds");
+    await user.click(screen.getByRole("button", { name: "Receive changed quantity" }));
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("approved source changed");
+    expect(saves).toHaveLength(0);
   });
 
-  it("keeps an estimate Sub-vendor suggestion unselected until Procurement chooses its source", async () => {
-    const previews: unknown[] = []; const saves: unknown[] = [];
-    const suggestedLine: ProcurementBasketLine = { ...line, standardCost: {
-      state: "suggested", mode: "sub_vendor", calculationQuantity: "2",
-      baseRates: [{ scope: "sub_vendor", ratePaise: 5_000 }], baseCostPaise: 10_000,
-      adjustedCostPaise: 12_500, issues: []
-    }, mode: { ...line.mode!, availability: [{ key: "sub_vendor", label: "Sub-vendor", available: true, issues: [] }] } };
-    const standardPreview: PurchaseOrderModePreview = { ...configuredPreview, mode: "sub_vendor",
-      settings: { ...configuredPreview.settings, scopes: [{ ...configuredPreview.settings.scopes[0]!, scope: "sub_vendor" }] } };
-    server.use(
-      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async ({ request }) => {
-        previews.push(await request.json()); return HttpResponse.json({ data: { ...previewResponse, preview: standardPreview } });
-      }),
+  it("restores the saved radio after rejection and keeps the request identity for an unresolved retry", async () => {
+    const savedLine = { ...line, mode: { ...line.mode!, decision: { id: "saved", version: 2, mode: "sub_vendor", quantity: "2" } } } as ProcurementBasketLine;
+    const saves: Array<{ idempotencyKey: string }> = [];
+    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", () => HttpResponse.json({ data: previewResponse })),
       http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
-        saves.push(await request.json()); return HttpResponse.json({ data: { id: "decision-standard", version: 1 } });
-      })
-    );
-    const user = userEvent.setup();
-    const view = renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one"
-      source={estimateSource} line={suggestedLine} classification="standard" frozen={false} compact />);
-    expect(screen.queryByText("₹50.00")).not.toBeInTheDocument();
-    expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();
-    expect(saves).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
-    expect(screen.getByRole("radio", { name: "Sub-vendor" })).not.toBeChecked();
+        saves.push(await request.json() as { idempotencyKey: string }); return HttpResponse.json({ error: { message: "Mode changed by another user", code: "VERSION_CONFLICT" } }, { status: 409 });
+      }));
+    const user = userEvent.setup(); renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
+      line={savedLine} classification="standard" frozen={false} />);
     await user.click(screen.getByRole("radio", { name: "Sub-vendor" }));
-    expect(screen.getByText("Approved quantity")).toBeVisible();
-    expect(screen.getByText("2 sq-ft")).toBeVisible();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
-    await waitFor(() => expect(previews).toHaveLength(1));
-    expect(previews[0]).toMatchObject({ mode: "sub_vendor", quantity: "2", expectedVersion: 0 });
-    expect(screen.getByRole("button", { name: "Save mode" })).toBeEnabled();
-    expect(screen.getByText("Base amount")).toBeVisible();
-    expect(screen.getByText("Total")).toBeVisible();
-    expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();
-    expect(screen.queryByText("Working")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save mode" }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0]).toMatchObject({ mode: "sub_vendor", quantity: "2", expectedVersion: 0 });
-    expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    expect(saves).toHaveLength(0);
+    await user.click(screen.getByRole("radio", { name: "In-house" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "In-house" }));
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1]!.idempotencyKey).toBe(saves[0]!.idempotencyKey);
   });
 
   it("requires Configuration recovery after an explicit Procurement execution choice", async () => {
@@ -246,36 +210,53 @@ describe("basket configured mode editor", () => {
       recovery: { expectedObservedDigest: observedDigest, reason: "Confirmed observed configuration cost", acknowledge: true } });
   });
 
-  it("reconciles incoming saved decisions and keeps In-house base components separate", async () => {
-    const suggestedLine: ProcurementBasketLine = { ...line, standardCost: {
-      state: "suggested", mode: "sub_vendor", calculationQuantity: "2",
-      baseRates: [{ scope: "sub_vendor", ratePaise: 5_000 }], baseCostPaise: 10_000,
-      adjustedCostPaise: 12_500, issues: []
-    } };
-    const savedLine: ProcurementBasketLine = { ...line, mode: { ...line.mode!, state: "ready",
-      decision: { id: "saved-one", version: 3, sourceLineItemKey: line.sourceLineItemKey,
-        mode: "in_house", quantity: "3", discountBps: 0, markupBasis: "starting",
-        exceptionReason: null, revisionId: "revision-one", revisionDigest: digest,
-        updatedAt: "2026-10-05T00:00:00Z" }, preview: configuredPreview } as PurchaseOrderModeResolution,
-      standardCost: { state: "saved", mode: "in_house", calculationQuantity: "3",
-        baseRates: [{ scope: "in_house_labor", ratePaise: 3_000 }, { scope: "in_house_material", ratePaise: 2_000 }],
-        baseCostPaise: 15_000, adjustedCostPaise: 16_000, issues: [] } };
-    function Harness() {
-      const [currentLine, setCurrentLine] = useState(suggestedLine);
-      return <><button type="button" onClick={() => setCurrentLine(savedLine)}>Receive saved decision</button>
-        <ProcurementBasketModeEditor projectId="project-one" basketId="basket-one"
-          source={estimateSource} line={currentLine} classification="standard" frozen={false} /></>;
-    }
+  it.each([false, true])("restores lost radio focus without stealing an intentional focus move: moved=%s", async moved => {
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let client!: QueryClient;
+    function Harness() { client = useQueryClient(); return <><button type="button">Another action</button>
+      <ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
+        line={line} classification="standard" frozen={false} /></>; }
+    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", async () => {
+      await gate; return HttpResponse.json({ data: previewResponse });
+    }), http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", () => {
+      client.setQueryData(procurementBasketKeys.detail("project-one", "basket-one"), { lines: [{ ...line,
+        mode: { ...line.mode, decision: { mode: "in_house" } } }] });
+      return HttpResponse.json({ data: { id: "saved", version: 1 } });
+    }));
     const user = userEvent.setup(); renderWithQuery(<Harness />);
-    await user.click(screen.getByRole("button", { name: "Choose mode for POP false ceiling" }));
-    expect(screen.getByRole("radio", { name: "Sub-vendor" })).not.toBeChecked();
-    await user.click(screen.getByRole("radio", { name: "Sub-vendor" }));
-    await user.click(screen.getByRole("button", { name: "Receive saved decision" }));
-    expect(screen.getByRole("radio", { name: "In-house" })).toBeChecked();
-    expect(screen.getByText("2 sq-ft")).toBeVisible();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.queryByText("In-house labor base rate / sq-ft")).not.toBeInTheDocument();
-    expect(screen.queryByText("In-house material base rate / sq-ft")).not.toBeInTheDocument();
-    expect(screen.queryByText("Low quantity impact")).not.toBeInTheDocument();
+    const radio = screen.getByRole("radio", { name: "In-house" });
+    await user.click(radio);
+    expect(radio).toBeDisabled();
+    radio.blur(); // Browsers drop focus when the radio's fieldset becomes disabled.
+    if (moved) await user.click(screen.getByRole("button", { name: "Another action" }));
+    release();
+    await waitFor(() => expect(radio).toBeEnabled());
+    expect(moved ? screen.getByRole("button", { name: "Another action" }) : radio).toHaveFocus();
   });
+
+  it.each(["PURCHASE_ORDER_MODE_QUANTITY_MISMATCH", "IN_HOUSE_COMPONENT_BASIS_CHANGED"])("allows explicit same-mode reconfirmation for %s with no alternative mode", async code => {
+    const saves: unknown[] = [];
+    const reconfirmLine: ProcurementBasketLine = { ...line, mode: { ...line.mode!, state: "unavailable", decision: {
+      id: "saved", version: 2, sourceLineItemKey: line.sourceLineItemKey, mode: "in_house", quantity: "1", discountBps: 0, markupBasis: "starting",
+      exceptionReason: null, revisionId: "revision-one", revisionDigest: digest, updatedAt: "2026-12-09T00:00:00Z"
+    }, issues: [{ code, message: "Reconfirm this saved execution basis." }], availability: [
+      { key: "in_house", label: "In-house", available: true, issues: [] },
+      { key: "sub_vendor", label: "Sub-vendor", available: false, issues: [] }
+    ] } };
+    server.use(http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-previews", () => HttpResponse.json({ data: previewResponse })),
+      http.post("/api/v1/procurement/projects/project-one/purchase-order-mode-decisions", async ({ request }) => {
+        saves.push(await request.json()); return HttpResponse.json({ data: { id: "saved", version: 3 } });
+      }));
+    const user = userEvent.setup(); renderWithQuery(<ProcurementBasketModeEditor projectId="project-one" basketId="basket-one" source={estimateSource}
+      line={reconfirmLine} classification="standard" frozen={false} />);
+    await user.click(screen.getByRole("button", { name: "Review mode for POP false ceiling" }));
+    expect(screen.getByRole("radio", { name: "In-house" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Sub-vendor" })).toBeDisabled();
+    expect(saves).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Preview calculation" }));
+    await user.click(await screen.findByRole("button", { name: "Save mode" }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toMatchObject({ mode: "in_house", quantity: "2", expectedVersion: 2 });
+  });
+
 });
