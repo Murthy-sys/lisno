@@ -407,3 +407,25 @@ it("shows separate vendor prices and charges only the two saved Lisno fees in th
   await userEvent.click(screen.getByRole("button", { name: "Approve estimate" }));
   expect(within(screen.getByRole("dialog")).getByText("Total including GST").nextElementSibling).toHaveTextContent(/^₹41$/);
 });
+
+
+it.each([true, false])("celebrates only a confirmed estimate approval, success=%s", async success => {
+  const estimate = projectedEstimate(true);
+  const post = vi.spyOn(apiClient, "post");
+  if (success) post.mockResolvedValue(estimate);
+  else post.mockRejectedValue(new Error("Approval unavailable"));
+  renderWithQuery(<ClientPublishedEstimate estimate={estimate} />);
+  const user = userEvent.setup();
+  expect(screen.queryByRole("button", { name: "Dismiss Estimate approved" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Approve estimate" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(post).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Approve estimate" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approval" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  if (success) expect(await screen.findByRole("button", { name: "Dismiss Estimate approved" })).toBeVisible();
+  else {
+    await screen.findByText("Your decision could not be saved");
+    expect(screen.queryByRole("button", { name: "Dismiss Estimate approved" })).not.toBeInTheDocument();
+  }
+});

@@ -6,8 +6,49 @@ export type SignoffAgreement = {
   currentAccepted: boolean;
   canGenerate?: boolean;
 };
+/** Immutable approved customer source; project identity is carried by the receipt. */
+export interface ReceiptAllocation {
+  estimateId: string;
+  estimateVersion: number;
+  estimateReviewRoundId: string;
+  sourceLineItemKey: string;
+}
+
+export interface MainLinePaymentSource {
+  allocation: ReceiptAllocation;
+  roomName: string;
+  totalPaise: number;
+  allocatedPaidPaise: number;
+  pendingPaise: number;
+  eligiblePaise: number;
+  nextPaymentPaise: number;
+  orders: Array<{ id: string; orderNumber: string }>;
+}
+
+export interface MainLinePaymentGroup {
+  key: string;
+  mainLineId: string | null;
+  mainLineName: string;
+  totalPaise: number;
+  allocatedPaidPaise: number;
+  pendingPaise: number;
+  paidPaise: number | null;
+  balancePaise: number | null;
+  nextPaymentPaise: number;
+  attribution: "complete" | "unallocated";
+  sources: MainLinePaymentSource[];
+}
+
+export interface MainLinePayments {
+  state: "available" | "unavailable";
+  unallocatedPaidPaise: number;
+  unallocatedPendingPaise: number;
+  groups: MainLinePaymentGroup[];
+}
+
 export type PaymentMethod = "online" | "upi";
 export type SignoffReceipt = {
+  allocation?: ReceiptAllocation | null;
   id: string;
   amountPaise: number;
   method: PaymentMethod;
@@ -30,7 +71,22 @@ export type SignoffPaymentBreakdown = {
   lisnoTotalPayablePaise: number | null;
   estimateReviewRoundId: string | null;
 };
+export type SignoffPaymentEligibility = {
+  state: "eligible" | "awaiting_award" | "unavailable";
+  reason: string | null;
+  awardedEligiblePaise: number | null;
+  availableToSubmitPaise: number | null;
+  roundOffPaise: number | null;
+  lines: Array<{
+    sourceLineItemKey: string; mainLineId: string | null; mainLineName: string; roomName: string; uomCode: string;
+    approvedQuantityMilliUnits: number; awardedQuantityMilliUnits: number;
+    approvedLisnoPaise: number; eligibleLisnoPaise: number;
+    orders: Array<{ id: string; orderNumber: string }>;
+  }>;
+};
 export type SignoffPayments = {
+  mainLinePayments?: MainLinePayments;
+  eligibility?: SignoffPaymentEligibility;
   paymentBreakdown?: SignoffPaymentBreakdown;
   sourceDigest: string | null;
   receiptSubmitted: boolean;

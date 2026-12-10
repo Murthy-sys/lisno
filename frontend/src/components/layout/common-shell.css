@@ -323,3 +323,53 @@
   .ui-common-shell .ui-page-header__actions .ui-button,
   .ui-common-shell .ui-page-header__breadcrumb a { min-block-size: 44px; }
 }
+
+/* Compact screen chrome; print retains the established document geometry. */
+@media screen {
+  .ui-common-shell .ui-page-header__title { font: var(--type-page-title); }
+  .ui-common-navigation.ui-sidebar__inner { padding-block-start: max(12px, env(safe-area-inset-top)); }
+  :is(.ui-common-shell, .workspace-navigation-drawer, .project-messaging-navigation) .ui-sidebar__inner.ui-common-navigation .ui-sidebar__brand {
+    gap: 6px;
+    padding-block: 4px 14px;
+    margin-bottom: 10px;
+  }
+  .ui-common-shell .procurement-dashboard__overview-heading { margin-bottom: 12px; }
+  .ui-common-shell .procurement-dashboard__metric dd { margin-top: 4px; font-size: clamp(24px, 2vw, 30px); }
+  .ui-common-shell .procurement-dashboard__next { margin-top: 12px; }
+}
+
+@media screen and (min-width: 768px) and (pointer: fine) {
+  .ui-common-shell, .ui-common-navigation { --workspace-topbar-height: 48px; }
+  :is(.ui-common-shell, .workspace-navigation-drawer, .project-messaging-navigation) .ui-sidebar__inner.ui-common-navigation .ui-sidebar__link:is(:link, :visited, :hover) {
+    min-height: 36px;
+    padding: 6px 10px;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+  :is(.ui-common-shell, .workspace-navigation-drawer) .ui-common-navigation .ui-sidebar__group-trigger {
+    min-height: 38px;
+    padding: 6px 10px;
+    gap: 8px;
+  }
+  :is(.ui-common-shell, .workspace-navigation-drawer) .ui-common-navigation .ui-sidebar__group-link {
+    min-height: 36px;
+    padding-block: 6px;
+    gap: 8px;
+  }
+  .ui-common-navigation .ui-sidebar__group { margin-block: 2px 4px; }
+  .ui-common-navigation .ui-sidebar__group-children { padding-block: 3px; }
+  .ui-common-shell .workspace-account__trigger { min-height: 36px; padding-block: 2px; gap: 8px; }
+  .ui-common-shell .workspace-account__avatar { width: 30px; height: 30px; font-size: 14px; }
+  .ui-common-shell .workspace-account__identity { gap: 1px; }
+}
+
+@media screen and (min-width: 1025px) {
+  .ui-app-shell.ui-common-shell[data-role] { grid-template-columns: 220px minmax(0, 1fr); }
+  .ui-app-shell.ui-common-shell[data-role] > .ui-sidebar-rail { width: 220px; inline-size: 220px; }
+}
+
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  :is(.ui-common-shell, .workspace-navigation-drawer, .project-messaging-navigation) .ui-common-navigation .ui-sidebar__group-link {
+    min-height: 44px;
+  }
+}

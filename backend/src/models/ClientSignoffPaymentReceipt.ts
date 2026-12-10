@@ -1,11 +1,19 @@
 import { MAX_FINANCE_AMOUNT_PAISE } from "../domain/project-finance.js";
 import { model, models, Schema } from "./mongoose.js";
 
+const allocationSchema = new Schema({
+  estimateId: { type: String, required: true, immutable: true },
+  estimateVersion: { type: Number, required: true, immutable: true, min: 1, validate: Number.isSafeInteger },
+  estimateReviewRoundId: { type: String, required: true, immutable: true },
+  sourceLineItemKey: { type: String, required: true, immutable: true }
+}, { _id: false, strict: "throw" });
+
 const receiptSchema = new Schema({
   _id: { type: String, required: true, immutable: true },
   projectId: { type: String, required: true, immutable: true },
   signerId: { type: String, required: true, immutable: true },
   sourceDigest: { type: String, required: true, immutable: true },
+  allocation: { type: allocationSchema, immutable: true },
   agreementAcceptanceId: { type: String, immutable: true },
   amountPaise: { type: Number, required: true, immutable: true, min: 1, max: MAX_FINANCE_AMOUNT_PAISE, validate: Number.isSafeInteger },
   method: { type: String, enum: ["online", "upi"], required: true, immutable: true },

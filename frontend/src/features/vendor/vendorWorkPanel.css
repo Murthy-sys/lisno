@@ -130,3 +130,54 @@
   .vendor-execution-panel .vendor-workflow__heading > div { flex-basis: 100%; }
   .vendor-execution-panel .vendor-work__order-lines > div { flex-direction: column; }
 }
+
+/* Vendor-only screen density also reaches this body-portaled drawer. Existing
+   print presentation and internal-role execution panels keep their defaults. */
+@media screen {
+  .vendor-execution-panel.ui-drawer--contextual > .ui-drawer__header { padding: max(8px, env(safe-area-inset-top)) 12px 8px; }
+  .vendor-execution-panel.ui-drawer--contextual .ui-drawer__header h2 { font-size: 18px; line-height: 1.3; font-weight: 600; }
+  .vendor-execution-panel.ui-drawer--contextual > .ui-drawer__body { padding: 10px 12px; }
+  .vendor-execution-panel .execution__detail { gap: 8px; font-size: 13px; line-height: 1.4; }
+  .vendor-execution-panel .execution__detail :is(h3, h4) { font-size: 14px; line-height: 1.4; font-weight: 600; }
+  .vendor-execution-panel :is(.vendor-workflow__guidance, .vendor-workflow__report p, .vendor-workflow__activity p, .vendor-progress-form p, .execution__muted) { font-size: 12px; line-height: 1.4; }
+  .vendor-execution-panel :is(.vendor-progress-form, .execution__form) { gap: 8px; padding: 10px; }
+  .vendor-execution-panel :is(.vendor-progress-form, .execution__form) > fieldset { gap: 8px; }
+  .vendor-execution-panel .execution__form-row { gap: 8px; }
+  .vendor-execution-panel .ui-field { gap: 4px; }
+  .vendor-execution-panel .ui-field__label { font-size: 12px; line-height: 1.4; }
+  .vendor-execution-panel :is(.ui-field__hint, .ui-field__error, .vendor-progress-form__hint, .execution__status) { font-size: 12px; }
+  .vendor-execution-panel .vendor-progress-form__photos { padding-block: 8px 0; }
+  .vendor-execution-panel .vendor-workflow__report { padding-block: 8px; gap: 4px; }
+  .vendor-execution-panel .vendor-review { padding-block: 8px; }
+  .vendor-execution-panel :is(.execution__facts, .vendor-review__facts) { gap: 8px 12px; padding-block: 8px; }
+  .vendor-execution-panel :is(.execution__facts, .vendor-review__facts, .vendor-work__order) dd { font-size: 13px; line-height: 1.4; }
+  .vendor-execution-panel .ui-expansion-panel > :not(summary) { margin: 8px; }
+  .vendor-execution-panel .vendor-work__order-body { gap: 8px; font-size: 12px; }
+  .vendor-execution-panel .vendor-work__order-lines > div { gap: 6px 10px; padding-block: 6px; }
+  .vendor-execution-panel .execution__history { padding-inline-start: 12px; }
+  .vendor-execution-panel .execution__history li { gap: 4px; padding-block: 8px; }
+  .vendor-execution-panel :is(th, td) { padding: 6px 10px; line-height: 1.4; }
+  .vendor-execution-panel th { font-size: 12px; }
+  .vendor-execution-panel .vendor-work-photos__viewer { gap: 8px; padding: 8px; }
+  .vendor-execution-panel .ui-page-state { min-block-size: 0; place-content: stretch; gap: 8px; padding-block: 8px; }
+  .vendor-execution-panel .ui-page-state .ui-state__empty { padding: 12px; gap: 8px; }
+  .vendor-execution-panel .ui-page-state .lisno-page-loader { min-block-size: 80px; padding: 8px; }
+}
+
+@media screen and (min-width: 768px) and (pointer: fine) {
+  .vendor-execution-panel :is(.ui-button, .vendor-progress-form__actions > .ui-button, .vendor-progress-form fieldset > .ui-button) { min-height: 32px; min-block-size: 32px; padding: 4px 10px; font-size: 12px; }
+  .vendor-execution-panel .ui-drawer__close { min-height: 32px; min-block-size: 32px; min-width: 32px; min-inline-size: 32px; padding: 6px; }
+  .vendor-execution-panel .ui-control { min-height: 32px; min-block-size: 32px; padding: 4px 8px; font-size: 13px; line-height: 1.4; }
+  .vendor-execution-panel input[type="file"].ui-control { padding: 2px 4px; }
+  .vendor-execution-panel input[type="file"]::file-selector-button { padding: 3px 8px; }
+  .vendor-execution-panel .vendor-progress-form__choices label { min-height: 32px; min-block-size: 32px; padding: 5px 8px; font-size: 13px; }
+  .vendor-execution-panel .ui-expansion-panel > .ui-expansion-trigger { min-height: 32px; min-block-size: 32px; padding-block: 6px; padding-inline-end: 10px; }
+}
+
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  .vendor-execution-panel :is(.ui-button, .ui-drawer__close, .vendor-progress-form__actions > .ui-button, .vendor-progress-form fieldset > .ui-button, .vendor-progress-form__choices label, .ui-expansion-panel > .ui-expansion-trigger) { min-height: 44px; min-block-size: 44px; }
+  .vendor-execution-panel .ui-drawer__close { min-width: 44px; min-inline-size: 44px; }
+  .vendor-execution-panel .ui-control { min-height: 44px; min-block-size: 44px; font-size: 16px; padding-block: 6px; }
+  .vendor-execution-panel .vendor-progress-form__choices label { padding: 8px; }
+  .vendor-execution-panel .ui-expansion-panel > .ui-expansion-trigger { padding-block: 8px; }
+}

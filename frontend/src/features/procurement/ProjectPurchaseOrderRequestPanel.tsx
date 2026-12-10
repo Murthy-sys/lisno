@@ -372,6 +372,7 @@ export function ProjectPurchaseOrderRequestPanel({ projectId, projectName, canMa
 
   const refresh = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["signoff-payments", projectId] }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.preparation(projectId) }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.requests(projectId) }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.pendingRequests }),

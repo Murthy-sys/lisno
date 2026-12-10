@@ -93,6 +93,12 @@ describe("ClientProject", () => {
     await user.click(design); expect(reviewed).toBeVisible(); expect(reviewed).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Execution" }));
     expect(screen.getByText("Work progress will appear here once the project is released for execution.")).toBeVisible();
+    const progress = screen.getByRole("heading", { name: "Work progress" }).closest("details")!;
+    expect(progress).toHaveAttribute("open");
+    await user.click(progress.querySelector("summary")!);
+    expect(screen.getByText("Work progress will appear here once the project is released for execution.")).not.toBeVisible();
+    await user.click(progress.querySelector("summary")!);
+    expect(screen.getByText("Work progress will appear here once the project is released for execution.")).toBeVisible();
     expect(fetch.mock.calls.some(([input]) => /vendor-work-reviews|site-completion/.test(String(input)))).toBe(false);
   });
   it("keeps the approved payable visible while the revised quotation awaits Client approval", async () => {
@@ -107,7 +113,7 @@ describe("ClientProject", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Execution" }));
     const payments = within(await screen.findByRole("region", { name: "Payment details" }));
     expect(payments.getByText("₹10,000.00")).toBeVisible();
-    expect(payments.getByText("₹3,000.00")).toBeVisible();
+    expect(payments.getByText("Balance to Lisno").nextElementSibling).toHaveTextContent("₹7,000.00");
     expect(payments.getByText("₹7,000.00")).toBeVisible();
     expect(payments.queryByRole("button", { name: "Submit payment receipt" })).not.toBeInTheDocument();
   });
@@ -144,7 +150,7 @@ describe("ClientProject", () => {
         return Response.json({ data: { current: null, canGenerate: false, currentAccepted: false, accepted: [] } });
       }
       return Response.json({ data: { sourceDigest: source.sourceDigest, receiptSubmitted: false, totalPaise: 20000, paidPaise: 0,
-        pendingPaise: 0, outstandingPaise: 20000, canSubmit: true, canReview: false, needsAgreement: false,
+        pendingPaise: 0, outstandingPaise: 20000, eligibility: { state: "eligible", reason: null, awardedEligiblePaise: 20000, availableToSubmitPaise: 20000, roundOffPaise: 0, lines: [] }, canSubmit: true, canReview: false, needsAgreement: false,
         methods: [{ id: "upi", label: "UPI" }], items: [] } });
     });
     renderApp(["/client/projects/project-villa"]);
@@ -163,7 +169,10 @@ describe("ClientProject", () => {
     await user.click(confirmation);
     expect(sign).toBeEnabled();
     await user.click(sign);
-    await user.click(await region.findByRole("button", { name: "Retry saved signoff" }));
+    const retry = await region.findByRole("button", { name: "Retry saved signoff" });
+    expect(screen.queryByRole("button", { name: "Dismiss Client sign-off completed" })).not.toBeInTheDocument();
+    await user.click(retry);
+    expect(await screen.findByRole("button", { name: "Dismiss Client sign-off completed" })).toBeVisible();
     expect(await screen.findByRole("region", { name: "Payment details" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Design flow" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Execution" })).toHaveAttribute("aria-expanded", "true");

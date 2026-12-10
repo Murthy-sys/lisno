@@ -1,3 +1,7 @@
+import type { AwardedPaymentSource } from "../domain/awarded-payment-eligibility.js";
+import type { ReceiptAllocation } from "../contracts/main-line-payments.js";
+import { allocationKey, calculateMainLinePayments } from "../domain/main-line-payments.js";
+import { readAwardedPaymentEligibility } from "./awarded-payment-eligibility.service.js";
 import mongoose, { type ClientSession } from "mongoose";
 import { sha256Hex } from "../domain/estimate-client-review.js";
 import { signoffPaymentBreakdown, unavailablePaymentBreakdown, type SignoffPaymentBreakdown } from "../domain/signoff-payment-breakdown.js";
@@ -27,6 +31,7 @@ type Receipt = {
   projectId: string;
   signerId: string;
   sourceDigest: string;
+  allocation?: ReceiptAllocation;
   agreementAcceptanceId?: string;
   amountPaise: number;
   method: "online" | "upi";
@@ -44,7 +49,7 @@ type Receipt = {
   reason?: string | null;
 };
 
-type ReceiptCommand = Pick<Receipt, "sourceDigest" | "amountPaise" | "method" | "paidOn" | "reference">;
+type ReceiptCommand = Pick<Receipt, "sourceDigest" | "amountPaise" | "method" | "paidOn" | "reference" | "allocation">;
 type DecisionCommand = { decision: "verify" | "reject"; reason?: string };
 type Actor = Pick<PublicUser, "id" | "role">;
 type PaymentSetup = Partial<Record<Receipt["method"], { url?: string; instructions?: string }>>;
@@ -108,8 +113,8 @@ export function paymentBalance(totalPaise: number | null, receipts: readonly Pic
 }
 
 async function signoffPaymentTotal(projectId: string, estimateId: string | null, session?: ClientSession,
-  display?: { hasSignoffSource: boolean }): Promise<{ totalPaise: number | null; current: boolean; paymentBreakdown: SignoffPaymentBreakdown }> {
-  const unavailable = { totalPaise: null, current: false, paymentBreakdown: unavailablePaymentBreakdown() };
+  display?: { hasSignoffSource: boolean }): Promise<{ totalPaise: number | null; current: boolean; paymentBreakdown: SignoffPaymentBreakdown; awardSource: AwardedPaymentSource | null }> {
+  const unavailable = { totalPaise: null, current: false, paymentBreakdown: unavailablePaymentBreakdown(), awardSource: null };
   if (!estimateId) return unavailable;
   const estimate = await EstimateModel.findOne({
     _id: estimateId, projectId, ...(display ? approvedMoneyEstimateFilter : { status: "client_approved" })
@@ -130,6 +135,7 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
   let base = baseline?.approvedContractTotalPaise;
   let sourceId = baseline?.estimateReviewRoundId;
   let snapshot: Record<string, any> | null = null;
+  let sourceVersion: number | null = baseline?.estimateVersion ?? null;
   if (!baseline) {
     // A project may reach Client signoff before someone opens its Finance workspace.
     // Use the same immutable commercial source that Finance would use to open the ledger.
@@ -142,6 +148,7 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
     base = lineage.baseline.approvedContractTotalPaise;
     sourceId = lineage.estimateReviewRoundId;
     snapshot = lineage.snapshot;
+    sourceVersion = lineage.estimateVersion;
   }
   if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0 || base > MAX_FINANCE_AMOUNT_PAISE) return unavailable;
   if (baseline && sourceId) {
@@ -154,8 +161,9 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
     // Historical unclassified snapshots retain existing payment compatibility.
     // Known payment evidence must reconcile before accepting further Lisno money.
     return paymentBreakdown.hasPmc !== null && !paymentBreakdown.available
-      ? { totalPaise: null, current: false, paymentBreakdown }
-      : { totalPaise, current, paymentBreakdown };
+      ? { totalPaise: null, current: false, paymentBreakdown, awardSource: null }
+      : { totalPaise, current, paymentBreakdown, awardSource: source && sourceId && sourceVersion
+        ? { estimateId, estimateVersion: sourceVersion, reviewRoundId: sourceId, snapshot: source } : null };
   };
   if (!estimate.clientFurnitureVisitFee) return result(base, snapshot);
 
@@ -170,6 +178,7 @@ async function signoffPaymentTotal(projectId: string, estimateId: string | null,
 
 function receiptDto(row: Receipt) {
   return {
+    allocation: row.allocation ?? null,
     id: String(row._id), amountPaise: row.amountPaise, method: row.method, paidOn: row.paidOn, reference: row.reference,
     status: row.status, fileName: row.fileName, submittedAt: row.submittedAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null, reason: row.reason ?? null
@@ -223,12 +232,15 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
       const quote = await signoffPaymentTotal(projectId, signoff.estimateId, undefined, { hasSignoffSource: sourceDigest !== null });
       const balance = paymentBalance(quote.totalPaise, receipts);
       const items = actor.role === "client" ? receipts.filter(item => item.signerId === actor.id) : receipts;
+      const eligibility = await readAwardedPaymentEligibility(projectId, { source: quote.awardSource, ...balance });
+      const mainLinePayments = calculateMainLinePayments({ source: quote.awardSource, totalPaise: balance.totalPaise, eligibility, receipts });
       const canPay = quote.current && actor.role === "client" && project.status !== "completed" && sourceDigest !== null &&
-        balance.outstandingPaise !== null && balance.outstandingPaise > balance.pendingPaise;
+        balance.outstandingPaise !== null && balance.outstandingPaise > balance.pendingPaise &&
+        eligibility.state === "eligible" && mainLinePayments.state === "available" && mainLinePayments.groups.some(group => group.nextPaymentPaise > 0);
       const needsAgreement = canPay && !await hasPaymentEvidence(projectId, actor.id, sourceDigest);
       await readPaymentProject(actor, projectId);
       return {
-        ...balance, paymentBreakdown: quote.paymentBreakdown,
+        ...balance, paymentBreakdown: quote.paymentBreakdown, eligibility, mainLinePayments,
         sourceDigest, receiptSubmitted, methods: actor.role === "client" ? methods : [],
         canSubmit: canPay && !needsAgreement, needsAgreement,
         canReview: actor.role === "finance_head" || actor.role === "super_admin",
@@ -241,14 +253,17 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
       await readPaymentProject(actor, projectId);
       const fileHash = sha256Hex(file.data);
       const key = referenceKey(command.reference);
-      const id = `client-signoff-payment-${sha256Hex(JSON.stringify([
+      const identity = [
         projectId, actor.id, command.sourceDigest, command.amountPaise, command.method, command.paidOn, key, fileHash
-      ]))}`;
+      ];
+      const id = `client-signoff-payment-${sha256Hex(JSON.stringify(command.allocation
+        ? ["allocated-v1", ...identity, allocationKey(command.allocation)] : identity))}`;
       const replay = await ClientSignoffPaymentReceiptModel.findById(id).lean() as Receipt | null;
       if (replay) {
         await readPaymentProject(actor, projectId);
         return receiptDto(replay);
       }
+      if (!command.allocation) throw new ApiError(409, "PAYMENT_ALLOCATION_REQUIRED", "Select a Main Line payment scope before submitting a new receipt.");
       const { reference: storageReference } = await storage.save({ data: file.data, extension: file.extension });
       let keepFile = false;
       try {
@@ -258,6 +273,9 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
           const existing = await ClientSignoffPaymentReceiptModel.findById(id).session(session).lean() as Receipt | null;
           if (existing) return { item: receiptDto(existing), replayed: true };
           if (project.status === "completed") throw blocked();
+          const fence = await ProjectModel.updateOne({ _id: projectId, clientId: actor.id, status: { $ne: "completed" } },
+            { $inc: { purchaseOrderApprovalEpoch: 1 } }, { session, timestamps: false });
+          if (fence.matchedCount !== 1) throw blocked();
           const signoff = await readDesignSignoff(projectId, session);
           if (!signoff.source || signoff.source.sourceDigest !== command.sourceDigest) throw blocked();
           const signoffEvidence = await readRecordedSignoffPaymentEvidence(projectId, actor.id, command.sourceDigest, session);
@@ -274,13 +292,29 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
           if (command.amountPaise > balance.outstandingPaise - balance.pendingPaise) {
             throw new ApiError(409, "PAYMENT_EXCEEDS_OUTSTANDING", "The payment exceeds the amount available after recorded and pending payments.");
           }
+          const eligibility = await readAwardedPaymentEligibility(projectId, { source: quote.awardSource, ...balance }, session);
+          if (eligibility.state !== "eligible" || eligibility.availableToSubmitPaise === null) {
+            throw new ApiError(409, "PAYMENT_AWARDED_SCOPE_UNAVAILABLE", eligibility.reason ?? "Awarded payment scope is unavailable. Refresh the project.");
+          }
+          if (command.amountPaise > eligibility.availableToSubmitPaise) {
+            throw new ApiError(409, "PAYMENT_EXCEEDS_AWARDED_SCOPE", "The payment exceeds the amount currently available for awarded Main Lines. Refresh payment details.");
+          }
+          const mainLinePayments = calculateMainLinePayments({ source: quote.awardSource, totalPaise: balance.totalPaise, eligibility, receipts });
+          const selected = mainLinePayments.groups.flatMap(group => group.sources)
+            .find(source => allocationKey(source.allocation) === allocationKey(command.allocation!));
+          if (mainLinePayments.state !== "available" || !selected || selected.eligiblePaise === 0) {
+            throw new ApiError(409, "PAYMENT_ALLOCATION_UNAVAILABLE", "The selected Main Line payment scope is unavailable. Refresh payment details.");
+          }
+          if (command.amountPaise > selected.nextPaymentPaise) {
+            throw new ApiError(409, "PAYMENT_EXCEEDS_LINE_SCOPE", "The payment exceeds the amount currently available for this Main Line scope.");
+          }
           const submittedAt = new Date();
           const row: Receipt = { _id: id, projectId, signerId: actor.id, ...command, referenceKey: key, fileName: file.originalFilename,
             mimeType: file.mimeType, fileHash, storageReference, status: "pending", submittedAt, ...paymentEvidence };
           await ClientSignoffPaymentReceiptModel.create([row], { session });
           await audit.appendInMongoTransaction({ actorId: actor.id, action: "client_signoff_payment_submitted",
             entityType: "client_signoff_payment", entityId: id, occurredAt: submittedAt.toISOString(),
-            newValues: { projectId, sourceDigest: command.sourceDigest, ...paymentEvidence, status: "pending" } }, session);
+            newValues: { projectId, sourceDigest: command.sourceDigest, allocation: command.allocation, ...paymentEvidence, status: "pending" } }, session);
           return { item: receiptDto(row), replayed: false };
         });
         keepFile = !result.replayed;

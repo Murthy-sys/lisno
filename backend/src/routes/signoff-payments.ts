@@ -18,12 +18,24 @@ const paidOnSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(value => {
   return value <= new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", dateStyle: "short" }).format(new Date());
 }, "Choose a valid payment date on or before today.");
 
+const allocationSchema = z.object({
+  estimateId: z.string().trim().min(1).max(500),
+  estimateVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  estimateReviewRoundId: z.string().trim().min(1).max(500),
+  sourceLineItemKey: z.string().trim().min(1).max(500)
+}).strict();
+const allocationField = z.string().max(4000).transform((value, context) => {
+  try { return JSON.parse(value) as unknown; }
+  catch { context.addIssue({ code: "custom", message: "Select a valid Main Line payment scope." }); return z.NEVER; }
+}).pipe(allocationSchema);
+
 const submitSchema = z.object({
   amountPaise: z.string().regex(/^[0-9]+$/u).transform(Number).pipe(z.number().int().positive().max(MAX_FINANCE_AMOUNT_PAISE)),
   method: z.enum(["online", "upi"]),
   paidOn: paidOnSchema,
   reference: z.string().trim().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9 ._/-]*$/u),
-  sourceDigest: z.string().regex(/^[a-f0-9]{64}$/u)
+  sourceDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  allocation: allocationField.optional()
 }).strict();
 
 const decisionSchema = z.discriminatedUnion("decision", [
@@ -51,7 +63,7 @@ export function createSignoffPaymentsRouter(
   router.post("/projects/:projectId/signoff-payments", protectedRoute,
     requireOperation("POST /projects/:projectId/signoff-payments"),
     uploadSingleFile(maxUploadBytes, {
-      fieldName: "receipt", maxFields: 5,
+      fieldName: "receipt", maxFields: 6,
       allowedDetectedMimeTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
       fieldErrorKey: "receipt", allowedTypeMessage: "Choose a PDF, JPEG, PNG or WebP receipt."
     }),

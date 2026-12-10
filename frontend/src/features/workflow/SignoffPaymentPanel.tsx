@@ -3,19 +3,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
+import { useMilestoneFeedback } from "../../components/feedback/FeedbackProvider";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { DownloadButton } from "../../components/ui/DownloadButton";
 import { Field, FileInput, Input, Select, Textarea } from "../../components/ui/Field";
 import { NextActionDateTime } from "../admin/NextActionDateTime";
-import { decideSignoffReceipt, getReceiptFile, getSignoffPayments, signoffPaymentsKey, submitSignoffReceipt, type SignoffPayments, type SignoffReceipt } from "./designSignoffEvidenceApi";
+import { decideSignoffReceipt, getReceiptFile, getSignoffPayments, signoffPaymentsKey, submitSignoffReceipt, type SignoffPayments, type SignoffReceipt, type MainLinePaymentSource } from "./designSignoffEvidenceApi";
 import { SignoffAgreementAcceptance, useSignoffAgreement } from "./SignoffAgreementPanel";
 import { clientDesignSignoffProjectKey } from "./clientDesignSignoffApi";
 import { projectFinanceKeys } from "../finance/projectFinanceApi";
+import { ClientMainLinePayments } from "./ClientMainLinePayments";
 import "./signoffEvidence.css";
 
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const amount = (value: number | null) => value === null ? "Unavailable" : currency.format(value / 100);
+const validPaise = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+function paymentCapacity(payments: SignoffPayments): number | null {
+  const eligibility = payments.eligibility;
+  return eligibility?.state === "eligible" && validPaise(eligibility.awardedEligiblePaise) &&
+    validPaise(eligibility.availableToSubmitPaise) && eligibility.availableToSubmitPaise <= eligibility.awardedEligiblePaise
+    ? eligibility.availableToSubmitPaise : null;
+}
 const methodLabels = { online: "Online", upi: "UPI" };
 const receiptLabels = { pending: "Awaiting verification", verified: "Verified", rejected: "Rejected" };
 const errorMessage = (error: unknown, fallback: string) => error instanceof ApiError ? error.message : fallback;
@@ -23,11 +32,11 @@ const errorMessage = (error: unknown, fallback: string) => error instanceof ApiE
 export function useSignoffPayments(projectId: string, enabled: boolean, sourceDigest?: string) {
   const { user, authorization, reviewSession } = useAuth();
   return useQuery({ queryKey: [...signoffPaymentsKey(projectId), user?.id, user?.role, reviewSession?.id, sourceDigest],
-    queryFn: ({ signal }) => getSignoffPayments(projectId, signal), enabled: enabled && Boolean(projectId && user) && hasFrontendPermission(authorization, "projects.signoff_payments.read"), retry: false });
+    queryFn: ({ signal }) => getSignoffPayments(projectId, signal), enabled: enabled && Boolean(projectId && user) && hasFrontendPermission(authorization, "projects.signoff_payments.read"), retry: false, refetchOnWindowFocus: "always", refetchOnMount: "always" });
 }
 
-export function SignoffReceiptForm({ projectId, sourceDigest, payments, disabled }: {
-  projectId: string; sourceDigest: string; payments: SignoffPayments; disabled: boolean;
+export function SignoffReceiptForm({ projectId, sourceDigest, payments, source, disabled, onSubmissionError }: {
+  projectId: string; sourceDigest: string; payments: SignoffPayments; source: MainLinePaymentSource; disabled: boolean; onSubmissionError?: (message: string) => void;
 }) {
   const client = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
@@ -53,12 +62,16 @@ export function SignoffReceiptForm({ projectId, sourceDigest, payments, disabled
         client.invalidateQueries({ queryKey: clientDesignSignoffProjectKey(projectId) })]);
     },
     onError: (cause) => {
-      setError(errorMessage(cause, "The receipt could not be submitted. Please try again."));
+      const message = errorMessage(cause, "The receipt could not be submitted. Please try again.");
+      if (onSubmissionError) onSubmissionError(message); else setError(message);
       if (cause instanceof ApiError && cause.status === 409) void client.invalidateQueries({ queryKey: signoffPaymentsKey(projectId) });
     }
   });
+  const projectCapacity = paymentCapacity(payments);
+  const capacity = projectCapacity !== null && validPaise(source.nextPaymentPaise) && source.nextPaymentPaise <= projectCapacity &&
+    validPaise(source.eligiblePaise) && source.nextPaymentPaise <= source.eligiblePaise ? source.nextPaymentPaise : null;
   const busy = disabled || action.isPending;
-  if (!payments.canSubmit || payments.sourceDigest !== sourceDigest) {
+  if (capacity === null || capacity === 0 || !payments.canSubmit || payments.sourceDigest !== sourceDigest) {
     return <p role="status">{payments.receiptSubmitted ? "Payment receipt submitted." : "Receipt submission is unavailable. Refresh or contact your project team."}</p>;
   }
   return <section className="signoff-evidence__payment" aria-labelledby={id}>
@@ -81,8 +94,13 @@ export function SignoffReceiptForm({ projectId, sourceDigest, payments, disabled
         setError("Enter a positive amount with up to two decimal places and attach a receipt.");
         return;
       }
+      if (amountPaise > capacity) {
+        setError(`The amount exceeds the available payment limit of ${amount(capacity)} for awarded work. Refresh payment details before continuing.`);
+        return;
+      }
       setError("");
-      action.mutate({ receipt, fields: { amountPaise: String(amountPaise), method: selected.id, paidOn, reference: String(data.get("reference")).trim(), sourceDigest } });
+      onSubmissionError?.("");
+      action.mutate({ receipt, fields: { amountPaise: String(amountPaise), method: selected.id, paidOn, reference: String(data.get("reference")).trim(), sourceDigest, allocation: JSON.stringify(source.allocation) } });
     }}>
       <Field id={`${id}-method`} label="Payment mode" required>
         {control => <Select {...control} value={methodId} disabled={busy} onChange={event => setMethodId(event.target.value)}>
@@ -95,7 +113,7 @@ export function SignoffReceiptForm({ projectId, sourceDigest, payments, disabled
         {paymentUrl ? <a href={paymentUrl.href} target="_blank" rel="noreferrer">Open payment instructions</a> : null}
       </div> : null}
       <Field id={`${id}-amount`} label="Amount paid (₹)" required>
-        {control => <Input {...control} name="amount" inputMode="decimal" type="number" min="0.01" step="0.01" disabled={busy} />}
+        {control => <Input {...control} name="amount" inputMode="decimal" type="number" min="0.01" max={capacity / 100} step="0.01" disabled={busy} />}
       </Field>
       <Field id={`${id}-receipt`} label="Transaction screenshot" required>
         {control => <FileInput {...control} ref={receiptInput} name="receipt" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} />}
@@ -152,19 +170,26 @@ export function SignoffPaymentHistory({ projectId, enabled = true, staff = false
     if (staff && query.error instanceof ApiError && [403, 404].includes(query.error.status)) return null;
     return <div role="status"><p>Payment details could not be loaded.</p><Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry payment details</Button></div>;
   }
+  if (!staff) return <ClientMainLinePayments payments={data} disabled={query.isFetching}
+    canSubmit={canSubmit && data.canSubmit && paymentCapacity(data) !== null}
+    agreement={canAccept && data.mainLinePayments?.state === "available" && paymentCapacity(data) !== null && paymentCapacity(data)! > 0 && data.needsAgreement && data.sourceDigest
+      ? <ExecutionAgreement key={data.sourceDigest} projectId={projectId} sourceDigest={data.sourceDigest} disabled={query.isFetching} /> : null}
+    renderForm={(source, onSubmissionError) => data.sourceDigest ? <SignoffReceiptForm key={JSON.stringify([data.sourceDigest, source.allocation])}
+      projectId={projectId} sourceDigest={data.sourceDigest} payments={data} source={source} disabled={query.isFetching} onSubmissionError={onSubmissionError} /> : null}
+    renderReceipt={receipt => <ReceiptRow key={receipt.id} projectId={projectId} receipt={receipt} canReview={false} />}
+    onRetry={() => void query.refetch()}
+    amountDetails={isPlainNonPmcBreakdown(data.paymentBreakdown) ? null : <PaymentBreakdown data={data.paymentBreakdown} lisnoOnly={lisnoCollection} compactClient />} />;
   const recipientKnown = data.paymentBreakdown?.hasPmc != null;
   return <section className="signoff-evidence" aria-label="Payment details">
     <h3>Payment details</h3>
     <PaymentBreakdown data={data.paymentBreakdown} lisnoOnly={lisnoCollection} />
+    <p className="signoff-evidence__breakdown-note">Approved project balance. Payment availability is limited to awarded work below.</p>
     <dl className="signoff-evidence__totals">
-      <div><dt>{recipientKnown ? "Total payable to Lisno" : "Total payable"}</dt><dd>{amount(data.totalPaise)}</dd></div>
+      <div><dt>{recipientKnown ? "Approved project amount to Lisno" : "Approved project amount"}</dt><dd>{amount(data.totalPaise)}</dd></div>
       <div><dt>{recipientKnown ? "Paid to Lisno and verified" : "Paid and verified"}</dt><dd>{amount(data.paidPaise)}</dd></div>
-      <div><dt>{recipientKnown ? "Outstanding to Lisno" : "Outstanding"}</dt><dd>{amount(data.outstandingPaise)}</dd></div>
+      <div><dt>Remaining approved project balance</dt><dd>{amount(data.outstandingPaise)}</dd></div>
     </dl>
-    {!staff && canAccept && data.needsAgreement && data.sourceDigest ? <ExecutionAgreement key={data.sourceDigest}
-      projectId={projectId} sourceDigest={data.sourceDigest} disabled={query.isFetching} /> : null}
-    {!staff && canSubmit && data.canSubmit && data.sourceDigest ? <SignoffReceiptForm key={data.sourceDigest} projectId={projectId}
-      sourceDigest={data.sourceDigest} payments={data} disabled={query.isFetching} /> : null}
+    <AwardedPaymentScope payments={data} />
     <h4>Payments to Lisno · Transaction history</h4>
     {data.items.length ? <ul className="signoff-evidence__transactions">
       {data.items.map(receipt => <ReceiptRow key={receipt.id} projectId={projectId} receipt={receipt}
@@ -173,23 +198,60 @@ export function SignoffPaymentHistory({ projectId, enabled = true, staff = false
   </section>;
 }
 
-function PaymentBreakdown({ data, lisnoOnly = false }: { data: SignoffPayments["paymentBreakdown"]; lisnoOnly?: boolean }) {
+function AwardedPaymentScope({ payments }: { payments: SignoffPayments }) {
+  const eligibility = payments.eligibility;
+  const capacity = paymentCapacity(payments);
+  const awarded = (eligibility?.lines ?? []).filter(line => line.awardedQuantityMilliUnits > 0 && line.orders.length > 0) ?? [];
+  const unavailable = !eligibility || eligibility.state === "unavailable" || eligibility.state === "eligible" && capacity === null;
+  return <section className="signoff-evidence__awarded" aria-label="Awarded Main Lines">
+    <h4>Awarded Main Lines</h4>
+    {eligibility?.state === "awaiting_award" ? <p role="status">Payments become available after a work order is awarded.</p>
+      : unavailable ? <p role="status">{eligibility?.reason || "Awarded payment eligibility is unavailable. Refresh payment details before submitting a receipt."}</p>
+      : eligibility?.reason ? <p role="status">{eligibility.reason}</p> : null}
+    {awarded.length > 0 ? <div className="signoff-evidence__awarded-table" role="region" aria-label="Awarded work payment amounts" tabIndex={0}>
+      <table><thead><tr><th scope="col">Main Line / room</th><th scope="col">Awarded quantity</th><th scope="col">Approved amount to Lisno</th><th scope="col">Eligible awarded amount</th><th scope="col">Work order</th></tr></thead>
+        <tbody>{awarded.map(line => <tr key={line.sourceLineItemKey}>
+          <th scope="row">{line.mainLineName}<span>{line.roomName}</span></th>
+          <td>{(line.awardedQuantityMilliUnits / 1000).toLocaleString("en-IN")} / {(line.approvedQuantityMilliUnits / 1000).toLocaleString("en-IN")} {line.uomCode}</td>
+          <td>{validPaise(line.approvedLisnoPaise) ? amount(line.approvedLisnoPaise) : "Unavailable"}</td>
+          <td>{validPaise(line.eligibleLisnoPaise) ? amount(line.eligibleLisnoPaise) : "Unavailable"}</td>
+          <td>{line.orders.map(order => <span key={order.id}>{order.orderNumber}</span>)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div> : null}
+    <dl className="signoff-evidence__totals">
+      <div><dt>Awarded amount eligible for collection</dt><dd>{eligibility && validPaise(eligibility.awardedEligiblePaise) ? amount(eligibility.awardedEligiblePaise) : "Unavailable"}</dd></div>
+      <div><dt>Pending receipts to Lisno</dt><dd>{amount(payments.pendingPaise)}</dd></div>
+      <div><dt>Available to pay now</dt><dd>{capacity !== null ? amount(capacity) : eligibility?.state === "awaiting_award" && eligibility.availableToSubmitPaise === 0 ? amount(0) : "Unavailable"}</dd></div>
+    </dl>
+    <p className="signoff-evidence__breakdown-note">Verified and pending project receipts reduce this limit. Payments are not allocated to individual Main Lines.</p>
+  </section>;
+}
+
+function isPlainNonPmcBreakdown(data: SignoffPayments["paymentBreakdown"]) {
+  return data?.available && data.hasPmc === false && validPaise(data.nonPmcLisnoPayablePaise) &&
+    data.roundOffPaise === 0 && data.additionalLisnoPayablePaise === 0;
+}
+
+function PaymentBreakdown({ data, lisnoOnly = false, compactClient = false }: {
+  data: SignoffPayments["paymentBreakdown"]; lisnoOnly?: boolean; compactClient?: boolean;
+}) {
   if (!data?.available) return <p role="status">PMC / Non-PMC breakdown unavailable.</p>;
   return <div className="signoff-evidence__breakdown">
-    <p className="signoff-evidence__breakdown-note">Based on your approved estimation.{data.hasPmc ? " Direct vendor payment requests show the approved vendor order amounts." : ""}</p>
+    {!compactClient ? <p className="signoff-evidence__breakdown-note">Based on your approved estimation.{data.hasPmc ? " Direct vendor payment requests show the approved vendor order amounts." : ""}</p> : null}
     {data.hasPmc ? <section aria-label="PMC payment breakdown">
       <h4>{lisnoOnly ? "PMC fees payable to Lisno" : "PMC"}</h4>
       <dl className="signoff-evidence__totals">
-        <div><dt>Payable to Lisno</dt><dd>{amount(data.pmcLisnoPayablePaise)}</dd></div>
+        <div><dt>Approved amount to Lisno</dt><dd>{amount(data.pmcLisnoPayablePaise)}</dd></div>
         {!lisnoOnly ? <div><dt>Payable directly to vendor</dt><dd>{amount(data.pmcVendorPayablePaise)}</dd></div> : null}
       </dl>
     </section> : null}
-    <section aria-label="Non-PMC payment breakdown">
+    {!compactClient || data.nonPmcLisnoPayablePaise !== 0 ? <section aria-label="Non-PMC payment breakdown">
       <h4>Non-PMC</h4>
       <dl className="signoff-evidence__totals">
-        <div><dt>Payable to Lisno</dt><dd>{amount(data.nonPmcLisnoPayablePaise)}</dd></div>
+        <div><dt>Approved amount to Lisno</dt><dd>{amount(data.nonPmcLisnoPayablePaise)}</dd></div>
       </dl>
-    </section>
+    </section> : null}
     {Boolean(data.roundOffPaise || data.additionalLisnoPayablePaise) ? <dl className="signoff-evidence__totals">
       {data.roundOffPaise ? <div><dt>Approved round-off</dt><dd>{amount(data.roundOffPaise)}</dd></div> : null}
       {data.additionalLisnoPayablePaise ? <div><dt>Approved additional amount payable to Lisno</dt><dd>{amount(data.additionalLisnoPayablePaise)}</dd></div> : null}
@@ -211,11 +273,25 @@ function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; rece
   const client = useQueryClient();
   const [decision, setDecision] = useState<"verify" | "reject" | null>(null);
   const [reason, setReason] = useState("");
+  const milestone = useMilestoneFeedback();
+  const [refreshWarning, setRefreshWarning] = useState(false);
   const submit = useMutation({
-    mutationFn: () => decideSignoffReceipt(projectId, receipt.id, decision!, decision === "reject" ? reason.trim() : undefined),
-    onSuccess: async () => {
-      await Promise.all([client.invalidateQueries({ queryKey: signoffPaymentsKey(projectId) }), client.invalidateQueries({ queryKey: projectFinanceKeys.bucket(projectId) }), client.invalidateQueries({ queryKey: projectFinanceKeys.entries(projectId) }), client.invalidateQueries({ queryKey: projectFinanceKeys.projects })]);
+    mutationFn: (submitted: { projectId: string; receiptId: string; decision: "verify" | "reject"; reason?: string }) =>
+      decideSignoffReceipt(submitted.projectId, submitted.receiptId, submitted.decision, submitted.reason),
+    onMutate: () => ({ emitMilestone: milestone }),
+    onSuccess: async (_, submitted, context) => {
+      if (submitted.decision === "verify") context?.emitMilestone({
+        kind: "payment_receipt_verified",
+        eventKey: JSON.stringify([submitted.projectId, submitted.receiptId, "verify"])
+      });
       setDecision(null);
+      const refreshed = await Promise.allSettled([
+        client.invalidateQueries({ queryKey: signoffPaymentsKey(submitted.projectId) }),
+        client.invalidateQueries({ queryKey: projectFinanceKeys.bucket(submitted.projectId) }),
+        client.invalidateQueries({ queryKey: projectFinanceKeys.entries(submitted.projectId) }),
+        client.invalidateQueries({ queryKey: projectFinanceKeys.projects })
+      ]);
+      setRefreshWarning(refreshed.some(result => result.status === "rejected"));
     },
     onError: cause => {
       if (cause instanceof ApiError && cause.status === 409) void client.invalidateQueries({ queryKey: signoffPaymentsKey(projectId) });
@@ -226,6 +302,7 @@ function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; rece
       <p><time dateTime={receipt.paidOn}>{receipt.paidOn}</time> · {receipt.reference}</p>
       {receipt.reason ? <p>{receipt.reason}</p> : null}
     </div>
+    {refreshWarning ? <p role="status">Receipt decision saved. Some payment details could not refresh; refresh the page to see the latest balances.</p> : null}
     <ReceiptPreview projectId={projectId} receipt={receipt} />
     <DownloadButton label="Download receipt" loadingLabel="Downloading…" errorMessage="The receipt could not be downloaded."
       fallbackFilename={receipt.fileName} getFile={() => getReceiptFile(projectId, receipt.id)} />
@@ -242,7 +319,7 @@ function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; rece
       <div className="ui-dialog__actions">
         <Button variant="secondary" disabled={submit.isPending} onClick={() => setDecision(null)}>Cancel</Button>
         <Button busy={submit.isPending} disabled={!canReview || receipt.status !== "pending" || (decision === "reject" && !reason.trim())}
-          onClick={() => submit.mutate()}>{decision === "verify" ? "Confirm verification" : "Confirm rejection"}</Button>
+          onClick={() => submit.mutate({ projectId, receiptId: receipt.id, decision, reason: decision === "reject" ? reason.trim() : undefined })}>{decision === "verify" ? "Confirm verification" : "Confirm rejection"}</Button>
       </div>
     </Dialog> : null}
   </li>;

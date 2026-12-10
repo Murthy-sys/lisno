@@ -96,3 +96,76 @@
   .vendor-payments__pagination { gap: 8px; padding: 10px 6px; }
   .vendor-payments__pagination > span:first-child { flex-basis: 100%; }
 }
+
+/* Vendor-only screen density, including body-portaled payment dialogs.
+   Issued/printed content retains the established presentation above. */
+@media screen {
+  .vendor-work .vendor-payments-disclosure { border-radius: 4px; }
+  .vendor-work .vendor-payments-disclosure > summary { min-height: 32px; padding: 6px 10px; gap: 8px; font-size: 14px; line-height: 1.4; font-weight: 600; }
+  .vendor-payments-disclosure__icon { width: 20px; height: 20px; border-radius: 0; background: transparent; }
+  .vendor-payments-disclosure__icon .vendor-reference__icon { width: 18px; height: 18px; }
+  .vendor-payments { padding: 10px; font-size: 13px; line-height: 1.4; }
+  .vendor-payments h2 { font-size: 14px; font-weight: 600; }
+  .vendor-payments > p { padding-block: 8px; font-size: 12px; }
+  .vendor-payments__head { gap: 8px 12px; margin-bottom: 8px; }
+  .vendor-payments__intro { flex: 1 1 240px; min-width: 0; }
+  .vendor-payments__head p { margin-top: 2px; font-size: 12px; line-height: 1.4; }
+  .vendor-payments__summary { grid-template-columns: minmax(0,1.4fr) repeat(2,minmax(0,1fr)); gap: 0; border: 1px solid #dce3ec; border-radius: 3px; background: #f7f9fb; }
+  .vendor-payments__metric { gap: 8px; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 0; background: transparent; }
+  .vendor-payments__metric + .vendor-payments__metric { border-inline-start: 1px solid #dce3ec; }
+  .vendor-payments__metric > div { min-width: 0; }
+  .vendor-payments__metric > .vendor-reference__icon { width: 18px; height: 18px; padding: 0; border-radius: 0; background: transparent; }
+  .vendor-payments__metric dt { font-size: 12px; line-height: 1.35; }
+  .vendor-payments__metric dd { margin-top: 2px; font-size: 18px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
+  .vendor-payments__toolbar { gap: 8px; margin-bottom: 8px; }
+  .vendor-payments__search { gap: 6px; min-width: min(240px,100%); padding-inline: 8px; border-radius: 3px; }
+  .vendor-payments__search input { min-height: 30px; padding: 4px 0; font-size: 13px; line-height: 1.4; }
+  .vendor-payments__tools { gap: 6px; font-size: 12px; }
+  .vendor-payments__tools select { min-height: 32px; min-block-size: 32px; width: 200px; border-radius: 3px; padding-block: 4px; font-size: 13px; }
+  .vendor-payments__table-wrap { border-radius: 3px; }
+  .vendor-payments table { font-size: 12px; }
+  .vendor-payments :is(th, td) { padding: 6px 10px; line-height: 1.4; }
+  .vendor-payments thead th { padding-block: 6px; font-size: 12px; font-weight: 600; }
+  .vendor-payments .vendor-reference__icon { width: 16px; height: 16px; }
+  .vendor-payments__project { gap: 8px; }
+  .vendor-payments__project strong { font-size: 13px; font-weight: 600; }
+  .vendor-payments__project div > span { margin-top: 1px; }
+  .vendor-payments__project-icon { flex-basis: 20px; width: 20px; height: 24px; background: transparent; }
+  .vendor-payments__project-icon .vendor-reference__icon { width: 20px; height: 22px; }
+  .vendor-payments__milestones { margin-top: 3px; gap: 3px; }
+  .vendor-payments__milestones span { padding: 1px 5px; border-radius: 3px; }
+  .vendor-payments td > small { margin-top: 2px; line-height: 1.35; }
+  .vendor-payments__metadata { gap: 6px; margin-block: 2px; }
+  .vendor-payments__amount { white-space: normal; overflow-wrap: anywhere; }
+  .vendor-payments__status { gap: 4px; padding: 3px 6px; border-radius: 3px; line-height: 1.35; }
+  .vendor-payments__file { gap: 4px; padding-block: 4px; }
+  .vendor-payments__pagination { gap: 8px; padding: 6px 10px; border-radius: 3px; font-size: 12px; }
+  .vendor-payments__actions { gap: 6px; }
+  .vendor-payments .ui-button,
+  .vendor-payments-dialog .ui-button { min-height: 32px; min-block-size: 32px; padding: 4px 8px; font-size: 12px; line-height: 1.4; border-radius: 3px; }
+  .vendor-payments .ui-button__content > span { gap: 5px; }
+  body:has(.ui-common-shell) .vendor-payments-dialog.ui-dialog.modal.ui-dialog--reference .ui-dialog__header h2 { font-size: 18px; line-height: 1.3; }
+  .vendor-payments-dialog .vendor-payments__confirmation { gap: 8px; padding: 0 12px 12px; font-size: 13px; line-height: 1.4; }
+  .vendor-payments-dialog .vendor-payments__confirmation > p { margin: 0; overflow-wrap: anywhere; }
+  .vendor-payments-dialog .vendor-payments__confirmation > label { min-height: 32px; align-items: center; font-size: 12px; line-height: 1.4; }
+  .vendor-payments-dialog .vendor-payments__confirmation .vendor-reference__icon { width: 16px; height: 16px; }
+  .vendor-payments-dialog .vendor-payments__confirmation .ui-button { max-width: 100%; white-space: normal; }
+  .vendor-payments-dialog .vendor-payments__preview { margin: 0 12px 12px; max-width: calc(100% - 24px); }
+}
+@media screen and (max-width: 540px) {
+  .vendor-payments { padding: 8px; }
+  .vendor-payments__summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .vendor-payments__metric--amount { grid-column: 1 / -1; border-bottom: 1px solid #dce3ec; }
+  .vendor-payments__summary .vendor-payments__metric--acknowledged { border-inline-start: 0; }
+  .vendor-payments__tools .ui-button { flex-basis: auto; }
+}
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  .vendor-work .vendor-payments-disclosure > summary,
+  .vendor-payments .ui-button,
+  .vendor-payments-dialog .ui-button,
+  .vendor-payments-dialog .vendor-payments__confirmation > label { min-height: 44px; min-block-size: 44px; }
+  .vendor-payments__search input { min-height: 44px; font-size: 16px; }
+  .vendor-payments__tools select { min-height: 44px; min-block-size: 44px; font-size: 16px; }
+  .vendor-payments-dialog .ui-dialog-toolbar .ui-dialog__close { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
+  .vendor-payments__evidence > summary { display: flex; align-items: center; min-height: 44px; }
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
@@ -63,9 +64,9 @@ export function ClientPaymentPanels({ projectId, showLisno }: { projectId: strin
       canSubmit={hasFrontendPermission(authorization, "pmc.payments.submit")}
       canApprovePayment={hasFrontendPermission(authorization, "pmc.payments.approve")}
       canApproveAward={hasFrontendPermission(authorization, "pmc.awards.approve")} /> : null}
-    {showLisno ? <details id="lisno-payments" className="ui-expansion-panel client-payment-panel" open>
-      <summary className="ui-expansion-trigger">Non-PMC <span>Payments to Lisno</span></summary>
-      <div className="client-payment-panel__body"><p>Pay Non-PMC charges and any PMC fees to Lisno here. Direct vendor payments are recorded separately under PMC.</p><SignoffPaymentHistory projectId={projectId} lisnoCollection /></div>
+    {showLisno ? <details id="lisno-payments" className="ui-expansion-panel client-payment-panel client-execution-disclosure" open>
+      <summary className="ui-expansion-trigger">Payments to Lisno</summary>
+      <div className="client-payment-panel__body"><SignoffPaymentHistory projectId={projectId} lisnoCollection /></div>
     </details> : null}
   </div>;
 }
@@ -74,6 +75,8 @@ export function ClientPmcWorkspace({ projectId, actorId, estimateSummary, canRea
   projectId: string; actorId: string; estimateSummary?: ReactNode; canReadPayments?: boolean; canReadAwards?: boolean; canSubmit?: boolean; canApprovePayment?: boolean; canApproveAward?: boolean;
 }) {
   const client = useQueryClient();
+  const location = useLocation();
+  const [hash, setHash] = useState(location.hash);
   const [drafts, setDrafts] = useState<Record<string, { dirty: boolean; busy: boolean }>>({});
   const reportDraft = useCallback<DraftState>((id, dirty, busy) => setDrafts(previous => {
     if (previous[id]?.dirty === dirty && previous[id]?.busy === busy || !previous[id] && !dirty && !busy) return previous;
@@ -83,23 +86,37 @@ export function ClientPmcWorkspace({ projectId, actorId, estimateSummary, canRea
   const awards = useQuery({ queryKey: [...clientPmcAwardKeys, actorId, projectId], queryFn: ({ signal }) => getClientPmcAwards(projectId, signal), enabled: canReadAwards, retry: false, refetchInterval: 60000 });
   const groups = groupClientPmcScope(!canReadPayments || accessLost(index.error) ? undefined : index.data?.clientScope, !canReadAwards || accessLost(awards.error) ? [] : awards.data ?? []);
   const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { setHash(location.hash); }, [location.hash]);
   useEffect(() => {
-    const reveal = () => { if (["#pmc-awards", "#pmc-payments"].includes(window.location.hash) && panel.current) panel.current.open = true; };
-    reveal(); window.addEventListener("hashchange", reveal); return () => window.removeEventListener("hashchange", reveal);
+    const updateHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", updateHash);
+    return () => window.removeEventListener("hashchange", updateHash);
   }, []);
+  const deepLinked = ["#pmc-awards", "#pmc-payments"].includes(hash);
+  useEffect(() => { if (deepLinked && panel.current) panel.current.open = true; }, [deepLinked, hash]);
+  const scope = index.data?.clientScope;
+  const confirmedEmpty = canReadPayments && canReadAwards && index.isSuccess && awards.isSuccess &&
+    scope?.sourceAvailable === true && scope.approvedLines.length === 0 && scope.orders.length === 0 &&
+    index.data.total === 0 && index.data.items.length === 0 && index.data.opportunities.length === 0 &&
+    (index.data.directOpportunities?.length ?? 0) === 0 && awards.data.length === 0;
+  const hasDraft = Object.values(drafts).some(state => state.dirty || state.busy);
+  const hideWorkspace = confirmedEmpty && !deepLinked && !hasDraft;
+  const loading = canReadPayments && index.isPending || canReadAwards && awards.isPending;
   const refresh = () => Promise.all([client.invalidateQueries({ queryKey: pmcPaymentKeys }), client.invalidateQueries({ queryKey: clientPmcAwardKeys })]);
-  return <><details ref={panel} id="pmc-payments" className="ui-expansion-panel client-payment-panel payment-workspace" open>
-    <summary className="ui-expansion-trigger">PMC <span>Vendor approvals and direct payments</span></summary>
+  return <><details ref={panel} id="pmc-payments" className="ui-expansion-panel client-payment-panel payment-workspace client-execution-disclosure" open hidden={hideWorkspace}>
+    <summary className="ui-expansion-trigger">PMC vendor payments</summary>
     <div className="client-payment-panel__body" id="pmc-awards">
-      {estimateSummary}
-      <div className="payment-section-head"><p>Pay each awarded vendor against the matching order below. PMC fees payable to Lisno are included in the Non-PMC panel’s Lisno payment breakdown.</p><Button size="compact" variant="secondary" disabled={index.isFetching || awards.isFetching} onClick={() => void refresh()}>Refresh PMC details</Button></div>
-      {canReadPayments && index.isPending || canReadAwards && awards.isPending ? <p role="status">Loading PMC items…</p> : null}
+      {groups.length > 0 ? estimateSummary : null}
+      <div className="payment-section-head">{groups.length > 0 ? <p>Pay vendors against their awarded orders. PMC fees are paid to Lisno.</p> : null}<Button size="compact" variant="secondary" disabled={index.isFetching || awards.isFetching} onClick={() => void refresh()}>Refresh PMC details</Button></div>
+      {loading ? <p role="status">Loading PMC payments…</p> : null}
       {canReadPayments && index.isError ? <p role="alert">{accessLost(index.error) ? "Payment information is no longer available to your account." : message(index.error)} Refresh before taking payment actions.</p> : null}
       {canReadAwards && awards.isError ? <p role="alert">{accessLost(awards.error) ? "Award information is no longer available to your account." : message(awards.error)} Refresh before taking award actions.</p> : null}
       {canReadPayments && index.data && !index.data.clientScope ? <p role="status">PMC item grouping is unavailable. Refresh to load the current payment information.</p> : null}
       {canReadPayments && index.data?.clientScope?.sourceAvailable === false ? <p role="status">The current approved PMC scope is unavailable. Existing orders are shown below.</p> : null}
-      {!groups.length && !(canReadPayments && index.isPending || canReadAwards && awards.isPending) && !index.isError && !awards.isError ? <p>No PMC items or vendor awards available.</p> : null}
-      {groups.map(group => <details key={group.id} className="pmc-payments__request client-payment-main-line" open>
+      {confirmedEmpty ? <p>No PMC items or vendor payments for this project.</p> : null}
+      {!groups.length && !loading && !index.isError && !awards.isError && (!canReadPayments || !canReadAwards) ? <p role="status">Some PMC details are unavailable with your current access.</p> : null}
+      {!groups.length && !loading && !index.isError && scope?.sourceAvailable && index.data && index.data.total > 0 ? <p role="status">PMC payment records are available, but their work-order details could not be loaded. Refresh PMC details.</p> : null}
+      {groups.map(group => <details key={group.id} className="pmc-payments__request client-payment-main-line client-execution-disclosure" open>
         <summary><strong>{group.shared ? "Shared order · " : ""}{group.title}</strong><span>{[...new Set([...group.orders.map(order => order.vendorName), ...group.awards.map(award => award.proposal.vendorName)])].join(", ") || "Awaiting vendor selection"}</span></summary>
         <div className="pmc-payments__request-body">
           {group.unresolved ? <p>Main Line linkage is unavailable; use the order or proposal below to identify this payment.</p> : null}
@@ -197,7 +214,7 @@ function ClientRequestPayment({ request, blocked, approvalBlocked, suppressRecei
   const [notice, setNotice] = useState("");
   const stateChange = useCallback((dirty: boolean, busy: boolean) => reportDraft(request.id, dirty, busy), [reportDraft, request.id]);
   const context = `${request.milestoneName}, ${request.orderNumber}, revision ${request.orderRevisionId}`;
-  return <details className="pmc-payments__request" open aria-label={context}>
+  return <details className="pmc-payments__request client-execution-disclosure" open aria-label={context}>
     <summary><strong>{request.milestoneName}</strong><span>{request.approvalStatus === "pending" ? "Awaiting client approval" : request.approvalStatus === "rejected" ? "Rejected by client" : request.status === "acknowledged" ? "Acknowledged by vendor" : request.pendingPaise > 0 ? "Awaiting vendor acknowledgement" : request.status === "partially_paid" ? "Partially paid" : "Awaiting payment"}</span></summary>
     <div className="pmc-payments__request-body">
       <p>Recipient: {request.vendorName} · Due {request.dueDate}</p><p>Order revision: {request.orderRevisionId}</p>

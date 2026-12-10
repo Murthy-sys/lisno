@@ -169,7 +169,8 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
     type: "object", required: ["receipt", "amountPaise", "method", "paidOn", "reference", "sourceDigest"],
     properties: { receipt: { type: "string", format: "binary" }, amountPaise: { type: "string" },
       method: { type: "string", enum: ["online", "upi"] }, paidOn: { type: "string", format: "date" },
-      reference: { type: "string" }, sourceDigest: { type: "string" } }
+      reference: { type: "string" }, sourceDigest: { type: "string" },
+      allocation: { type: "string", description: "JSON-encoded ReceiptAllocation containing estimateId, estimateVersion, estimateReviewRoundId and sourceLineItemKey. Required for new receipts; omission is accepted only for exact replay of a previously accepted unallocated receipt." } }
   } } } },
   "POST /projects/:projectId/design-plan/client-signoff": jsonRequest("ClientDesignSignoffCommand"),
   "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),

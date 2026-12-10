@@ -23,6 +23,7 @@ import { NotificationBanners } from "../../features/notifications/NotificationBe
 import "../../features/notifications/notifications.css";
 import "./common-shell.css";
 import "./configuration-shell.css";
+import "../../styles/workspace-density.css";
 
 const configurationBackdropPaths = [
   "/admin/configuration/estimation",

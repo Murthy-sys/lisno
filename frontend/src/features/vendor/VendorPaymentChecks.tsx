@@ -118,7 +118,7 @@ function PaymentDetails({ selected, current, blocked, onClose, onRefresh }: {
   selected: VendorPaymentCheck; current?: VendorPaymentCheck; blocked: boolean; onClose: () => void; onRefresh: () => Promise<void>;
 }) {
   const stale = !current || JSON.stringify(current) !== JSON.stringify(selected);
-  return <Dialog title="Payment details" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} onClose={onClose}>
+  return <Dialog className="vendor-payments-dialog" title="Payment details" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} onClose={onClose}>
     <div className="vendor-payments__confirmation">
       <p>Paid by <strong>{payerLabel(selected)}</strong> · <strong>{formatPaise(selected.amountPaise)}</strong></p>
       <p>{dateLabel(selected.paidAt)} · {methodLabel(selected.method)} · {selected.reference}</p>
@@ -144,7 +144,7 @@ function AcknowledgePayment({ selected, current, blocked, onClose, onRefresh, on
     if (blocked || needsRefresh || stale || !current || !confirmed) throw new Error("Review the current payment and confirm receipt before continuing.");
     return acknowledgeVendorPayment(current, idempotencyKey);
   }, onSuccess: onSaved, onError: () => { setNeedsRefresh(true); setConfirmed(false); } });
-  return <Dialog title="Acknowledge payment received" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} busy={mutation.isPending} onClose={onClose}>
+  return <Dialog className="vendor-payments-dialog" title="Acknowledge payment received" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} busy={mutation.isPending} onClose={onClose}>
     <div className="vendor-payments__confirmation"><p>Paid by <strong>{payerLabel(selected)}</strong> · <strong>{formatPaise(selected.amountPaise)}</strong></p>
       <p>{dateLabel(selected.paidAt)} · {methodLabel(selected.method)} · {selected.reference}</p>
       {selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
@@ -178,7 +178,7 @@ function PaymentEvidence({ payment, file }: { payment: VendorPaymentCheck; file:
     }}>View receipt</Button> : null}
     <DownloadButton label={`Download ${file.fileName}`} loadingLabel="Downloading…" errorMessage="The receipt could not be downloaded." fallbackFilename={file.fileName} getFile={getFile} />
     </div>{error ? <p role="alert">{error}</p> : null}
-    {url ? <Dialog title={file.fileName} eyebrow="Transaction receipt" onClose={() => setUrl(undefined)}>
+    {url ? <Dialog className="vendor-payments-dialog" title={file.fileName} eyebrow="Transaction receipt" onClose={() => setUrl(undefined)}>
       {file.mimeType === "application/pdf" ? <iframe className="vendor-payments__preview" title={`Receipt ${payment.reference}`} src={url} /> : <img className="vendor-payments__preview" alt={`Receipt ${payment.reference}`} src={url} />}
     </Dialog> : null}
   </div>;
