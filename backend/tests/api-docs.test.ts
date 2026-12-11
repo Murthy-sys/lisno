@@ -39,7 +39,7 @@ describe("OpenAPI and Swagger UI", () => {
     expect(schemas.ProcurementLifecycleEvidenceUpload).toHaveProperty("properties.scheduleId");
     expect(schemas.ProcurementLifecycleEvidenceUpload).toHaveProperty("properties.taskId");
   });
-  it("documents the Procurement dashboard and inspection schedule", () => {
+  it("documents the Procurement dashboard and inspection schedule", async () => {
     const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;
     const schemas = componentSchemas();
     expect(paths["/procurement/dashboard"]!.get!)
@@ -47,7 +47,16 @@ describe("OpenAPI and Swagger UI", () => {
     expect(paths["/procurement/projects/{projectId}/lifecycle/inspection-schedule"]!.post!.requestBody)
       .toHaveProperty("content.application/json.schema.$ref", "#/components/schemas/ProcurementInspectionScheduleCommand");
     expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.weeks.minItems", 4);
+    expect(schemas.ProcurementProjectsDashboard.required).toEqual(expect.arrayContaining(["summary", "stageDistribution"]));
+    expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.projects.items.required", expect.arrayContaining(["stageKey"]));
+    expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.summary.properties.purchaseOrders.minimum", 0);
+    expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.stageDistribution.items.properties.projectIds.uniqueItems", true);
+    expect(schemas.ProcurementProjectsDashboard).toHaveProperty("properties.projects.items.properties.stageKey.enum", expect.arrayContaining(["completed", "procurement_complete", "needs_review", "other"]));
     expect(schemas.ProcurementInspectionScheduleCommand).toHaveProperty("properties.intervalDays.enum", [2, 3]);
+    await expect(SwaggerParser.validate({
+      openapi: "3.0.3", info: { title: "Procurement dashboard contract", version: "1" }, paths: {},
+      components: { schemas: { ProcurementProjectsDashboard: structuredClone(schemas.ProcurementProjectsDashboard) } }
+    } as never)).resolves.toMatchObject({ openapi: "3.0.3" });
   });
   it("documents scoped Client signoff evidence uploads and downloads", () => {
     const paths = openApiDocument.paths as Record<string, Record<string, OpenApiObject>>;

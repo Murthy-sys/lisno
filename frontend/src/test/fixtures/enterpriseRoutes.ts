@@ -653,11 +653,14 @@ export function enterpriseDataFor(path: string, params: URLSearchParams, scenari
   if (path === "/procurement/dashboard") {
     const projects = empty ? [] : (galleryProjects ?? [procurement.procurementProject]).map(entry => ({
       id: entry.projectId, projectNumber: entry.projectNumber ?? null, name: entry.projectName,
+      stageKey: entry.taskStatus === "completed" ? "procurement_complete" as const : "procurement_in_progress" as const,
       status: entry.taskStatus === "completed" ? "Procurement complete" : "Procurement in progress",
       latestActivityAt: entry.updatedAt, canOpen: true
     }));
     return {
       serverNow: "2026-12-04T10:00:00Z", timezone: "Asia/Kolkata", projects,
+      summary: { totalProjects:projects.length, procurementReady:0, purchaseOrders:0, preProcurement:0, completed:0 },
+      stageDistribution: (["procurement_complete", "procurement_in_progress"] as const).map(stageKey => ({stageKey, label:stageKey === "procurement_complete" ? "Procurement complete" : "Procurement in progress",projectIds:projects.filter(p=>p.stageKey===stageKey).map(p=>p.id)})).filter(b=>b.projectIds.length),
       weeks: [
         { startsOn: "2026-11-07", endsOn: "2026-11-13", projectIds: [] },
         { startsOn: "2026-11-14", endsOn: "2026-11-20", projectIds: [] },

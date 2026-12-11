@@ -19,7 +19,7 @@ const periodOptions = [
  * available" for operational work and their weight redistributes, so one panel
  * serves both without a role-specific variant.
  */
-export function KpiPanel({ userId }: { userId: string }) {
+export function KpiPanel({ userId, presentation }: { userId: string; presentation?: "procurement" }) {
   const [periodOffset, setPeriodOffset] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const period = reviewPeriod(periodOffset);
@@ -43,6 +43,7 @@ export function KpiPanel({ userId }: { userId: string }) {
           <h2 id="kpi-title">KPI overview</h2>
         </div>
         <KpiScore score={kpi.score} />
+        {presentation === "procurement" ? <progress className="procurement-kpi-progress" aria-label="Performance score out of 100" max={100} value={Math.min(100, Math.max(0, kpi.score))}/> : null}
         <div className="designer-kpi__controls">
           <SelectMenu
             id="reporting-period"

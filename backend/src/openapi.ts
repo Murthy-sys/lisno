@@ -1964,16 +1964,31 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   ...PMC_AWARD_SCHEMAS,
     ProcurementProjectsDashboard: {
       type: "object",
-      required: ["serverNow", "timezone", "projects", "weeks", "pipeline", "needsReviewProjectIds"],
+      required: ["serverNow", "timezone", "projects", "summary", "stageDistribution", "weeks", "pipeline", "needsReviewProjectIds"],
       properties: {
         serverNow: { type: "string", format: "date-time" },
         timezone: { type: "string" },
         projects: { type: "array", items: { type: "object",
-          required: ["id", "projectNumber", "name", "status", "latestActivityAt", "canOpen"],
+          required: ["id", "projectNumber", "name", "status", "stageKey", "latestActivityAt", "canOpen"],
           properties: {
             id: { type: "string" }, projectNumber: { type: "string", nullable: true },
             name: { type: "string" }, status: { type: "string" }, latestActivityAt: { type: "string", format: "date-time", nullable: true },
+            stageKey: { type: "string", enum: ["estimation", "estimation_approval", "design_approval", "initial_payment", "procurement_ready", "procurement_in_progress", "procurement_complete", "purchase_order", "completed", "needs_review", "other"] },
             canOpen: { type: "boolean" }
+          }
+        } },
+        summary: { type: "object", required: ["totalProjects", "procurementReady", "purchaseOrders", "preProcurement", "completed"],
+          properties: {
+            totalProjects: { type: "integer", minimum: 0 }, procurementReady: { type: "integer", minimum: 0 },
+            purchaseOrders: { type: "integer", minimum: 0, description: "Projects currently at the purchase-order stage, not order documents." },
+            preProcurement: { type: "integer", minimum: 0, description: "Distinct projects across the upstream pipeline buckets." },
+            completed: { type: "integer", minimum: 0, description: "Completed projects, excluding completion of procurement tasks alone." }
+          }
+        },
+        stageDistribution: { type: "array", items: { type: "object", required: ["stageKey", "label", "projectIds"],
+          properties: {
+            stageKey: { type: "string", enum: ["estimation", "estimation_approval", "design_approval", "initial_payment", "procurement_ready", "procurement_in_progress", "procurement_complete", "purchase_order", "completed", "needs_review", "other"] }, label: { type: "string" },
+            projectIds: { type: "array", uniqueItems: true, items: { type: "string" } }
           }
         } },
         weeks: { type: "array", minItems: 4, maxItems: 4, items: { type: "object", required: ["startsOn", "endsOn", "projectIds"],

@@ -1,5 +1,5 @@
 import type { PipelineStage } from "mongoose";
-import type { ProcurementDashboard, ProcurementDashboardProject, ProcurementPipelineStage } from "../contracts/procurement-dashboard.js";
+import type { ProcurementDashboard, ProcurementDashboardProject, ProcurementDashboardStage, ProcurementPipelineStage } from "../contracts/procurement-dashboard.js";
 import type { ChatActor } from "../contracts/project-chat.js";
 import type { ProjectStatusSummary } from "../contracts/project-status.js";
 import { DESIGN_STAGE_TYPES } from "../domain/design-workflow.js";
@@ -25,6 +25,15 @@ const pipelineLabels: Record<ProcurementPipelineStage, string> = {
 };
 const taskLabels: Record<string, string> = {
   open: "Procurement ready", in_progress: "Procurement in progress", completed: "Procurement complete"
+};
+const taskStageKeys: Record<string, ProcurementDashboardStage> = {
+  open: "procurement_ready", in_progress: "procurement_in_progress", completed: "procurement_complete"
+};
+const dashboardStageLabels: Record<ProcurementDashboardStage, string> = {
+  procurement_ready: "Procurement ready", design_approval: "Design approval", purchase_order: "Purchase order",
+  estimation: "Estimation", estimation_approval: "Estimation approval", initial_payment: "Initial client payment",
+  procurement_in_progress: "Procurement in progress", procurement_complete: "Procurement complete",
+  completed: "Completed", needs_review: "Needs review", other: "Other stages"
 };
 const designStages = new Set<string>(DESIGN_STAGE_TYPES);
 const pageSize = 100;
@@ -222,12 +231,15 @@ export function createProcurementDashboardService(dependencies: DashboardDepende
       for (const { project, summary } of statuses) {
         const preparedProject = preparedById.get(project.id);
         let status: string;
+        let stageKey: ProcurementDashboardStage;
         if (project.status === "completed") {
           historical.add(project.id);
           status = "Completed";
+          stageKey = "completed";
         } else if (!summary || needsSourceReview(summary)) {
           needsReviewProjectIds.push(project.id);
           status = "Needs review";
+          stageKey = "needs_review";
         } else {
           let stage = stageFromStatus(summary);
           if (!activity.get(project.id)?.issued && !isEstimationStage(stage)) {
@@ -238,20 +250,34 @@ export function createProcurementDashboardService(dependencies: DashboardDepende
             if (awaiting) stage = "initial_payment";
           }
           pipeline.find(bucket => bucket.stage === stage)?.projectIds.push(project.id);
+          stageKey = stage ?? (summary.currentStage
+            ? summary.currentStage.key === "purchase_order" ? "purchase_order" : "other"
+            : preparedProject ? taskStageKeys[preparedProject.taskStatus] ?? "other" : "other");
           status = stage ? pipelineLabels[stage] : summary.currentStage?.label ?? (preparedProject ? taskLabels[preparedProject.taskStatus] ?? "Procurement" : "No pending action");
         }
         rows.set(project.id, { id: project.id, name: project.name, projectNumber: projectNumbers.get(project.id) ?? preparedProject?.projectNumber ?? null,
-          status, latestActivityAt: activity.get(project.id)?.latest.toISOString() ?? null, canOpen: true });
+          status, stageKey, latestActivityAt: activity.get(project.id)?.latest.toISOString() ?? null, canOpen: true });
       }
       for (const project of prepared) {
         if (rows.has(project.projectId)) continue;
         rows.set(project.projectId, { id: project.projectId, name: project.projectName, projectNumber: project.projectNumber,
-          status: taskLabels[project.taskStatus] ?? "Procurement", latestActivityAt: activity.get(project.projectId)?.latest.toISOString() ?? null, canOpen: true });
+          status: taskLabels[project.taskStatus] ?? "Procurement", stageKey: taskStageKeys[project.taskStatus] ?? "other", latestActivityAt: activity.get(project.projectId)?.latest.toISOString() ?? null, canOpen: true });
       }
       const projects = [...rows.values()].sort((a, b) => Number(historical.has(a.id)) - Number(historical.has(b.id)) ||
         (b.latestActivityAt ?? "").localeCompare(a.latestActivityAt ?? "") || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      const stageDistribution = (Object.entries(dashboardStageLabels) as Array<[ProcurementDashboardStage, string]>)
+        .map(([stageKey, label]) => ({ stageKey, label, projectIds: projects.filter(project => project.stageKey === stageKey).map(project => project.id) }))
+        .filter(bucket => bucket.projectIds.length > 0);
+      const countStage = (stage: ProcurementDashboardStage) => stageDistribution.find(bucket => bucket.stageKey === stage)?.projectIds.length ?? 0;
+      const summary = {
+        totalProjects: projects.length,
+        procurementReady: countStage("procurement_ready"),
+        purchaseOrders: countStage("purchase_order"),
+        preProcurement: new Set(pipeline.flatMap(bucket => bucket.projectIds)).size,
+        completed: countStage("completed")
+      };
       return {
-        serverNow: now.toISOString(), timezone, projects, pipeline, needsReviewProjectIds,
+        serverNow: now.toISOString(), timezone, projects, summary, stageDistribution, pipeline, needsReviewProjectIds,
         weeks: weeks.map((week, index) => ({ ...week, projectIds: projects.flatMap(project => activity.get(project.id)?.weeks[index] ? [project.id] : []) }))
       };
     }
