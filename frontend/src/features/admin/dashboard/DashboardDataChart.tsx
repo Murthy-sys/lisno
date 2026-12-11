@@ -1,17 +1,24 @@
 import { useState } from "react";
 import { ChartFigure, type ChartLegendEntry } from "../../../components/charts";
 import { chartDatasetTable, chartDatasetTotal, formatChartValue, getVisibleDashboardChartDataset, type DashboardChartDataset } from "./dashboardChartData";
+import { DashboardChartHeadingIcon } from "./DashboardChartHeadingIcon";
+import { overviewChartKind, overviewSeriesColor, overviewStageColor } from "./dashboardOverviewPalette";
 import { DashboardEChart } from "./echarts/DashboardEChart";
 import type { DashboardChartTheme, DashboardEChartOption } from "./echarts/types";
 
 const shortNumber = (value: number, unit: DashboardChartDataset["unit"]) => unit === "bps" ? `${value / 100}%` : new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1, ...(unit === "paise" ? { style: "currency", currency: "INR" } : {}) }).format(unit === "paise" ? value / 100 : value);
-const seriesColor = (dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>, index: number) => dataset.id === "dashboard-period-activity" && dataset.series[index]?.id === "previous-period" ? "#aec8b6" : theme.series[index % theme.series.length];
-const rowColor = (dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>, index: number) => {
+const seriesColor = (dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>, index: number, overview = false) => overview ? overviewSeriesColor(dataset.id, dataset.series[index]?.id ?? "") : dataset.id === "dashboard-period-activity" && dataset.series[index]?.id === "previous-period" ? "#aec8b6" : theme.series[index % theme.series.length];
+const rowColor = (dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>, index: number, overview = false) => {
+  if (overview && dataset.id === "dashboard-project-status") return overviewStageColor(dataset.rows[index].id);
   const status = dataset.rows[index]?.status;
   return status ? theme.status[status] : dataset.kind === "donut" ? theme.series[index % theme.series.length] : theme.series[0];
 };
 
-export function createDashboardDataChartOption(dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>): DashboardEChartOption {
+export function createDashboardDataChartOption(dataset: DashboardChartDataset, theme: Readonly<DashboardChartTheme>, presentation?: "overview"): DashboardEChartOption {
+  const overview = presentation === "overview";
+  const cumulative = overview && dataset.id === "dashboard-cumulative-completions";
+  const total = chartDatasetTotal(dataset);
+  const verticalBars = overview && dataset.kind === "bar";
   const hasNegative = dataset.rows.some((row) => row.values.some((value) => value !== null && value < 0));
   const kind = dataset.kind === "donut" && hasNegative ? "bar" : dataset.kind;
   const tooltip = {
@@ -32,11 +39,11 @@ export function createDashboardDataChartOption(dataset: DashboardChartDataset, t
   if (kind === "donut") return {
     ...base,
     series: [{
-      id: dataset.series[0].id, name: dataset.title, type: "pie", radius: ["61%", "83%"], center: ["50%", "50%"],
-      stillShowZeroSum: false, minAngle: 0, label: { show: false }, labelLine: { show: false },
+      id: dataset.series[0].id, name: dataset.title, type: "pie", radius: overview ? ["48%", "84%"] : ["61%", "83%"], center: ["50%", "50%"],
+      stillShowZeroSum: false, minAngle: 0, label: { show: overview && total !== null && total > 0, position: "inside", fontSize: 10, fontWeight: 700, color: "#fff", textBorderColor: "rgba(0,0,0,0.35)", textBorderWidth: 2, formatter: (params: { value?: number }) => total && typeof params.value === "number" && params.value > 0 && params.value / total >= 0.045 ? `${Math.round(params.value / total * 100)}%` : "" }, labelLayout: { hideOverlap: true }, labelLine: { show: false },
       itemStyle: { borderColor: theme.surface, borderWidth: 2, borderRadius: 0 },
       emphasis: { scale: false, label: { show: false } },
-      data: dataset.rows.map((row, index) => ({ id: row.id, name: row.label, groupId: row.metricKey ?? row.id, value: row.values[0], itemStyle: { color: rowColor(dataset, theme, index) } }))
+      data: dataset.rows.map((row, index) => ({ id: row.id, name: row.label, groupId: row.metricKey ?? row.id, value: row.values[0], itemStyle: { color: rowColor(dataset, theme, index, overview) }, ...(overview ? { label: { color: row.id === "active" ? "#fff" : "#102a43", textBorderWidth: 0 } } : {}) }))
     }]
   } as DashboardEChartOption;
 
@@ -44,19 +51,20 @@ export function createDashboardDataChartOption(dataset: DashboardChartDataset, t
     type: "value", min: hasNegative ? undefined : 0,
     ...(dataset.unit === "bps" ? { max: Math.max(10_000, ...dataset.rows.flatMap((row) => row.values.map((value) => value ?? 0))) } : {}),
     ...(dataset.unit === "count" ? { minInterval: 1 } : {}),
+    ...(overview ? { max: (extent: { max: number }) => Math.max(1, Math.ceil(extent.max * 1.15)) } : {}),
     axisLine: { show: false }, axisTick: { show: false },
     splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
     axisLabel: { color: theme.mutedText, fontSize: 10, formatter: (value: number) => shortNumber(value, dataset.unit) }
   };
   return {
     ...base,
-    grid: { left: 8, right: 16, top: 18, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" },
-    xAxis: kind === "bar" ? valueAxis : {
-      type: "category", boundaryGap: false, data: dataset.rows.map((row) => row.id),
+    grid: { left: 8, right: cumulative ? 36 : 16, top: cumulative ? 30 : 18, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" },
+    xAxis: kind === "bar" && !verticalBars ? valueAxis : {
+      type: "category", boundaryGap: verticalBars, data: dataset.rows.map((row) => row.id),
       axisLine: { lineStyle: { color: theme.grid } }, axisTick: { show: false },
-      axisLabel: { color: theme.mutedText, fontSize: 10, hideOverlap: true, formatter: (_value: string, index: number) => dataset.rows[index].label.replace(/ \d{4}$/, "") }
+      axisLabel: { color: theme.mutedText, fontSize: 10, hideOverlap: true, interval: verticalBars ? 0 : "auto", formatter: (_value: string, index: number) => verticalBars ? dataset.rows[index].label.replaceAll(" ", "\n") : dataset.rows[index].label.replace(/ \d{4}$/, "") }
     },
-    yAxis: kind === "line" ? valueAxis : {
+    yAxis: kind === "line" || verticalBars ? valueAxis : {
       type: "category", inverse: true, data: dataset.rows.map((row) => row.label),
       axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: theme.text, fontSize: 10, width: 130, overflow: "truncate" }
@@ -64,20 +72,21 @@ export function createDashboardDataChartOption(dataset: DashboardChartDataset, t
     series: dataset.series.map((series, seriesIndex) => ({
       id: series.id, name: series.label, type: kind, animation: false,
       ...(kind === "line" ? {
-        smooth: false, connectNulls: false, symbol: "circle", symbolSize: 5, showSymbol: dataset.rows.length < 32,
-        lineStyle: { color: seriesColor(dataset, theme, seriesIndex), width: seriesIndex === 0 ? 2.8 : 2, ...(dataset.area && seriesIndex > 0 ? { type: "dashed" } : {}) },
-        itemStyle: { color: seriesColor(dataset, theme, seriesIndex) },
-        ...((dataset.area && seriesIndex === 0) || (dataset.unit === "paise" && dataset.series.length === 1) ? { areaStyle: { color: seriesColor(dataset, theme, seriesIndex), opacity: 0.16 } } : {})
-      } : { barMaxWidth: 18, barGap: "20%", itemStyle: { borderRadius: 0 }, label: { show: dataset.series.length > 1, position: "right", color: theme.text, fontSize: 10, formatter: (params: { value?: number | null }) => typeof params.value === "number" ? shortNumber(params.value, dataset.unit) : "" } }),
+        smooth: overview ? 0.4 : false, smoothMonotone: overview ? "x" : undefined, connectNulls: false, symbol: "circle", symbolSize: overview ? 8 : 5, showSymbol: overview || dataset.rows.length < 32, showAllSymbol: overview ? true : undefined,
+        lineStyle: { color: seriesColor(dataset, theme, seriesIndex, overview), width: seriesIndex === 0 ? 2.8 : 2, ...(!overview && dataset.area && seriesIndex > 0 ? { type: "dashed" } : {}) },
+        itemStyle: { color: seriesColor(dataset, theme, seriesIndex, overview), ...(overview ? { borderColor: "#fff", borderWidth: 1.5 } : {}) },
+        ...((dataset.area && (overview || seriesIndex === 0)) || (dataset.unit === "paise" && dataset.series.length === 1) ? { areaStyle: { color: overview ? { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `${seriesColor(dataset, theme, seriesIndex, overview)}70` }, { offset: 1, color: `${seriesColor(dataset, theme, seriesIndex, overview)}05` }] } : seriesColor(dataset, theme, seriesIndex, overview), opacity: overview ? 1 : 0.16 } } : {})
+      } : { barMaxWidth: overview ? 32 : 18, barGap: "20%", itemStyle: { borderRadius: 0, ...(overview ? { borderColor: "#397aa9", borderWidth: 1 } : {}) }, label: { show: overview || dataset.series.length > 1, position: verticalBars ? "top" : "right", color: theme.text, fontSize: 10, formatter: (params: { value?: number | null }) => typeof params.value === "number" ? shortNumber(params.value, dataset.unit) : "" } }),
       emphasis: { scale: false },
-      data: dataset.rows.map((row, index) => ({ id: row.id, name: row.id, groupId: row.metricKey ?? row.id, value: row.values[seriesIndex], ...(kind === "bar" ? { itemStyle: { color: dataset.series.length > 1 ? seriesColor(dataset, theme, seriesIndex) : rowColor(dataset, theme, index) } } : {}) }))
+      data: dataset.rows.map((row, index) => ({ id: row.id, name: row.id, groupId: row.metricKey ?? row.id, value: row.values[seriesIndex], ...(cumulative && index === dataset.rows.length - 1 && row.values[seriesIndex] !== null ? { label: { show: true, position: "top", distance: 10, backgroundColor: "#c45c00", color: "#fff", padding: [5, 8], borderRadius: 5, fontWeight: 700, formatter: formatChartValue(row.values[seriesIndex], dataset.unit) } } : {}), ...(kind === "bar" ? { itemStyle: { color: (overview && dataset.id === "dashboard-period-activity") || dataset.series.length > 1 ? seriesColor(dataset, theme, seriesIndex, overview) : rowColor(dataset, theme, index, overview) } } : {}) }))
     }))
   } as DashboardEChartOption;
 }
 
-export function DashboardDataChart({ dataset: source, onActivate, plotHeight }: { dataset: DashboardChartDataset; onActivate?: (id: string) => void; plotHeight?: number }) {
+export function DashboardDataChart({ dataset: source, onActivate, plotHeight, presentation }: { dataset: DashboardChartDataset; onActivate?: (id: string) => void; plotHeight?: number; presentation?: "overview" }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const dataset = getVisibleDashboardChartDataset(source);
+  const visible = getVisibleDashboardChartDataset(source);
+  const dataset = visible && presentation === "overview" ? { ...visible, partialReason: source.partialReason } : visible;
   if (!dataset) return null;
   const selectedRow = dataset.rows.find((row) => row.id === selectedId);
   const table = chartDatasetTable(dataset);
@@ -85,18 +94,20 @@ export function DashboardDataChart({ dataset: source, onActivate, plotHeight }: 
   const isDonut = dataset.kind === "donut";
   const empty = dataset.rows.length === 0 || (isDonut && !dataset.partialReason && dataset.rows.every((row) => row.values[0] === 0));
   const hasNegative = dataset.rows.some((row) => row.values.some((value) => value !== null && value < 0));
+  const overview = presentation === "overview";
   const legend: ChartLegendEntry[] = isDonut ? dataset.rows.map((row, index) => ({
-    label: row.label, color: row.status ? `var(--chart-status-${row.status})` : `var(--chart-series-${index + 1})`,
+    label: row.label, color: overview ? overviewStageColor(row.id) : row.status ? `var(--chart-status-${row.status})` : `var(--chart-series-${index + 1})`,
     value: `${formatChartValue(row.values[0], dataset.unit)}${total !== null && total > 0 && row.values[0] !== null ? ` · ${(row.values[0] / total * 100).toFixed(1)}%` : ""}`
-  })) : dataset.series.map((series, index) => ({ label: series.label, color: dataset.id === "dashboard-period-activity" && series.id === "previous-period" ? "#aec8b6" : `var(--chart-series-${index + 1})`, mark: "line" as const }));
+  })) : dataset.series.map((series, index) => ({ label: series.label, color: overview ? overviewSeriesColor(dataset.id, series.id) : dataset.id === "dashboard-period-activity" && series.id === "previous-period" ? "#aec8b6" : `var(--chart-series-${index + 1})`, mark: overview && dataset.kind === "bar" ? "swatch" as const : "line" as const }));
   const interactionItems = dataset.rows.flatMap((row, dataIndex) => dataset.series.flatMap((series, seriesIndex) => row.values[seriesIndex] === null ? [] : [{
     id: dataset.series.length === 1 ? row.id : `${series.id}-${row.id}`,
     rowId: row.id, seriesId: series.id, dataIndex,
     announcement: `${row.label}, ${series.label}, ${formatChartValue(row.values[seriesIndex], dataset.unit)}${row.context ? `. ${row.context}` : ""}`
   }]));
-  const height = plotHeight ?? (isDonut ? 266 : dataset.kind === "bar" ? Math.max(150, dataset.rows.length * (dataset.series.length > 1 ? 48 : 34) + 54) : 260);
+  const height = plotHeight ?? (presentation === "overview" ? 210 : undefined) ?? (isDonut ? 266 : dataset.kind === "bar" ? Math.max(150, dataset.rows.length * (dataset.series.length > 1 ? 48 : 34) + 54) : 260);
   return <ChartFigure
     title={dataset.title}
+    headingIcon={overview ? <DashboardChartHeadingIcon kind={dataset.id === "dashboard-project-status" ? "stage" : dataset.id === "dashboard-period-activity" ? "comparison" : dataset.id === "dashboard-cumulative-completions" ? "cumulative" : "activity"} /> : undefined}
     subtitle={dataset.subtitle}
     actions={dataset.totalLabel ? <span className="dashboard-chart-total"><span>{dataset.totalLabel}</span><strong>{formatChartValue(dataset.total ?? null, dataset.unit)}</strong></span> : undefined}
     legend={isDonut ? undefined : legend}
@@ -105,7 +116,7 @@ export function DashboardDataChart({ dataset: source, onActivate, plotHeight }: 
     empty={empty}
     emptyMessage={isDonut ? "No recorded entries in this population yet." : "No dated observations in the selected period."}
     footnote={[dataset.footnote, dataset.partialReason ? `Partial data: ${dataset.partialReason}${isDonut ? " Shares are unavailable when the population is incomplete." : ""}` : undefined, hasNegative && isDonut ? "Signed amounts are shown as bars." : undefined].filter(Boolean).join(" · ") || undefined}
-    className={`dashboard-reference-chart dashboard-reference-chart--${dataset.kind}`}
+    className={`dashboard-reference-chart dashboard-reference-chart--${dataset.kind}${presentation === "overview" ? ` dashboard-reference-chart--compact dashboard-reference-chart--${overviewChartKind(dataset.id)}` : ""}`}
   >
     <div className={isDonut ? "dashboard-chart-donut-layout" : undefined}>
     <div className={isDonut ? "dashboard-chart-donut-stage" : undefined}>
@@ -116,7 +127,7 @@ export function DashboardDataChart({ dataset: source, onActivate, plotHeight }: 
       className="dashboard-echart--reference"
       description={`${dataset.title}. ${dataset.rows.length} ${dataset.kind === "line" ? "UTC observations" : "categories"}. ${dataset.partialReason ? "Partial data; unavailable values are omitted." : "Exact values are available in the table."}`}
       interaction={{
-        orientation: isDonut ? "radial" : dataset.kind === "bar" ? "vertical" : "horizontal",
+        orientation: isDonut ? "radial" : dataset.kind === "bar" && presentation !== "overview" ? "vertical" : "horizontal",
         items: interactionItems,
         onActivate: (id) => {
           const rowId = interactionItems.find((item) => item.id === id)?.rowId;
@@ -125,7 +136,7 @@ export function DashboardDataChart({ dataset: source, onActivate, plotHeight }: 
           onActivate?.(rowId);
         }
       }}
-      createOption={(theme) => createDashboardDataChartOption(dataset, theme)}
+      createOption={(theme) => createDashboardDataChartOption(dataset, theme, presentation)}
     />
     {isDonut && total !== null ? <div className="dashboard-chart-donut-center" aria-hidden="true"><strong>{shortNumber(total, dataset.unit)}</strong><span>{dataset.totalLabel ?? "Total"}</span></div> : null}
     </div>

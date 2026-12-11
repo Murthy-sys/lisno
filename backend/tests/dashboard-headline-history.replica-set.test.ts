@@ -1,0 +1,44 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
+import { ProjectModel } from "../src/models/Project.js";
+import { DashboardHeadlineObservationModel } from "../src/models/DashboardHeadlineObservation.js";
+import { collectMongoHeadlineObservation, listMongoHeadlineObservations, memoryHeadlineCounts } from "../src/repositories/dashboard-headline-history.js";
+import { mongoSuperAdminDashboardOverview } from "../src/repositories/super-admin-dashboard.js";
+import { demoSeedData } from "../src/seed/data.js";
+let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
+beforeAll(async () => { replica = await startMongoReplicaSet("headline-history-tests"); }, 120_000);
+beforeEach(async () => { await replica.clear(); });
+afterAll(async () => { await replica?.stop(); });
+const at = "2026-12-11T12:20:00.000Z";
+describe("Mongo headline observations", () => {
+  it("matches memory counts across distinct statuses and deadline transitions, inserts once under concurrency", async () => {
+    const projects = structuredClone(demoSeedData.projects.slice(0, 2));
+    projects[0]!.status = "active"; projects[0]!.plannedEndAt = "2026-12-10T00:00:00.000Z";
+    projects[1]!.status = "on_hold"; projects[1]!.plannedEndAt = "2026-12-12T00:00:00.000Z";
+    await ProjectModel.insertMany(projects.map(p => ({ ...p, _id: p.id, clientMobile: "9000000000" })));
+    await Promise.all(Array.from({ length: 6 }, () => collectMongoHeadlineObservation(at)));
+    let rows = await listMongoHeadlineObservations("2026-12-01T00:00:00.000Z", at);
+    expect(rows).toHaveLength(1); expect(rows[0]!.counts).toEqual(memoryHeadlineCounts(projects, at));
+    const initialOverview = await mongoSuperAdminDashboardOverview({ observedAt: at, startAt: "2026-12-05T00:00:00.000Z", endAt: at, periodDays: 7 });
+    for (const key of ["total", "completed", "active", "onHold", "liveOverdue"] as const) expect(rows[0]!.counts[key]).toBe(initialOverview.projects[key]);
+    projects[0]!.status = "completed"; projects[1]!.plannedEndAt = "2026-12-01T00:00:00.000Z";
+    await ProjectModel.updateOne({ _id: projects[0]!.id }, { $set: { status: "completed" } });
+    await ProjectModel.updateOne({ _id: projects[1]!.id }, { $set: { plannedEndAt: new Date(projects[1]!.plannedEndAt) } });
+    const later = "2026-12-11T14:15:00.000Z";
+    await collectMongoHeadlineObservation(later);
+    rows = await listMongoHeadlineObservations("2026-12-01T00:00:00.000Z", later);
+    expect(rows).toHaveLength(2); expect(rows[1]!.counts).toEqual(memoryHeadlineCounts(projects, later));
+    const laterOverview = await mongoSuperAdminDashboardOverview({ observedAt: later, startAt: "2026-12-05T00:00:00.000Z", endAt: later, periodDays: 7 });
+    for (const key of ["total", "completed", "active", "onHold", "liveOverdue"] as const) expect(rows[1]!.counts[key]).toBe(laterOverview.projects[key]);
+    expect(rows[0]!.counts).toMatchObject({ completed: 0, active: 1, onHold: 1, liveOverdue: 1 });
+    expect(rows[1]!.counts).toMatchObject({ completed: 1, active: 0, onHold: 1, liveOverdue: 1 });
+    expect(await DashboardHeadlineObservationModel.countDocuments()).toBe(2);
+  });
+  it("stores source failure as null rather than zero and does not overwrite it on retry", async () => {
+    const spy = vi.spyOn(ProjectModel, "aggregate").mockImplementationOnce(() => { throw new Error("unavailable"); });
+    await expect(collectMongoHeadlineObservation(at)).rejects.toThrow("Dashboard headline source unavailable"); spy.mockRestore();
+    await collectMongoHeadlineObservation(at);
+    const rows = await listMongoHeadlineObservations(at, at);
+    expect(rows[0]).toMatchObject({ reason: "source_unavailable", counts: { total: null, completed: null, active: null, onHold: null, liveOverdue: null } });
+  });
+});

@@ -264,6 +264,9 @@ describe("Super Admin dashboard page", () => {
       "Project activity trend",
       "Projects by current stage",
       "Period activity comparison",
+      "Cumulative projects completed in selected period",
+      "Project distribution by stage",
+      "Key insights",
       "Financial overview",
       "Module approvals",
       "Workforce summary",
@@ -275,7 +278,7 @@ describe("Super Admin dashboard page", () => {
     expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
     expect(screen.queryByText("More portfolio context")).not.toBeInTheDocument();
     const headline = screen.getByRole("region", { name: "Organization headline metrics" });
-    for (const label of ["Total projects", "Approved net value", "Approved contract value", "Current margin", "Live overdue projects"]) {
+    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) {
       expect(within(headline).getByText(label)).toBeVisible();
     }
     expect(screen.queryByText(/Pipeline value|Revenue trend|Recent activity|Top vendors/i)).not.toBeInTheDocument();
@@ -369,14 +372,14 @@ describe("Super Admin dashboard page", () => {
     renderDashboard();
 
     const band = await screen.findByRole("region", { name: "Organization headline metrics" });
-    for (const label of ["Total projects", "Approved net value", "Approved contract value", "Current margin", "Live overdue projects"]) {
+    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) {
       expect(within(band).getByText(label)).toBeVisible();
     }
     expect(within(band).getAllByRole("article")).toHaveLength(5);
-    expect(within(band).getByText("Excluding GST")).toBeVisible();
-    expect(within(band).getByText("Including GST")).toBeVisible();
-    expect(within(band).getByText("72.00%")).toBeVisible();
-    expect(within(band).getByText("Current portfolio")).toBeVisible();
+    expect(within(band).getAllByText("Current portfolio")).toHaveLength(4);
+    for (const [label, count] of [["Projects completed", 1], ["Projects active", 1], ["Projects on hold", 0]] as const) {
+      expect(within(band).getByText(label).closest("article")).toHaveTextContent(String(count));
+    }
     expect(within(band).getAllByRole("link")).toHaveLength(5);
     expect(band).not.toHaveTextContent("vs previous");
   });
@@ -424,7 +427,7 @@ describe("Super Admin dashboard page", () => {
     renderDashboard();
 
     const band = await screen.findByRole("region", { name: "Organization headline metrics" });
-    expect(within(band).queryByText("Total projects")).not.toBeInTheDocument();
+    expect(within(band).getByText("Total projects").closest("article")).toHaveTextContent("Not available");
     expect(screen.queryByText(/No projects yet/)).not.toBeInTheDocument();
   });
   it("stores comparison visibility in URL state without changing snapshot metrics or refetching", async () => {
@@ -465,7 +468,7 @@ describe("Super Admin dashboard page", () => {
     const card = within(band).getByText("Total projects").closest("article")!;
     expect(card).toHaveTextContent("2");
     expect(card).not.toHaveTextContent("Current project history could not be verified.");
-    expect(within(band).getByLabelText("₹1,00,000.00")).toHaveTextContent("₹1 L");
+    expect(within(band).getByText("Projects active").closest("article")).toHaveTextContent("1");
   });
   it("does not attach event deltas to current portfolio snapshots", async () => {
     const comparison = superAdminDashboardOverviewFixture.comparison!;
@@ -484,7 +487,7 @@ describe("Super Admin dashboard page", () => {
     const band = await screen.findByRole("region", { name: "Organization headline metrics" });
     expect(within(band).getByText("Total projects").closest("article")).toHaveTextContent("2");
     expect(within(band).getByText("Total projects").closest("article")).not.toHaveTextContent("unavailable");
-    expect(within(band).getByRole("link", { name: "Approved net value: ₹1,00,000.00. View finance" })).toHaveTextContent("₹1 L");
+    expect(within(band).getByText("Projects completed").closest("article")).toHaveTextContent("1");
     expect(within(band).queryByText("Active clients")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Client accounts" })).not.toBeInTheDocument();
   });

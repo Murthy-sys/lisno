@@ -233,6 +233,9 @@ export function getDashboardMetrics(tab: DashboardTab, data: SuperAdminDashboard
       linkedMetric(metric("Current margin", "finance.currentMarginBps", formatBps(data.finance.currentMarginBps), "GST excluded", data.finance.currentMarginBps !== null), "margin", { tab: "finance" }, "View finance"),
       linkedMetric(metric("Live overdue projects", "projects.liveOverdue", data.projects.liveOverdue, "Current overdue deadlines"), "overdue", { tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }, "Review schedule risk")
     ], secondary: [
+      metric("Projects completed", "projects.completed", data.projects.completed, "Current portfolio"),
+      metric("Projects active", "projects.active", data.projects.active, "Current portfolio"),
+      metric("Projects on hold", "projects.onHold", data.projects.onHold, "Current portfolio"),
       { label: "Active clients", value: clientsAvailable ? clients.activeAccounts! : "Not available", detail: clientsAvailable ? ["Enabled Client accounts", periodActivity(data.comparison?.metrics.clients_created, "clients", comparison, availableOnly)].filter(Boolean).join(" · ") : clients?.accountsUnavailableReason ?? "Client accounts are unavailable in this response.", unavailable: !clientsAvailable },
       metric("Project creation activity", "projects.createdInPeriod", data.projects.createdInPeriod, periodActivity(data.comparison?.metrics.projects_created, "projects", comparison, availableOnly)),
       metric("Completion rate", "projects.completionRate", formatDashboardRatio(data.projects.completionRate), ratioDetail(data.projects.completionRate, "projects completed"), data.projects.completionRate.rateBps !== null),

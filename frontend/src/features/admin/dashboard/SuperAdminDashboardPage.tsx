@@ -24,7 +24,8 @@ import { useVendorBasketRequestCount } from "../../procurement/useVendorBasketRe
 import { dashboardDetailHref, metricsTable, type DashboardDetailTarget } from "./dashboardViewModel";
 import { projectWorkflowKeys, type DesignPaymentConfirmation } from "../../workflow/projectWorkflowApi";
 import { downloadDashboardReport, type DashboardReportSection } from "./dashboardReportExport";
-import { getDashboardChartTables } from "./dashboardChartData";
+import { cumulativeCompletionDataset } from "./DashboardReferenceCharts";
+import { chartDatasetTable, getDashboardChartTables } from "./dashboardChartData";
 import { getDashboardPendingActions } from "./DashboardOverview";
 import { projectReportTable, workforceReportTable, reportSection } from "./dashboardReportSections";
 import {
@@ -49,6 +50,7 @@ import {
   type SuperAdminDashboardOverview
 } from "./superAdminDashboardApi";
 import "./super-admin-dashboard.css";
+import "./dashboard-reference-overview.css";
 
 const PROJECT_STATUSES = ["planning", "active", "on_hold", "completed"] as const;
 const WORKER_ROLES = ["worker_electrician", "worker_plumber", "worker_carpenter", "worker_painter", "worker_civil", "worker_other"] as const;
@@ -224,6 +226,7 @@ export function SuperAdminDashboardPage() {
     setExportError(null);
     const sections: DashboardReportSection[] = [reportSection("summary", "Organization summary and charts", overview, [metricsTable(tab, data, showComparison), ...getDashboardChartTables(tab, data, showComparison)])];
     if (tab === "overview") {
+      sections[0].tables.push(chartDatasetTable(cumulativeCompletionDataset(data)));
       const canReadClientResponses = hasFrontendPermission(auth.authorization, "estimation.client_response_tasks.read");
       const designResponses = dashboardMetricPresentation(data.dataQuality, "governance.pendingDesignResponses", data.governance.pendingDesignResponses);
       sections[0].tables.push({ title: "Pending actions", columns: ["Action", "Items", "Status", "Context"], rows: [
@@ -268,14 +271,14 @@ export function SuperAdminDashboardPage() {
   };
 
   return (
-    <section className="super-admin-dashboard" aria-labelledby="super-admin-dashboard-title" onClickCapture={captureDetailOrigin}>
+    <section className={`super-admin-dashboard${tab === "overview" ? " super-admin-dashboard--reference" : ""}`} aria-labelledby="super-admin-dashboard-title" onClickCapture={captureDetailOrigin}>
       <PageHeader id="super-admin-dashboard-title" title="Dashboard" actions={<Button className="dashboard-export" disabled={!canExport} onClick={exportReport}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5" /></svg>
         Export Report
       </Button>} />
-      {tab === "overview" ? <EstimateRevisionApprovals /> : null}
+      {tab === "overview" ? <div className="dashboard-reference-approvals"><span className="dashboard-reference-approvals__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M14 3H5v18h9M14 3v5h5l-5-5Z" /><circle cx="17" cy="16" r="5" /></svg></span><EstimateRevisionApprovals /></div> : null}
       <div className="dashboard-toolbar">
-        <div className="dashboard-freshness"><span>Super Admin · Updated {formatDashboardTimestamp(data.observedAt)} UTC</span>{refreshing ? <span role="status">Refreshing dashboard…</span> : null}</div>
+        <div className="dashboard-freshness"><span>Super Admin · Updated {formatDashboardTimestamp(data.observedAt)} UTC</span>{tab === "overview" ? <span role="region" aria-label="Reporting context">Observed {formatDashboardTimestamp(data.observedAt)} UTC · {data.period.days} days</span> : null}{refreshing ? <span role="status">Refreshing dashboard…</span> : null}</div>
         <div className="dashboard-toolbar__controls">
           <label className="dashboard-period"><span>Reporting period</span><select aria-label="Reporting period" value={periodDays} onChange={(event) => setQuery({ periodDays: event.target.value, offset: undefined })}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
           <label className="dashboard-comparison-toggle"><input type="checkbox" checked={showComparison} onChange={(event) => setQuery({ comparison: event.target.checked ? undefined : "off" })} /><span>Compare with previous period</span></label>

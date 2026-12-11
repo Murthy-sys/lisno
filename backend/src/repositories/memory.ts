@@ -1,3 +1,6 @@
+import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
+import { headlineObservationSlot } from "../domain/dashboard-headline-history.js";
+import { memoryHeadlineCounts } from "./dashboard-headline-history.js";
 import { createExecutionTimingSnapshot } from "../domain/execution-timing.js";
 import { calculateWorkflowTimelines, defaultWorkflowTimelines } from "../contracts/workflow-timelines.js";
 import { handoffTaskState } from "../domain/sales-design-handoff.js";
@@ -273,6 +276,7 @@ function legacyApprovedEstimateBaseline(
 }
 
 function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): AppRepository {
+  const headlineObservations = new Map<string, DashboardHeadlineObservation>();
   let state = clone(initial.state);
   const counters = new Map(initial.counters);
   const transactionContext = new AsyncLocalStorage<boolean>();
@@ -1393,6 +1397,15 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       );
     },
 
+    async collectDashboardHeadlineObservation(observedAt) {
+      const slot = headlineObservationSlot(observedAt);
+      if (!headlineObservations.has(slot)) headlineObservations.set(slot, {
+        definitionVersion: 1, slot, observedAt, counts: memoryHeadlineCounts(state.projects, observedAt), reason: null
+      });
+    },
+    async listDashboardHeadlineObservations(startAt, endAt) {
+      return clone([...headlineObservations.values()].filter(row => row.observedAt >= startAt && row.observedAt <= endAt).sort((a, b) => a.observedAt.localeCompare(b.observedAt)));
+    },
     async readSuperAdminDashboardOverview(input) {
       return memorySuperAdminDashboardOverview(state, input);
     },

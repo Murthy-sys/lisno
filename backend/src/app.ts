@@ -210,6 +210,7 @@ import { createVendorBasketProposalRouter } from "./routes/vendor-basket-proposa
 import { createVendorBasketProposalService } from "./services/vendor-basket-proposal.service.js";
 import { createAccessRequestService } from "./services/access-request.service.js";
 import { createAdminProjectService } from "./services/admin-project.service.js";
+import { createDashboardHeadlineHistoryScheduler } from "./services/dashboard-history-scheduler.js";
 import { createSuperAdminDashboardService } from "./services/super-admin-dashboard.service.js";
 import { createUserAdministrationService } from "./services/user-administration.service.js";
 import {
@@ -455,6 +456,10 @@ export function createApp(dependencies: AppDependencies) {
     repository,
     clock
   );
+  const dashboardHistory = createDashboardHeadlineHistoryScheduler({
+    repository, now: clock,
+    onError: () => process.stderr.write("Dashboard history observation failed; history may contain a gap.\n")
+  });
   const projectActivityService = createProjectActivityService(repository);
   const chatRepository = dependencies.chatRepository ?? createMemoryProjectChatRepository(repository);
   const projectStatusService = createProjectStatusService({ repository, chatRepository, clock });
@@ -953,6 +958,8 @@ export function createApp(dependencies: AppDependencies) {
   app.use(errorHandler);
 
   return Object.assign(app, {
+    startDashboardHistory: () => dashboardHistory.start(),
+    closeDashboardHistory: () => dashboardHistory.stop(),
     startExecutionDelivery: () => {
       vendorOnboarding.start();
       executionDelivery.start();

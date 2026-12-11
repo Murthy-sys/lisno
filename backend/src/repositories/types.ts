@@ -1,3 +1,4 @@
+import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import type { ExecutionTimingSnapshot } from "../contracts/execution-timing.js";
 import type { HandoffEstimate, SalesDesignHandoff, SalesDesignHandoffTask } from "../domain/sales-design-handoff.js";
 import type { MaterialSelectionSource, MaterialSelectionState } from "../domain/material-selections.js";
@@ -1288,6 +1289,8 @@ export interface AppRepository {
   ): Promise<ProjectAccessGrantRecord[]>;
   findUserById(id: string): Promise<UserRecord | null>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
+  collectDashboardHeadlineObservation(observedAt: string): Promise<void>;
+  listDashboardHeadlineObservations(startAt: string, endAt: string): Promise<DashboardHeadlineObservation[]>;
   readSuperAdminDashboardOverview(input: {
     observedAt: string;
     startAt: string;

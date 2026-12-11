@@ -383,7 +383,32 @@ export interface DashboardTrendBucket {
   ledgerExpensesPostedPaise: number;
 }
 
+export type DashboardHeadlineCounts = Record<"total" | "completed" | "active" | "onHold" | "liveOverdue", number | null>;
+export interface DashboardHeadlineObservation {
+  definitionVersion: 1;
+  observedAt: string;
+  slot: string;
+  counts: DashboardHeadlineCounts;
+  reason: "source_unavailable" | null;
+}
+export interface DashboardHeadlineHistoryPoint {
+  date: string;
+  observedAt: string | null;
+  partialDay: boolean;
+  source: "observation" | "unavailable";
+  counts: DashboardHeadlineCounts;
+  reason: "not_observed" | "source_unavailable" | null;
+}
+export interface DashboardHeadlineHistory {
+  definitionVersion: 1;
+  cadence: "hourly";
+  window: DashboardComparisonWindow;
+  current: DashboardHeadlineHistoryPoint[];
+  previous: DashboardHeadlineHistoryPoint[];
+}
+
 export interface SuperAdminDashboardOverview {
+  headlineHistory?: DashboardHeadlineHistory;
   observedAt: string;
   period: DashboardPeriod;
   projects: DashboardProjectsMetrics;
