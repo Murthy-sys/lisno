@@ -3059,7 +3059,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       properties: Object.fromEntries(["sub_vendor", "in_house"].map(mode => [mode, { type: "array", maxItems: 2,
         items: { type: "object", additionalProperties: false, required: ["baseRatePaise", "profitBps"],
           properties: { baseRatePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-            profitBps: { type: "integer", minimum: 0, maximum: 9999 } } } }])),
+            profitBps: { type: "integer", minimum: 0, maximum: 9999 }, lowQuantity: { type: "object", additionalProperties: false, required: ["limit", "impactBps"], properties: { limit: { type: "string" }, impactBps: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 10000 } } } } } }])),
       description: "Internal estimate inputs used to calculate the pre-tax profit for a configured quantity."
     },
     EstimatePmcPricing: {

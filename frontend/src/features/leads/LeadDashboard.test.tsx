@@ -204,7 +204,8 @@ describe("LeadDashboard", () => {
     renderApp(["/estimator-sales"]);
 
     expect(await screen.findByRole("heading", { name: "Lead workspace" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Sales tasks" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Handover Tasks" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Sales tasks" })).not.toBeInTheDocument();
     const overview = await screen.findByRole("region", { name: "Pipeline overview" });
     expect(within(overview).getByText("Visible leads")).toBeVisible();
     expect(within(within(overview).getByText("Visible leads").parentElement!).getByText("2", { selector: "dd" })).toBeVisible();

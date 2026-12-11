@@ -1,4 +1,4 @@
-import { calculateEstimateSellingAmountPaise } from "../../../../shared/estimation/estimateProfit";
+import { calculateEstimateSellingAmountPaise, calculateEstimateSellingBreakdown } from "../../../../shared/estimation/estimateProfit";
 import { allocateEstimatePayables } from "../../../../shared/estimation/estimateGstPresentation";
 import { calculateEstimatePmcPayable } from "../../../../shared/estimation/estimatePmcPayable";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
@@ -440,20 +440,30 @@ export function proposedCustomLinePricing(line: ConfiguredLineDraft): {
     : { unitRatePaise, amountPaise, issue: null };
 }
 
+export function configuredLowQuantityPolicyUnavailable(line: ConfiguredLineDraft): boolean {
+  if (line.itemType !== "main_line" || configuredLineIsCustom(line) || line.savedStandardAmountPaise !== undefined || line.rateSource !== "configuration" ||
+    !["sub_vendor", "in_house"].includes(line.pricingMode ?? "") || configuredUsesComponentPricing(line)) return false;
+  const scopes = configuredTierPricing(line)?.profitPricing?.[line.pricingMode as "sub_vendor" | "in_house"];
+  return !scopes?.length || scopes.some(scope => scope.lowQuantity === undefined) ||
+    calculateEstimateSellingBreakdown(scopes, 0, line.uomDecimalScale) === null;
+}
+
 export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): number | null {
   if (configuredLineIsCustom(line) && line.customCostHistorical) return line.savedCustomAmountPaise ?? null;
   if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) && !configuredDimensionsIssue(line)
     ? line.savedCustomAmountPaise ?? null : null;
   if (line.savedPmcAmountPaise !== undefined && line.pricingMode === "pmc") return line.savedPmcAmountPaise;
   if (line.savedStandardAmountPaise !== undefined) return line.savedStandardAmountPaise;
-  if (line.uomNeedsQuantityReview || configuredDimensionsIssue(line)) return null;
+  if (line.uomNeedsQuantityReview || configuredDimensionsIssue(line) || configuredLowQuantityPolicyUnavailable(line)) return null;
   if (line.pricingMode === "pmc") {
     if (configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) return null;
     return calculateEstimatePmcPayable(configuredTierPricing(line)?.pmcPricing, line.quantity, line.uomDecimalScale)?.lisnoFeePaise ?? null;
   }
   if (configuredUsesComponentPricing(line)) return configuredAggregatePricing(line)?.totalPaise ?? configuredComponentPricing(line)?.totalPaise ?? null;
+  const tierPricing = configuredTierPricing(line);
   const pricing = line.pricingMode && line.rateSource === "configuration"
-    ? configuredTierPricing(line)?.profitPricing?.[line.pricingMode] : undefined;
+    ? tierPricing?.profitPricing?.[line.pricingMode] : undefined;
+  if (line.rateSource === "configuration" && tierPricing?.profitPricing !== undefined && !pricing) return null;
   if (pricing) {
     if (line.sourceMissing || line.roomMismatch || configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null) return null;
     return calculateEstimateSellingAmountPaise(pricing, line.quantity, line.uomDecimalScale);
@@ -465,6 +475,25 @@ export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): num
   const divisor = BigInt(10 ** line.uomDecimalScale);
   const amount = (BigInt(rate.paise) * BigInt(units) + divisor / 2n) / divisor;
   return amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : null;
+}
+
+/** Impact is read from the same priced line, never inferred for recorded historical totals. */
+export function configuredLowQuantityImpact(line: ConfiguredLineDraft): { amountPaise: number; scope: "line" | "lisno_fee" } | null {
+  if (!line.included || configuredDimensionsIssue(line) || line.uomNeedsQuantityReview) return null;
+  const evidence = configuredAggregatePricing(line) ?? configuredComponentPricing(line);
+  if (evidence?.lowQuantityImpactPaise !== undefined) return { amountPaise: evidence.lowQuantityImpactPaise, scope: "line" };
+  if (configuredLineIsCustom(line) || line.savedStandardAmountPaise !== undefined || line.savedPmcAmountPaise !== undefined ||
+    line.rateSource !== "configuration" || line.sourceMissing || line.roomMismatch || configuredUsesComponentPricing(line) || configuredLowQuantityPolicyUnavailable(line)) return null;
+  const pricing = configuredTierPricing(line);
+  if (line.pricingMode === "pmc") {
+    if (!pricing?.pmcPricing) return null;
+    const actual = calculateEstimatePmcPayable(pricing.pmcPricing, line.quantity, line.uomDecimalScale);
+    const standard = calculateEstimatePmcPayable({ ...pricing.pmcPricing, impactBps: 0 }, line.quantity, line.uomDecimalScale);
+    return actual && standard ? { amountPaise: actual.lisnoFeePaise - standard.lisnoFeePaise, scope: "lisno_fee" } : null;
+  }
+  const scopes = line.pricingMode ? pricing?.profitPricing?.[line.pricingMode] : undefined;
+  const result = calculateEstimateSellingBreakdown(scopes, line.quantity, line.uomDecimalScale);
+  return result ? { amountPaise: result.lowQuantityImpactPaise, scope: "line" } : null;
 }
 
 export function configuredQuantityUnits(quantity: number, decimalScale: number, included: boolean): number | null {

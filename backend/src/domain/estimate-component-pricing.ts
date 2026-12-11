@@ -22,6 +22,7 @@ export interface EstimateComponentPricing {
   selectedComponentIds: string[];
   components: EstimateComponentSellingAmount[];
   totalPaise: number;
+  lowQuantityImpactPaise?: number;
   inputFingerprint: string;
 }
 export interface EstimateInHousePreviewLine {
@@ -90,9 +91,9 @@ function canonicalQuantity(value: unknown, scale: number): string | null {
 
 export function readEstimateComponentPricing(value: unknown): EstimateComponentPricing | null {
   const row = record(value);
-  if (!row || !only(row, ["formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "selectedComponentIds", "components", "totalPaise", "inputFingerprint"]) ||
+  if (!row || !only(row, ["formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "selectedComponentIds", "components", "totalPaise", "lowQuantityImpactPaise", "inputFingerprint"]) ||
       row.formulaVersion !== ESTIMATE_COMPONENT_PRICING_BASIS || !text(row.mainLineId) || !text(row.revisionId) || !version(row.sourceItemVersion) || !version(row.sourceRevisionVersion) ||
-      !["signature", "premium", "functional"].includes(String(row.modeTier)) || !money(row.totalPaise) || typeof row.inputFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(row.inputFingerprint)) return null;
+      !["signature", "premium", "functional"].includes(String(row.modeTier)) || !money(row.totalPaise) || (row.lowQuantityImpactPaise !== undefined && (!money(row.lowQuantityImpactPaise) || row.lowQuantityImpactPaise > Number(row.totalPaise))) || typeof row.inputFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(row.inputFingerprint)) return null;
   const uom = record(row.uom);
   if (!uom || !only(uom, ["id", "code", "name", "decimalScale"]) || !text(uom.id) || !text(uom.code) || !text(uom.name) || !Number.isSafeInteger(uom.decimalScale) || Number(uom.decimalScale) < 0 || Number(uom.decimalScale) > 3 ||
       typeof row.quantity !== "string" || canonicalQuantity(row.quantity, Number(uom.decimalScale)) !== row.quantity) return null;
@@ -114,7 +115,7 @@ export function readEstimateComponentPricing(value: unknown): EstimateComponentP
     sourceItemVersion: row.sourceItemVersion, sourceRevisionVersion: row.sourceRevisionVersion,
     modeTier: row.modeTier as EstimateComponentPricing["modeTier"], quantity: row.quantity,
     uom: { id: uom.id, code: uom.code, name: uom.name, decimalScale: Number(uom.decimalScale) },
-    selectedComponentIds: [...ids], components, totalPaise: row.totalPaise, inputFingerprint: row.inputFingerprint };
+    selectedComponentIds: [...ids], components, totalPaise: row.totalPaise, ...(row.lowQuantityImpactPaise === undefined ? {} : { lowQuantityImpactPaise: row.lowQuantityImpactPaise as number }), inputFingerprint: row.inputFingerprint };
 }
 
 /** Identity/current-input check; persistence callers must additionally validate exact amount parity. */

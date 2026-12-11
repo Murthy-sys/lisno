@@ -1,3 +1,4 @@
+import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { selectPickerLine } from "./salesItemPicker.test-fixture";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +21,7 @@ vi.mock("./estimateRevisionsApi", async importOriginal => ({
 }));
 
 beforeEach(() => { authState.role = "estimator_sales"; });
-const json = (data: unknown) => Response.json({ data });
+const json = (data: unknown) => Response.json({ data: withZeroImpactCataloguePolicies(data) });
 function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false, overrides: Partial<EstimateDraft> = {}, completeRecommendations = false) {
   const rooms = [
     { id: "living", typeId: "living", label: "Living & Dining", sqft: 200, length: 20, width: 10 },

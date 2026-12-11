@@ -40,6 +40,7 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
   const measured = line.dimensionsMandatory ? calculateDimensionQuantity(line.dimensionRule, item.dimensions) : null;
   const schedule = item.pricingMode === "pmc" && choice?.available ? choice.vendorRateSchedule : undefined;
   const quantityForPrice = line.dimensionsMandatory ? String(measured?.quantity ?? "") : item.quantity;
+  const quantityPricePending = item.pricingMode !== "pmc" && (item.kind === "add" || Number(quantityForPrice) !== currentLine.quantity);
   let unitRatePaise = choice?.ratePaise ?? null;
   if (useRecordedPmcRate && currentLine.pricingMode === "pmc" && item.kind === "update") {
     unitRatePaise = currentLine.ratePaise;
@@ -58,7 +59,7 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
   const grossUnitRate = unchangedSavedRate && currentLine.taxInclusiveRatePaise !== undefined
     ? currentLine.taxInclusiveRatePaise : estimatePriceIncludingGst(unitRatePaise);
   const feeRate = item.pricingMode === "pmc" && (useRecordedPmcRate ? currentLine.pmcPaymentSplit?.version === 2 : schedule?.marginBps !== undefined);
-  const rateLabel = feeRate ? "Lisno fee rate" : item.pricingMode === "pmc" && !useRecordedPmcRate ? "Vendor rate" : "Rate";
+  const rateLabel = feeRate ? "Lisno fee rate" : item.pricingMode === "pmc" && !useRecordedPmcRate ? "Vendor rate" : "Standard rate";
   const changeQuantity = (direction: -1 | 1) => {
     if (fieldsDisabled) return;
     const next = (Number.isFinite(quantity) ? quantity : 0) + direction;
@@ -82,7 +83,7 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
           <input aria-label={`Quantity for ${label} ${line.uomName}`} type="number" inputMode="decimal" min="0" step="any" value={item.quantity} disabled={fieldsDisabled} onChange={event => onChange({ quantity: event.target.value })} />
           <button type="button" aria-label={`Increase quantity for ${label}`} disabled={fieldsDisabled} onClick={() => changeQuantity(1)}>+</button>
         </span></label>}
-      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${rateLabel} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(grossUnitRate)}</output></div>
+      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${rateLabel} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{quantityPricePending ? "After save" : governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(grossUnitRate)}</output></div>
       <div className="configured-estimate-line__amount"><span>{item.kind === "update" ? "Saved amount" : "Amount"} incl. GST</span><output aria-label={`${item.kind === "update" ? "Saved amount" : "Amount"} including GST for ${label}`}>{item.kind === "update" ? money(savedEstimateLinePayablePaise(currentLine)) : "After save"}</output></div>
       <EstimateLineActions name={label} disabled={blocked} included={selected} onToggle={() => onChange({ included: !selected })}
         {...(!line.dimensionsMandatory && selected && !fieldsDisabled ? { onResetQuantity: () => onChange({ quantity: "1" }) } : {})} />
@@ -97,7 +98,7 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
       : <p className="configured-estimate-line__message" role="status">Dimensions are unavailable until your team reviews the configured unit.</p> : null}
     {selected ? <>
       {modePricingUnavailable ? <p className="configured-estimate-line__message" role="status">{choice?.unavailableReason ?? "Price is unavailable for the selected mode and tier. Review the available options before saving."}</p> : null}
-      {governed && (quantity !== currentLine.quantity || item.modeTier !== currentLine.modeTier) ? <p className="configured-estimate-line__message">The combined price is calculated for the saved quantity. Save your changes to update the amount.</p> : null}
+      {quantityPricePending ? <p className="configured-estimate-line__message" role="status">Save your changes to calculate the price for this quantity, including any configured low quantity impact.</p> : governed && item.modeTier !== currentLine.modeTier ? <p className="configured-estimate-line__message">The combined price is calculated for the saved quantity. Save your changes to update the amount.</p> : null}
       {components ? <fieldset className="client-quotation__components" aria-label={`Components for ${label}`} disabled={fieldsDisabled}><legend>In-house components</legend>{components.map(component => <label key={component.id}>
         <input type="checkbox" checked={item.components.includes(component.id)} disabled={fieldsDisabled || !component.available && !item.components.includes(component.id)} onChange={event => onChange({ components: event.target.checked ? [...item.components, component.id] : item.components.filter(id => id !== component.id) })} />
         <span className="client-quotation__component-copy"><span>{component.label}</span>{!component.available ? <span className="client-quotation__component-status">(unavailable)</span> : null}</span>

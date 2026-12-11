@@ -1,3 +1,4 @@
+import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { pmcPricingFixture } from "./configuredEstimate.test-fixture";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ async function completeSubmissionChecklist(user: ReturnType<typeof userEvent.set
   await user.click(within(dialog).getByRole("button", { name: /Confirm and (submit|send)/ }));
 }
 
-const response = (data: unknown) => Response.json({ data });
+const response = (data: unknown) => Response.json({ data: withZeroImpactCataloguePolicies(data) });
 
 type DeliveryStatus = EstimateClientReviewSummary["deliveryStatus"];
 

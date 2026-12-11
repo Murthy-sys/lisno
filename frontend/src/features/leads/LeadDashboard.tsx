@@ -1,7 +1,7 @@
 import { ProjectId } from "../../components/projects/ProjectId";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { Lead, LeadStage } from "../../api/types";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -61,6 +61,29 @@ function nextActionTiming(date: Date | null) {
 export function LeadDashboard() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabId = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const canViewHandover = auth.user?.role === "estimator_sales"
+    && hasFrontendPermission(auth.authorization, "estimation.estimate.read");
+  const activeTab = canViewHandover && searchParams.get("tab") === "handover" ? "handover" : "leads";
+  const selectTab = (tab: "leads" | "handover") => {
+    if (tab === activeTab) return;
+    const params = new URLSearchParams(searchParams);
+    if (tab === "handover") params.set("tab", "handover");
+    else params.delete("tab");
+    // Navigate before changing content so the handoff's dirty/busy blocker can intervene.
+    setSearchParams(params);
+  };
+  const focusTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const targets: Record<string, number> = {
+      ArrowRight: (index + 1) % 2, ArrowLeft: (index + 1) % 2, Home: 0, End: 1
+    };
+    const target = targets[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    tabRefs.current[target]?.focus();
+  };
   const [initiationOpen, setInitiationOpen] = useState(false);
   const [reviewLeadId, setReviewLeadId] = useState<string | null>(null);
   const canReview = hasFrontendPermission(auth.authorization, "estimation.lead.read");
@@ -90,8 +113,19 @@ export function LeadDashboard() {
       <Button onClick={() => setInitiationOpen(true)}>Initiate project</Button>
     ) : undefined} />
 
+    {canViewHandover ? <div className="lead-workspace__tabs" role="tablist" aria-label="Lead workspace sections">
+      {(["leads", "handover"] as const).map((tab, index) => <button
+        key={tab} type="button" role="tab" id={`${tabId}-${tab}-tab`}
+        aria-controls={`${tabId}-${tab}-panel`} aria-selected={activeTab === tab}
+        tabIndex={activeTab === tab ? 0 : -1} ref={(node) => { tabRefs.current[index] = node; }}
+        onClick={() => selectTab(tab)} onKeyDown={(event) => focusTab(event, index)}
+      >{tab === "leads" ? "Leads" : "Handover Tasks"}</button>)}
+    </div> : null}
+    <div className="lead-workspace__tab-content" hidden={activeTab !== "leads"}
+      role={canViewHandover ? "tabpanel" : undefined} id={`${tabId}-leads-panel`}
+      tabIndex={canViewHandover ? 0 : undefined}
+      aria-labelledby={canViewHandover ? `${tabId}-leads-tab` : undefined}>
     <EstimateRevisionApprovals />
-    <SalesHandoffTasks />
     {query.isPending ? <AsyncState state="loading" message="Loading your leads…" />
       : query.isError ? <AsyncState state="error" message="We couldn't load your leads." actionLabel="Try again" onAction={() => void query.refetch()} /> : <>
     <section className="estimator-dashboard__overview lead-workspace__overview" aria-label="Pipeline overview">
@@ -163,6 +197,11 @@ export function LeadDashboard() {
       </div>}
     </section>
     </>}
+    </div>
+    {canViewHandover ? <div className="lead-workspace__tab-content" role="tabpanel" tabIndex={0}
+      id={`${tabId}-handover-panel`} aria-labelledby={`${tabId}-handover-tab`} hidden={activeTab !== "handover"}>
+      {activeTab === "handover" ? <SalesHandoffTasks /> : null}
+    </div> : null}
     {reviewLeadId && canReview ? <LeadQuickReview key={reviewLeadId} leadId={reviewLeadId} onClose={() => setReviewLeadId(null)} /> : null}
     {initiationOpen && canInitiate && auth.user ? (
       <AdminProjectInitiationDialog

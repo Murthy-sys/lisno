@@ -458,8 +458,10 @@ export function createEstimatesRouter(
         }
         const modeTier = line.modeTier ?? "signature";
         const currentPricing = estimatorCatalogueTierPricing(source.line, modeTier);
-        const configurationTierUnavailable = !currentPricing || line.included === true && line.pricingMode === "pmc" && !isCustomCostLine(line) &&
-          !calculateEstimatePmcPayable(currentPricing.pmcPricing, Number(line.quantity), source.line.uom.decimalScale);
+        const configurationTierUnavailable = !currentPricing || line.included === true && !isCustomCostLine(line) && (
+          line.pricingMode === "pmc" && !calculateEstimatePmcPayable(currentPricing.pmcPricing, Number(line.quantity), source.line.uom.decimalScale) ||
+          line.rateSource === "configuration" && (line.pricingMode === "sub_vendor" || line.pricingMode === "in_house" && currentPricing.inHouseComponents === undefined) &&
+          calculateEstimateSellingAmountPaise(currentPricing.profitPricing?.[line.pricingMode], Number(line.quantity), source.line.uom.decimalScale) === null);
         const configurationDimensionsChanged = (line.dimensionsMandatory === true) !== source.line.dimensionsMandatory ||
           source.line.dimensionsMandatory && !estimateDimensionRulesEqual(line.dimensionRule, source.line.dimensionRule) ||
           line.included === true && !estimateLineDimensionsValid({ ...line, dimensionsMandatory: source.line.dimensionsMandatory,

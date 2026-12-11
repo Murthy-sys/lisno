@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose";
 import type { CustomCostInputs, CustomCostingComponent } from "../contracts/estimate-custom-costing.js";
 import { customCostDigest, customCostInputsComplete, isCustomCostLine, clearCustomCostSelling } from "../domain/estimate-custom-costing.js";
 import { calculateEstimatePmcPayable } from "../domain/estimate-pmc-payable.js";
-import { calculateEstimateSellingAmountPaise } from "../domain/estimate-mode-pricing.js";
+import { calculateEstimateSellingAmountPaise, calculateEstimateStandardSellingAmountPaise, readEstimateLowQuantityPolicy, ESTIMATE_LOW_QUANTITY_FORMULA } from "../domain/estimate-profit.js";
 import { canonicalizeScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
 import { projectKnowledgeModeTierSection, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { readInHouseComponents, selectedInHouseComponents, type KnowledgeInHouseComponent } from "../domain/ai-estimator-knowledge-in-house-components.js";
@@ -18,6 +18,9 @@ import { EstimateCustomCostDecisionModel } from "../models/EstimateCustomCostDec
 import { calculateEstimateComponentPricing, resolveEstimateInHouseSelection } from "./estimate-component-pricing.service.js";
 import { estimatorCatalogueTierPricing, fenceEstimateInHouseComponentReferences, resolveEstimatorCatalogueLines, type EstimatorCatalogueLine } from "./estimator-catalogue.service.js";
 import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
+
+// PMC arithmetic is unchanged; retain its existing approval fingerprint identity.
+const PMC_LOW_QUANTITY_FORMULA = "selling_impact_v1";
 
 type Row = Record<string, any>;
 export type CustomCostSource = { line: EstimatorCatalogueLine; mainBasketName: string; subBasketName: string | null };
@@ -84,7 +87,7 @@ export async function customCostPricingContext(estimateId: string, line: Row, so
     dimensionsMandatory: source.line.dimensionsMandatory, quantity: canonicalizeScaledDecimal(String(line.quantity), source.line.uom.decimalScale),
     uomId: source.line.uom.id, quantityScale: source.line.uom.decimalScale, pricingMode: line.pricingMode, modeTier,
     classification: line.classification ?? "standard", designRules: source.line.designRules, estimateNotes: source.line.estimateNotes,
-    configuredBaseProfit: true, ...(line.pricingMode === "pmc" ? {} : { sellingPriceIncludesBase: true }), policy });
+    configuredBaseProfit: true, lowQuantityFormula: line.pricingMode === "pmc" ? PMC_LOW_QUANTITY_FORMULA : ESTIMATE_LOW_QUANTITY_FORMULA, ...(line.pricingMode === "pmc" ? {} : { sellingPriceIncludesBase: true }), policy });
   if (session && fence) {
     const locked = await AiEstimatorKnowledgeMainLineModel.updateOne({ _id: source.line.mainLineId,
       version: source.line.itemVersion }, { $inc: { dependencyEpoch: 1 } }, { session, timestamps: false });
@@ -116,9 +119,11 @@ export function calculateCustomCostSelling(line: Row, context: CustomCostPricing
         pmcVendorPayable: true, pmcMarginSnapshot: { vendorUnitRatePaise: result.revisedUnitRatePaise, vendorAmountPaise: result.finalVendorChargesPaise,
           pmcMarginBps: result.pmcMarginBps, pmcMarginAmountPaise: result.pmcMarginAmountPaise } };
     }
-    const scopes = [{ baseRatePaise: costs.baseCostPaise!, profitBps: context.policy.subVendorMarginBps }];
+    const lowQuantity = readEstimateLowQuantityPolicy(context.policy, context.source.line.uom.decimalScale);
+    if (!lowQuantity) throw unavailable();
+    const scopes = [{ baseRatePaise: costs.baseCostPaise!, profitBps: context.policy.subVendorMarginBps, lowQuantity }];
     const amountPaise = calculateEstimateSellingAmountPaise(scopes, line.quantity, context.source.line.uom.decimalScale);
-    const ratePaise = calculateEstimateSellingAmountPaise(scopes, 1, 0);
+    const ratePaise = calculateEstimateStandardSellingAmountPaise(scopes, 1, 0);
     if (amountPaise === null || ratePaise === null) throw unavailable();
     return { ratePaise, rate: ratePaise / 100, amountPaise, amount: amountPaise / 100 };
   } catch (error) { if (error instanceof ApiError) throw error; throw unavailable(); }

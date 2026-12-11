@@ -27,7 +27,13 @@ describe("Sales handoff tasks", () => {
   it("lists authoritative statuses and opens the exact independent estimate context", async () => {
     const { get, user } = setup();
     expect(await screen.findByText("Oak House")).toBeVisible();
-    expect(screen.getByText("Acknowledged by Sales and Designer · Read only")).toBeVisible();
+    expect(screen.getByText("Acknowledged by Sales and Designer")).toBeVisible();
+    expect(screen.getByText("Read only")).toBeVisible();
+    const table = screen.getByRole("table", { name: "Handover tasks" });
+    expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Project", "Client", "Status", "Action"]);
+    expect(table).not.toHaveTextContent("project-1");
+    expect(table).not.toHaveTextContent("lead-1");
+    expect(table).not.toHaveTextContent("estimate-1");
     expect(screen.getByText(/Awaiting project creation/)).toBeVisible();
     expect(get).toHaveBeenCalledTimes(1);
     get.mockImplementation(async path => path.startsWith("/estimates/estimate-2/") ? { ...handoff, header: { ...handoff.header, projectId: null, leadId: "lead-2" }, canEdit: false, canAcknowledge: false } as never : handoff as never);
@@ -37,11 +43,30 @@ describe("Sales handoff tasks", () => {
     expect(get).toHaveBeenLastCalledWith("/estimates/estimate-2/sales-design-handoff", expect.anything());
     expect(within(panel).queryByRole("combobox")).not.toBeInTheDocument();
   });
+  it("keeps duplicate project names tied to their distinct estimate IDs", async () => {
+    const { user, get } = setup([task, { ...second, projectName: task.projectName, clientName: task.clientName }]);
+    const buttons = await screen.findAllByRole("button", { name: /Open handoff for Oak/ });
+    expect(buttons).toHaveLength(2);
+    get.mockResolvedValue({ ...handoff, header: { ...handoff.header, projectId: null, leadId: second.leadId } });
+    await user.click(buttons[1]);
+    await screen.findByRole("combobox", { name: "Family type" });
+    expect(get).toHaveBeenLastCalledWith("/estimates/estimate-2/sales-design-handoff", expect.anything());
+  });
+  it("retains stale rows but disables opening while a failed refresh needs retry", async () => {
+    const { client, get } = setup();
+    await screen.findByText("Oak House");
+    get.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { await client.invalidateQueries({ queryKey: salesHandoffTaskKey }); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Refresh before opening a task.");
+    expect(screen.getByText("Oak House")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Open handoff for Oak/ })).toBeDisabled();
+  });
   it("guards dirty Escape and unloading, blocks close while saving, then refreshes tasks", async () => {
     const { user, get } = setup();
     let resolve!: (value: unknown) => void;
     vi.spyOn(apiClient, "put").mockImplementation(() => new Promise(done => { resolve = done; }) as never);
-    await user.click(await screen.findByRole("button", { name: /Open handoff for Oak/ }));
+    const trigger = await screen.findByRole("button", { name: /Open handoff for Oak/ });
+    await user.click(trigger);
     await user.selectOptions(await screen.findByRole("combobox", { name: "Family type" }), "Couple");
     const unload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true);
@@ -57,6 +82,7 @@ describe("Sales handoff tasks", () => {
     window.dispatchEvent(savedUnload); expect(savedUnload.defaultPrevented).toBe(false);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
   it("supports pagination, retry, and empty results without checklist reads", async () => {
     const { user, get } = setup([task], 26);
@@ -100,6 +126,6 @@ describe("Sales handoff tasks", () => {
   it("does not request tasks without the estimate read permission", () => {
     auth.authorization = authorizationFor("estimator_sales", []);
     const { get } = setup();
-    expect(screen.queryByRole("heading", { name: "Sales tasks" })).not.toBeInTheDocument(); expect(get).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Sales to Design handoff" })).not.toBeInTheDocument(); expect(get).not.toHaveBeenCalled();
   });
 });

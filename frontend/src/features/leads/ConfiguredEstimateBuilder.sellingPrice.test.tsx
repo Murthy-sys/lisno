@@ -1,4 +1,4 @@
-import { pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { pmcPricingFixture, profitPricingFixture } from "./configuredEstimate.test-fixture";
 import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,14 +18,14 @@ const catalogue: EstimationCatalogue = { ineligibleLineCount: 0, items: [{
       displayOrder: 1, revisionId: "paint-current", applicableTiers: ["signature", "premium"],
       pmcPricing: pmcPricingFixture(18_000), modeBaseRatesPaise: { pmc: 18_000, sub_vendor: 25_000, in_house: 27_500 },
       tierPricing: {
-        signature: { pmcPricing: pmcPricingFixture(18_000), modeBaseRatesPaise: { pmc: 18_000, sub_vendor: 25_000, in_house: 27_500 } },
-        premium: { pmcPricing: pmcPricingFixture(24_000), modeBaseRatesPaise: { pmc: 24_000, sub_vendor: 30_000, in_house: 35_000 } }
+        signature: { profitPricing: profitPricingFixture(25_000, 27_500), pmcPricing: pmcPricingFixture(18_000), modeBaseRatesPaise: { pmc: 18_000, sub_vendor: 25_000, in_house: 27_500 } },
+        premium: { profitPricing: profitPricingFixture(30_000, 35_000), pmcPricing: pmcPricingFixture(24_000), modeBaseRatesPaise: { pmc: 24_000, sub_vendor: 30_000, in_house: 35_000 } }
       },
       uom: { id: "sqft", code: "SQFT", name: "sq ft", decimalScale: 2 }
     }, {
       id: "primer", mainLineId: "primer", basketId: "finishes", subBasketId: "walls", name: "Wall primer",
       displayOrder: 2, revisionId: "primer-current", applicableTiers: ["signature", "premium"],
-      tierPricing: { signature: { modeBaseRatesPaise: { pmc: null, sub_vendor: 15_000, in_house: null } }, premium: { modeBaseRatesPaise: { pmc: null, sub_vendor: 20_000, in_house: null } } }, modeBaseRatesPaise: { pmc: null, sub_vendor: 15_000, in_house: null },
+      tierPricing: { signature: { profitPricing: profitPricingFixture(15_000), modeBaseRatesPaise: { pmc: null, sub_vendor: 15_000, in_house: null } }, premium: { profitPricing: profitPricingFixture(20_000), modeBaseRatesPaise: { pmc: null, sub_vendor: 20_000, in_house: null } } }, modeBaseRatesPaise: { pmc: null, sub_vendor: 15_000, in_house: null },
       uom: { id: "sqft", code: "SQFT", name: "sq ft", decimalScale: 2 }
     }]
   }]
@@ -58,6 +58,7 @@ describe("configured estimate selling prices", () => {
     const source = current.items[0]!.subBaskets[0]!.mainLines[0]!;
     source.modeBaseRatesPaise!.sub_vendor = netRate;
     source.tierPricing!.signature!.modeBaseRatesPaise.sub_vendor = netRate;
+    source.tierPricing!.signature!.profitPricing = profitPricingFixture(netRate);
     const line = { ...createConfiguredLine(current, room, { mainLineId: "paint", basketId: "finishes", subBasketId: "walls" })!, included: true, quantity };
     const onUpdateLine = vi.fn();
     render(<ConfiguredEstimateBuilder rooms={[room]} activeRoomId={room.id} onSelectRoom={vi.fn()} catalogue={current}
@@ -155,11 +156,11 @@ describe("configured estimate selling prices", () => {
     expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent(total);
   });
 
-  it.each([[12_000, 1, 15_000, "177", "₹177"], [101, 3, 379, "1.49", "₹4.47"]])("includes the non-PMC base and markup before adding GST for base %s", (baseRatePaise, quantity, expectedAmount, rate, total) => {
+  it.each([[12_000, 1, 16_000, "188.8", "₹188.8"], [101, 3, 404, "1.59", "₹4.77"]])("applies non-PMC gross margin before adding GST for base %s", (baseRatePaise, quantity, expectedAmount, rate, total) => {
     const current = structuredClone(catalogue);
     const source = current.items[0]!.subBaskets[0]!.mainLines[0]!;
-    source.tierPricing!.signature!.modeBaseRatesPaise.sub_vendor = Math.round(baseRatePaise * 1.25);
-    source.tierPricing!.signature!.profitPricing = { sub_vendor: [{ baseRatePaise, profitBps: 2_500 }] };
+    source.tierPricing!.signature!.modeBaseRatesPaise.sub_vendor = Math.round(baseRatePaise / 0.75);
+    source.tierPricing!.signature!.profitPricing = { sub_vendor: [{ baseRatePaise, profitBps: 2_500, lowQuantity: { limit: "0", impactBps: 0 } }] };
     const line = {
       ...createConfiguredLine(current, room, { mainLineId: "paint", basketId: "finishes", subBasketId: "walls" })!,
       included: true, quantity, rateInput: "26.25"
@@ -190,9 +191,9 @@ describe("configured estimate selling prices", () => {
       roomTotal={() => configuredLineAmountPaise(update) ?? 0} onUpdateLine={vi.fn()} onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false} />);
     const row = paintRow();
     expect(row.getByText("Lisno total incl. GST")).toBeVisible();
-    expect(row.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("17.7");
-    expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹1,770");
-    expect(row.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹7,500.00");
+    expect(row.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("19.47");
+    expect(row.getByRole("status", { name: /Amount for/ })).toHaveTextContent("₹1,947");
+    expect(row.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹8,250.00");
   });
 
   it("blocks manual selling prices and adopts the final price on mode and tier changes", async () => {

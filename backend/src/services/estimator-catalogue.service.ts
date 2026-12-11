@@ -679,8 +679,8 @@ async function projectLines(
       return {
         ...(pmcPricing ? { pmcPricing } : {}),
         ...(policy.state === "legacy" ? {} : { inHousePolicy: policy, inHouseUsage: policy.usage, inHousePricingState }),
-        ...(configured ? { profitPricing: readEstimateProfitPricing(section!.payload) } : {}),
-        modeBaseRatesPaise: estimateModeSellingRatesPaise(configured ? section!.payload : null, pmcPricing ?? null),
+        ...(configured ? { profitPricing: readEstimateProfitPricing(section!.payload, Number(uom.decimalScale)) } : {}),
+        modeBaseRatesPaise: estimateModeSellingRatesPaise(configured ? section!.payload : null, pmcPricing ?? null, Number(uom.decimalScale)),
         ...(components === undefined && policy.state === "legacy" ? {} : { inHouseComponents: (components ?? []).map(component => {
           const basket = componentBaskets.get(component.basketId);
           const subBasket = component.subBasketId ? componentSubBaskets.get(component.subBasketId) : undefined;

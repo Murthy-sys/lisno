@@ -1,7 +1,7 @@
 import type { MaterialDemandProjection } from "../../../../shared/knowledge/materialConfigurationEngine";
 import { MaterialRequirements } from "../procurement/MaterialRequirements";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
-import { calculateEstimateSellingAmountPaise } from "../../../../shared/estimation/estimateProfit";
+import { calculateEstimateStandardSellingAmountPaise } from "../../../../shared/estimation/estimateProfit";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
 import { EstimateSubBasketModes } from "../estimates/EstimateSubBasketModes";
 import { EstimateSubBasketTierInfo, EstimateTierInfoButton } from "./EstimateSubBasketTierInfo";
@@ -20,7 +20,7 @@ import { EstimateSelectionPagination } from "../estimates/EstimateItemPicker";
 import type { EstimateRecommendationsPopup } from "../estimates/EstimateRecommendations";
 import type { EstimationCatalogue } from "./estimationCatalogueApi";
 import type { EstimateClassification, EstimatePricingMode } from "./leadsApi";
-import { configuredInHouseGoverned, createConfiguredLine, configuredLineCanInclude, configuredPmcMargin, configuredModeBaseRate, configuredTierPricing, formatRateInput, configuredTierGroupKey, configuredLineInTierGroup, type ConfiguredTierGroupScope, configuredAttributedAmountPaise, configuredUsesComponentPricing, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredLineAmountPaise, configuredLinePreviewAmountPaise, configuredTierUnavailableReason, configuredTierSelectionUnavailableReason, configuredQuantityUnits, parseSellingRate, type ConfiguredLineDraft } from "./configuredEstimate";
+import { configuredInHouseGoverned, createConfiguredLine, configuredLineCanInclude, configuredPmcMargin, configuredModeBaseRate, configuredTierPricing, formatRateInput, configuredTierGroupKey, configuredLineInTierGroup, type ConfiguredTierGroupScope, configuredAttributedAmountPaise, configuredUsesComponentPricing, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredLineAmountPaise, configuredLinePreviewAmountPaise, configuredLowQuantityImpact, configuredLowQuantityPolicyUnavailable, configuredTierUnavailableReason, configuredTierSelectionUnavailableReason, configuredQuantityUnits, parseSellingRate, type ConfiguredLineDraft } from "./configuredEstimate";
 import { EstimateInHouseComponents } from "./EstimateInHouseComponents";
 import { configuredCustomPriceIsCurrent, configuredLineIsCustom } from "./configuredEstimate";
 import { customCostingStateLabels } from "./CustomCostingPanel";
@@ -678,13 +678,16 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
   const liveSellingScopes = editable && !custom && !componentCalculated && !aggregateOnly && line.rateSource === "configuration" &&
     (line.pricingMode === "sub_vendor" || line.pricingMode === "in_house")
     ? configuredTierPricing(line)?.profitPricing?.[line.pricingMode] : undefined;
-  const netUnitPrice = customPending ? null : liveSellingScopes ? calculateEstimateSellingAmountPaise(liveSellingScopes, 1, 0)
+  const netUnitPrice = customPending ? null : liveSellingScopes ? calculateEstimateStandardSellingAmountPaise(liveSellingScopes, 1, 0)
     : aggregateOnly ? amount !== null && line.quantity > 0 ? Math.round(amount / line.quantity) : null
     : componentCalculated ? configuredModeBaseRate(line, "in_house") : rate.kind === "value" ? rate.paise : null;
   const grossUnitPrice = grossRatePaise ?? estimatePriceIncludingGst(netUnitPrice);
+  const lowQuantityImpact = configuredLowQuantityImpact(line);
+  const lowQuantityPolicyUnavailable = configuredLowQuantityPolicyUnavailable(line);
+  const standardRate = Boolean(liveSellingScopes?.some(scope => scope.lowQuantity !== undefined));
   const displayPriceOverflow = netUnitPrice !== null && grossUnitPrice === null || amount !== null && payablePaise === undefined && grossAmount === null ||
     proposedCustomPricing !== undefined && proposedCustomPricing.amountPaise !== null && grossAmount === null;
-  const amountTooLarge = displayPriceOverflow || !custom && !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
+  const amountTooLarge = displayPriceOverflow || !lowQuantityPolicyUnavailable && !custom && !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
     && configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) !== null;
   const quantityInvalid = configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null;
   const rateRequired = !custom && !componentCalculated && line.included && rate.kind === "blank";
@@ -748,7 +751,7 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
           aria-invalid={rateInvalid || rate.kind === "value" && rate.paise <= 0}
           aria-describedby={proposedCustomPricing.issue ? `${inputId}-proposal-message` : undefined}
           onChange={event => onUpdateLine(line.key, { rateInput: event.target.value })} />
-      </label> : <label className="configured-estimate-line__rate" htmlFor={inputId}><span aria-hidden="true">Rate</span><span className="sr-only">{aggregateOnly ? "Price including margin" : "Selling rate"} (₹/{line.uomName}) for {label}, including 18% GST</span><input id={inputId} type="text" inputMode="decimal" value={displayPriceOverflow ? "Too large" : rateInvalid ? line.rateInput : formatRateInput(grossUnitPrice)} disabled aria-label={`${aggregateOnly ? "Price including margin" : "Selling rate"} (₹/${line.uomName}) for ${label}, including 18% GST`} aria-invalid={rateInvalid || rateRequired || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : rateInvalid || rateRequired ? `${inputId}-message` : undefined} /></label>}
+      </label> : <label className="configured-estimate-line__rate" htmlFor={inputId}><span aria-hidden="true">{standardRate ? "Standard rate" : "Rate"}</span><span className="sr-only">{aggregateOnly ? "Price including margin" : "Selling rate"} (₹/{line.uomName}) for {label}, including 18% GST</span><input id={inputId} type="text" inputMode="decimal" value={displayPriceOverflow ? "Too large" : rateInvalid ? line.rateInput : formatRateInput(grossUnitPrice)} disabled aria-label={`${aggregateOnly ? "Price including margin" : "Selling rate"}${standardRate ? " (standard, before low quantity impact)" : ""} (₹/${line.uomName}) for ${label}, including 18% GST`} aria-invalid={rateInvalid || rateRequired || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : rateInvalid || rateRequired ? `${inputId}-message` : undefined} /></label>}
       <div className="configured-estimate-line__amount"><span>{includedPmc ? "Lisno total incl. GST" : "Total"}{line.included ? "" : " · Not included"}</span><output aria-label={line.included ? `Amount for ${label}, including 18% GST` : `Preview amount for ${label}, including 18% GST, not included in totals`} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined}>{amountTooLarge ? "Too large" : grossAmount === null ? "Pending" : moneyPaise(grossAmount)}</output></div>
       <EstimateLineActions name={line.mainLineName} disabled={!editable || !selectionEditable || required || !line.included && !configuredLineCanInclude(line)} included={line.included}
         onToggle={() => onUpdateLine(line.key, { included: !line.included })}
@@ -759,6 +762,8 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
     {includedPmc && !proposedCustomPricing ? <p className="configured-estimate-line__message configured-estimate-line__vendor-payable">
       Tentative vendor payable amount without GST: {pmcMargin?.vendorAmountPaise != null ? vendorCurrency.format(pmcMargin.vendorAmountPaise / 100) : "Unavailable"}
     </p> : null}
+    {lowQuantityPolicyUnavailable ? <p className="configured-estimate-line__message" role="status">Low quantity pricing needs review. Refresh the current Configuration before saving.</p> : null}
+    {lowQuantityImpact && lowQuantityImpact.amountPaise > 0 ? <p className="configured-estimate-line__message">Low quantity impact included{lowQuantityImpact.scope === "lisno_fee" ? " in Lisno fee" : ""}: {moneyPaise(lowQuantityImpact.amountPaise)} before GST.</p> : null}
     {line.included && selectedTier ? <EstimateLineTierDetails rowKey={line.key} label={label} tier={selectedTier}
       description={line.sourceMissing || !(line.applicableTiers ?? ["signature"]).includes(selectedTier) ? null : line.tierDescriptions?.[selectedTier]} /> : null}
     {showTierControl ? <EstimateLineTierNotes options={tierOptions} id={tierAvailabilityId} /> : null}

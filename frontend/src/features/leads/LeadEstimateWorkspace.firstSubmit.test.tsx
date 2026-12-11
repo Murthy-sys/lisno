@@ -1,3 +1,4 @@
+import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
@@ -25,7 +26,7 @@ const permissions: readonly PermissionCode[] = ["estimation.estimate.read", "est
 const estimatePath = "/leads/lead-one/estimate";
 const revisionPath = "/projects/project-one/quotation/revision";
 const title = "Before submitting your estimate";
-const response = (data: unknown) => Response.json({ data });
+const response = (data: unknown) => Response.json({ data: withZeroImpactCataloguePolicies(data) });
 const catalogueLines = [
   { id: "ceiling", name: "Ceiling finish", ratePaise: 9500 },
   { id: "wall", name: "Wall finish", ratePaise: 4500 }

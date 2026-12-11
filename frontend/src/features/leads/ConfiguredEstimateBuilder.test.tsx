@@ -1,5 +1,6 @@
+import { zeroImpactTierPricingFixture } from "./configuredEstimate.test-fixture";
 import { pickerSelect, selectPickerBranch, selectPickerLine } from "./salesItemPicker.test-fixture";
-import { configuredLineFixtures, pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { configuredLineFixtures, pmcPricingFixture, profitPricingFixture } from "./configuredEstimate.test-fixture";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,7 +19,7 @@ const catalogue: EstimationCatalogue = {
     id: "sub-na", basketId: "basket-pop", name: "NA", displayOrder: 1,
     mainLines: [{ id: "line-pop", mainLineId: "line-pop", basketId: "basket-pop", subBasketId: "sub-na", showByDefault: true,
       name: "POP false ceiling", displayOrder: 1, revisionId: "revision-pop", itemType: "main_line",
-      inHouseBaseRatePaise: 115_000, pmcPricing: pmcPricingFixture(95_000), modeBaseRatesPaise: { pmc: 95_000, sub_vendor: 105_000, in_house: 115_000 }, uom: { id: "uom-sq", code: "SQFT", name: "sq ft", decimalScale: 2 } }],
+      inHouseBaseRatePaise: 115_000, pmcPricing: pmcPricingFixture(95_000), modeBaseRatesPaise: { pmc: 95_000, sub_vendor: 105_000, in_house: 115_000 }, tierPricing: zeroImpactTierPricingFixture({ pmc: 95_000, sub_vendor: 105_000, in_house: 115_000 }), uom: { id: "uom-sq", code: "SQFT", name: "sq ft", decimalScale: 2 } }],
     temporaryItems: [{ id: "line-cove", mainLineId: "line-cove", basketId: "basket-pop", subBasketId: "sub-na", showByDefault: true,
       name: "Cove in Gypsum", displayOrder: 2, revisionId: "revision-cove", itemType: "temporary",
       inHouseBaseRatePaise: 12_500, modeBaseRatesPaise: { pmc: 0, sub_vendor: 10_500, in_house: null }, uom: { id: "uom-rft", code: "RFT", name: "Rft", decimalScale: 1 } }]
@@ -519,7 +520,7 @@ describe("Sales direct catalogue browsing", () => {
   it.each(["catalogue", "selected"] as const)("keeps selected unpriced items in review with their amounts and rooms intact in %s presentation", itemPresentation => {
     const current = structuredClone(catalogue);
     current.items[0]!.subBaskets[0]!.mainLines[0]!.hasConfiguredBasePrice = false;
-    const living = { ...chosen()[0]!, persistedId: "saved-living", quantity: 2, rateInput: "79" };
+    const living = { ...chosen()[0]!, persistedId: "saved-living", quantity: 2, rateInput: "79", rateSource: "manual" as const };
     const kitchen = { ...living, key: "room-kitchen:line-pop", persistedId: "saved-kitchen", roomId: "room-kitchen", roomName: "Kitchen", quantity: 3, rateInput: "44" };
     const allRooms = [...rooms, { id: "room-kitchen", typeId: "kitchen", label: "Kitchen", sqft: 90 }];
     const onUpdateLine = vi.fn();
@@ -677,7 +678,7 @@ describe("Sales direct catalogue browsing", () => {
 
   it.each(["catalogue", "selected"] as const)("hides an empty room's compact basket and preserves another room's items in %s mode", itemPresentation => {
     const allRooms = [...rooms, { id: "room-kitchen", typeId: "kitchen", label: "Kitchen", sqft: 90 }];
-    const otherRoomLine = { ...chosen()[0]!, key: "room-kitchen:line-pop", roomId: "room-kitchen", roomName: "Kitchen", quantity: 3, rateInput: "875" };
+    const otherRoomLine = { ...chosen()[0]!, key: "room-kitchen:line-pop", roomId: "room-kitchen", roomName: "Kitchen", quantity: 3, rateInput: "875", rateSource: "manual" as const };
     const props = { rooms: allRooms, activeRoomId: "room-living", onSelectRoom: vi.fn(), catalogue,
       selectedMainBasketIds: new Set(["basket-pop"]), browseMainBasketIds: new Set<string>(), lines: [otherRoomLine],
       itemPresentation, onUpdateLine: vi.fn(), onRefreshAvailableItems: vi.fn(), refreshingAvailableItems: false,
@@ -924,7 +925,7 @@ describe("Sales direct catalogue browsing", () => {
   });
 
   it("keeps a changed saved source in its correction section without a new catalogue copy", () => {
-    const saved = { ...chosen()[0]!, persistedId: "saved-pop", sourceMissing: true, subBasketId: "old-sub", subBasketName: "Previous grouping", rateInput: "777" };
+    const saved = { ...chosen()[0]!, persistedId: "saved-pop", sourceMissing: true, subBasketId: "old-sub", subBasketName: "Previous grouping", rateInput: "777", rateSource: "manual" as const };
     render(<LiveBuilder itemPresentation="catalogue" initialLines={[saved]} />);
     const unavailable = screen.getByRole("region", { name: "Saved items unavailable in current Configuration" });
     expect(screen.getAllByRole("checkbox", { name: /POP false ceiling/ })).toHaveLength(1);
@@ -1342,7 +1343,7 @@ describe("selected item editing regressions", () => {
     const user = userEvent.setup();
     const line = chosen()[0]!;
     const availability = { pmc: true, sub_vendor: true, in_house: false };
-    render(<LiveBuilder initialLines={[{ ...line, pmcPricing: undefined, basePriceAvailability: {
+    render(<LiveBuilder initialLines={[{ ...line, pmcPricing: undefined, tierPricing: { signature: { ...line.tierPricing!.signature!, pmcPricing: undefined } }, basePriceAvailability: {
       default: availability, signature: availability, premium: availability, functional: availability
     } }]} />);
     const toggle = screen.getByRole("switch", { name: /PMC pricing mode/ });
@@ -1647,9 +1648,9 @@ describe("Configuration-owned estimation prices", () => {
       functional: { pmc: false, sub_vendor: false, in_house: false }
     };
     source.tierPricing = {
-      signature: { modeBaseRatesPaise: { pmc: 9500, sub_vendor: 0, in_house: null } },
-      premium: { modeBaseRatesPaise: { pmc: null, sub_vendor: 2500, in_house: null } },
-      functional: { modeBaseRatesPaise: { pmc: null, sub_vendor: 0, in_house: null } }
+      signature: { profitPricing: profitPricingFixture(0), modeBaseRatesPaise: { pmc: 9500, sub_vendor: 0, in_house: null } },
+      premium: { profitPricing: profitPricingFixture(2500), modeBaseRatesPaise: { pmc: null, sub_vendor: 2500, in_house: null } },
+      functional: { profitPricing: profitPricingFixture(0), modeBaseRatesPaise: { pmc: null, sub_vendor: 0, in_house: null } }
     };
     return { current, source };
   };
@@ -1710,7 +1711,7 @@ describe("Configuration-owned estimation prices", () => {
   it("retains a saved unusable tier and amount until an explicit enabled tier choice", async () => {
     const user = userEvent.setup(), changed = vi.fn();
     const { current } = pricingFixture();
-    const initial = { ...chosen()[0]!, persistedId: "saved-signature", rateInput: "79", quantity: 3, modeTier: "signature" as const };
+    const initial = { ...chosen()[0]!, persistedId: "saved-signature", rateSource: "manual" as const, rateInput: "79", quantity: 3, modeTier: "signature" as const };
     render(<LiveBuilder availableCatalogue={current} initialLines={buildConfiguredLines(current, rooms, new Set(["basket-pop"]), [initial])} itemPresentation="catalogue" onLinesChange={changed} />);
     const review = screen.getByRole("region", { name: "Items without a positive base price" });
     expect(within(review).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("93.22");

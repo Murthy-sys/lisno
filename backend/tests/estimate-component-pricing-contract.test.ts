@@ -1,3 +1,4 @@
+import { readEstimateAggregatePricing, toEstimateAggregatePricing } from "../src/domain/estimate-aggregate-pricing.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing, estimateComponentLineAmountIsValid, type EstimateComponentPricing } from "../src/domain/estimate-component-pricing.js";
@@ -20,6 +21,17 @@ describe("exact component selling evidence", () => {
   it("keeps backend and shared snapshot validation identical", () => {
     expect(readFileSync(new URL("../src/domain/estimate-component-pricing.ts", import.meta.url), "utf8"))
       .toBe(readFileSync(new URL("../../shared/estimation/estimateComponentPricing.ts", import.meta.url), "utf8"));
+  });
+  it("preserves optional selling-only impact and historical evidence without recomputation", () => {
+    const current = { ...snapshot(), lowQuantityImpactPaise: 1234 };
+    expect(readEstimateComponentPricing(current)).toEqual(current);
+    expect(readEstimateAggregatePricing(toEstimateAggregatePricing(current))).toMatchObject({ totalPaise: 78333, lowQuantityImpactPaise: 1234 });
+    expect(readEstimateComponentPricing(snapshot())).not.toHaveProperty("lowQuantityImpactPaise");
+    expect(readEstimateAggregatePricing(toEstimateAggregatePricing(snapshot()))).not.toHaveProperty("lowQuantityImpactPaise");
+    for (const lowQuantityImpactPaise of [-1, 78334, 1.5, null]) {
+      expect(readEstimateComponentPricing({ ...snapshot(), lowQuantityImpactPaise })).toBeNull();
+      expect(readEstimateAggregatePricing({ ...toEstimateAggregatePricing(snapshot()), lowQuantityImpactPaise })).toBeNull();
+    }
   });
   it("accepts independently rounded component totals that cannot be expressed as a two-decimal unit rate", () => {
     expect(readEstimateComponentPricing(snapshot())).toEqual(snapshot());

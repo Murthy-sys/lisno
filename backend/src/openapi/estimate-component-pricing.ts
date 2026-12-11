@@ -11,7 +11,7 @@ const object = (properties: Record<string, unknown>, required = Object.keys(prop
 export const ESTIMATE_COMPONENT_PRICING_SCHEMAS = {
   EstimateAggregatePricing: { ...object({ visibility: { type: "string", enum: ["aggregate"] }, formulaVersion: basis, mainLineId: id, revisionId: id,
     sourceItemVersion: version, sourceRevisionVersion: version, modeTier: tier, quantity: { type: "string" },
-    uom: object({ id, code: id, name: id, decimalScale: { type: "integer", minimum: 0, maximum: 3 } }), totalPaise: paise, inputFingerprint: fingerprint }),
+    uom: object({ id, code: id, name: id, decimalScale: { type: "integer", minimum: 0, maximum: 3 } }), totalPaise: paise, lowQuantityImpactPaise: paise, inputFingerprint: fingerprint }, ["visibility", "formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "totalPaise", "inputFingerprint"]),
     description: "Combined selling amount including margin for a Configuration-owned In-house selection. No component identity, targets, costs or individual amounts." },
   EstimateComponentPricing: { ...object({ formulaVersion: basis, mainLineId: id, revisionId: id,
     sourceItemVersion: version, sourceRevisionVersion: version, modeTier: tier,
@@ -21,7 +21,7 @@ export const ESTIMATE_COMPONENT_PRICING_SCHEMAS = {
     components: { type: "array", minItems: 1, maxItems: 50, items: object({ id, basketId: id,
       subBasketId: { ...id, nullable: true }, basketName: id, subBasketName: { ...id, nullable: true },
       laborSellingPaise: paise, materialSellingPaise: paise, totalPaise: paise }) },
-    totalPaise: paise, inputFingerprint: fingerprint }),
+    totalPaise: paise, lowQuantityImpactPaise: paise, inputFingerprint: fingerprint }, ["formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "selectedComponentIds", "components", "totalPaise", "inputFingerprint"]),
     description: "Server-derived, selling-only evidence for explicitly selected In-house components. Independently rounded component totals are authoritative; the line unit rate may be null. Contains no raw cost or margin settings." },
   EstimateInHousePreviewInput: object({ lines: { type: "array", minItems: 1, maxItems: 100,
     items: object({ key: id, mainLineId: id, roomId: id, pricingMode: { type: "string", enum: ["in_house"] },
