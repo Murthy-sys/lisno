@@ -1,7 +1,13 @@
 export interface PmcScopeLine { sourceLineItemKey: string; mainLineId: string | null; mainLineName: string; }
+export interface PmcOrderPaymentSummary {
+  awardedAmountPaise: number | null; paidPaise: number | null; pendingAcknowledgementPaise: number | null; balancePaise: number | null;
+  nextPayableDate: string | null; status: "available" | "unavailable";
+  nextPayableStatus: "scheduled" | "not_scheduled" | "fully_paid" | "unavailable";
+}
 export interface PmcClientOrderScope {
   orderId: string; orderNumber: string; vendorId: string; vendorName: string;
   awardId: string | null; scopeLines: PmcScopeLine[]; requestCount: number;
+  paymentSummary?: PmcOrderPaymentSummary;
 }
 export interface PmcClientScope {
   approvedLines: PmcScopeLine[]; orders: PmcClientOrderScope[]; sourceAvailable: boolean;

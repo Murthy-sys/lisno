@@ -1,3 +1,4 @@
+import { readClientOrderPaymentSummary } from "./client-order-summary.js";
 import type { ClientSession } from "mongoose";
 import type { PmcClientScope, PmcScopeLine } from "../../contracts/pmc-client-payments.js";
 import { approvedEstimateLineItemKey } from "../../domain/estimate-line-item.js";
@@ -78,7 +79,8 @@ export async function readClientPmcScope(projectId: string, clientId: string, re
       vendorId: text(order?.vendorId) ?? String(orderRequests[0]?.vendorId ?? ""),
       vendorName: text(order?.vendorName) ?? text(orderRequests[0]?.vendorName) ?? "Vendor unavailable",
       awardId: award ? String(award._id) : null,
-      scopeLines: await orderScopeLines(projectId, orderId, revisions, session), requestCount: orderRequests.length });
+      scopeLines: await orderScopeLines(projectId, orderId, revisions, session), requestCount: orderRequests.length,
+      paymentSummary: await readClientOrderPaymentSummary(projectId, orderId, clientId, orderRequests, session) });
   }
   return { approvedLines: unique(approvedLines), orders, sourceAvailable };
 }

@@ -208,8 +208,22 @@ describe("Client signoff incoming payment receipts", () => {
       status: "pending", submittedAt: timestamp
     });
     await expect(service.decide(admin, "other-project", "other-receipt", { decision: "verify" }))
-      .rejects.toMatchObject({ code: "DUPLICATE_PAYMENT_CREDIT", message: "This transaction cannot be credited again." });
+      .rejects.toMatchObject({ code: "DUPLICATE_PAYMENT_CREDIT", message: expect.stringContaining("transaction reference already belongs to a verified Lisno payment") });
     expect(await ClientSignoffPaymentReceiptModel.countDocuments({ status: "verified" })).toBe(1);
+  });
+
+  it.each(["file", "both"] as const)("reports safe %s duplicate evidence without revealing another project", async kind => {
+    const first = await service.submit(client, projectId, command("ORIGINAL"), receiptFile("verified proof"));
+    await service.decide(admin, projectId, first.id, { decision: "verify" });
+    const row = await ClientSignoffPaymentReceiptModel.findById(first.id).lean();
+    await ProjectModel.collection.insertOne({ _id: "private-project", status: "active", clientId: outsider.id });
+    await ClientSignoffPaymentReceiptModel.collection.insertOne({ ...row, _id: "pending-conflict", projectId: "private-project", signerId: outsider.id,
+      status: "pending", referenceKey: kind === "both" ? "ORIGINAL" : "DISTINCT", reference: kind === "both" ? "ORIGINAL" : "DISTINCT" });
+    await expect(service.decide(admin, "private-project", "pending-conflict", { decision: "verify" })).rejects.toMatchObject({
+      code: "DUPLICATE_PAYMENT_CREDIT", message: expect.stringContaining(kind === "both" ? "transaction reference and receipt file already" : "receipt file already")
+    });
+    expect(await ClientSignoffPaymentReceiptModel.countDocuments({ status: "verified" })).toBe(1);
+    expect(await ClientSignoffPaymentReceiptModel.findById("pending-conflict").lean()).toMatchObject({ status: "pending" });
   });
 
   it("carries fully verified payments to revised scope for the same Client", async () => {
@@ -252,6 +266,16 @@ describe("Client signoff incoming payment receipts", () => {
     await service.decide(finance, projectId, receipt.id, { decision: "verify" });
     expect(await service.read(client, projectId)).toMatchObject({ paidPaise: 4000, outstandingPaise: 22000,
       paymentBreakdown: { lisnoTotalPayablePaise: 26000 } });
+    // The PMC fee itself remains independently payable in multiple installments after the vendor advance.
+    const firstFee = await service.submit(client, projectId, command("PMC-FEE-1", 1000), receiptFile("first PMC fee"));
+    const secondFee = await service.submit(client, projectId, command("PMC-FEE-2", 1000), receiptFile("second PMC fee"));
+    expect(await service.read(client, projectId)).toMatchObject({ paidPaise: 4000, pendingPaise: 2000 });
+    await service.decide(admin, projectId, firstFee.id, { decision: "verify" });
+    await service.decide(admin, projectId, firstFee.id, { decision: "verify" });
+    await service.decide(finance, projectId, secondFee.id, { decision: "verify" });
+    expect(await service.read(client, projectId)).toMatchObject({ paidPaise: 6000, pendingPaise: 0, outstandingPaise: 20000 });
+    expect(await AuditEventModel.countDocuments({ action: "client_signoff_payment_verified", entityId: firstFee.id })).toBe(1);
+    expect(await PmcPaymentReceiptModel.findById("direct-vendor-proof").lean()).toMatchObject({ amountPaise: 10000, acknowledgedAt: timestamp });
   });
 
   it("blocks collecting or verifying against a legacy PMC total that does not reconcile", async () => {

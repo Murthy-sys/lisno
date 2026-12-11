@@ -125,6 +125,20 @@ describe("vendor payment checks", () => {
   expect(reversed.total).toBe(1); // Existing historical filter semantics remain unchanged.
   expect(reversed.summary).toEqual({ totalAmountPaise: 0, acknowledged: 0, pending: 0 });
  });
+ it("acknowledges separate Lisno installments and a later milestone independently", async () => {
+  const f = await paidFixture("installments", 10000);
+  await command(f, await recordInput(f, "advance-second", 17000));
+  expect((await checks.list(f.vendor)).summary).toEqual({ totalAmountPaise: 27000, acknowledged: 0, pending: 2 });
+  await checks.acknowledge(f.vendor, "advance-second", { idempotencyKey: "second-installment-ack" });
+  expect((await checks.list(f.vendor)).summary).toEqual({ totalAmountPaise: 27000, acknowledged: 1, pending: 1 });
+  await checks.acknowledge(f.vendor, f.id, { idempotencyKey: "first-installment-ack" });
+  await command(f, await recordInput(f, "final-first", 9000, "final"));
+  expect((await checks.list(f.vendor, { status: "pending" })).items.map(row => row.id)).toEqual(["final-first"]);
+  await checks.acknowledge(f.vendor, "final-first", { idempotencyKey: "final-installment-ack" });
+  expect((await checks.list(f.vendor)).summary).toEqual({ totalAmountPaise: 36000, acknowledged: 3, pending: 0 });
+  expect((await order(f)).paidPaise).toBe(36000);
+  expect(await VendorPaymentAcknowledgementModel.countDocuments()).toBe(3);
+ });
  it("blocks reversal-first acknowledgement and treats a replacement independently", async () => {
   const f = await paidFixture("reversal");
   await command(f, { action: "reverse", transactionId: f.id, reason: "Incorrect payment reference" });

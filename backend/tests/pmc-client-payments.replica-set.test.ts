@@ -78,6 +78,29 @@ describe('PMC client direct payments', () => {
         expect((await readPmcExecutionPaymentReadiness(f.projectId, f.orderId)).ready).toBe(true);
         expect(await ProcurementPaymentTransactionModel.countDocuments()).toBe(0);
     });
+    it('reserves multiple installments and acknowledges each before accepting a later milestone', async () => {
+        const f = await fixture('installments');
+        let r = await request(f);
+        for (const [index, amountPaise] of [4000, 8000].entries()) {
+            r = await service.submit(f.client, f.projectId, r.id, { expectedVersion: r.version, sourceDigest: r.sourceDigest, amountPaise, paidOn: '2026-11-27', method: 'upi', reference: `installment-${index}`, idempotencyKey: `installment-submit-${index}` }, file(`installment-proof-${index}`));
+        }
+        expect(r).toMatchObject({ paidPaise: 0, pendingPaise: 12000, availableToSubmitPaise: 0 });
+        const ids = r.receipts.map(row => row.id).reverse();
+        for (const id of ids) {
+            const receipt = r.receipts.find(row => row.id === id)!;
+            r = await service.acknowledge(f.vendor, id, { expectedVersion: receipt.version, expectedRequestVersion: r.version, idempotencyKey: `installment-ack-${id}` });
+        }
+        expect(r).toMatchObject({ paidPaise: 12000, pendingPaise: 0 });
+        const final = (await service.list(f.buyer, f.projectId, {})).opportunities.find(row => row.milestoneId === 'final')!;
+        expect(final.canRequest).toBe(true);
+        let later = await service.request(f.buyer, f.projectId, { orderId: final.orderId, orderRevisionId: final.orderRevisionId, milestoneId: final.milestoneId, sourceDigest: final.sourceDigest, amountPaise: 48000, dueDate: '2026-12-15', idempotencyKey: 'later-milestone-request' });
+        later = await approve(f, later);
+        later = await service.submit(f.client, f.projectId, later.id, { expectedVersion: later.version, sourceDigest: later.sourceDigest, amountPaise: 10000, paidOn: '2026-11-27', method: 'upi', reference: 'later-installment', idempotencyKey: 'later-installment-submit' }, file('later-installment-proof'));
+        const receipt = later.receipts[0]!;
+        later = await service.acknowledge(f.vendor, receipt.id, { expectedVersion: receipt.version, expectedRequestVersion: later.version, idempotencyKey: 'later-installment-ack' });
+        expect(later).toMatchObject({ paidPaise: 10000, pendingPaise: 0, availableToSubmitPaise: 38000 });
+        expect(await PmcPaymentReceiptModel.countDocuments({ orderId: f.orderId, acknowledgedAt: { $ne: null } })).toBe(3);
+    });
     it('rejects foreign clients and overpayment and cleans uploaded files on conflict', async () => {
         const f = await fixture(), other = await fixture('other');
         const r = await request(f);
@@ -490,5 +513,64 @@ describe('PMC issued-order direct receipt entry', () => {
         const failedStorage = createPmcClientPaymentsService({ storage: { ...storage, save: async () => { throw new Error('storage failed'); } }, audit: createAuditService(createMemoryRepository()), now: () => lifecycleAt });
         await expect(failedStorage.submitDirect(other.client, other.projectId, other.orderId, otherInput, file('storage'))).rejects.toThrow('storage failed');
         expect(await PmcPaymentRequestModel.countDocuments({ projectId: other.projectId })).toBe(0);
+    });
+});
+
+describe('Client awarded order summary', () => {
+    const summary = async (f: Awaited<ReturnType<typeof fixture>>, offset = 0) =>
+        (await service.list(f.client, f.projectId, { limit: 1, offset })).clientScope!.orders.find(o => o.orderId === f.orderId)!.paymentSummary;
+    it('keeps awarded balance after advance settlement and excludes receipt-covered dates', async () => {
+        const f = await directFixture('summary');
+        expect(await summary(f)).toMatchObject({ status: 'available', awardedAmountPaise: 60000, paidPaise: 0, balancePaise: 60000, nextPayableStatus: 'not_scheduled' });
+        let r = await request(f);
+        expect(await summary(f)).toMatchObject({ nextPayableDate: '2026-11-28', nextPayableStatus: 'scheduled' });
+        r = await service.submit(f.client, f.projectId, r.id, { expectedVersion: r.version, sourceDigest: r.sourceDigest, amountPaise: 12000, paidOn: '2026-11-27', method: 'upi', reference: 'summary-advance', idempotencyKey: 'summary-advance' }, file('summary-advance'));
+        expect(await summary(f)).toMatchObject({ paidPaise: 0, pendingAcknowledgementPaise: 12000, balancePaise: 60000, nextPayableDate: null });
+        r = await service.acknowledge(f.vendor, r.receipts[0]!.id, { expectedVersion: r.receipts[0]!.version, expectedRequestVersion: r.version, idempotencyKey: 'summary-acknowledge' });
+        expect(r.remainingPaise).toBe(0);
+        expect(await summary(f)).toMatchObject({ awardedAmountPaise: 60000, paidPaise: 12000, balancePaise: 48000 });
+        const source = await resolvePmcOrderRouting(f.projectId, f.orderId);
+        let final = await service.request(f.buyer, f.projectId, { orderId: f.orderId, orderRevisionId: f.revisionId, milestoneId: 'final', sourceDigest: source.sourceDigest, amountPaise: 48000, dueDate: '2027-01-01', idempotencyKey: 'summary-final-request' });
+        final = await approve(f, final);
+        expect(await summary(f)).toEqual(await summary(f, 1));
+        expect(await summary(f)).toMatchObject({ nextPayableDate: '2027-01-01' });
+        final = await service.submit(f.client, f.projectId, final.id, { expectedVersion: final.version, sourceDigest: final.sourceDigest, amountPaise: 48000, paidOn: '2026-11-27', method: 'upi', reference: 'summary-final', idempotencyKey: 'summary-final-receipt' }, file('summary-final'));
+        await service.acknowledge(f.vendor, final.receipts[0]!.id, { expectedVersion: final.receipts[0]!.version, expectedRequestVersion: final.version, idempotencyKey: 'summary-final-acknowledge' });
+        expect(await summary(f)).toMatchObject({ paidPaise: 60000, balancePaise: 0, nextPayableDate: null, nextPayableStatus: 'fully_paid' });
+    });
+    it('does not treat direct receipt paidOn as a schedule and fails closed for previous source receipts', async () => {
+        const f = await directFixture('summary-direct');
+        const r = await service.submitDirect(f.client, f.projectId, f.orderId, await directInput(f, 'summary-direct-key'), file('summary-direct'));
+        expect(await summary(f)).toMatchObject({ pendingAcknowledgementPaise: 4000, nextPayableDate: null, nextPayableStatus: 'not_scheduled' });
+        await PmcPaymentReceiptModel.collection.updateOne({ _id: r.receipts[0]!.id }, { $set: { orderRevisionId: 'historical-revision' } });
+        expect(await summary(f)).toMatchObject({ status: 'unavailable', awardedAmountPaise: 60000, paidPaise: null, balancePaise: null, nextPayableStatus: 'unavailable' });
+    });
+    it('keeps unequal orders separate, excludes rejected dates and does not count a shared scope twice', async () => {
+        const f = await directFixture('summary-multiple');
+        const order = await ProjectPurchaseOrderModel.findById(f.orderId).lean();
+        const revision = await ProjectPurchaseOrderRevisionModel.findById(f.revisionId).lean();
+        const proposal = await ProcurementBasketAwardRevisionModel.findById('proposal-summary-multiple').lean();
+        const award = await ProcurementBasketAwardModel.findById('award-summary-multiple').lean();
+        const approval = await ProcurementBasketAwardApprovalModel.findById('client-approval-summary-multiple').lean();
+        const orderId = 'summary-second-order', revisionId = 'summary-second-revision';
+        await ProjectPurchaseOrderModel.collection.insertOne({ ...order, _id: orderId, orderNumber: 'SECOND', approvedRevisionId: revisionId, approvedTotalPaise: 30000, tenderAwardId: 'summary-second-award' } as any);
+        await ProjectPurchaseOrderRevisionModel.collection.insertOne({ ...revision, _id: revisionId, orderId, totalPaise: 30000, tenderAwardId: 'summary-second-award', lines: revision!.lines.map(l => ({ ...l, netPaise: l.netPaise / 2, totalPaise: l.totalPaise / 2 })) } as any);
+        await ProcurementBasketAwardModel.collection.insertOne({ ...award, _id: 'summary-second-award', issuedPurchaseOrderId: orderId, currentProposalRevisionId: 'summary-second-proposal' } as any);
+        await ProcurementBasketAwardRevisionModel.collection.insertOne({ ...proposal, _id: 'summary-second-proposal', awardId: 'summary-second-award', milestones: [{ id: 'advance', name: 'Advance', amountPaise: 6000, basisPoints: 2000 }, { id: 'final', name: 'Final', amountPaise: 24000, basisPoints: 8000 }] } as any);
+        await ProcurementBasketAwardApprovalModel.collection.insertOne({ ...approval, _id: 'summary-second-approval', awardId: 'summary-second-award', proposalRevisionId: 'summary-second-proposal' } as any);
+        const r = await request(f, false);
+        await service.decide(f.client, f.projectId, r.id, { expectedVersion: r.version, sourceDigest: r.sourceDigest, decision: 'reject', reason: 'Review schedule', idempotencyKey: 'summary-reject-request' });
+        const page = await service.list(f.client, f.projectId, { limit: 1 });
+        expect(page.clientScope!.orders).toHaveLength(2);
+        expect(page.clientScope!.orders.find(o => o.orderId === f.orderId)!.paymentSummary).toMatchObject({ awardedAmountPaise: 60000, balancePaise: 60000, nextPayableDate: null });
+        expect(page.clientScope!.orders.find(o => o.orderId === orderId)!.paymentSummary).toMatchObject({ awardedAmountPaise: 30000, balancePaise: 30000, paidPaise: 0 });
+    });
+    it('never exposes totals without client approval or across projects', async () => {
+        const f = await directFixture('summary-owner'), other = await directFixture('summary-other');
+        await request(f);
+        await expect(service.list(other.client, f.projectId, {})).rejects.toMatchObject({ status: 404 });
+        await ProcurementBasketAwardApprovalModel.deleteMany({ projectId: f.projectId });
+        expect(await summary(f)).toMatchObject({ status: 'unavailable', awardedAmountPaise: null, paidPaise: null });
+        expect(await summary(other)).toMatchObject({ status: 'available', awardedAmountPaise: 60000, paidPaise: 0 });
     });
 });

@@ -224,7 +224,7 @@ function AwardedPaymentScope({ payments }: { payments: SignoffPayments }) {
       <div><dt>Pending receipts to Lisno</dt><dd>{amount(payments.pendingPaise)}</dd></div>
       <div><dt>Available to pay now</dt><dd>{capacity !== null ? amount(capacity) : eligibility?.state === "awaiting_award" && eligibility.availableToSubmitPaise === 0 ? amount(0) : "Unavailable"}</dd></div>
     </dl>
-    <p className="signoff-evidence__breakdown-note">Verified and pending project receipts reduce this limit. Payments are not allocated to individual Main Lines.</p>
+    <p className="signoff-evidence__breakdown-note">Verified and pending receipts reduce the available amount. New receipts are allocated to the selected Main Line scope.</p>
   </section>;
 }
 

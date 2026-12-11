@@ -104,3 +104,7 @@
 @media (pointer: coarse) {
   :is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] details.client-execution-disclosure.client-execution-disclosure--secondary > summary { min-height: 44px; min-block-size: 44px; }
 }
+
+.client-payment-order > .client-payment-order__totals { margin-block: 8px !important; padding-block: 8px; gap: 8px 16px; }
+.client-payment-order__totals dd { font-size: 1rem; }
+.client-payment-order__pending { margin-block: 6px; font-size: .8125rem; }

@@ -356,11 +356,17 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
           throw new ApiError(409, "PAYMENT_ALREADY_REVIEWED", "This receipt has already been reviewed.");
         }
         if (status === "verified") {
-          const duplicateCredit = await ClientSignoffPaymentReceiptModel.exists({
+          const duplicateCredits = await ClientSignoffPaymentReceiptModel.find({
             _id: { $ne: receiptId }, status: "verified",
             $or: [{ referenceKey: receipt.referenceKey }, { fileHash: receipt.fileHash }]
-          }).session(session);
-          if (duplicateCredit) throw new ApiError(409, "DUPLICATE_PAYMENT_CREDIT", "This transaction cannot be credited again.");
+          }).select({ referenceKey: 1, fileHash: 1, _id: 0 }).session(session).lean();
+          if (duplicateCredits.length) {
+            const referenceMatch = duplicateCredits.some(row => row.referenceKey === receipt.referenceKey);
+            const fileMatch = duplicateCredits.some(row => row.fileHash === receipt.fileHash);
+            const evidence = referenceMatch && fileMatch ? "transaction reference and receipt file" : referenceMatch ? "transaction reference" : "receipt file";
+            throw new ApiError(409, "DUPLICATE_PAYMENT_CREDIT",
+              `This ${evidence} already belongs to a verified Lisno payment. Review this receipt and reject it if incorrect; the Client can submit the correct reference and proof for a distinct payment. No additional credit was recorded.`);
+          }
           const signoff = await readDesignSignoff(projectId, session);
           const quote = await signoffPaymentTotal(projectId, signoff.estimateId, session);
           const balance = paymentBalance(quote.totalPaise, await projectReceipts(projectId, session));

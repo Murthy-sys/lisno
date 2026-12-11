@@ -35,6 +35,41 @@ const direct = (id: string, milestoneId = "advance"): PmcDirectPaymentOpportunit
 const visibleField = (id: string, name: RegExp) => order(id).getAllByLabelText(name).find(element => !element.closest("[hidden]"))!;
 
 describe("Client PMC payment panels", () => {
+  it("shows complete order totals independently of a settled advance and paginated requests", async () => {
+    const scope = makeScope();
+    scope.orders[0].paymentSummary = { awardedAmountPaise: 18880000, paidPaise: 3776000, pendingAcknowledgementPaise: 100000, balancePaise: 15104000, nextPayableDate: "2026-12-07", status: "available", nextPayableStatus: "scheduled" };
+    scope.orders[1].paymentSummary = { awardedAmountPaise: 2360000, paidPaise: 2360000, pendingAcknowledgementPaise: 0, balancePaise: 0, nextPayableDate: null, status: "available", nextPayableStatus: "fully_paid" };
+    const advance = { ...makeRequest("a"), paidPaise: 125050, remainingPaise: 0, status: "acknowledged" as const };
+    mount(scope, [advance, { ...makeRequest("later", "a"), milestoneId: "final", milestoneName: "Final" }, makeRequest("b")], 1);
+    const summary = await screen.findByLabelText("Work-order summary for PO-a");
+    expect(within(summary).getByText("₹1,88,800.00")).toBeVisible();
+    expect(within(summary).getByText("₹37,760.00")).toBeVisible();
+    expect(within(summary).getByText("₹1,51,040.00")).toBeVisible();
+    expect(within(summary).getByText("2026-12-07")).toBeVisible();
+    expect(order("a").getByText("Milestone balance").nextElementSibling).toHaveTextContent("₹0.00");
+    expect(order("a").getByText(/Awaiting vendor acknowledgement:/)).toHaveTextContent("₹1,000.00");
+    expect(order("a").queryByText(/Order revision:/)).not.toBeInTheDocument();
+    expect(await order("b").findByText("Fully paid")).toBeVisible();
+    await userEvent.click(order("a").getByRole("button", { name: "Load more payments for PO-a" }));
+    expect(within(summary).getByText("₹1,51,040.00")).toBeVisible();
+  });
+  it("preserves unavailable amounts and updates summary after refresh without inventing a date", async () => {
+    const { fixture, container } = mount();
+    let summary = await screen.findByLabelText("Work-order summary for PO-a");
+    expect(within(summary).getAllByText("Unavailable")).toHaveLength(4);
+    fixture.scope.orders[0].paymentSummary = { awardedAmountPaise: 200000, paidPaise: null, pendingAcknowledgementPaise: null, balancePaise: null, nextPayableDate: null, status: "unavailable", nextPayableStatus: "unavailable" };
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    await waitFor(() => expect(within(summary).getByText("₹2,000.00")).toBeVisible());
+    expect(within(summary).getAllByText("Unavailable")).toHaveLength(3);
+    fixture.scope.orders[0].paymentSummary = { awardedAmountPaise: 200000, paidPaise: 100000, pendingAcknowledgementPaise: 0, balancePaise: 100000, nextPayableDate: null, status: "available", nextPayableStatus: "not_scheduled" };
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    expect(await order("a").findByText("Not scheduled")).toBeVisible();
+    expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    server.use(http.get(path, () => HttpResponse.json({ error: { code: "FORBIDDEN", message: "Denied" } }, { status: 403 })));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    await waitFor(() => expect(screen.queryByLabelText("Work-order summary for PO-a")).not.toBeInTheDocument());
+  });
+
   it("hides only confirmed empty scope and reveals new scope after refresh", async () => {
     const { fixture, container } = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, []);
     const panel = container.querySelector("#pmc-payments")!;

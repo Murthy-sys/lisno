@@ -110,6 +110,49 @@ describe("signoff receipt visibility and review", () => {
     expect(screen.queryByRole("dialog", { name: "Verify payment?" })).not.toBeInTheDocument();
   });
 
+  it("keeps an actionable duplicate-credit error visible without disabling explicit review", async () => {
+    asRole("finance_head");
+    vi.mocked(getSignoffPayments).mockResolvedValue(payment);
+    const message = "This transaction reference has already been credited to Lisno. Review the receipt before rejecting it and requesting corrected evidence.";
+    vi.mocked(decideSignoffReceipt).mockRejectedValue(new ApiError(409, "DUPLICATE_PAYMENT_CREDIT", message));
+    renderWithQuery(<SignoffPaymentHistory projectId="project-one" staff />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Verify payment" }));
+    await user.click(screen.getByRole("button", { name: "Confirm verification" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: "Confirm verification" })).toBeEnabled();
+    expect(screen.queryByRole("heading", { name: "Payment receipt verified" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Reject receipt" })).toBeEnabled();
+    expect(screen.getByText("Paid and verified").nextElementSibling).toHaveTextContent("₹0.00");
+  });
+
+  it("verifies two installments independently and refreshes cumulative paid and pending amounts", async () => {
+    asRole("finance_head");
+    let current: SignoffPayments = { ...payment, pendingPaise: 60000, items: [
+      { ...payment.items[0]!, amountPaise: 20000 },
+      { ...payment.items[0]!, id: "receipt-two", reference: "TEST-0002", amountPaise: 40000 }
+    ] };
+    vi.mocked(getSignoffPayments).mockImplementation(async () => current);
+    vi.mocked(decideSignoffReceipt).mockImplementation(async (_, id) => {
+      const receipt = current.items.find(item => item.id === id)!;
+      current = { ...current, paidPaise: current.paidPaise + receipt.amountPaise,
+        pendingPaise: current.pendingPaise - receipt.amountPaise, outstandingPaise: current.outstandingPaise! - receipt.amountPaise,
+        items: current.items.map(item => item.id === id ? { ...item, status: "verified" as const } : item) };
+      return current.items.find(item => item.id === id)!;
+    });
+    renderWithQuery(<SignoffPaymentHistory projectId="project-one" staff />);
+    const user = userEvent.setup();
+    await screen.findAllByRole("button", { name: "Verify payment" });
+    for (const expected of ["₹200.00", "₹600.00"]) {
+      await user.click(screen.getAllByRole("button", { name: "Verify payment" })[0]!);
+      await user.click(screen.getByRole("button", { name: "Confirm verification" }));
+      await waitFor(() => expect(screen.getByText("Paid and verified").nextElementSibling).toHaveTextContent(expected));
+    }
+    expect(screen.queryByRole("button", { name: "Verify payment" })).not.toBeInTheDocument();
+    expect(screen.getByText("Remaining approved project balance").nextElementSibling).toHaveTextContent("₹900.00");
+  });
+
   it("does not celebrate receipt cancellation, rejection or failed verification", async () => {
     asRole("finance_head");
     vi.mocked(getSignoffPayments).mockResolvedValue(payment);
@@ -445,6 +488,22 @@ describe("compact Main Line collection panels", () => {
     return { ...payment, eligibility, mainLinePayments, canSubmit: true, canReview: false, pendingPaise: 0,
       receiptSubmitted: false, items: [], methods: [{ id: "upi", label: "UPI" }], ...overrides };
   }
+
+  it("keeps another installment available after a verified receipt while reserving pending amounts", async () => {
+    asRole("client");
+    const projection = { ...mainLinePayments, groups: [{ ...group, paidPaise: 40000, allocatedPaidPaise: 40000,
+      pendingPaise: 20000, balancePaise: 110000, nextPaymentPaise: 90000,
+      sources: [{ ...source, allocatedPaidPaise: 40000, pendingPaise: 20000, nextPaymentPaise: 90000 }] }] };
+    vi.mocked(getSignoffPayments).mockResolvedValue(clientData({ mainLinePayments: projection,
+      paidPaise: 40000, pendingPaise: 20000, outstandingPaise: 110000, receiptSubmitted: true,
+      eligibility: { ...eligibility, availableToSubmitPaise: 90000 },
+      items: [{ ...payment.items[0]!, allocation, status: "verified", amountPaise: 40000 }] }));
+    renderWithQuery(<SignoffPaymentHistory projectId="project-one" />);
+    await expandLine();
+    expect(screen.getByText("Next payment amount").nextElementSibling).toHaveTextContent("₹900.00");
+    expect(screen.getByRole("spinbutton", { name: "Amount paid (₹)" })).toHaveAttribute("max", "900");
+    expect(screen.getByRole("button", { name: "Submit payment receipt" })).toBeVisible();
+  });
 
   it("starts collapsed and uses backend group totals with an explicit source choice that resets the form", async () => {
     asRole("client");

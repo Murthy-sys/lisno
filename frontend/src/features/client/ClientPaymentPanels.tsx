@@ -140,11 +140,23 @@ function ClientOrderPayments({ projectId, actorId, order, disabled, approvalDisa
     retry: false, refetchInterval: 60000 });
   const requests = [...new Map(query.data?.pages.flatMap(page => page.items).map(request => [request.id, request]) ?? []).values()];
   const directOpportunities = query.data?.pages[0]?.directOpportunities;
+  const summary = !query.isError ? query.data?.pages[0]?.clientScope?.orders.find(row => row.orderId === order.orderId)?.paymentSummary : undefined;
+  const amount = (value: number | null | undefined) => value != null ? formatPaise(value) : "Unavailable";
+  const nextDate = summary?.status !== "available" ? "Unavailable" : summary.nextPayableStatus === "fully_paid" ? "Fully paid" : summary.nextPayableStatus === "not_scheduled" ? "Not scheduled" : summary.nextPayableStatus === "scheduled" && summary.nextPayableDate ? summary.nextPayableDate : "Unavailable";
   const [directDrafts, setDirectDrafts] = useState<Record<string, boolean>>({});
   const reportDirectDraft = useCallback((milestoneId: string, active: boolean) => setDirectDrafts(previous => previous[milestoneId] === active ? previous : { ...previous, [milestoneId]: active }), []);
   return <section className="client-payment-order" aria-label={`Payments for ${order.orderNumber}, ${order.vendorName}`}>
     <h4>{order.orderNumber} · Payable to {order.vendorName}</h4>
     {query.isPending ? <p role="status">Loading order payments…</p> : null}
+    {!query.isPending && !accessLost(query.error) ? <>
+      <dl className="payment-totals client-payment-order__totals" aria-label={`Work-order summary for ${order.orderNumber}`}>
+        <div><dt>Approved awarded amount</dt><dd>{amount(summary?.awardedAmountPaise)}</dd></div>
+        <div><dt>Paid amount</dt><dd>{amount(summary?.paidPaise)}</dd></div>
+        <div><dt>Pending balance</dt><dd>{amount(summary?.balancePaise)}</dd></div>
+        <div><dt>Next payable date</dt><dd>{nextDate}</dd></div>
+      </dl>
+      {summary?.status === "available" && summary.pendingAcknowledgementPaise != null && summary.pendingAcknowledgementPaise > 0 ? <p className="client-payment-order__pending">Awaiting vendor acknowledgement: <strong>{formatPaise(summary.pendingAcknowledgementPaise)}</strong></p> : null}
+    </> : null}
     {query.isError ? <p role="alert">{message(query.error)} <Button variant="secondary" size="compact" onClick={() => void query.refetch()}>Retry order payments</Button></p> : null}
     {!query.isPending && !query.isError && !requests.length && !directOpportunities?.length ? <p>Payment entry is unavailable for this order. Refresh to load its approved payment schedule.</p> : null}
     {!accessLost(query.error) && directOpportunities ? <ClientDirectOrderPayment projectId={projectId} order={order} opportunities={directOpportunities}
@@ -217,9 +229,9 @@ function ClientRequestPayment({ request, blocked, approvalBlocked, suppressRecei
   return <details className="pmc-payments__request client-execution-disclosure" open aria-label={context}>
     <summary><strong>{request.milestoneName}</strong><span>{request.approvalStatus === "pending" ? "Awaiting client approval" : request.approvalStatus === "rejected" ? "Rejected by client" : request.status === "acknowledged" ? "Acknowledged by vendor" : request.pendingPaise > 0 ? "Awaiting vendor acknowledgement" : request.status === "partially_paid" ? "Partially paid" : "Awaiting payment"}</span></summary>
     <div className="pmc-payments__request-body">
-      <p>Recipient: {request.vendorName} · Due {request.dueDate}</p><p>Order revision: {request.orderRevisionId}</p>
+      <p>Recipient: {request.vendorName} · Due {request.dueDate}</p>
       <p>{request.itemNames.join(", ")}</p>
-      <dl className="payment-totals"><div><dt>Requested</dt><dd>{formatPaise(request.amountPaise)}</dd></div><div><dt>Awaiting acknowledgement</dt><dd>{formatPaise(request.pendingPaise)}</dd></div><div><dt>Confirmed paid</dt><dd>{formatPaise(request.paidPaise)}</dd></div><div><dt>Remaining</dt><dd>{formatPaise(request.remainingPaise)}</dd></div></dl>
+      <dl className="payment-totals"><div><dt>Requested</dt><dd>{formatPaise(request.amountPaise)}</dd></div><div><dt>Awaiting acknowledgement</dt><dd>{formatPaise(request.pendingPaise)}</dd></div><div><dt>Confirmed paid</dt><dd>{formatPaise(request.paidPaise)}</dd></div><div><dt>Milestone balance</dt><dd>{formatPaise(request.remainingPaise)}</dd></div></dl>
       <p>Client approval: {request.approvalStatus}{request.clientDecision ? ` · ${new Date(request.clientDecision.decidedAt).toLocaleString("en-IN")}` : ""}</p>
       {request.clientDecision?.reason ? <p>Client note: {request.clientDecision.reason}</p> : null}
       {request.blockers.map((blocker, index) => <p key={`${blocker.code}:${index}`} role="status">{blocker.message}</p>)}

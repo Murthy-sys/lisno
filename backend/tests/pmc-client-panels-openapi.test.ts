@@ -4,6 +4,10 @@ import { PMC_AWARD_SCHEMAS } from "../src/openapi/pmc-awards.js";
 import { pmcListSchema, submitDirectPmcReceiptSchema } from "../src/domain/pmc-client-payments.js";
 
 describe("Client PMC grouping API compatibility", () => {
+  it("documents nullable order amounts independently of paginated request totals", () => {
+    expect(PMC_PAYMENT_SCHEMAS.PmcClientOrderPaymentSummary.required).toEqual(expect.arrayContaining(["awardedAmountPaise", "paidPaise", "balancePaise", "nextPayableDate", "nextPayableStatus"]));
+    expect(PMC_PAYMENT_SCHEMAS.PmcClientOrderPaymentSummary.properties).toHaveProperty("paidPaise", { type: ["integer", "null"], minimum: 0 });
+  });
   it("documents scoped order pagination while preserving existing list defaults", () => {
     expect(pmcListSchema.parse({ orderId: "order-a", limit: "20", offset: "20" })).toMatchObject({ orderId: "order-a", limit: 20, offset: 20 });
     expect(pmcListSchema.parse({})).not.toHaveProperty("orderId");
