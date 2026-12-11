@@ -1,3 +1,4 @@
+import { buildActivationExecutionTiming } from "./execution-timing.service.js";
 import { listScheduledInspectionTasks } from "./procurement-inspection-tasks.service.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
 import { snapshotExecutionPriorityDeadlines } from "./execution-priority-deadlines.js";
@@ -347,9 +348,17 @@ export function createProjectWorkflowService(input: {
             }
           }, session);
         }
+        const approvedTimingRounds = await EstimateClientReviewRoundModel.find({ estimateId: String(estimate._id),
+          estimateVersion: approvedWorkflowEstimateVersion(estimate.version), status: "approved", decision: "approve" }).session(session).lean();
+        const approvedTimingRound = approvedTimingRounds.length === 1 ? approvedTimingRounds[0] : null;
+        const executionTiming = project.executionTiming ?? await buildActivationExecutionTiming({
+          projectId, estimateId: String(estimate._id), estimateVersion: approvedTimingRound?.estimateVersion ?? approvedWorkflowEstimateVersion(estimate.version),
+          estimateReviewRoundId: approvedTimingRound ? String(approvedTimingRound._id) : null,
+          lineItems: await approvedWorkflowLineSnapshots(estimate, session), startedAt: at, at, actorId: actor.id
+        }, session);
         await ProjectModel.updateOne(
           { _id: estimate.projectId, status: "planning" },
-          { $set: { status: "active", actualStartAt: at, executionPriorityTrackingStartedAt: at, updatedAt: at } },
+          { $set: { status: "active", actualStartAt: at, executionTiming, executionPriorityTrackingStartedAt: at, updatedAt: at } },
           { session: session }
         );
         await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: at } }, { session });
@@ -2802,7 +2811,10 @@ export async function activateCollaborativeProjectWorkflow(projectId: string, ac
     return;
   }
   await generateDownstreamTasks(estimate, design.designPlanVersion, executionOpenedAt, session);
-  await ProjectModel.updateOne({ _id: projectId, status: "planning" }, { $set: { status: "active", actualStartAt: executionOpenedAt, executionPriorityTrackingStartedAt: executionOpenedAt, updatedAt: occurredAt } }, { session });
+  const executionTiming = project.executionTiming ?? await buildActivationExecutionTiming({ projectId, estimateId: String(estimate._id),
+    estimateVersion: final.estimateVersion, estimateReviewRoundId: final.reviewRoundId,
+    lineItems: await approvedWorkflowLineSnapshots(estimate, session), startedAt: executionOpenedAt, at: occurredAt, actorId }, session);
+  await ProjectModel.updateOne({ _id: projectId, status: "planning" }, { $set: { status: "active", actualStartAt: executionOpenedAt, executionTiming, executionPriorityTrackingStartedAt: executionOpenedAt, updatedAt: occurredAt } }, { session });
   await LeadModel.updateOne({ _id: estimate.leadId, projectId }, { $set: { nextAction: "project kickoff", nextActionAt: executionOpenedAt } }, { session });
 }
 

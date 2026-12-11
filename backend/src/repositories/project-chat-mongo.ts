@@ -1,5 +1,6 @@
+import { VendorPaymentRequestModel } from "../models/VendorPaymentRequest.js";
 import { ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel } from "../models/ProcurementBasketTender.js";
-import { canReadPmcPaymentNotification, canReadPmcAwardNotification } from "../domain/pmc-payment-notification-access.js";
+import { canReadPmcPaymentNotification, canReadPmcAwardNotification, canReadVendorPaymentNotification } from "../domain/pmc-payment-notification-access.js";
 import { PmcPaymentRequestModel } from "../models/PmcPaymentRequest.js";
 import { requireExecutionActor } from "../services/vendor-execution-access.js";
 import type { PublicUser } from "../services/auth.service.js";
@@ -99,7 +100,7 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
         },
         async notification(id, recipientId) { return record(await ChatNotificationModel.findOne({_id: id, recipientId}).session(session).lean()); },
         async authorizedPmcNotificationIds(actor) {
-            if (!["client", "vendor", "procurement"].includes(actor.role)) return [];
+            if (!["client", "vendor", "procurement", "finance_head"].includes(actor.role)) return [];
             const user = await UserModel.findOne({_id: actor.id, role: actor.role, active: true, deletedAt: null}).session(session).lean();
             if (!user) return [];
             let vendorActive = false;
@@ -107,9 +108,17 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
                 try { await requireExecutionActor({...user, id: String(user._id)} as unknown as PublicUser, session); vendorActive = true; }
                 catch (error) { if (error instanceof ApiError && [401,403,404].includes(error.status)) return []; throw error; }
             }
-            const alerts = await ChatNotificationModel.find({recipientId: actor.id, type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}}).session(session).lean();
+            const alerts = await ChatNotificationModel.find({recipientId: actor.id, type: {$in: ["pmc.payment.updated", "pmc.award.updated", "vendor.payment.updated"]}}).session(session).lean();
             const ids: string[] = [];
             for (const alert of alerts) {
+                if (alert.type === "vendor.payment.updated") {
+                    const request = alert.vendorPayment ? await VendorPaymentRequestModel.findOne({_id: alert.vendorPayment.requestId, projectId: alert.projectId}).session(session).lean() : null;
+                    const project = request ? await ProjectModel.exists({_id: request.projectId}).session(session) : null;
+                    if (!project) continue;
+                    const tasks = await ProjectWorkflowTaskModel.find({projectId: alert.projectId, kind: "finance", assigneeRole: "finance_head", supersededAt: null}).select({assigneeUserId: 1}).limit(2).session(session).lean();
+                    if (canReadVendorPaymentNotification({actor: {id: actor.id, role: actor.role, vendorId: user.vendorId}, notification: alert as unknown as Parameters<typeof canReadVendorPaymentNotification>[0]["notification"], request: request ? {id: String(request._id), projectId: request.projectId, vendorId: request.vendorId} : null, financeOwnerIds: tasks.map(r => String(r.assigneeUserId)), vendorActive})) ids.push(String(alert._id));
+                    continue;
+                }
                 if (alert.type === "pmc.award.updated") {
                     const context = alert.pmcAward;
                     if (!context) continue;
@@ -137,14 +146,14 @@ function mongoTransaction(app: AppRepository, session: ClientSession): ChatTrans
         async notificationProjectIds(recipientId, estimateRecipientRole, material) {
             const filter = material ? {recipientId, type: "material.signoff.updated"} : estimateRecipientRole
                 ? {recipientId, type: "estimate.change.requested", estimateChangeRecipientRole: estimateRecipientRole}
-                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}};
+                : {recipientId, type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated", "vendor.payment.updated"]}};
             return ChatNotificationModel.distinct("projectId", filter).session(session).exec();
         },
         async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds, pmcNotificationIds) {
-            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"]}, projectId: {$in: projectIds}}];
+            const audiences = [{type: {$nin: ["estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated", "vendor.payment.updated"]}, projectId: {$in: projectIds}}];
             const filter = {recipientId, $or: [
                 ...audiences,
-                ...(pmcNotificationIds?.length ? [{type: {$in: ["pmc.payment.updated", "pmc.award.updated"]}, _id: {$in: pmcNotificationIds}}] : []),
+                ...(pmcNotificationIds?.length ? [{type: {$in: ["pmc.payment.updated", "pmc.award.updated", "vendor.payment.updated"]}, _id: {$in: pmcNotificationIds}}] : []),
                 ...(estimateChanges ? [{type: "estimate.change.requested", projectId: {$in: estimateChanges.projectIds},
                     estimateChangeRecipientRole: estimateChanges.recipientRole, "estimateChange.requestId": {$type: "string"}}] : []),
                 ...(materialProjectIds?.length ? [{type: "material.signoff.updated", projectId: {$in: materialProjectIds}}] : [])

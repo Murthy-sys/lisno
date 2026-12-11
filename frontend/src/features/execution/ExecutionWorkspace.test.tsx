@@ -32,6 +32,25 @@ describe("execution project workflow", () => {
     expect(within(detail).queryByText("Issued quantity")).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("retains internal schedule timing and diagnostics when unavailable is %s", async unavailable => {
+    const blocker = "Project execution timing needs setup. Ask the Project Manager to recover the approved timeline.";
+    const work: ExecutionWork = { ...executionFixture, schedule: null, allowedActions: ["confirm_schedule"],
+      priorityDeadline: { priority: "p2", startedAt: "2026-10-08T09:00:00Z", originalDueAt: "2026-10-22T09:00:00Z", timezone: "Asia/Kolkata", completedAt: null, status: "on_track" },
+      proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: null, status: "pending", revision: 2, constraintsVersion: "timing-one" },
+      scheduleConstraints: { ...executionFixture.scheduleConstraints!, status: unavailable ? "unavailable" : "ready", blockers: unavailable ? [blocker] : [] } };
+    server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })));
+    renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor={false} onClose={vi.fn()} /></MemoryRouter>);
+    expect(await screen.findByText("Priority (P2)")).toBeVisible();
+    expect(screen.getByText("Project execution deadline")).toBeVisible();
+    expect(screen.getByText("30 Nov 2026")).toBeVisible();
+    expect(screen.getByText(/40 project execution days/)).toBeVisible();
+    expect(screen.queryByText("Scheduling is pending Project Manager review.")).not.toBeInTheDocument();
+    if (unavailable) {
+      expect(screen.getByText(blocker)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Approve schedule" })).toBeDisabled();
+    } else expect(screen.getByRole("button", { name: "Approve schedule" })).toBeEnabled();
+  });
+
   it("shows an overdue selected line before it has an issued work order", async () => {
     const originalDueAt = "2026-11-24T09:00:00Z";
     const page = { ...executionPageFixture([]), unissuedPriorityDeadlines: [{
@@ -249,12 +268,33 @@ describe("execution project workflow", () => {
     expect(await screen.findByText("Next action: Project Manager arranges access")).toBeVisible();
     expect(screen.getByText(/Schedule:.*9 Oct 2026.*15 Oct 2026/)).toBeVisible();
   });
+  it.each([undefined, "request_schedule_revision"] as const)("prefers schedule approval over backend action order while respecting explicit action %s", async initialAction => {
+    const work: ExecutionWork = { ...executionFixture, schedule: null, status: "awaiting_schedule",
+      proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: null, status: "pending", revision: 2, constraintsVersion: "timing-one" },
+      allowedActions: ["request_schedule_revision", "confirm_schedule", "hold"] };
+    server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })),
+      http.get("/api/v1/execution/work/work-one/history", () => HttpResponse.json({ data: { items: [], total: 0, limit: 20, offset: 0 } })));
+    renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor={false} initialAction={initialAction} onClose={vi.fn()} /></MemoryRouter>);
+    const select = await screen.findByRole("combobox", { name: "Action" });
+    expect(select).toHaveValue(initialAction ?? "confirm_schedule");
+    if (!initialAction) {
+      expect(screen.getByRole("button", { name: "Approve schedule" })).toBeEnabled();
+      expect(screen.queryByRole("textbox", { name: "Reason" })).not.toBeInTheDocument();
+    }
+    const user = userEvent.setup();
+    await user.selectOptions(select, "request_schedule_revision");
+    await user.type(screen.getByRole("textbox", { name: "Reason" }), "Please coordinate site access.");
+    await user.click(screen.getByRole("button", { name: "Refresh assignment" }));
+    expect(select).toHaveValue("request_schedule_revision");
+    expect(screen.getByRole("textbox", { name: "Reason" })).toHaveValue("Please coordinate site access.");
+  });
+
   it("opens notification-selected assignments and only presents backend permitted actions", async () => {
-    const work = { ...executionFixture, proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-20", reason: "Materials delayed" }, allowedActions: ["confirm_schedule" as const,"hold" as const] };
+    const work = { ...executionFixture, proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-09", finishDate: "2026-10-20", reason: "Materials delayed" }, allowedActions: ["confirm_schedule" as const,"hold" as const] };
     server.use(http.get("/api/v1/projects/project-one/execution",() => HttpResponse.json({data:executionPageFixture([work])})),http.get("/api/v1/execution/work/work-one",() => HttpResponse.json({data:work})),http.get("/api/v1/execution/work/work-one/history",() => HttpResponse.json({data:{items:[],total:0,limit:20,offset:0}})));
     renderWithQuery(<MemoryRouter initialEntries={["/projects/project-one/execution?assignment=work-one"]}><ProjectExecutionTracker projectId="project-one" /></MemoryRouter>);
     expect(await screen.findByRole("dialog",{name:"Oak wall panelling"})).toBeVisible();
-    expect(screen.getByRole("option",{name:"Confirm schedule"})).toBeVisible();
+    expect(screen.getByRole("option",{name:"Approve schedule"})).toBeVisible();
     expect(screen.queryByRole("option",{name:"Verify completion"})).not.toBeInTheDocument();
     expect(screen.queryByRole("option",{name:"Daily update"})).not.toBeInTheDocument();
   });
@@ -269,7 +309,7 @@ describe("execution project workflow", () => {
     expect(screen.queryByRole("option", { name: /exemption/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /exemption/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Photo exemption|Legacy inspection without photos/)).not.toBeInTheDocument();
-    if (otherActions) expect(screen.getByRole("combobox", { name: "Action" })).toHaveValue("hold");
+    if (otherActions) expect(screen.getByRole("button", { name: "Place on hold" })).toBeVisible();
     else expect(screen.queryByRole("form", { name: "Update Main Line workflow" })).not.toBeInTheDocument();
     expect(writes).toHaveLength(0);
   });
@@ -297,13 +337,13 @@ describe("execution project workflow", () => {
       http.get("/api/v1/execution/work/work-one/history", () => HttpResponse.json({ data: { items: [], total: 0, limit: 20, offset: 0 } })));
     renderWithQuery(<MemoryRouter initialEntries={["/projects/project-one/execution?assignment=work-one"]}><ProjectExecutionTracker projectId="project-one" /></MemoryRouter>);
     expect(await screen.findByText("Schedule confirmed. Any date change must first be proposed by the vendor.")).toBeVisible();
-    expect(screen.queryByRole("option", { name: "Confirm schedule" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Confirm schedule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Approve schedule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve schedule" })).not.toBeInTheDocument();
   });
 
   it("confirms the vendor's first proposal with read-only dates and removes the completed action", async () => {
     let work: ExecutionWork = { ...executionFixture, status: "awaiting_schedule", schedule: null,
-      proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-20", reason: null }, allowedActions: ["confirm_schedule", "hold"] };
+      proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-09", finishDate: "2026-10-20", reason: null }, allowedActions: ["confirm_schedule", "hold"] };
     const writes: unknown[] = [];
     server.use(http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: executionPageFixture([work]) })),
       http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })),
@@ -319,19 +359,19 @@ describe("execution project workflow", () => {
     const start = await screen.findByLabelText(/^Start date/);
     expect(start).toHaveValue("2026-10-09");
     expect(start).toHaveAttribute("readonly");
-    expect(screen.getByLabelText(/^Committed finish date/)).toHaveValue("2026-10-20");
-    expect(screen.getByLabelText(/^Committed finish date/)).toHaveAttribute("readonly");
-    expect(screen.getByLabelText(/^Reason/)).not.toBeRequired();
-    await user.click(screen.getByRole("button", { name: "Confirm schedule" }));
+    expect(screen.getByLabelText(/^Tentative completion date/)).toHaveValue("2026-10-20");
+    expect(screen.getByLabelText(/^Tentative completion date/)).toHaveAttribute("readonly");
+    expect(screen.queryByLabelText(/^Reason/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve schedule" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ action: "confirm_schedule", expectedVersion: 4, startDate: "2026-10-09", finishDate: "2026-10-20", idempotencyKey: expect.any(String) });
     expect(await screen.findByText("Update saved.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Confirm schedule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve schedule" })).not.toBeInTheDocument();
   });
 
   it("refreshes changed proposal dates after staff review without losing the schedule-change reason", async () => {
     let work: ExecutionWork = { ...executionFixture,
-      proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-20", reason: "Materials delayed" }, allowedActions: ["confirm_schedule", "hold"] };
+      proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-09", finishDate: "2026-10-20", reason: "Materials delayed" }, allowedActions: ["confirm_schedule", "hold"] };
     const writes: unknown[] = [];
     server.use(http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: executionPageFixture([work]) })),
       http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })),
@@ -348,16 +388,16 @@ describe("execution project workflow", () => {
     expect(reason).toBeRequired();
     expect(screen.getByLabelText(/^Start date/)).toHaveValue("2026-10-09");
     await user.type(reason, "Delivery delay reviewed");
-    work = { ...work, version: 5, proposedSchedule: { startDate: "2026-10-10", finishDate: "2026-10-22", reason: "Supplier revised delivery" } };
+    work = { ...work, version: 5, proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-10", finishDate: "2026-10-22", reason: "Supplier revised delivery" } };
     await user.click(screen.getByRole("button", { name: "Refresh assignment" }));
     const review = await screen.findByRole("button", { name: "Use reviewed version 5" });
-    expect(screen.getByRole("button", { name: "Confirm schedule" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve schedule" })).toBeDisabled();
     expect(screen.getByLabelText(/^Start date/)).toHaveValue("2026-10-09");
     await user.click(review);
     expect(screen.getByLabelText(/^Start date/)).toHaveValue("2026-10-10");
-    expect(screen.getByLabelText(/^Committed finish date/)).toHaveValue("2026-10-22");
+    expect(screen.getByLabelText(/^Tentative completion date/)).toHaveValue("2026-10-22");
     expect(reason).toHaveValue("Delivery delay reviewed");
-    await user.click(screen.getByRole("button", { name: "Confirm schedule" }));
+    await user.click(screen.getByRole("button", { name: "Approve schedule" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ action: "confirm_schedule", expectedVersion: 5, startDate: "2026-10-10", finishDate: "2026-10-22", reason: "Delivery delay reviewed" });
   });

@@ -1,0 +1,16 @@
+.execution-schedule { display: grid; gap: 10px; min-width: 0; }
+.execution-schedule__timing dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; font-size: 12px; }
+.execution-schedule__timing dt { color: var(--text-muted, #59677a); }
+.execution-schedule__timing dd { margin: 2px 0 0; font-weight: 600; }
+.execution-schedule__timing p, .execution-schedule__evidence p { margin: 5px 0 0; font-size: 12px; }
+.execution-schedule__checklist { display: grid; gap: 8px; padding: 0; margin: 0; border: 0; min-width: 0; }
+.execution-schedule__checklist legend { margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.execution-schedule__checklist label { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; font-weight: 400; line-height: 1.4; cursor: pointer; }
+.execution-schedule__checklist input { flex: 0 0 16px; width: 16px; height: 16px; margin: 1px 0 0; }
+.execution-schedule__evidence { font-size: 12px; }
+.execution-schedule__evidence ul { padding-left: 18px; margin: 5px 0; }
+.execution-schedule__evidence li { margin: 3px 0; }
+@media (max-width: 540px) {
+  .execution-schedule .execution__form-row { grid-template-columns: minmax(0, 1fr); }
+  .execution-schedule__timing dl > div { flex: 1 1 140px; }
+}

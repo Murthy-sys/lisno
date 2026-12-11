@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 export async function refreshProcurementLifecycle(client: QueryClient) {
   await Promise.all([
-    ["signoff-payments"],
+    ["signoff-payments"], ["vendor-payment-requests"], ["vendor-payment-checks"],
     ["procurement"], ["work-order-approvals"], ["admin", "purchase-orders"], ["admin", "purchase-order-requests"],
     ["super-admin-dashboard"], ["project-workflow"], ["project-finance"],
     ["vendor", "work"], ["vendor", "purchase-order"], ["execution"], ["vendor-work"],

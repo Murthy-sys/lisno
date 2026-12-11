@@ -1,3 +1,4 @@
+import { executionScheduleConstraints } from "../domain/execution-timing.js";
 import { executionPaymentReportingStarts } from "./execution-obligations.js";
 import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import { vendorMaterialRequirements } from "../domain/material-demand.js";
@@ -150,6 +151,13 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     return manager.state === "assigned" ? manager.ownerId : null;
   });
   if (!siteManager && currentOrder && !accepted) flags.push("site_manager_required");
+  const priorityDeadline = await executionCached(cache, `priority-deadline:${JSON.stringify([assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey])}`,
+    () => readExecutionPriorityDeadline(assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey, at, session));
+  const scheduleConstraints = executionScheduleConstraints({ timing: project?.executionTiming ?? null,
+    actualStartAt: iso(project?.actualStartAt), plannedEndAt: iso(project?.plannedEndAt), priority: priorityDeadline,
+    sourceAvailable, sourceIdentity: { orderId: assignment.orderId, orderRevision: assignment.orderRevision,
+      sourceLineItemKey: assignment.sourceLineItemKey, estimateId: assignment.estimateId, estimateVersion: assignment.estimateVersion,
+      estimateReviewRoundId: assignment.estimateReviewRoundId, source }, policyVersion: policy.version, timezone: policy.timezone, now: at });
   const allowedActions: ExecutionAction[] = [];
   const editable = Boolean(currentOrder && sourceAvailable && project?.status === "active" && !frozen && !accepted && assignment.status !== "submitted_for_client");
   const manager = ["site_manager", "super_admin"].includes(actor.role);
@@ -160,12 +168,16 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
       else { allowedActions.push("propose_schedule"); if (state.schedule && paymentReadiness.ready) { allowedActions.push("report"); if (state.progress === 100 && state.latestReportAt && new Date(state.latestReportAt) >= new Date(state.roundStartedAt)) allowedActions.push("submit"); } }
     }
     if (manager && editableExecutionStates.includes(state.status)) {
-      if (state.acknowledgedAt && state.proposedSchedule) allowedActions.push("confirm_schedule");
+      if (!project?.executionTiming) allowedActions.push("setup");
+      if (state.acknowledgedAt && state.proposedSchedule?.revision && state.proposedSchedule.status !== "revision_requested") {
+        allowedActions.push("request_schedule_revision");
+        if (state.proposedSchedule.revision && state.proposedSchedule.constraintsVersion && state.acknowledgementChecklist) allowedActions.push("confirm_schedule");
+      }
       allowedActions.push(state.hold ? "resume" : "hold");
     }
     if (actor.role === "site_manager" && state.status === "awaiting_verification") allowedActions.push("verify", "request_changes");
   }
-  let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule) || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
+  let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule && state.proposedSchedule.status !== "revision_requested") || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
   if (!siteManager && nextOwner === "site_manager") nextOwner = "super_admin";
   return {
     paymentReadiness,
@@ -174,12 +186,14 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     orderId: assignment.orderId, orderNumber: revision?.orderNumber ?? order?.orderNumber ?? assignment.orderId, orderRevision: assignment.orderRevision, lineId: assignment.lineId, sourceLineItemKey: assignment.sourceLineItemKey,
     itemName: assignment.itemName, roomName: assignment.roomName, description: assignment.description, scopeType: assignment.scopeType ?? null,
     mainBasketId: source?.mainBasketId ?? null, mainBasketName: source?.mainBasketName ?? null, subBasketId: source?.subBasketId ?? null, subBasketName: source?.subBasketName ?? null, mainLineId: source?.mainLineId ?? null,
-    priorityDeadline: await executionCached(cache, `priority-deadline:${JSON.stringify([assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey])}`,
-      () => readExecutionPriorityDeadline(assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey, at, session)),
+    priorityDeadline, scheduleConstraints,
+    acknowledgementChecklist: state?.acknowledgementChecklist ?? null,
     sourceAvailable, quantityMilliUnits: issuedLine?.quantityMilliUnits ?? null, uomCode: issuedLine?.uomCode ?? null, originalTargetDate: assignment.targetDate ?? null, timezone: policy.timezone,
     tracking: state ? "tracked" : legacyReview ? "legacy_review" : "setup_required", legacyStatus: assignment.status, version: state?.version ?? 0, executionRound: state?.executionRound ?? 0,
     status, progress: state?.progress ?? assignment.progress, latestNote: state?.latestNote ?? assignment.note ?? "", latestReportAt: iso(state?.latestReportAt), latestVendorReport, acknowledgedAt: iso(state?.acknowledgedAt),
-    proposedSchedule: state?.proposedSchedule ? { startDate: state.proposedSchedule.startDate, finishDate: state.proposedSchedule.finishDate, reason: state.proposedSchedule.reason ?? null } : null,
+    proposedSchedule: state?.proposedSchedule ? { ...state.proposedSchedule, reason: state.proposedSchedule.reason ?? null,
+      ...(state.proposedSchedule.submittedAt ? { submittedAt: iso(state.proposedSchedule.submittedAt)! } : {}),
+      ...(state.proposedSchedule.revisionRequest ? { revisionRequest: { ...state.proposedSchedule.revisionRequest, requestedAt: iso(state.proposedSchedule.revisionRequest.requestedAt)! } } : {}) } : null,
     schedule: state?.schedule ? { ...state.schedule, confirmedAt: iso(state.schedule.confirmedAt)! } : null,
     reportingStartsOn: state?.reportingStartsOn ?? null, hold: state?.hold ? { reason: state.hold.reason, startedAt: iso(state.hold.startedAt)!, reviewDate: state.hold.reviewDate } : null,
     submission: review ? { id: String(review._id), submittedAt: iso(review.submittedAt)!, note: review.note, imageIds: review.imageIds, version: review.submissionVersion } : null,

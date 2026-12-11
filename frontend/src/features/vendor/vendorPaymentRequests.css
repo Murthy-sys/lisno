@@ -1,0 +1,159 @@
+.vendor-award-payments, .vendor-payment-inbox { display: grid; gap: 10px; min-width: 0; margin-block-end: 16px; color: var(--color-text); font-size: 13px; line-height: 1.4; }
+.vendor-award-payments { padding: 10px; }
+.vendor-award-payments h2, .vendor-payment-inbox h3 { margin: 0; font-size: 16px; }
+.vendor-award-payments h3 { margin: 0; font-size: 14px; }
+.vendor-award-payments p, .vendor-payment-inbox p { margin: 0; }
+.vendor-award-payments__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.vendor-award-payments__totals { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; padding-block: 8px; border-block: 1px solid var(--color-border); }
+.vendor-award-payments__totals dt { color: var(--color-text-muted); font-size: 12px; }
+.vendor-award-payments__totals dd { margin: 2px 0 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.vendor-award-payments__hint { color: var(--color-text-muted); font-size: 12px; }
+.vendor-award-payments__disclosure { min-width: 0; border-block-start: 1px solid var(--color-border); }
+.vendor-award-payments__disclosure > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 24px 10px 0; position: relative; cursor: pointer; list-style: none; }
+.vendor-award-payments__disclosure > summary::-webkit-details-marker { display: none; }
+.vendor-award-payments__disclosure > summary::after { content: "+"; position: absolute; inset-inline-end: 4px; font-size: 18px; font-weight: 500; }
+.vendor-award-payments__disclosure[open] > summary::after { content: "−"; }
+.vendor-award-payments__disclosure > summary > strong { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.vendor-award-payments__disclosure > summary > span { font-size: 12px; }
+.vendor-award-payments__disclosure > summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.vendor-award-payments__project > summary { font-size: 14px; }
+.vendor-award-payments__children { padding-inline-start: 12px; }
+.vendor-award-payments__order > .vendor-award-payments__body { padding-inline-start: 12px; }
+.vendor-award-payments__amounts { display: flex; flex-wrap: wrap; gap: 6px 20px; font-variant-numeric: tabular-nums; }
+.vendor-award-payments__amounts > span { white-space: nowrap; color: var(--color-text-muted); }
+.vendor-award-payments__amounts strong { font-weight: 600; color: var(--color-text); }
+.vendor-award-payments__recipient { display: inline-block; margin-inline-start: 12px; color: var(--color-text-muted); font-size: 12px; }
+.vendor-award-payments__work-item { display: grid; gap: 4px; max-width: 440px; font-size: 12px; font-weight: 600; }
+.vendor-award-payments__work-item select { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.vendor-award-payments__payment-details > summary { cursor: pointer; padding-block: 6px; font-size: 12px; color: var(--color-text-muted); }
+.vendor-award-payments__payment-details > .vendor-award-payments__body { padding-block-start: 6px; }
+.vendor-award-payments__body { display: grid; gap: 8px; padding-block: 0 12px; }
+.vendor-award-payments__milestones { margin: 0; display: grid; gap: 8px; }
+.vendor-award-payments__milestones > div { display: grid; gap: 2px; }
+.vendor-award-payments__milestones dt { font-weight: 600; }
+.vendor-award-payments__milestones dd { margin: 0; }
+.vendor-award-payments__history { border-block-start: 1px solid var(--color-border); padding-block-start: 6px; }
+.vendor-award-payments__history summary { cursor: pointer; font-weight: 600; }
+.vendor-award-payments__history ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.vendor-award-payments__history li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.vendor-award-payments .ui-button, .vendor-payment-inbox .ui-button, .vendor-payment-request-dialog .ui-button { white-space: nowrap; }
+.vendor-payment-request-dialog form { padding: 16px; }
+.vendor-payment-request-dialog form, .vendor-payment-request-dialog fieldset { display: grid; gap: 12px; }
+.vendor-payment-request-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.vendor-payment-request-dialog label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.vendor-payment-request-dialog input, .vendor-payment-request-dialog select, .vendor-payment-request-dialog textarea { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); }
+.vendor-payment-inbox__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.vendor-payment-inbox__list > li { padding-block: 8px; border-block-start: 1px solid var(--color-border); display: grid; gap: 6px; }
+.vendor-payment-inbox__metadata { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--color-text-muted); font-size: 12px; }
+@media (max-width: 600px) {
+  .vendor-award-payments__disclosure > summary { gap: 6px 12px; }
+  .vendor-award-payments__disclosure > summary > strong { flex-basis: 100%; }
+  .vendor-award-payments__amounts { gap: 4px 12px; }
+  .vendor-award-payments__children, .vendor-award-payments__order > .vendor-award-payments__body { padding-inline-start: 6px; }
+  .vendor-award-payments__recipient { display: block; margin-inline-start: 0; }
+  .vendor-award-payments__totals { gap: 10px 20px; }
+  .vendor-award-payments__totals dd { font-size: 16px; }
+}
+@media (pointer: coarse) {
+  .vendor-award-payments summary, .vendor-award-payments__work-item select { min-height: 44px; }
+  .vendor-award-payments .ui-button, .vendor-payment-inbox .ui-button, .vendor-payment-request-dialog .ui-button { min-height: 44px; }
+}
+
+/* Match the established vendor payment palette without changing Finance controls. */
+.vendor-award-payments, .vendor-payment-request-dialog--vendor { --vendor-payment-accent: var(--vendor-reference-teal, #006875); }
+.vendor-award-payments .ui-button, .vendor-payment-request-dialog--vendor .ui-button { min-height: 32px; min-block-size: 32px; padding: 4px 8px; font-size: 12px; line-height: 1.4; border-radius: 3px; box-shadow: none; transform: none; transition: none; }
+.vendor-award-payments .ui-button--primary, .vendor-payment-request-dialog--vendor .ui-button--primary { background: var(--vendor-payment-accent); border-color: var(--vendor-payment-accent); color: #fff; }
+.vendor-award-payments .ui-button--secondary, .vendor-payment-request-dialog--vendor .ui-button--secondary { color: #195e58; border-color: #c6d3dc; background: #fcfdff; }
+.vendor-award-payments :is(summary, button, input, select):focus-visible, .vendor-payment-request-dialog--vendor :is(button, input, select):focus-visible { outline: 2px solid var(--vendor-payment-accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .vendor-award-payments .ui-button, .vendor-payment-request-dialog--vendor .ui-button { min-height: 44px; min-block-size: 44px; }
+}
+
+/* Payment reference surfaces retain the established compact vendor type scale. */
+.vendor-award-payments {
+  --award-surface: #fbfcfe;
+  --award-border: #dce3ec;
+  --award-green: #24613e;
+  --award-green-soft: #edf7f0;
+  --award-green-border: #bdddc8;
+  --award-amber: #94540c;
+}
+.vendor-award-payments__totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; border: 0; }
+.vendor-award-payments__metric { position: relative; min-width: 0; padding: 8px 10px 8px 46px; border: 1px solid var(--award-border); border-radius: 6px; background: var(--award-surface); }
+.vendor-award-payments__metric--percentage { padding-inline-end: 52px; }
+.vendor-award-payments__metric dt { line-height: 1.4; }
+.vendor-award-payments__metric dd { line-height: 1.2; overflow-wrap: anywhere; }
+.vendor-award-payments__metric-icon { position: absolute; inset-inline-start: 10px; inset-block-start: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 28px; height: 30px; border-radius: 4px; background: var(--award-green-soft); color: var(--award-green); }
+.vendor-award-payments__metric-icon .vendor-reference__icon { width: 20px; height: 22px; }
+.vendor-award-payments__metric--balance .vendor-award-payments__metric-icon { background: #fcf5e9; color: var(--award-amber); }
+.vendor-award-payments__ring { display: grid; place-items: center; position: absolute; width: 38px; height: 38px; inset-inline-end: 8px; inset-block-start: 50%; transform: translateY(-50%); color: var(--award-green); font-size: 11px; font-weight: 600; }
+.vendor-award-payments__ring svg { width: 100%; height: 100%; position: absolute; inset: 0; fill: none; stroke-width: 3.5; transform: rotate(-90deg); }
+.vendor-award-payments__ring-track { stroke: #deeee3; }
+.vendor-award-payments__ring-value { stroke: #2c8248; }
+.vendor-award-payments__metric--balance .vendor-award-payments__ring { color: var(--award-amber); }
+.vendor-award-payments__metric--balance .vendor-award-payments__ring-track { stroke: #f7ebd6; }
+.vendor-award-payments__metric--balance .vendor-award-payments__ring-value { stroke: #d29029; }
+.vendor-award-payments__project { border: 1px solid var(--award-border); border-radius: 6px; background: var(--award-surface); }
+.vendor-award-payments__project[open] { border-color: var(--award-green-border); }
+.vendor-award-payments__project > summary { display: grid; grid-template-columns: 18px minmax(160px, 1fr) auto auto; gap: 6px 16px; padding: 10px; border-radius: 5px; }
+.vendor-award-payments__project > summary::after,
+.vendor-award-payments__project[open] > summary::after { content: none; }
+.vendor-award-payments__project[open] > summary { background: var(--award-green-soft); border-radius: 5px 5px 0 0; }
+.vendor-award-payments__project-chevron { width: 18px; height: 18px; transform: rotate(-90deg); color: var(--award-green); }
+.vendor-award-payments__project[open] > summary > .vendor-award-payments__project-chevron { transform: none; }
+.vendor-award-payments__project-name { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.vendor-award-payments__project-name strong { font-size: 14px; font-weight: 600; }
+.vendor-award-payments__project-name > span { color: var(--color-text-muted); }
+.vendor-award-payments__count { justify-self: start; padding: 2px 6px; border-radius: 3px; color: var(--award-green); background: #e4f3e7; white-space: nowrap; font-weight: 600; }
+.vendor-award-payments__amounts { gap: 6px 12px; }
+.vendor-award-payments__amounts > span + span { border-inline-start: 1px solid var(--award-border); padding-inline-start: 12px; }
+.vendor-award-payments__children { padding: 8px 10px; min-width: 0; }
+.vendor-award-payments__orders { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; line-height: 1.4; text-align: left; }
+.vendor-award-payments__orders :is(th, td) { padding: 6px 10px; vertical-align: middle; overflow-wrap: anywhere; }
+.vendor-award-payments__orders thead { background: #edf0f6; }
+.vendor-award-payments__orders th { font-weight: 600; }
+.vendor-award-payments__orders thead th:first-child { width: 4%; }
+.vendor-award-payments__orders thead th:nth-child(2) { width: 30%; }
+.vendor-award-payments__orders thead th:nth-child(n+3):nth-child(-n+5) { width: 16%; }
+.vendor-award-payments__orders thead th:last-child { width: 18%; }
+.vendor-award-payments__order-row { border-block-end: 1px solid var(--award-border); }
+.vendor-award-payments__order-row > th { font-size: 13px; }
+.vendor-award-payments__order-row > td:nth-child(n+3):nth-child(-n+5) { font-weight: 600; font-variant-numeric: tabular-nums; }
+.vendor-award-payments__order-action { text-align: right; }
+.vendor-award-payments__order-action .ui-button { max-width: 100%; white-space: nowrap; }
+.vendor-award-payments__order-action .ui-button__content > span { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.vendor-award-payments__order-action .vendor-reference__icon { width: 15px; height: 15px; flex: 0 0 auto; }
+.vendor-award-payments__order-content[hidden] { display: none; }
+.vendor-award-payments__orders .vendor-award-payments__order-content > td { padding: 8px 10px; border-block-end: 1px solid var(--award-border); }
+.vendor-award-payments__order.vendor-award-payments__body { font-size: 13px; padding-bottom: 0; }
+.vendor-award-payments__scope { border-block-start: 0; border-block-end: 1px solid var(--award-border); }
+.vendor-award-payments__scope > summary { padding-block: 8px; }
+.vendor-award-payments__scope:last-child { border-block-end: 0; }
+.vendor-award-payments__cell-label { display: none; }
+@media (max-width: 1000px) {
+  .vendor-award-payments__totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vendor-award-payments__project > summary { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .vendor-award-payments__project > summary > .vendor-award-payments__amounts { grid-column: 2 / -1; }
+}
+@media (max-width: 700px) {
+  .vendor-award-payments__orders, .vendor-award-payments__orders tbody { display: block; }
+  .vendor-award-payments__orders thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .vendor-award-payments__order-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vendor-award-payments__orders .vendor-award-payments__order-number { display: none; }
+  .vendor-award-payments__order-row > th { grid-column: 1 / -1; }
+  .vendor-award-payments__order-row > .vendor-award-payments__order-action { grid-column: 1 / -1; text-align: left; }
+  .vendor-award-payments__order-content:not([hidden]), .vendor-award-payments__order-content > td { display: block; }
+  .vendor-award-payments__orders :is(th, td) { padding-inline: 6px; }
+  .vendor-award-payments__cell-label { display: block; color: var(--color-text-muted); font-weight: 400; margin-block-end: 2px; }
+  .vendor-award-payments__project > summary { gap: 6px 8px; }
+  .vendor-award-payments__children { padding-inline: 6px; }
+}
+@media (max-width: 480px) {
+  .vendor-award-payments__totals { grid-template-columns: 1fr; }
+  .vendor-award-payments__project > summary { grid-template-columns: 18px minmax(0, 1fr); }
+  .vendor-award-payments__count { grid-column: 2; }
+  .vendor-award-payments__amounts { gap: 4px 8px; }
+  .vendor-award-payments__amounts > span + span { padding-inline-start: 8px; }
+}
+
+.vendor-award-payments__metric-note { display: block; margin-top: 2px; color: var(--color-text-muted); font-size: 12px; line-height: 1.4; font-weight: 400; }

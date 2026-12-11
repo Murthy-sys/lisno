@@ -1,3 +1,4 @@
+import { acknowledgementChecklist, fixtureApprovedExecutionTiming } from "./fixtures/execution-timing.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionCommand } from "../src/contracts/vendor-execution.js";
@@ -48,7 +49,7 @@ async function addWork(orderId: string, projectId: string, vendorId: string) {
     roomName: line.roomName, itemName: line.itemName, description: line.description, targetDate: line.targetDate, status: "ready", version: 1, progress: 0, currentRound: 1, note: "", receipts: [], createdAt: clock, updatedAt: clock } as any);
   await EstimateClientReviewRoundModel.collection.updateOne({ _id: `round-${projectId}` } as any, {
     $setOnInsert: { projectId, estimateId: line.estimateId, estimateVersion: 1, status: "approved", decision: "approve" },
-    $push: { "estimateSnapshot.lineItems": { id: line.sourceLineItemKey, mainLineId: "same-main-line", mainBasketId: "basket", subBasketId: "sub", mainBasketName: "POP", subBasketName: "Ceilings" } }
+    $push: { "estimateSnapshot.lineItems": { id: line.sourceLineItemKey, included: true, amountPaise: 75000, pricingMode: "sub_vendor", mainLineId: "same-main-line", mainBasketId: "basket", subBasketId: "sub", mainBasketName: "POP", subBasketName: "Ceilings" } }
   } as any, { upsert: true });
   await mongoose.connection.transaction(session => initializeIssuedExecution({ orderId, projectId, vendorId, revision: 1, lines: [line], occurredAt: clock, actorId: admin.id }, session));
 }
@@ -185,12 +186,15 @@ describe("Site Manager project summary and report lineage", () => {
   });
 
   it("projects actual report commands and keeps old-round blockers only in history after rework", async () => {
+    await fixtureApprovedExecutionTiming({ at: clock, projectId: "active", estimateId: "estimate-active", estimateVersion: 1,
+      estimateReviewRoundId: "round-active", sourceLineItemKey: "source-order-a", actorId: admin.id });
     const command = async (user: PublicUser, action: ExecutionCommand["action"], fields: Partial<ExecutionCommand> = {}) => {
       const current = await service.detail(user, firstId);
-      return service.command(user, firstId, { action, expectedVersion: current.version, idempotencyKey: `workspace-command-${++serial}`, ...fields });
+      return service.command(user, firstId, { action, expectedVersion: current.version, idempotencyKey: `workspace-command-${++serial}`,
+        ...(["acknowledge", "confirm_schedule"].includes(action) ? { constraintsVersion: current.scheduleConstraints!.version } : {}),
+        ...(action === "confirm_schedule" ? { proposalRevision: current.proposedSchedule!.revision } : {}), ...fields });
     };
-    await command(vendor, "acknowledge");
-    await command(vendor, "propose_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
+    await command(vendor, "acknowledge", { checklist: acknowledgementChecklist, startDate: "2026-10-09", finishDate: "2026-10-15" });
     await command(site, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
     const blocked = await command(vendor, "report", { status: "blocked", progress: 10, note: "Cannot enter room", reason: "Room locked", nextAction: "Site Manager to provide access" });
     expect(blocked.latestVendorReport).toMatchObject({ note: "Cannot enter room", reason: "Room locked", nextAction: "Site Manager to provide access", progress: 10, status: "blocked" });

@@ -14,6 +14,7 @@ import { acknowledgeVendorPayment, getVendorPaymentChecks, getVendorPaymentEvide
   type VendorPaymentCheck, type VendorPaymentFilter } from "./vendorPaymentChecksApi";
 import { VendorExecutionIcon } from "./VendorExecutionIcon";
 import "./vendorPaymentChecks.css";
+import { VendorAwardPayments } from "./VendorAwardPayments";
 
 const paymentKey = (row: VendorPaymentCheck) => `${row.source}:${row.id}`;
 const payerLabel = (row: VendorPaymentCheck) => row.payer === "client" ? "Client" : "Lisno";
@@ -29,9 +30,9 @@ const methodLabel = (value: string) => value === "upi" ? "UPI" : value.replaceAl
 export function VendorPaymentChecks() {
   const { user, authorization, reviewSession } = useAuth();
   if (user?.role !== "vendor" || !hasFrontendPermission(authorization, "vendor.payments.read")) return null;
-  return <PaymentChecks key={`${user.id}:${user.vendorId}:${reviewSession?.id}`} actorId={user.id} vendorId={user.vendorId}
+  return <><VendorAwardPayments key={`awards:${user.id}:${user.vendorId}:${reviewSession?.id}`} actorId={user.id} vendorId={user.vendorId} sessionId={reviewSession?.id} canRequest={hasFrontendPermission(authorization, "vendor.payments.request")} /><PaymentChecks key={`${user.id}:${user.vendorId}:${reviewSession?.id}`} actorId={user.id} vendorId={user.vendorId}
     sessionId={reviewSession?.id} canAcknowledgeLisno={hasFrontendPermission(authorization, "vendor.payments.acknowledge")}
-    canAcknowledgePmc={hasFrontendPermission(authorization, "pmc.payments.acknowledge")} />;
+    canAcknowledgePmc={hasFrontendPermission(authorization, "pmc.payments.acknowledge")} /></>;
 }
 
 function PaymentChecks({ actorId, vendorId, sessionId, canAcknowledgeLisno, canAcknowledgePmc }: {
@@ -64,13 +65,13 @@ function PaymentChecks({ actorId, vendorId, sessionId, canAcknowledgeLisno, canA
     <h2 id={id}>Payment checks</h2><p role="alert">Payment information is not available to your account. Refresh your access before continuing.</p>
   </section>;
   return <section className="vendor-payments" aria-labelledby={id} aria-busy={query.isFetching}>
-    <header className="vendor-payments__head"><div className="vendor-payments__intro"><h2 id={id}>Payment checks</h2><p>Review payments from the Client or Lisno and confirm receipt.</p></div>
+    <header className="vendor-payments__head"><div className="vendor-payments__intro"><span className="vendor-payments__heading-icon"><VendorExecutionIcon name="payment" /></span><div><h2 id={id}>Payment checks</h2><p>Review payments from the Client or Lisno and confirm receipt.</p></div></div>
       <dl className="vendor-payments__summary" aria-label="Payment summary">
-        <div className="vendor-payments__metric vendor-payments__metric--amount"><VendorExecutionIcon name="coins" /><div><dt>Total Amount</dt><dd aria-describedby={`${id}-amount-scope`}>{query.isPending ? "Loading…" : summary ? formatPaise(summary.totalAmountPaise) : "Unavailable"}</dd></div></div>
+        <div className="vendor-payments__metric vendor-payments__metric--amount"><VendorExecutionIcon name="coins" /><div><dt>Receipt total</dt><dd aria-describedby={`${id}-amount-scope`}>{query.isPending ? "Loading…" : summary ? formatPaise(summary.totalAmountPaise) : "Unavailable"}</dd></div></div>
         <div className="vendor-payments__metric vendor-payments__metric--acknowledged"><VendorExecutionIcon name="check" /><div><dt>Acknowledged</dt><dd>{query.isPending ? "Loading…" : summary?.acknowledged ?? "Unavailable"}</dd></div></div>
         <div className="vendor-payments__metric vendor-payments__metric--pending"><VendorExecutionIcon name="clock" /><div><dt>Pending</dt><dd>{query.isPending ? "Loading…" : summary?.pending ?? "Unavailable"}</dd></div></div>
       </dl>
-      <p id={`${id}-amount-scope`} className="sr-only">Total Amount includes all pending and acknowledged receipts, excluding reversed and unavailable payments. Summary values are unaffected by search or filters.</p>
+      <p id={`${id}-amount-scope`} className="sr-only">Receipt total includes all pending and acknowledged receipts, excluding reversed and unavailable payments. Summary values are unaffected by search or filters.</p>
     </header>
     <div className="vendor-payments__toolbar">
       <label className="vendor-payments__search"><VendorExecutionIcon name="search" /><span className="sr-only">Search payments</span><input type="search" placeholder="Search by project, order or PO…" maxLength={200} value={search} disabled={Boolean(selected)} onChange={event => { setSearch(event.target.value); setOffset(0); setNotice(""); }} /></label>

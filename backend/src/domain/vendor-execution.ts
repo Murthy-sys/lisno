@@ -5,14 +5,18 @@ import type { ExecutionPolicy, ExecutionQuery, ExecutionWork, VendorExecutionSor
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(value => Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value, "Date must be a valid calendar date.");
 const note = z.string().trim().min(1).max(2_000);
 export const executionCommandSchema = z.object({
-  action: z.enum(["setup", "acknowledge", "propose_schedule", "confirm_schedule", "report", "submit", "verify", "request_changes", "hold", "resume", "exempt_evidence"]),
+  action: z.enum(["setup", "acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision", "report", "submit", "verify", "request_changes", "hold", "resume", "exempt_evidence"]),
+  checklist: z.object({ version: z.literal(1), scopeReviewed: z.literal(true), requirementsReviewed: z.literal(true), resourcesPlanned: z.literal(true) }).strict().optional(),
+  constraintsVersion: z.string().min(1).max(128).optional(), proposalRevision: z.number().int().min(1).optional(),
   updateType: z.enum(["started", "progress", "hold", "completed"]).optional(),
   expectedVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), idempotencyKey: z.string().trim().min(8).max(128),
   note: note.optional(), reason: note.optional(), nextAction: note.optional(), progress: z.number().int().min(0).max(100).optional(),
   status: z.enum(["not_started", "in_progress", "blocked"]).optional(), startDate: date.optional(), finishDate: date.optional(), reviewDate: date.optional(), submissionId: z.string().min(1).max(500).optional(), imageIds: z.array(z.string().min(1).max(500)).max(20).optional()
 }).strict().superRefine((value, ctx) => {
   const require = (field: keyof typeof value) => { if (value[field] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} is required.` }); };
-  if (["propose_schedule", "confirm_schedule"].includes(value.action)) { require("startDate"); require("finishDate"); }
+  if (["acknowledge", "propose_schedule", "confirm_schedule"].includes(value.action)) { require("startDate"); require("finishDate"); require("constraintsVersion"); }
+  if (value.action === "acknowledge") require("checklist");
+  if (["confirm_schedule", "request_schedule_revision"].includes(value.action)) { require("proposalRevision"); require("constraintsVersion"); }
   if (value.startDate && value.finishDate && value.finishDate < value.startDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["finishDate"], message: "Finish date cannot precede start date." });
   if (value.updateType && value.action !== "report") ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["updateType"], message: "Update type is available only for vendor reports." });
   if (value.action === "report") {
@@ -27,7 +31,7 @@ export const executionCommandSchema = z.object({
     }
   }
   if (value.action === "submit") require("note");
-  if (["request_changes", "hold", "resume", "exempt_evidence"].includes(value.action)) require("reason");
+  if (["request_changes", "request_schedule_revision", "hold", "resume", "exempt_evidence"].includes(value.action)) require("reason");
   if (value.action === "hold") require("reviewDate");
   if (["verify", "request_changes"].includes(value.action)) require("submissionId");
   if (value.imageIds && new Set(value.imageIds).size !== value.imageIds.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["imageIds"], message: "Evidence identifiers must be unique." });

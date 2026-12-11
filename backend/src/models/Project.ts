@@ -52,6 +52,7 @@ const projectSchema = new Schema(
     cityKey: { type: String, trim: true, maxlength: 120, default: null },
     plannedStartAt: { type: Date, required: true },
     plannedEndAt: { type: Date, required: true },
+    executionTiming: { type: Schema.Types.Mixed, default: undefined },
     executionPriorityTrackingStartedAt: { type: Date, default: null },
     actualStartAt: { type: Date, default: null },
     actualEndAt: { type: Date, default: null }

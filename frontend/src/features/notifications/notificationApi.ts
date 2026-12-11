@@ -2,10 +2,11 @@ import { apiClient, ApiError, type Pagination } from "../../api/client";
 
 export interface ProjectNotification {
   id: string;
-  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated" | "pmc.payment.updated" | "pmc.award.updated";
+  type: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "estimate.change.requested" | "material.signoff.updated" | "pmc.payment.updated" | "pmc.award.updated" | "vendor.payment.updated";
   routing?: { priority: "important" | "critical"; messageVersion: number; lastAlertAt: string };
   estimateChange?: { requestId: string; changeKind: "add" | "edit"; approverRole: "estimator_sales" | "super_admin"; actionable: boolean };
   pmcAward?: { awardId: string; proposalRevisionId: string; clientId: string; recipientRole: "client" | "procurement" };
+  vendorPayment?: { requestId: string; vendorId: string; recipientRole: "finance_head" | "vendor" };
   pmcPayment?: { requestId: string; vendorId: string; recipientRole: "client" | "vendor" | "procurement" };
   materialSignoffRole?: "designer" | "procurement";
   projectId: string;
@@ -31,6 +32,11 @@ export const notificationApi = {
 };
 export const notificationDenied = (error: unknown) => error instanceof ApiError && [401, 403].includes(error.status);
 export function notificationPath(item: ProjectNotification) {
+  if (item.type === "vendor.payment.updated") {
+    if (item.vendorPayment?.recipientRole === "vendor") return "/vendor";
+    if (item.vendorPayment?.recipientRole === "finance_head") return `/finance/projects/${encodeURIComponent(item.projectId)}`;
+    return undefined;
+  }
   if (item.type === "pmc.award.updated") {
     return item.pmcAward?.recipientRole === "client"
       ? `/client/projects/${encodeURIComponent(item.projectId)}#pmc-awards`
@@ -55,6 +61,7 @@ export function notificationPath(item: ProjectNotification) {
 }
 
 export function notificationTitle(item: ProjectNotification) {
+  if (item.type === "vendor.payment.updated") return `Vendor payment request in ${item.projectName}`;
   if (item.type === "pmc.award.updated") return `PMC vendor award in ${item.projectName}`;
   if (item.type === "pmc.payment.updated") return `Client-to-vendor payment in ${item.projectName}`;
   if (item.type === "material.signoff.updated") return `Handover checklist in ${item.projectName}`;

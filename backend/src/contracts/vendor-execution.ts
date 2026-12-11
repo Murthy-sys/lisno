@@ -1,12 +1,32 @@
+import type { ExecutionScheduleConstraints } from "./execution-timing.js";
 import type { PmcExecutionPaymentReadiness } from "./pmc-client-payments.js";
 import type { VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { ExecutionPriority } from "../domain/execution-priority-targets.js";
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
-export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
+export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
 export type ExecutionUpdateType = "started" | "progress" | "hold" | "completed";
+export interface ExecutionAcknowledgementChecklist {
+  version: 1;
+  scopeReviewed: true;
+  requirementsReviewed: true;
+  resourcesPlanned: true;
+}
+export interface ExecutionAcknowledgementEvidence extends ExecutionAcknowledgementChecklist {
+  actorId: string; acknowledgedAt: string; orderId: string; orderRevision: number;
+  sourceLineItemKey: string; constraintsVersion: string;
+}
+export interface ExecutionScheduleProposal {
+  startDate: string; finishDate: string; reason: string | null;
+  revision?: number; submittedAt?: string; submittedById?: string; constraintsVersion?: string;
+  status?: "pending" | "revision_requested";
+  revisionRequest?: { actorId: string; requestedAt: string; reason: string } | null;
+}
 export interface ExecutionCommand {
   action: ExecutionAction;
+  checklist?: ExecutionAcknowledgementChecklist;
+  constraintsVersion?: string;
+  proposalRevision?: number;
   updateType?: ExecutionUpdateType;
   expectedVersion: number;
   idempotencyKey: string;
@@ -96,7 +116,9 @@ export interface ExecutionWork {
   latestReportAt: string | null;
   latestVendorReport: ExecutionVendorReport | null;
   acknowledgedAt: string | null;
-  proposedSchedule: { startDate: string; finishDate: string; reason: string | null } | null;
+  acknowledgementChecklist?: ExecutionAcknowledgementEvidence | null;
+  scheduleConstraints?: ExecutionScheduleConstraints;
+  proposedSchedule: ExecutionScheduleProposal | null;
   schedule: { startDate: string; finishDate: string; revision: number; confirmedAt: string; confirmedById: string } | null;
   reportingStartsOn: string | null;
   hold: { reason: string; startedAt: string; reviewDate: string } | null;
@@ -116,6 +138,9 @@ export interface ExecutionHistoryEvent {
   assignmentId: string;
   action: string;
   actorId: string;
+  acknowledgementChecklist?: ExecutionAcknowledgementEvidence | null;
+  proposalRevision?: number | null;
+  constraintsVersion?: string | null;
   occurredAt: string;
   executionRound: number;
   localDate: string;
@@ -158,7 +183,7 @@ export interface ExecutionNotificationDto {
   id: string;
   projectId: string;
   projectName: string;
-  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending";
+  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending" | "schedule_proposed" | "schedule_approved" | "schedule_revision_requested";
   title: string;
   assignmentIds: string[];
   createdAt: string;

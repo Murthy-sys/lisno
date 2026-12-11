@@ -4509,6 +4509,7 @@ function mapProjectAccessGrant(document: PlainDocument): ProjectAccessGrantRecor
 
 function mapProject(document: PlainDocument): ProjectRecord {
   return {
+    ...(document.executionTiming ? { executionTiming: document.executionTiming } : {}),
     id: idOf(document),
     ...([2, 3].includes(document.estimationWorkflowVersion) ? {
       estimationWorkflowVersion: document.estimationWorkflowVersion as 2 | 3,

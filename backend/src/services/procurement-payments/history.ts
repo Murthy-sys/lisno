@@ -33,7 +33,7 @@ export async function paymentHistory(projectId: string, page: { orderId?: string
     if (key.kind === "payment") {
       const row = await ProcurementPaymentTransactionModel.findOne({ _id: key._id, projectId }).session(session).lean() as LifecycleRow;
       const reversed = Boolean(await ProcurementPaymentCorrectionModel.exists({ projectId, transactionId: row._id, kind: "reversal" }).session(session));
-      rows.set(key._id, { id: String(row._id), orderId: row.orderId, vendorId: row.vendorId, kind: "payment", amountPaise: row.amountPaise, allocations: allocations(row), paidAt: new Date(row.paidAt).toISOString(), recordedAt: new Date(row.recordedAt).toISOString(), actorId: row.actorId, method: row.method, reference: row.reference, note: row.note, evidenceIds: row.evidenceIds, relatedTransactionId: row.replacesTransactionId ?? null, reversed });
+      rows.set(key._id, { vendorPaymentRequestId: row.vendorPaymentRequestId ?? null, id: String(row._id), orderId: row.orderId, vendorId: row.vendorId, kind: "payment", amountPaise: row.amountPaise, allocations: allocations(row), paidAt: new Date(row.paidAt).toISOString(), recordedAt: new Date(row.recordedAt).toISOString(), actorId: row.actorId, method: row.method, reference: row.reference, note: row.note, evidenceIds: row.evidenceIds, relatedTransactionId: row.replacesTransactionId ?? null, reversed });
     } else if (key.kind === "reversal") {
       const row = await ProcurementPaymentCorrectionModel.findOne({ _id: key._id, projectId }).session(session).lean() as LifecycleRow;
       const payment = await ProcurementPaymentTransactionModel.findOne({ _id: row.transactionId, projectId }).session(session).lean() as LifecycleRow;

@@ -12,7 +12,7 @@ export const paymentCommandSchema = z.discriminatedUnion("action", [
   z.object({ ...base, action: z.literal("propose_dates"), dates: dateRows, reason: lcReason }).strict(),
   z.object({ ...base, action: z.literal("confirm_dates"), dates: dateRows, reason: lcReason }).strict(),
   z.object({ ...base, action: z.literal("authorize"), basis: z.enum(["advance", "invoice"]), assessmentRevisionId: lcId.nullable(), allocations: z.array(z.object({ milestoneId: lcId, grossPaise: paymentMoney, withholdingPaise: paymentMoney, netPaise: paymentMoney }).strict()).min(1).max(5), reason: lcReason }).strict(),
-  z.object({ ...base, action: z.literal("record"), transactionId: lcId, amountPaise: positiveMoney, allocations, paidAt: lcInstant, method: z.enum(["bank_transfer", "upi", "cheque", "cash", "other"]), reference: z.string().trim().min(1).max(160), evidenceIds: lcEvidenceIds, note: z.string().trim().max(2000).optional(), replacesTransactionId: lcId.optional() }).strict(),
+  z.object({ ...base, action: z.literal("record"), vendorPaymentRequestId: lcId.optional(), transactionId: lcId, amountPaise: positiveMoney, allocations, paidAt: lcInstant, method: z.enum(["bank_transfer", "upi", "cheque", "cash", "other"]), reference: z.string().trim().min(1).max(160), evidenceIds: lcEvidenceIds, note: z.string().trim().max(2000).optional(), replacesTransactionId: lcId.optional() }).strict(),
   z.object({ ...base, action: z.literal("reverse"), transactionId: lcId, reason: lcReason }).strict(),
   z.object({ ...base, action: z.literal("request_correction"), transactionId: lcId, reason: lcReason }).strict(),
   z.object({ ...base, action: z.literal("resolve_correction"), requestId: lcId, decision: z.enum(["corrected", "rejected"]), reason: lcReason }).strict(),

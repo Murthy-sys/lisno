@@ -1,3 +1,4 @@
+import { acknowledgementChecklist, fixtureExecutionTiming } from "./fixtures/execution-timing.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import mongoose from "mongoose";
 import { Readable } from "node:stream";
@@ -88,6 +89,7 @@ beforeEach(async () => {
   await ProjectModel.create({ _id: "project-a", name: "Project", clientId: client.id, clientName: client.name, clientEmail: client.email,
     clientEmailNormalized: client.email, clientMobile: "9000000000", clientAddress: "Site", status: "active", location: "Bengaluru",
     programManagerId: site.id, completionAuthority: "vendor_client", completionAuthorityVersion: 1, plannedStartAt: now, plannedEndAt: new Date("2026-11-01T00:00:00Z") });
+  await fixtureExecutionTiming(now);
   await ProjectWorkflowTaskModel.create({ _id: "site-task", dedupeKey: "site-task", projectId: "project-a", estimateId: "estimate-a", designPlanVersion: 1,
     kind: "site_execution", title: "Site execution", assigneeRole: "site_manager", assigneeUserId: site.id, status: "open", progress: 0, version: 1, openedAt: now });
   const lineItems = [{ id: "source-a", catalogueId: "CA01", roomName: "Living Room", specification: "Cabinet", unit: "sheet", rate: 250, quantity: 1, included: true, amount: 250 }];
@@ -118,11 +120,13 @@ async function issue(failAfterHooks = false) {
 }
 async function command(user: PublicUser, action: ExecutionCommand["action"], fields: Partial<ExecutionCommand> = {}) {
   const current = await execution.detail(user, workId);
-  return execution.command(user, workId, { action, expectedVersion: current.version, idempotencyKey: `integration-command-${++sequence}`, ...fields });
+  return execution.command(user, workId, { action, expectedVersion: current.version, idempotencyKey: `integration-command-${++sequence}`,
+    ...(["acknowledge", "propose_schedule", "confirm_schedule"].includes(action) ? { constraintsVersion: current.scheduleConstraints!.version } : {}),
+    ...(action === "acknowledge" ? { checklist: acknowledgementChecklist, startDate: "2026-10-09", finishDate: "2026-10-15" } : {}),
+    ...(action === "confirm_schedule" ? { proposalRevision: current.proposedSchedule?.revision ?? 1 } : {}), ...fields });
 }
 async function schedule() {
   await command(vendor, "acknowledge");
-  await command(vendor, "propose_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
   await command(site, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
 }
 async function photo() {

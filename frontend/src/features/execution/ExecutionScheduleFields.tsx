@@ -1,0 +1,91 @@
+import { Field, Input } from "../../components/ui/Field";
+import { InlineMessage } from "../../components/ui/InlineMessage";
+import type { ExecutionAction, ExecutionChecklist, ExecutionWork } from "./executionApi";
+import { executionDate, executionTime } from "./executionPresentation";
+import "./executionSchedule.css";
+
+export const acknowledgementDeclarations = [
+  ["scopeReviewed", "I have reviewed the awarded scope, quantities and specifications."],
+  ["requirementsReviewed", "I have reviewed the applicable drawings, material requirements and site dependencies."],
+  ["resourcesPlanned", "I can arrange the resources needed for the dates proposed below."]
+] as const;
+export type ChecklistDraft = Record<typeof acknowledgementDeclarations[number][0], boolean>;
+export const emptyChecklist = (): ChecklistDraft => ({ scopeReviewed: false, requirementsReviewed: false, resourcesPlanned: false });
+export const isScheduleAction = (action: ExecutionAction) => ["acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision"].includes(action);
+export function scheduleBlocker(work: ExecutionWork): string | null {
+  const bounds = work.scheduleConstraints;
+  if (!bounds || bounds.status === "unavailable" || !bounds.earliestStartDate || !bounds.latestFinishDate) return bounds?.blockers.join(" ") || "Execution timing needs review by the project team before dates can be submitted or approved.";
+  if (bounds.blockers.length) return bounds.blockers.join(" ");
+  if (bounds.earliestStartDate > bounds.latestFinishDate) return "The permitted execution window has expired. The project team must review the original deadlines.";
+  return null;
+}
+export function scheduleValidation(work: ExecutionWork, start: string, finish: string): string | null {
+  const blocker = scheduleBlocker(work);
+  if (blocker) return blocker;
+  const bounds = work.scheduleConstraints!;
+  if (!start || !finish || finish < start) return "Choose a start date and a completion date on or after it.";
+  if (start < bounds.earliestStartDate!) return `Start date must be on or after ${executionDate(bounds.earliestStartDate)}.`;
+  if (finish > bounds.latestFinishDate!) return `Completion must be on or before ${executionDate(bounds.latestFinishDate)}.`;
+  return null;
+}
+export function completedChecklist(value: ChecklistDraft): ExecutionChecklist | null {
+  return acknowledgementDeclarations.every(([key]) => value[key]) ? { version: 1, scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true } : null;
+}
+export const vendorScheduleReviewMessage = "Scheduling is pending Project Manager review.";
+type TimingAudience = "vendor" | "internal";
+export function scheduleErrorMessage(message: string, audience: TimingAudience): string {
+  const internalTimingMessages = [
+    "Project execution timing needs setup.",
+    "The approved execution duration is unavailable.",
+    "The Main Line priority deadline is unavailable.",
+    "Project start or commitment is unavailable."
+  ];
+  return audience === "vendor" && internalTimingMessages.some(prefix => message.startsWith(prefix)) ? vendorScheduleReviewMessage : message;
+}
+export function scheduleBlockerMessage(work: ExecutionWork, audience: TimingAudience): string | null {
+  const blocker = scheduleBlocker(work);
+  if (!blocker || audience === "internal") return blocker;
+  const bounds = work.scheduleConstraints;
+  if (bounds?.blockers.length) return [...new Set(bounds.blockers.map(message => scheduleErrorMessage(message, audience)))].join(" ");
+  if (!bounds || bounds.status === "unavailable" || !bounds.earliestStartDate || !bounds.latestFinishDate) return vendorScheduleReviewMessage;
+  return blocker;
+}
+export function ExecutionTimingSummary({ work, audience }: { work: ExecutionWork; audience: TimingAudience }) {
+  const bounds = work.scheduleConstraints;
+  const blocker = scheduleBlockerMessage(work, audience);
+  return <div className="execution-schedule__timing">
+    {bounds ? <><dl>
+      {audience === "internal" ? <><div><dt>Priority{work.priorityDeadline ? ` (${work.priorityDeadline.priority.toUpperCase()})` : ""}</dt><dd>{bounds.priorityDueDate ? executionDate(bounds.priorityDueDate) : "Unavailable"}</dd></div>
+      <div><dt>Project execution deadline</dt><dd>{bounds.calculatedProjectDueDate ? executionDate(bounds.calculatedProjectDueDate) : "Unavailable"}{bounds.status === "tentative" ? " (tentative)" : ""}</dd></div></> : null}
+      {bounds.plannedProjectDueDate ? <div><dt>Project commitment</dt><dd>{executionDate(bounds.plannedProjectDueDate)}</dd></div> : null}
+      <div><dt>Latest permitted completion</dt><dd>{bounds.latestFinishDate ? executionDate(bounds.latestFinishDate) : "Unavailable"}</dd></div>
+    </dl><p className="execution__muted">{bounds.timezone} · Working-day deadlines{audience === "internal" && bounds.workdays !== null ? ` · ${bounds.workdays} project execution days` : ""}</p></> : null}
+    {blocker ? <InlineMessage tone="warning">{blocker}</InlineMessage> : null}
+  </div>;
+}
+export function ExecutionAcknowledgementRecord({ work }: { work: ExecutionWork }) {
+  const evidence = work.acknowledgementChecklist;
+  return evidence ? <div className="execution-schedule__evidence"><strong>Vendor acknowledgement</strong><ul>{acknowledgementDeclarations.map(([key, label]) => <li key={key}>{evidence[key] ? label : "Declaration unavailable"}</li>)}</ul><p className="execution__muted">{work.vendorName} · Recorded {executionTime(evidence.acknowledgedAt, work.timezone)}</p></div>
+    : work.acknowledgedAt ? <p className="execution__muted">Earlier acknowledgement is retained. No checklist was recorded with it.</p> : null;
+}
+export function ExecutionScheduleFields({ work, audience, action, checklist, onChecklist, startDate, finishDate, onStart, onFinish, prefix = "execution" }: {
+  work: ExecutionWork; audience: TimingAudience; action: ExecutionAction; checklist: ChecklistDraft; onChecklist: (value: ChecklistDraft) => void;
+  startDate: string; finishDate: string; onStart: (value: string) => void; onFinish: (value: string) => void; prefix?: string;
+}) {
+  const review = action === "confirm_schedule" || action === "request_schedule_revision";
+  const needsChecklist = !review && (action === "acknowledge" || !work.acknowledgementChecklist);
+  const bounds = work.scheduleConstraints;
+  return <div className="execution-schedule">
+    <ExecutionTimingSummary work={work} audience={audience} />
+    {work.proposedSchedule?.revisionRequest ? <InlineMessage tone="warning">Project Manager requested revised dates: {work.proposedSchedule.revisionRequest.reason}</InlineMessage> : null}
+    {needsChecklist ? <fieldset className="execution-schedule__checklist"><legend>Confirm before submitting</legend>{acknowledgementDeclarations.map(([key, label]) => <label key={key}><input type="checkbox" required checked={checklist[key]} onChange={event => onChecklist({ ...checklist, [key]: event.target.checked })} /><span>{label}</span></label>)}</fieldset> : <ExecutionAcknowledgementRecord work={work} />}
+    {review && !work.proposedSchedule?.revision ? <InlineMessage tone="warning">This earlier proposal has no review version. The vendor must resubmit dates before Project Manager review.</InlineMessage> : null}
+    {review ? <p className="execution__muted">Review the exact dates proposed by {work.vendorName}{work.proposedSchedule?.submittedAt ? ` on ${executionTime(work.proposedSchedule.submittedAt, work.timezone)}` : ""}.</p> : null}
+    <div className="execution__form-row">
+      <Field id={`${prefix}-start`} label="Start date" required>{props => <Input {...props} type="date" readOnly={review} min={bounds?.earliestStartDate ?? undefined} max={bounds?.latestFinishDate ?? undefined} value={startDate} onChange={event => onStart(event.target.value)} />}</Field>
+      <Field id={`${prefix}-finish`} label="Tentative completion date" required>{props => <Input {...props} type="date" readOnly={review} min={startDate || bounds?.earliestStartDate || undefined} max={bounds?.latestFinishDate ?? undefined} value={finishDate} onChange={event => onFinish(event.target.value)} />}</Field>
+    </div>
+    {work.schedule ? <p className="execution__muted">Confirmed commitment: {executionDate(work.schedule.startDate)} to {executionDate(work.schedule.finishDate)}. These dates stay in effect until a replacement is approved.</p> : null}
+    {work.proposedSchedule?.reason ? <p className="execution__muted">Vendor reason: {work.proposedSchedule.reason}</p> : null}
+  </div>;
+}

@@ -1,3 +1,4 @@
+import type { ExecutionTimingSnapshot } from "../contracts/execution-timing.js";
 import type { HandoffEstimate, SalesDesignHandoff, SalesDesignHandoffTask } from "../domain/sales-design-handoff.js";
 import type { MaterialSelectionSource, MaterialSelectionState } from "../domain/material-selections.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
@@ -321,6 +322,7 @@ export interface UserResponsibilityCounts {
 }
 
 export interface ProjectRecord {
+  executionTiming?: ExecutionTimingSnapshot;
   /** Absent means the historical single-estimate lifecycle. */
   estimationWorkflowVersion?: 2 | 3;
   estimateRequirementsVersion?: number;

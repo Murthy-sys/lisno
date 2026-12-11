@@ -1,3 +1,5 @@
+import { acknowledgementChecklist, fixtureApprovedExecutionTiming } from "./fixtures/execution-timing.js";
+import { executionLocalDate } from "../src/domain/vendor-execution.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
 import { ApiError } from "../src/middleware/errors.js";
 import { collaborativePurchasePreparation, collaborativePurchaseFinal } from "./helpers/collaborative-purchase-order.js";
@@ -107,15 +109,21 @@ afterAll(async () => { await replica?.stop(); });
 
 async function verifyOrder(orderId: string, actor = vendorActor) {
   const assignment = (await VendorWorkAssignmentModel.findOne({ orderId }).lean())!;
+  // Only closure fixtures need historical baseline setup; activation tests remain untouched.
+  const timing = await fixtureApprovedExecutionTiming({ at: now, projectId: assignment.projectId, estimateId: assignment.estimateId,
+    estimateVersion: assignment.estimateVersion, estimateReviewRoundId: assignment.estimateReviewRoundId,
+    sourceLineItemKey: assignment.sourceLineItemKey, actorId: admin.id });
+  const dates = { startDate: "2026-10-02", finishDate: executionLocalDate(timing.originalDueAt, timing.timezone) };
   const command = async (user: PublicUser, action: ExecutionCommand["action"], fields: Partial<ExecutionCommand> = {}) => {
     const current = await executionService.detail(user, String(assignment._id));
     return executionService.command(user, String(assignment._id), {
-      action, expectedVersion: current.version, idempotencyKey: `completion-command-${++commandSequence}`, ...fields
+      action, expectedVersion: current.version, idempotencyKey: `completion-command-${++commandSequence}`,
+      ...(["acknowledge", "confirm_schedule"].includes(action) ? { constraintsVersion: current.scheduleConstraints!.version } : {}),
+      ...(action === "confirm_schedule" ? { proposalRevision: current.proposedSchedule!.revision } : {}), ...fields
     });
   };
-  await command(actor, "acknowledge");
-  await command(actor, "propose_schedule", { startDate: "2026-10-02", finishDate: "2026-10-15" });
-  await command(siteActor, "confirm_schedule", { startDate: "2026-10-02", finishDate: "2026-10-15" });
+  await command(actor, "acknowledge", { ...dates, checklist: acknowledgementChecklist });
+  await command(siteActor, "confirm_schedule", dates);
   await command(actor, "report", { status: "in_progress", progress: 100, note: "Assigned work complete" });
   const current = await executionService.detail(actor, String(assignment._id));
   await VendorWorkImageModel.collection.insertOne({ _id: `verification-photo:${assignment._id}:${current.executionRound}`, assignmentId: assignment._id,
@@ -139,7 +147,7 @@ interface ExtraApprovedLine {
 async function project(projectId: string, subtotal: number, additionalLines: ExtraApprovedLine[] = []) {
   const estimateId = `estimate-${projectId}`;
   const lineItems = [{ id: "line-first", catalogueId: "CA01", roomName: "Living Room", specification: "Approved plywood",
-    unit: "sqft", rate: subtotal, quantity: 1, included: true, amount: subtotal }, ...additionalLines];
+    unit: "sqft", rate: subtotal, quantity: 1, included: true, amount: subtotal, pricingMode: "sub_vendor" as const }, ...additionalLines];
   const approvedSubtotal = subtotal + additionalLines.filter(line => line.included).reduce((sum, line) => sum + line.amount, 0);
   await ProjectModel.create({ _id: projectId, name: projectId, clientId: clientActor.id, clientName: "Client", clientEmail: "client@example.test",
     clientEmailNormalized: "client@example.test", clientMobile: "9000000000", clientAddress: "Bengaluru", status: "active",
@@ -151,7 +159,7 @@ async function project(projectId: string, subtotal: number, additionalLines: Ext
     designPlanStatus: "approved", designPlanVersion: 1, designPlanApprovedAt: now,
     designPlanApprovedById: buyer.id, designPlanApprovalSource: "admin_proof", clientDecisionAt: now });
   await EstimateClientReviewRoundModel.create({ _id: `round-${projectId}`, estimateId, leadId: `lead-${projectId}`,
-    projectId: null, estimateVersion: 1, sendGeneration: 1,
+    projectId, estimateVersion: 1, sendGeneration: 1,
     dedupeKey: (projectId.endsWith("a") ? "a" : projectId.endsWith("b") ? "b" : "c").repeat(64),
     recipientEmail: "client@example.test", recipientEmailNormalized: "client@example.test",
     estimateSnapshot: { clientName: "Client", projectName: projectId, location: "Bengaluru", propertyType: "villa",

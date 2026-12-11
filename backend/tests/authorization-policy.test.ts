@@ -324,14 +324,14 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(287);
-    expect(new Set(PERMISSION_CODES).size).toBe(287);
+    expect(PERMISSION_CODES).toHaveLength(288);
+    expect(new Set(PERMISSION_CODES).size).toBe(288);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
   });
 
   it("keeps vendor payment checks personal to vendors", () => {
     for (const role of ROLE_CODES) {
-      for (const permission of ["vendor.payments.read", "vendor.payments.acknowledge"] as const) {
+      for (const permission of ["vendor.payments.read", "vendor.payments.request", "vendor.payments.acknowledge"] as const) {
         expect(hasPermission(role, permission)).toBe(role === "vendor" || role === "super_admin");
       }
     }
@@ -634,7 +634,7 @@ describe("authorization policy", () => {
   });
 
   it("grants all six scoped vendor-directory capabilities only to Procurement and Super Admin", () => {
-    expect(PERMISSION_CODES.slice(0, -2).slice(-(VENDOR_DIRECTORY_PERMISSIONS.length + VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length),
+    expect(PERMISSION_CODES.slice(0, -3).slice(-(VENDOR_DIRECTORY_PERMISSIONS.length + VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length),
       -(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length))).toEqual(VENDOR_DIRECTORY_PERMISSIONS);
     for (const role of ROLE_CODES) {
       for (const permission of VENDOR_DIRECTORY_PERMISSIONS) {
@@ -646,7 +646,7 @@ describe("authorization policy", () => {
     }
   });
   it("grants only Procurement and Super Admins the three vendor KPI operations", () => {
-    expect(PERMISSION_CODES.slice(0, -2).slice(-(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length), -VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_KPI_PERMISSIONS);
+    expect(PERMISSION_CODES.slice(0, -3).slice(-(VENDOR_KPI_PERMISSIONS.length + VENDOR_INDUCTION_PERMISSIONS.length), -VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_KPI_PERMISSIONS);
     for (const role of ROLE_CODES) for (const permission of VENDOR_KPI_PERMISSIONS)
       expect(hasPermission(role, permission), `${role} ${permission}`).toBe(role === "procurement" || role === "super_admin");
     expect(HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor-kpis/")).map(operation => [operation.key, operation.permission])).toEqual([
@@ -656,7 +656,7 @@ describe("authorization policy", () => {
     ]);
   });
   it("grants vendor induction authoring and review only to Procurement and Super Admin", () => {
-    expect(PERMISSION_CODES.slice(0, -2).slice(-VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_INDUCTION_PERMISSIONS);
+    expect(PERMISSION_CODES.slice(0, -3).slice(-VENDOR_INDUCTION_PERMISSIONS.length)).toEqual(VENDOR_INDUCTION_PERMISSIONS);
     for (const role of ROLE_CODES) for (const permission of VENDOR_INDUCTION_PERMISSIONS)
       expect(hasPermission(role, permission), `${role} ${permission}`).toBe(role === "procurement" || role === "super_admin");
     expect(HUMAN_JWT_OPERATION_LIST.filter(operation => operation.key.includes("/vendor-inductions/"))).toHaveLength(8);

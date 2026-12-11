@@ -30,6 +30,7 @@ export interface PaymentTransactionHistory {
   amountPaise: number; allocations: PaymentAllocation[]; paidAt: string | null; recordedAt: string; actorId: string; actorName?: string | null;
   method: string | null; reference: string | null; note: string | null; evidenceIds: string[]; relatedTransactionId: string | null;
   reversed: boolean;
+  vendorPaymentRequestId?: string | null;
   supersedesReconciliationId?: string | null;
 }
 export interface PaymentHistoryPage extends LifecyclePage<PaymentTransactionHistory> { projectId: string; }

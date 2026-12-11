@@ -156,23 +156,23 @@ describe("Project Manager work monitor", () => {
 
   it.each(["verify", "confirm_schedule"] as const)("requires explicit conflict review for %s even when its optional note is untouched", async action => {
     if (action === "verify") completion();
-    else work = { ...work, status: "awaiting_schedule", schedule: null, proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: "Site ready" }, allowedActions: ["confirm_schedule"] };
+    else work = { ...work, status: "awaiting_schedule", schedule: null, proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-09", finishDate: "2026-10-13", reason: "Site ready" }, allowedActions: ["confirm_schedule"] };
     server.use(http.post("/api/v1/projects/project-one/execution/work-one", async ({ request }) => {
       writes.push(await request.json() as ExecutionCommand);
       if (writes.length === 1) {
         work = action === "verify" ? { ...work, version: 5, submission: { ...work.submission!, id: "submission-two", version: 5 } }
-          : { ...work, version: 5, proposedSchedule: { startDate: "2026-10-10", finishDate: "2026-10-15", reason: "Revised access dates" } };
+          : { ...work, version: 5, proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-10", finishDate: "2026-10-15", reason: "Revised access dates" } };
         return HttpResponse.json({ error: { code: "CONFLICT", message: "Reviewed work changed." } }, { status: 409 });
       }
       work = { ...work, version: 6, allowedActions: [] }; return HttpResponse.json({ data: work });
     }));
     const user = mount();
-    const label = action === "verify" ? "Verify completion" : "Confirm schedule";
+    const label = action === "verify" ? "Verify completion" : "Approve schedule";
     await user.click(screen.getByRole("button", { name: label }));
     expect(await screen.findByRole("button", { name: "Use reviewed version 5" })).toBeVisible();
     expect(screen.getByRole("button", { name: label })).toBeDisabled();
     expect(writes).toHaveLength(1);
-    if (action === "confirm_schedule") expect(screen.getByLabelText("Start date")).toHaveValue("2026-10-09");
+    if (action === "confirm_schedule") expect(screen.getByLabelText(/^Start date/)).toHaveValue("2026-10-09");
     await user.click(screen.getByRole("button", { name: "Use reviewed version 5" }));
     await user.click(screen.getByRole("button", { name: label }));
     await waitFor(() => expect(writes).toHaveLength(2));
@@ -264,4 +264,26 @@ describe("Project Manager work monitor", () => {
     expect(screen.queryByRole("button", { name: "Enable tracking" })).not.toBeInTheDocument();
     expect(writes).toHaveLength(0);
   });
+});
+
+it("allows a reasoned request for revised dates even when the proposal window has expired", async () => {
+  work = { ...work, schedule: null, proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: null, status: "pending", revision: 3, constraintsVersion: "timing-one" },
+    scheduleConstraints: { ...work.scheduleConstraints!, earliestStartDate: "2026-10-23" }, allowedActions: ["confirm_schedule", "request_schedule_revision"] };
+  const user = mount();
+  expect(screen.getByRole("button", { name: "Approve schedule" })).toBeDisabled();
+  expect(screen.getByText("The permitted execution window has expired. The project team must review the original deadlines.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Request revised dates" }));
+  await user.type(screen.getByRole("textbox", { name: "Reason" }), "Review the deadline with the project team before resubmitting.");
+  await user.click(screen.getByRole("button", { name: "Request revised dates" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ action: "request_schedule_revision", expectedVersion: 4, proposalRevision: 3, constraintsVersion: "timing-one", reason: "Review the deadline with the project team before resubmitting." });
+  expect(writes[0]).not.toHaveProperty("startDate");
+});
+
+it("exposes request-only schedule review and explains legacy proposals without inventing a revision", async () => {
+  work = { ...work, schedule: null, proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: null }, allowedActions: ["request_schedule_revision"] };
+  mount();
+  expect(screen.getByText("This earlier proposal has no review version. The vendor must resubmit dates before Project Manager review.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Request revised dates" })).toBeDisabled();
+  expect(writes).toHaveLength(0);
 });
