@@ -1,3 +1,6 @@
+import { type MilestoneKind } from "./MilestoneArtwork";
+import "./milestoneFeedback.css";
+
 import { forwardRef } from "react";
 import { X } from "lucide-react";
 
@@ -7,6 +10,7 @@ export interface SuccessToast {
   id: string;
   title: string;
   message?: string;
+  milestoneKind?: MilestoneKind;
   focusOrigin: HTMLElement | null;
 }
 

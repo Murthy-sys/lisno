@@ -1,3 +1,8 @@
+import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
+import { headlineObservationSlot } from "../domain/dashboard-headline-history.js";
+import { memoryHeadlineCounts } from "./dashboard-headline-history.js";
+import { createExecutionTimingSnapshot } from "../domain/execution-timing.js";
+import { calculateWorkflowTimelines, defaultWorkflowTimelines } from "../contracts/workflow-timelines.js";
 import { handoffTaskState } from "../domain/sales-design-handoff.js";
 import { FURNITURE_VISIT_FEE_PAISE, isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { availableSuperAdminSeat, requireRemainingSuperAdmin, SUPER_ADMIN_SEATS } from "../domain/super-admin-seats.js";
@@ -271,6 +276,7 @@ function legacyApprovedEstimateBaseline(
 }
 
 function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): AppRepository {
+  const headlineObservations = new Map<string, DashboardHeadlineObservation>();
   let state = clone(initial.state);
   const counters = new Map(initial.counters);
   const transactionContext = new AsyncLocalStorage<boolean>();
@@ -629,6 +635,16 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       if (project.status !== "planning") return;
       if (!Number.isFinite(Date.parse(occurredAt)) || project.actualStartAt && (!Number.isFinite(Date.parse(project.actualStartAt)) || Date.parse(project.actualStartAt) > Date.parse(occurredAt)))
         throw new RepositoryConflictError("The execution activation date is invalid.");
+      if (project.actualStartAt && Date.parse(project.actualStartAt) !== Date.parse(occurredAt) && !project.executionTiming)
+        throw new RepositoryConflictError("Historical execution timing requires proven activation source and configuration records.");
+      const configuration = state.workflowTimelineConfiguration
+        ? { ...state.workflowTimelineConfiguration, matrices: calculateWorkflowTimelines(state.workflowTimelineConfiguration.bases) }
+        : defaultWorkflowTimelines();
+      project.executionTiming ??= createExecutionTimingSnapshot({ estimateId: context.estimateId,
+        estimateVersion: approval.estimateVersion, estimateReviewRoundId: round.id,
+        lineItems: round.estimateSnapshot?.lineItems ?? [], configuration,
+        timezone: "Asia/Kolkata", policyVersion: 0, startedAt: project.actualStartAt ?? occurredAt,
+        createdAt: occurredAt, createdById: actorId });
       project.status = "active";
       project.actualStartAt ??= occurredAt;
       project.updatedAt = occurredAt;
@@ -1381,6 +1397,15 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       );
     },
 
+    async collectDashboardHeadlineObservation(observedAt) {
+      const slot = headlineObservationSlot(observedAt);
+      if (!headlineObservations.has(slot)) headlineObservations.set(slot, {
+        definitionVersion: 1, slot, observedAt, counts: memoryHeadlineCounts(state.projects, observedAt), reason: null
+      });
+    },
+    async listDashboardHeadlineObservations(startAt, endAt) {
+      return clone([...headlineObservations.values()].filter(row => row.observedAt >= startAt && row.observedAt <= endAt).sort((a, b) => a.observedAt.localeCompare(b.observedAt)));
+    },
     async readSuperAdminDashboardOverview(input) {
       return memorySuperAdminDashboardOverview(state, input);
     },

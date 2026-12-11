@@ -4,7 +4,7 @@ const schema = new Schema({
   recipientId: {type: String, required: true, immutable: true},
   projectId: {type: String, required: true, immutable: true},
   messageId: {type: String, required: true, immutable: true},
-  type: {type: String, enum: ["chat.mention", "chat.mention.oversight", "chat.assistant.route", "estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated"], required: true, immutable: true},
+  type: {type: String, enum: ["chat.mention", "chat.mention.oversight", "chat.assistant.route", "estimate.change.requested", "material.signoff.updated", "pmc.payment.updated", "pmc.award.updated", "vendor.payment.updated"], required: true, immutable: true},
   projectName: {type: String, required: true, immutable: true},
   actor: {type: new Schema({id: {type: String, required: true}, name: {type: String, required: true}}, {_id: false}), required: true, immutable: true},
   excerpt: {type: String, required: true, maxlength: 240, immutable: true},
@@ -22,6 +22,7 @@ const schema = new Schema({
     awardId: {type: String, required: true}, proposalRevisionId: {type: String, required: true},
     clientId: {type: String, required: true}, recipientRole: {type: String, enum: ["client", "procurement"], required: true}
   }, {_id: false}), immutable: true},
+  vendorPayment: {type: new Schema({ requestId: {type: String, required: true}, vendorId: {type: String, required: true}, recipientRole: {type: String, enum: ["finance_head", "vendor"], required: true} }, {_id: false}), immutable: true},
   pmcPayment: {type: new Schema({
     requestId: {type: String, required: true}, vendorId: {type: String, required: true},
     recipientRole: {type: String, enum: ["client", "vendor", "procurement"], required: true}

@@ -34,3 +34,46 @@
   .vendor-projects .vendor-projects__pagination > span:first-child { flex-basis: 100%; }
   .vendor-projects .vendor-reference__heading h1 { font-size: 24px; }
 }
+
+/* Keep the project-specific table and footer aligned with the shared compact
+   execution screen. Print retains the existing document presentation above. */
+@media screen {
+  .vendor-projects { gap: 8px; }
+  .vendor-projects .vendor-reference__body { gap: 8px; }
+  .vendor-projects .vendor-projects__filters { gap: 8px; }
+  .vendor-projects .vendor-projects__filters .ui-field__label { font-size: 12px; }
+  .vendor-projects .vendor-projects__filters .ui-control { font-size: 13px; }
+  .vendor-projects .vendor-reference__heading h1 { font-size: 18px; }
+  .vendor-projects .vendor-projects__table-wrap { border-radius: 4px; }
+  .vendor-projects .vendor-projects__table-wrap table { font-size: 13px; }
+  .vendor-projects .vendor-projects__table-wrap :is(th, td) { padding: 6px 10px; line-height: 1.4; }
+  .vendor-projects .vendor-projects__table-wrap thead th { font-size: 12px; font-weight: 600; }
+  .vendor-projects .vendor-projects__table-wrap tbody th strong { font-size: 13px; font-weight: 600; }
+  .vendor-projects .vendor-projects__states { gap: 3px 8px; }
+  .vendor-projects .vendor-projects__details {
+    min-height: 32px;
+    width: max-content;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .vendor-projects .vendor-projects__pagination {
+    gap: 8px;
+    margin-top: 0;
+    min-height: 32px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--vendor-reference-border);
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .vendor-projects .vendor-projects__pagination .ui-button { min-height: 32px; padding: 4px 10px; font-size: 12px; border-radius: 4px; }
+  .vendor-projects .vendor-projects__back { display: inline-flex; align-items: center; min-height: 32px; padding-block: 4px; font-size: 12px; }
+  .vendor-projects .vendor-projects__work-summary p { line-height: 1.4; }
+}
+
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  .vendor-projects .vendor-projects__filters .ui-control { min-height: 44px; font-size: 16px; }
+  .vendor-projects :is(.vendor-projects__details, .vendor-projects__pagination .ui-button, .vendor-projects__back) { min-height: 44px; }
+}

@@ -382,13 +382,14 @@ export const PERMISSION_CODES = [
   "procurement.vendor_induction.request",
   "procurement.vendor_induction.review",
   "vendor.payments.read",
+  "vendor.payments.request",
   "vendor.payments.acknowledge"
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CODES)[number];
 
 export const AUTHORIZATION_POLICY_VERSION =
-  "2026-12-09.inspection-followup.v1" as const;
+  "2026-12-11.vendor-payment-requests.v1" as const;
 
 export interface AuthorizationSnapshot {
   readonly role: Role;

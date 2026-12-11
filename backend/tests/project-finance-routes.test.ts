@@ -177,7 +177,7 @@ describe("project finance routes", () => {
   it("validates combined budget filters without leaking them into pagination", async () => {
     const { app, service } = setup();
     const query = { search: "Aurora", projectId: "project-1", clientId: "client-1", budgetStatus: "at_risk", budgetBasis: "including_commitments",
-      financeStage: "open", projectStatus: "active", approvedFrom: "2024-02-29", approvedTo: "2026-10-24", limit: "10", offset: "0" };
+      sortBy: "client", sortDirection: "desc", financeStage: "open", projectStatus: "active", approvedFrom: "2024-02-29", approvedTo: "2026-10-24", limit: "10", offset: "0" };
     const response = await request(app).get("/api/v1/finance/projects").query(query)
       .set("Authorization", bearer("superAdmin")).expect(200);
     expect(service.listProjects).toHaveBeenCalledWith(ACTORS.superAdmin, { ...query, limit: 10, offset: 0 });
@@ -194,6 +194,7 @@ describe("project finance routes", () => {
     { clientId: "client-1", unlinkedClient: "true" }, { unlinkedClient: "false" },
     { budgetBasis: "actual" }, { budgetBasis: ["recorded", "including_commitments"] }, { budgetStatus: "red" }, { financeStage: "active" }, { projectStatus: "open" },
     { projectId: " " }, { clientId: "x".repeat(201) }, { search: "x".repeat(201) },
+    { sortBy: "amount" }, { sortDirection: "up" }, { sortBy: ["project", "client"] },
     { search: ["one", "two"] }, { unexpected: "true" }
   ])("rejects malformed or contradictory budget filters: %j", async (query) => {
     const { app, service } = setup();

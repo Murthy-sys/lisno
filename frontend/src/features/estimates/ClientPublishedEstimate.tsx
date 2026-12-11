@@ -1,3 +1,4 @@
+import { useMilestoneFeedback } from "../../components/feedback/FeedbackProvider";
 import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, clientEstimateMoney, clientEstimateTotal, PmcPaymentSummary, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 export { clientEstimateMoney } from "./estimatePmcPaymentPresentation";
@@ -208,6 +209,8 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false, highlighted
 
 export function ClientEstimateDecision({ estimate, review, decisionBlocked, approvalBlocked = false, fallbackRef, approvalLabel, children, pdfAction, actionContext }: { actionContext?: ReactNode; children?: ReactNode; pdfAction?: ReactNode; estimate: EstimateQueueItem; review: NonNullable<EstimateQueueItem["publishedReview"]>; decisionBlocked: boolean; approvalBlocked?: boolean; fallbackRef: RefObject<HTMLElement | null>; approvalLabel?: string }) {
   const queryClient = useQueryClient();
+  const celebrate = useMilestoneFeedback();
+  const [refreshWarning, setRefreshWarning] = useState("");
   const [dialog, setDialog] = useState<"approve" | "request_changes" | null>(null);
   const [note, setNote] = useState("");
   const [validation, setValidation] = useState("");
@@ -232,7 +235,9 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, appr
   };
   const action = useMutation({
     mutationFn: (decision: "approve" | "request_changes") => decideEstimateAsClient(estimate.id, decision, note.trim(), { id: review.id, version: review.version }),
-    onSuccess: async (_, decision) => {
+    onMutate: () => ({ celebrate, eventKey: `${estimate.id}:${review.id}:${review.version}` }),
+    onSuccess: async (_, decision, submitted) => {
+      if (decision === "approve" && submitted) submitted.celebrate({ kind: "estimate_approved", eventKey: submitted.eventKey });
       setCompleted(decision);
       setDialog(null);
       await Promise.all([
@@ -245,7 +250,7 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, appr
         queryClient.invalidateQueries({ queryKey: ["leads"] }),
         queryClient.invalidateQueries({ queryKey: estimateRequirementsKeys.all }),
         queryClient.invalidateQueries({ queryKey: ["estimate-collaboration"] })
-      ]);
+      ]).catch(() => setRefreshWarning("Your decision was saved, but the latest project details could not be refreshed. Refresh the page to check them."));
       decisionSubmitted.current = false;
     },
     onError: async (error) => {
@@ -286,6 +291,7 @@ export function ClientEstimateDecision({ estimate, review, decisionBlocked, appr
     </div>}
     {children}
     <div className="client-commercial-decision">
+      {refreshWarning ? <p role="status">{refreshWarning}</p> : null}
       {review.status === "approved" || completed === "approve" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? review.phase === "post" ? "Post-design quotation approved" : "Pre-design approval recorded" : review.phase === "post" ? "Final post-estimate approved" : review.phase === "pre" ? "Pre-estimate approved" : "Estimate approved"}</strong><p>{quotationWorkflow ? review.phase === "post" ? "Your revised quotation approval is recorded. Design work can continue." : "Your approval remains current while the quotation is unchanged. Design work can begin; if the Designer revises the quotation, you will review that revision before work continues." : review.phase === "post" ? "Your final approval is recorded for this estimate version. Work orders can be issued after design approval and the required procurement checks. Initial payment confirmation is optional for release." : review.phase === "pre" ? "Your pre-estimate approval is recorded. Design and procurement preparation can continue while your team prepares the final estimate." : "Your approved estimate is recorded. Follow the project workflow below, or review the design plan when it is submitted."}</p></div> : null}
       {request?.status === "awaiting_designer" || request?.status === "sent" || review.status === "changes_requested" ? <div className="client-commercial-state" role="status"><strong>{request?.status === "awaiting_designer" ? "Change request awaiting Designer assignment" : request ? `Change request sent to ${revisionOwner}` : "Changes requested"}</strong>{(request?.note || review.decisionNote) ? <blockquote><span>Your requested changes</span><p>{request?.note || review.decisionNote}</p></blockquote> : null}</div> : null}
       {review.status === "superseded" ? <div className="client-commercial-state" role="status"><strong>{quotationWorkflow ? "This quotation has been superseded" : "This submitted review was withdrawn"}</strong><p>{quotationWorkflow ? "A newer quotation is being prepared. You can approve it after your team submits it." : "Your team is revising the estimate. This submission remains available as history; review the next submission when it is ready."}</p></div> : null}

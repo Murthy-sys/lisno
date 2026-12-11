@@ -1,7 +1,129 @@
-.sales-handoff-tasks { display: grid; gap: 1rem; }
-.sales-handoff-tasks__list { list-style: none; margin: 0; padding: 0; }
-.sales-handoff-tasks__list > li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-top: 1px solid var(--color-border); }
-.sales-handoff-tasks__list h3, .sales-handoff-tasks__list p { margin: 0 0 .35rem; }
-.sales-handoff-tasks__identity { overflow-wrap: anywhere; font-size: .8rem; color: var(--color-text-muted); }
-.sales-handoff-tasks__pages { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-@media (max-width: 640px) { .sales-handoff-tasks__list > li { align-items: flex-start; flex-direction: column; } }
+.sales-handoff-tasks.ui-surface,
+.ui-app-shell[data-role] .sales-handoff-tasks.ui-surface {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--lead-line, var(--color-border-default));
+  border-radius: 4px;
+  background: var(--lead-surface, var(--color-surface));
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sales-handoff-tasks .sales-handoff-tasks__heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sales-handoff-tasks p { margin: 0; }
+.sales-handoff-tasks__table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  font-size: 13px;
+}
+
+.sales-handoff-tasks__table :is(th, td) {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--lead-line, var(--color-border-default));
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.sales-handoff-tasks__table thead th {
+  background: var(--lead-canvas, var(--color-surface-subtle));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sales-handoff-tasks__table thead th:nth-child(1) { width: 30%; }
+.sales-handoff-tasks__table thead th:nth-child(2) { width: 22%; }
+.sales-handoff-tasks__table thead th:last-child { width: 130px; }
+.sales-handoff-tasks__table tbody th { font-weight: 400; }
+.sales-handoff-tasks__table strong { font-weight: 600; }
+.sales-handoff-tasks__client { color: var(--lead-muted, var(--color-text-muted)); }
+.sales-handoff-tasks__table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--lead-muted, var(--color-text-muted));
+  font-size: 12px;
+}
+
+.sales-handoff-tasks__status { font-weight: 500; }
+.sales-handoff-tasks__status--acknowledged { color: var(--color-success-strong); }
+.sales-handoff-tasks__mobile-label { display: none; }
+.sales-handoff-tasks .ui-button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sales-handoff-tasks__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 12px;
+}
+
+/* The Drawer is portalled: scope compact handoff rules to this panel only. */
+.sales-handoff-tasks-panel.ui-drawer {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.sales-handoff-tasks-panel .ui-drawer__header { padding: 12px; }
+.sales-handoff-tasks-panel .ui-drawer__heading h2 { font-size: 16px; }
+.sales-handoff-tasks-panel .ui-drawer__description { font-size: 13px; overflow-wrap: anywhere; }
+.sales-handoff-tasks-panel .ui-drawer__body { padding: 10px; }
+.sales-handoff-tasks-panel .sales-design-handoff { margin: 0; border-radius: 4px; }
+.sales-handoff-tasks-panel .sales-design-handoff > summary { padding: 8px 10px; font-size: 13px; }
+.sales-handoff-tasks-panel .sales-design-handoff__body { padding: 10px; gap: 8px; }
+.sales-handoff-tasks-panel .sales-design-handoff__body p { margin: 0; }
+.sales-handoff-tasks-panel .sales-design-handoff__body h3 { margin: 0 0 8px; font-size: 14px; }
+.sales-handoff-tasks-panel .sales-design-handoff__body section { padding-top: 8px; }
+.sales-handoff-tasks-panel :is(.sales-design-handoff__facts, .sales-design-handoff__fields, .sales-design-handoff__groups) { gap: 8px; }
+.sales-handoff-tasks-panel .sales-design-handoff__group { border-radius: 4px; }
+.sales-handoff-tasks-panel .sales-design-handoff__group h4 { padding: 6px 10px; font-size: 13px; border-radius: 0; }
+.sales-handoff-tasks-panel .sales-design-handoff__group .sales-design-handoff__fields { padding: 8px 10px; }
+.sales-handoff-tasks-panel :is(.sales-design-handoff dt, .sales-design-handoff legend) { font-size: 12px; }
+.sales-handoff-tasks-panel .sales-design-handoff__fields select { min-height: 32px; padding: 4px 8px; }
+.sales-handoff-tasks-panel .sales-design-handoff__actions .ui-button { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+
+@media (max-width: 640px) {
+  .sales-handoff-tasks__table,
+  .sales-handoff-tasks__table tbody { display: block; }
+  .sales-handoff-tasks__table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .sales-handoff-tasks__table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 0;
+    border-top: 1px solid var(--lead-line, var(--color-border-default));
+  }
+  .sales-handoff-tasks__table :is(th, td) { min-width: 0; padding: 3px 0; border: 0; }
+  .sales-handoff-tasks__mobile-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--lead-muted, var(--color-text-muted));
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .sales-handoff-tasks__table .sales-handoff-tasks__action { padding-top: 6px; }
+  .sales-handoff-tasks__pages { justify-content: flex-start; }
+}

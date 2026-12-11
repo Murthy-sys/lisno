@@ -216,21 +216,21 @@ function RoleLanding({ role }: { role: Role }) {
   const auth = useAuth();
 
   return (
-    <section className="role-landing" aria-labelledby="workspace-title">
-      <PageHeader
+    <section className={`role-landing${role === "procurement" ? " procurement-reference-landing" : ""}`} aria-labelledby="workspace-title">
+      {role !== "procurement" ? <PageHeader
         id="workspace-title"
         eyebrow={content.eyebrow}
         title={content.heading}
         description={`Welcome, ${auth.user?.name ?? ""}.`}
         metadata={<StatusBadge label={content.status} tone="success" />}
-      />
+      /> : null}
       {/*
         No placeholder panel here: every role that reaches /home also renders
         the queue below, which carries its own empty state. The old card sat
         above real tasks announcing that work "will appear here".
       */}
       {role === "procurement" ? <ProcurementProjectsDashboard /> : null}
-      {auth.user ? <KpiPanel userId={auth.user.id} /> : null}
+      {auth.user ? <KpiPanel userId={auth.user.id} presentation={role === "procurement" ? "procurement" : undefined} /> : null}
       {[
         "finance_head",
         "site_manager",

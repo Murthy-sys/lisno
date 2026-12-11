@@ -4,6 +4,7 @@ const id = { type: String, required: true, immutable: true };
 const amount = { type: Number, required: true, min: 0, max: MAX_FINANCE_AMOUNT_PAISE, validate: Number.isSafeInteger, immutable: true };
 const schema = new Schema({
     _id: id, projectId: id, clientId: id, vendorId: id, vendorName: id, orderId: id, orderNumber: id, orderRevisionId: id, proposalRevisionId: id,
+    origin: { type: String, enum: ["vendor"], immutable: true }, vendorOrderLineId: { type: String, immutable: true }, vendorMainLineId: { type: String, immutable: true }, vendorMainLineName: { type: String, immutable: true },
     sourceDigest: id, milestoneId: id, milestoneName: id, itemNames: { type: [String], required: true, immutable: true },
     // Frozen full milestone source scope, not attribution of a partial request or payment.
     milestoneAllocations: { type: Schema.Types.Mixed, required: true, immutable: true }, amountPaise: amount, dueDate: id,

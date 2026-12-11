@@ -135,3 +135,45 @@ export function BudgetLiquidStage({ metrics }: { metrics: readonly BudgetLiquidM
     </div>
   </div>;
 }
+
+/** Compact allocation view: only usable budget and reserve partition the cylinder.
+ * Expenses and overheads are comparisons, not additional stacked allocations. */
+export function BudgetAllocationStage({ metrics }: { metrics: readonly BudgetLiquidMetric[] }) {
+  const id = useId().replace(/:/g, "");
+  const total = metrics.find(metric => metric.id === "total");
+  const usable = metrics.find(metric => metric.id === "usable");
+  const reserve = metrics.find(metric => metric.id === "reserve");
+  const boundary = 250 - (reserve?.fill ?? 0) * 200;
+  const legend = (["usable", "reserve", "expense", "overhead"] as const)
+    .flatMap(tone => { const metric = metrics.find(item => item.id === tone); return metric ? [{ ...metric, label: tone === "usable" ? "Usable budget" : tone === "reserve" ? "Reserved margin" : metric.label }] : []; });
+  return <div className="budget-allocation">
+    <div className="budget-allocation__cylinder" aria-hidden="true">
+      <strong>{total?.amountPaise == null ? "Unavailable" : formatPaise(total.amountPaise)}</strong><span>Total Budget</span>
+      <svg viewBox="0 0 220 290" focusable="false">
+        <defs>
+          <linearGradient id={`${id}-green`}><stop stopColor="#79b99a"/><stop offset=".3" stopColor="#28724e"/><stop offset=".75" stopColor="#124c30"/><stop offset="1" stopColor="#529b74"/></linearGradient>
+          <linearGradient id={`${id}-gold`}><stop stopColor="#f6d792"/><stop offset=".3" stopColor="#dcab43"/><stop offset=".75" stopColor="#c5922c"/><stop offset="1" stopColor="#f2d58a"/></linearGradient>
+        </defs>
+        <path d="M24 42 Q110 8 196 42 V250 Q110 284 24 250Z" fill="#edf2ee" fillOpacity=".7" stroke="#9baea4"/>
+        {total?.amountPaise != null && total.amountPaise > 0 ? <>
+          <path d={`M26 55 Q110 82 194 55 V${boundary} Q110 ${boundary + 28} 26 ${boundary}Z`} fill={`url(#${id}-green)`}/>
+          <ellipse cx="110" cy="55" rx="84" ry="19" fill="#72bc94" fillOpacity=".85" stroke="#a1d4b7"/>
+          <path d={`M26 ${boundary} Q110 ${boundary + 28} 194 ${boundary} V250 Q110 280 26 250Z`} fill={`url(#${id}-gold)`}/>
+          <path d={`M26 ${boundary} Q110 ${boundary + 28} 194 ${boundary}`} fill="none" stroke="#ffedbb" strokeWidth="2"/>
+          <text x="110" y="135" textAnchor="middle" fill="#fff" fontWeight="700" fontSize="17">{usable?.amountPaise == null ? "Unavailable" : formatPaise(usable.amountPaise)}</text>
+          <text x="110" y="156" textAnchor="middle" fill="#fff" fontSize="12">Usable budget {usable?.ratio == null ? "" : `(${percent.format(usable.ratio * 100)}%)`}</text>
+          <text x="110" y="240" textAnchor="middle" fill="#3c2b0b" fontWeight="700" fontSize="13">{reserve?.amountPaise == null ? "Unavailable" : formatPaise(reserve.amountPaise)}</text>
+          <text x="110" y="256" textAnchor="middle" fill="#3c2b0b" fontSize="10">Reserved margin</text>
+        </> : null}
+        <ellipse cx="110" cy="42" rx="86" ry="20" fill="#fafcf9" fillOpacity=".55" stroke="#91a79a" strokeWidth="2"/>
+        <path d="M32 58 V248 M187 58 V248" stroke="#fff" strokeOpacity=".4" strokeWidth="3"/>
+      </svg>
+    </div>
+    <ol className="budget-allocation__legend" aria-label="Budget buckets">
+      {legend.map(metric => <li key={metric.id} aria-label={metric.label} data-tone={metric.id}>
+        <i aria-hidden="true"/><div><span>{metric.label}</span><strong>{metric.amountPaise === null ? "Unavailable" : formatPaise(metric.amountPaise)}</strong><small>{metric.amountPaise === null ? "Percentage unavailable" : metric.ratio === null ? "Percentage not defined" : `${percent.format(metric.ratio * 100)}% of total budget`}</small></div>
+      </li>)}
+    </ol>
+    <p className="budget-allocation__note">Expenses include commitments. Overheads are included in expenses, not added again.</p>
+  </div>;
+}

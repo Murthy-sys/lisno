@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 
-import { AuthProvider } from "../auth/AuthProvider";
-import { FeedbackProvider } from "../components/feedback/FeedbackProvider";
+import { AuthProvider, useAuth } from "../auth/AuthProvider";
+import { FeedbackProvider, useFeedback } from "../components/feedback/FeedbackProvider";
 import { LoadingProvider } from "../components/ui/GlobalRequestLoader";
 
 export function AppProviders({ children }: { children: ReactNode }) {
@@ -24,9 +24,18 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <LoadingProvider>
         <FeedbackProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider><MilestoneSessionBoundary />{children}</AuthProvider>
         </FeedbackProvider>
       </LoadingProvider>
     </QueryClientProvider>
   );
+}
+
+function MilestoneSessionBoundary() {
+  const { user, reviewSession } = useAuth();
+  const { clearMilestones } = useFeedback();
+  useLayoutEffect(() => {
+    clearMilestones();
+  }, [user?.id, reviewSession?.id, clearMilestones]);
+  return null;
 }

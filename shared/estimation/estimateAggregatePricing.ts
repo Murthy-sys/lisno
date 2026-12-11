@@ -10,6 +10,7 @@ export interface EstimateAggregatePricing {
   quantity: string;
   uom: { id: string; code: string; name: string; decimalScale: number };
   totalPaise: number;
+  lowQuantityImpactPaise?: number;
   inputFingerprint: string;
 }
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -30,14 +31,14 @@ export function toEstimateAggregatePricing(pricing: Omit<EstimateAggregatePricin
   return { visibility: "aggregate", formulaVersion: pricing.formulaVersion, mainLineId: pricing.mainLineId,
     revisionId: pricing.revisionId, sourceItemVersion: pricing.sourceItemVersion, sourceRevisionVersion: pricing.sourceRevisionVersion,
     modeTier: pricing.modeTier, quantity: pricing.quantity, uom: { id: pricing.uom.id, code: pricing.uom.code, name: pricing.uom.name, decimalScale: pricing.uom.decimalScale }, totalPaise: pricing.totalPaise,
-    inputFingerprint: pricing.inputFingerprint };
+    ...(pricing.lowQuantityImpactPaise === undefined ? {} : { lowQuantityImpactPaise: pricing.lowQuantityImpactPaise }), inputFingerprint: pricing.inputFingerprint };
 }
 export function readEstimateAggregatePricing(value: unknown): EstimateAggregatePricing | null {
   const row = record(value);
-  if (!row || !only(row, ["visibility", "formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "totalPaise", "inputFingerprint"]) ||
+  if (!row || !only(row, ["visibility", "formulaVersion", "mainLineId", "revisionId", "sourceItemVersion", "sourceRevisionVersion", "modeTier", "quantity", "uom", "totalPaise", "lowQuantityImpactPaise", "inputFingerprint"]) ||
     row.visibility !== "aggregate" || row.formulaVersion !== "in_house_components_v1" || !text(row.mainLineId) || !text(row.revisionId) ||
     !version(row.sourceItemVersion) || !version(row.sourceRevisionVersion) || !["signature", "premium", "functional"].includes(String(row.modeTier)) ||
-    !money(row.totalPaise) || typeof row.inputFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(row.inputFingerprint)) return null;
+    !money(row.totalPaise) || (row.lowQuantityImpactPaise !== undefined && (!money(row.lowQuantityImpactPaise) || row.lowQuantityImpactPaise > Number(row.totalPaise))) || typeof row.inputFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(row.inputFingerprint)) return null;
   const uom = record(row.uom);
   if (!uom || !only(uom, ["id", "code", "name", "decimalScale"]) || !text(uom.id) || !text(uom.code) || !text(uom.name) ||
     !Number.isSafeInteger(uom.decimalScale) || Number(uom.decimalScale) < 0 || Number(uom.decimalScale) > 3 ||
@@ -46,7 +47,7 @@ export function readEstimateAggregatePricing(value: unknown): EstimateAggregateP
     sourceItemVersion: row.sourceItemVersion, sourceRevisionVersion: row.sourceRevisionVersion,
     modeTier: row.modeTier as EstimateAggregatePricing["modeTier"], quantity: row.quantity,
     uom: { id: uom.id, code: uom.code, name: uom.name, decimalScale: Number(uom.decimalScale) },
-    totalPaise: row.totalPaise, inputFingerprint: row.inputFingerprint });
+    totalPaise: row.totalPaise, ...(row.lowQuantityImpactPaise === undefined ? {} : { lowQuantityImpactPaise: row.lowQuantityImpactPaise as number }), inputFingerprint: row.inputFingerprint });
 }
 /** Display/input match only. A server must independently resolve the preset and validate the fingerprint. */
 export function estimateAggregatePricingMatchesLine(value: unknown): boolean {

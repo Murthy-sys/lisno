@@ -1,3 +1,4 @@
+import { createVendorPaymentRequestsRouter } from "./routes/vendor-payment-requests.js";
 import { createVendorPaymentChecksRouter } from "./routes/vendor-payment-checks.js";
 import { createPmcClientPaymentsRouter } from "./routes/pmc-client-payments.js";
 import { createMaterialVendorPricingService } from "./services/material-vendor-pricing.service.js";
@@ -209,6 +210,7 @@ import { createVendorBasketProposalRouter } from "./routes/vendor-basket-proposa
 import { createVendorBasketProposalService } from "./services/vendor-basket-proposal.service.js";
 import { createAccessRequestService } from "./services/access-request.service.js";
 import { createAdminProjectService } from "./services/admin-project.service.js";
+import { createDashboardHeadlineHistoryScheduler } from "./services/dashboard-history-scheduler.js";
 import { createSuperAdminDashboardService } from "./services/super-admin-dashboard.service.js";
 import { createUserAdministrationService } from "./services/user-administration.service.js";
 import {
@@ -454,6 +456,10 @@ export function createApp(dependencies: AppDependencies) {
     repository,
     clock
   );
+  const dashboardHistory = createDashboardHeadlineHistoryScheduler({
+    repository, now: clock,
+    onError: () => process.stderr.write("Dashboard history observation failed; history may contain a gap.\n")
+  });
   const projectActivityService = createProjectActivityService(repository);
   const chatRepository = dependencies.chatRepository ?? createMemoryProjectChatRepository(repository);
   const projectStatusService = createProjectStatusService({ repository, chatRepository, clock });
@@ -822,6 +828,7 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
   app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
   app.use("/api/v1", createSignoffAgreementRouter(authService, estimateClientReviewStorage, auditService, maxUploadBytes, dependencies.signoffAgreementTemplatePath));
+  app.use("/api/v1", createVendorPaymentRequestsRouter(authService, auditService));
   app.use("/api/v1", createVendorPaymentChecksRouter(authService, storage, auditService));
   app.use("/api/v1", createPmcClientPaymentsRouter(authService, storage, auditService, maxUploadBytes));
   app.use("/api/v1", createSignoffPaymentsRouter(authService, storage, auditService, maxUploadBytes, dependencies.signoffPaymentMethods));
@@ -951,6 +958,8 @@ export function createApp(dependencies: AppDependencies) {
   app.use(errorHandler);
 
   return Object.assign(app, {
+    startDashboardHistory: () => dashboardHistory.start(),
+    closeDashboardHistory: () => dashboardHistory.stop(),
     startExecutionDelivery: () => {
       vendorOnboarding.start();
       executionDelivery.start();

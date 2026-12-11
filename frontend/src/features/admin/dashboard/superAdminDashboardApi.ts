@@ -235,9 +235,27 @@ export interface DashboardTrendBucket {
   estimatesApproved: number; designPlansApproved: number;
   workflowTasksCompleted: number; ledgerExpensesPostedPaise: number;
 }
+export type HeadlineMetric = "total" | "completed" | "active" | "onHold" | "liveOverdue";
+export interface HeadlineHistoryPoint {
+  date: string;
+  observedAt: string | null;
+  partialDay: boolean;
+  source: "observation" | "unavailable";
+  counts: Record<HeadlineMetric, number | null>;
+  reason: "not_observed" | "source_unavailable" | null;
+}
+export interface DashboardHeadlineHistory {
+  definitionVersion: 1;
+  cadence: "hourly";
+  window: DashboardComparisonWindow;
+  current: HeadlineHistoryPoint[];
+  previous: HeadlineHistoryPoint[];
+}
+
 export interface SuperAdminDashboardOverview {
   observedAt: string; period: DashboardPeriod; projects: DashboardProjectsMetrics;
   clients?: DashboardClientMetrics;
+  headlineHistory?: DashboardHeadlineHistory;
   estimation: DashboardEstimationMetrics; design: DashboardDesignMetrics;
   procurement: DashboardProcurementMetrics; finance: DashboardFinanceMetrics;
   execution: DashboardExecutionMetrics; workforce: DashboardWorkforceMetrics;

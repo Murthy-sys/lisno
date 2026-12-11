@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -18,10 +19,14 @@ const makeScope = (): PmcClientScope => ({ sourceAvailable: true, approvedLines:
 const makeAward = (id: string): ClientPmcAward => ({ id: `award-${id}`, projectId: "project-a", version: 2, status: "pending_approvals", proposalRevisionId: `proposal-${id}`, requiresRevision: false, canDecide: true, canApprove: true, inductionStatus: "approved", approvalBlocker: null, scopeLines: [scopeLine(id)], issuedPurchaseOrderId: null,
   proposal: { approvalRoute: "client", clientId: "client-a", revision: 1, proposalDigest: `digest-${id}`, vendorId: `vendor-${id}`, vendorName: id === "a" ? "Ceiling vendor" : "Painting vendor", totals: { netPaise: 100000, gstPaise: 18000, totalPaise: 118000 }, terms: "", advanceBasisPoints: 10000, milestones: [{ id: "advance", name: "Advance", basisPoints: 10000, amountPaise: 118000, reviewerSlots: [] }] }, lines: [], approvals: [] });
 const path = "/api/v1/client/projects/project-a/pmc-payments";
-function mount(scope = makeScope(), rows = [makeRequest("a"), makeRequest("b")], pageSize = 20, awards: ClientPmcAward[] = [], directOpportunities: PmcDirectPaymentOpportunity[] = []) {
+function RefreshQueries() {
+  const client = useQueryClient();
+  return <button onClick={() => void client.invalidateQueries()}>Refresh test queries</button>;
+}
+function mount(scope = makeScope(), rows = [makeRequest("a"), makeRequest("b")], pageSize = 20, awards: ClientPmcAward[] = [], directOpportunities: PmcDirectPaymentOpportunity[] = [], options: { initialEntry?: string; canReadAwards?: boolean } = {}) {
   const fixture = { scope, rows, awards, directOpportunities };
   server.use(http.get(path, ({ request }) => { const url = new URL(request.url); const order = url.searchParams.get("orderId"); const offset = Number(url.searchParams.get("offset") ?? 0); const selected = fixture.rows.filter(row => !order || row.orderId === order); return HttpResponse.json({ data: { items: selected.slice(offset, offset + pageSize), total: selected.length, offset, limit: pageSize, opportunities: [], directOpportunities: fixture.directOpportunities.filter(row => !order || row.orderId === order), clientScope: fixture.scope } }); }), http.get("/api/v1/client/projects/project-a/pmc-awards", () => HttpResponse.json({ data: fixture.awards })));
-  return { fixture, ...renderWithQuery(<MemoryRouter><ClientPmcWorkspace projectId="project-a" actorId="client-a" /></MemoryRouter>) };
+  return { fixture, ...renderWithQuery(<MemoryRouter initialEntries={[options.initialEntry ?? "/"]}><RefreshQueries /><ClientPmcWorkspace projectId="project-a" actorId="client-a" canReadAwards={options.canReadAwards} /></MemoryRouter>) };
 }
 const order = (id: string) => within(screen.getByRole("region", { name: `Payments for PO-${id}, Same vendor` }));
 async function openReceipt(id: string) { await userEvent.click(await order(id).findByRole("button", { name: new RegExp(`Submit receipt for Advance, PO-${id}`) })); }
@@ -30,6 +35,102 @@ const direct = (id: string, milestoneId = "advance"): PmcDirectPaymentOpportunit
 const visibleField = (id: string, name: RegExp) => order(id).getAllByLabelText(name).find(element => !element.closest("[hidden]"))!;
 
 describe("Client PMC payment panels", () => {
+  it("shows complete order totals independently of a settled advance and paginated requests", async () => {
+    const scope = makeScope();
+    scope.orders[0].paymentSummary = { awardedAmountPaise: 18880000, paidPaise: 3776000, pendingAcknowledgementPaise: 100000, balancePaise: 15104000, nextPayableDate: "2026-12-07", status: "available", nextPayableStatus: "scheduled" };
+    scope.orders[1].paymentSummary = { awardedAmountPaise: 2360000, paidPaise: 2360000, pendingAcknowledgementPaise: 0, balancePaise: 0, nextPayableDate: null, status: "available", nextPayableStatus: "fully_paid" };
+    const advance = { ...makeRequest("a"), paidPaise: 125050, remainingPaise: 0, status: "acknowledged" as const };
+    mount(scope, [advance, { ...makeRequest("later", "a"), milestoneId: "final", milestoneName: "Final" }, makeRequest("b")], 1);
+    const summary = await screen.findByLabelText("Work-order summary for PO-a");
+    expect(within(summary).getByText("₹1,88,800.00")).toBeVisible();
+    expect(within(summary).getByText("₹37,760.00")).toBeVisible();
+    expect(within(summary).getByText("₹1,51,040.00")).toBeVisible();
+    expect(within(summary).getByText("2026-12-07")).toBeVisible();
+    expect(order("a").getByText("Milestone balance").nextElementSibling).toHaveTextContent("₹0.00");
+    expect(order("a").getByText(/Awaiting vendor acknowledgement:/)).toHaveTextContent("₹1,000.00");
+    expect(order("a").queryByText(/Order revision:/)).not.toBeInTheDocument();
+    expect(await order("b").findByText("Fully paid")).toBeVisible();
+    await userEvent.click(order("a").getByRole("button", { name: "Load more payments for PO-a" }));
+    expect(within(summary).getByText("₹1,51,040.00")).toBeVisible();
+  });
+  it("preserves unavailable amounts and updates summary after refresh without inventing a date", async () => {
+    const { fixture, container } = mount();
+    let summary = await screen.findByLabelText("Work-order summary for PO-a");
+    expect(within(summary).getAllByText("Unavailable")).toHaveLength(4);
+    fixture.scope.orders[0].paymentSummary = { awardedAmountPaise: 200000, paidPaise: null, pendingAcknowledgementPaise: null, balancePaise: null, nextPayableDate: null, status: "unavailable", nextPayableStatus: "unavailable" };
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    await waitFor(() => expect(within(summary).getByText("₹2,000.00")).toBeVisible());
+    expect(within(summary).getAllByText("Unavailable")).toHaveLength(3);
+    fixture.scope.orders[0].paymentSummary = { awardedAmountPaise: 200000, paidPaise: 100000, pendingAcknowledgementPaise: 0, balancePaise: 100000, nextPayableDate: null, status: "available", nextPayableStatus: "not_scheduled" };
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    expect(await order("a").findByText("Not scheduled")).toBeVisible();
+    expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    server.use(http.get(path, () => HttpResponse.json({ error: { code: "FORBIDDEN", message: "Denied" } }, { status: 403 })));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    await waitFor(() => expect(screen.queryByLabelText("Work-order summary for PO-a")).not.toBeInTheDocument());
+  });
+
+  it("hides only confirmed empty scope and reveals new scope after refresh", async () => {
+    const { fixture, container } = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, []);
+    const panel = container.querySelector("#pmc-payments")!;
+    await waitFor(() => expect(panel).not.toBeVisible());
+    fixture.scope.approvedLines = [scopeLine("a")];
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    await waitFor(() => expect(panel).toBeVisible());
+    expect(screen.getByText("Ceiling", { selector: "strong" })).toBeVisible();
+  });
+  it("retains a compact empty state for initial and subsequent PMC deep links", async () => {
+    const { container } = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, [], 20, [], [], { initialEntry: "/#pmc-payments" });
+    expect(await screen.findByText("No PMC items or vendor payments for this project.")).toBeVisible();
+    const panel = container.querySelector("#pmc-payments")!;
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(panel).not.toBeVisible());
+    window.history.replaceState(null, "", "#pmc-awards");
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(panel).toBeVisible());
+    expect(panel).toHaveAttribute("open");
+    window.history.replaceState(null, "", "/");
+  });
+  it("reopens a collapsed workspace when moving between PMC deep links", async () => {
+    const { container } = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, [], 20, [], [], { initialEntry: "/#pmc-payments" });
+    expect(await screen.findByText("No PMC items or vendor payments for this project.")).toBeVisible();
+    const panel = container.querySelector("#pmc-payments")!;
+    await userEvent.click(within(panel as HTMLElement).getByText("PMC vendor payments"));
+    expect(panel).not.toHaveAttribute("open");
+    try {
+      window.history.replaceState(null, "", "#pmc-awards");
+      fireEvent(window, new HashChangeEvent("hashchange"));
+      await waitFor(() => expect(panel).toHaveAttribute("open"));
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+  it("keeps unavailable source and partial permission states discoverable", async () => {
+    const { container, unmount } = mount({ sourceAvailable: false, approvedLines: [], orders: [] }, []);
+    expect(await screen.findByText(/current approved PMC scope is unavailable/)).toBeVisible();
+    expect(container.querySelector("#pmc-payments")).toBeVisible();
+    unmount();
+    mount({ sourceAvailable: true, approvedLines: [], orders: [] }, [], 20, [], [], { canReadAwards: false });
+    expect(await screen.findByText("Some PMC details are unavailable with your current access.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh PMC details" })).toBeEnabled();
+  });
+  it("keeps historical orders when the current approved PMC scope is empty", async () => {
+    const scope = makeScope(); scope.approvedLines = [];
+    mount(scope);
+    expect(await screen.findByText("PO-a · Payable to Same vendor")).toBeVisible();
+    expect(await order("a").findByText("Transaction receipts")).toBeVisible();
+  });
+  it("keeps awards-only scope available and does not hide a failed award query", async () => {
+    const { unmount } = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, [], 20, [makeAward("a")]);
+    expect(await screen.findByRole("button", { name: "Approve vendor award for Ceiling vendor, Ceiling, proposal 1" })).toBeVisible();
+    unmount();
+    const empty = mount({ sourceAvailable: true, approvedLines: [], orders: [] }, []);
+    await waitFor(() => expect(empty.container.querySelector("#pmc-payments")).not.toBeVisible());
+    server.use(http.get("/api/v1/client/projects/project-a/pmc-awards", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Awards could not load" } }, { status: 503 })));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh test queries" }));
+    expect(await screen.findByText(/Awards could not load/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh PMC details" })).toBeEnabled();
+  });
   it("shows direct receipt forms without requests and preserves milestone and order drafts", async () => {
     const scope = makeScope(); scope.orders.forEach(row => row.requestCount = 0);
     const { container } = mount(scope, [], 20, [], [direct("a"), direct("a", "final"), direct("b")]);

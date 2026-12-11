@@ -34,8 +34,8 @@ function nextStep(work: ExecutionWork, action: VendorPrimaryAction | null): stri
   if (action?.kind === "client_submission") return "Send the verified work to the Client for their separate review.";
   if (action?.kind === "execution") {
     switch (action.action) {
-      case "acknowledge": return "Acknowledge this work, then propose your start and finish dates.";
-      case "propose_schedule": return work.schedule
+      case "acknowledge": return "Review the checklist and submit your start and tentative completion dates for Project Manager approval.";
+      case "propose_schedule": return work.proposedSchedule?.status === "revision_requested" ? `Revise your dates: ${work.proposedSchedule.revisionRequest?.reason ?? "Review the Project Manager’s request."}` : work.schedule
         ? "Your confirmed dates remain in effect until the Project Manager confirms a schedule change."
         : work.proposedSchedule
           ? "Your proposed dates are awaiting Project Manager confirmation. They are not yet a confirmed commitment."
@@ -83,6 +83,8 @@ export function vendorWorkflowPresentation(work: ExecutionWork): VendorWorkflowP
   if (work.status === "changes_requested") return { ...result, reviewLabel: "Fresh verification required",
     guidance: `Review the requested changes. ${currentVendorReport(work) ? "Update this round before submitting again." : "No vendor report is available for this round."} Completion requires fresh Project Manager verification.` };
   if (work.status === "blocked") return { ...result, guidance: "You reported a hold. Keep the reason current and add an update when work can continue; the saved reporting deadline still applies." };
+  if (work.proposedSchedule?.status === "revision_requested") return { ...result, stageLabel: "Revised dates requested", reviewLabel: "Project Manager requested revised dates" };
+  if (work.proposedSchedule?.status === "pending" && !work.schedule) return { ...result, stageLabel: "Awaiting Project Manager approval", reviewLabel: "Dates submitted for approval" };
   if (work.status === "awaiting_schedule" && !action && work.proposedSchedule) return { ...result, guidance: "Your proposed dates are awaiting Project Manager confirmation. Work updates open after confirmation." };
   return result;
 }

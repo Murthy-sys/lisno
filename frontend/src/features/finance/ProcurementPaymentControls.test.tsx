@@ -21,6 +21,7 @@ describe("Finance vendor payment controls", () => {
   it("records an explicit zero opening reconciliation and keeps retention owned by Finance", async () => {
     session.role = "finance_head"; const order = paymentOrderFixture(["reconcile", "confirm_dates", "approve_retention"]); Object.assign(order, { openingConfirmed: false, openingReconciliation: null, paidPaise: null, remainingPaise: null });
     const commands: Record<string, unknown>[] = []; const base = "/api/v1/finance/projects/project-a/procurement-lifecycle";
+    server.use(http.get("/api/v1/finance/projects/project-a/vendor-payment-requests", () => HttpResponse.json({ data: { items: [] } })));
     server.use(http.get(`${base}/payments`, () => HttpResponse.json({ data: paymentPageFixture(order) })), http.get(`${base}/payments/history`, () => HttpResponse.json({ data: { items: [], total: 0, limit: 20, offset: 0 } })), http.post(`${base}/payment-reconciliation`, async ({ request }) => { commands.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ data: { ...order, version: 3 } }); }));
     renderWithQuery(<MemoryRouter><ProcurementPaymentControls projectId="project-a" /></MemoryRouter>);
     await userEvent.click(await screen.findByRole("button", { name: "Reconcile opening payments" }));

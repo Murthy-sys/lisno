@@ -90,6 +90,11 @@ const EXPECTED_PMC_PAYMENT_OPERATIONS = [
   { key: "GET /client/projects/:projectId/pmc-payments", permission: "pmc.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "POST /client/projects/:projectId/pmc-payments/requests/:requestId/receipts", permission: "pmc.payments.submit", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "POST /client/projects/:projectId/pmc-payments/orders/:orderId/receipts", permission: "pmc.payments.submit", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /vendor/payment-requests", permission: "vendor.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /vendor/projects/:projectId/payment-requests", permission: "vendor.payments.request", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /finance/projects/:projectId/vendor-payment-requests", permission: "finance.procurement_payments.manage", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "GET /procurement/projects/:projectId/vendor-payment-requests", permission: "procurement.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
+  { key: "POST /finance/projects/:projectId/vendor-payment-requests/:requestId/decision", permission: "finance.procurement_payments.manage", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "GET /vendor/payment-checks", permission: "vendor.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "POST /vendor/payment-checks/:transactionId/acknowledge", permission: "vendor.payments.acknowledge", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
   { key: "GET /vendor/payment-checks/:transactionId/evidence/:evidenceId/file", permission: "vendor.payments.read", scope: { kind: "non_project", namespace: "project_workflow" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "project_workflow" },
@@ -581,7 +586,7 @@ describe("human JWT operation registry", () => {
     expect(HUMAN_JWT_OPERATION_LIST.filter(({ key }) => EXPECTED_PROJECT_WORKFLOW_OPERATIONS.some((row) => row.key === key))).toEqual(EXPECTED_PROJECT_WORKFLOW_OPERATIONS);
     expect(
       HUMAN_JWT_OPERATION_LIST.filter(
-        ({ availability, key, permission }) => availability === "project_workflow" && !permission.startsWith("vendor.payments.") && !permission.startsWith("pmc.") && !EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS.some(row => row.key === key) && !permission.startsWith("pm.") && !EXPECTED_ESTIMATE_COLLABORATION_OPERATIONS.some(row => row.key === key) && !EXPECTED_VENDOR_EXECUTION_OPERATIONS.some((row) => row.key === key) && !permission.startsWith("procurement.items.") && !permission.startsWith("procurement.vendors.") && !permission.startsWith("procurement.vendor_suggestions.") && !EXPECTED_PROJECT_PROCUREMENT_FULFILLMENT_OPERATIONS.some((row) => row.key === key) && !EXPECTED_PROCUREMENT_BASKET_OPERATIONS.some((row) => row.key === key)
+        ({ availability, key, permission }) => availability === "project_workflow" && !EXPECTED_PMC_PAYMENT_OPERATIONS.some(row => row.key === key) && !permission.startsWith("vendor.payments.") && !permission.startsWith("pmc.") && !EXPECTED_PROCUREMENT_LIFECYCLE_OPERATIONS.some(row => row.key === key) && !permission.startsWith("pm.") && !EXPECTED_ESTIMATE_COLLABORATION_OPERATIONS.some(row => row.key === key) && !EXPECTED_VENDOR_EXECUTION_OPERATIONS.some((row) => row.key === key) && !permission.startsWith("procurement.items.") && !permission.startsWith("procurement.vendors.") && !permission.startsWith("procurement.vendor_suggestions.") && !EXPECTED_PROJECT_PROCUREMENT_FULFILLMENT_OPERATIONS.some((row) => row.key === key) && !EXPECTED_PROCUREMENT_BASKET_OPERATIONS.some((row) => row.key === key)
       )
     ).toEqual(EXPECTED_PROJECT_WORKFLOW_OPERATIONS);
   });
@@ -750,9 +755,9 @@ describe("human JWT operation registry", () => {
     expect(() => assertTaskSixRouteMounts(routers)).toThrow();
   });
 
-  it("has unique operation keys and exactly 283 routed permissions", () => {
+  it("has unique operation keys and exactly 284 routed permissions", () => {
     expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ key }) => key)).size).toBe(HUMAN_JWT_OPERATION_LIST.length);
-    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(283);
+    expect(new Set(HUMAN_JWT_OPERATION_LIST.map(({ permission }) => permission)).size).toBe(284);
     expect(HUMAN_JWT_OPERATION_LIST.every(({ permission }) =>
       (PERMISSION_CODES as readonly string[]).includes(permission)
     )).toBe(true);

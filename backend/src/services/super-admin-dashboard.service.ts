@@ -1,3 +1,4 @@
+import { dashboardHeadlineHistory } from "../domain/dashboard-headline-history.js";
 import type {
   DashboardPeriod,
   DashboardProjectFilters,
@@ -44,8 +45,10 @@ export function createSuperAdminDashboardService(
         previousEndAt: comparisonWindow.previous.endAt,
         periodDays
       });
+      const headlineHistory = await repository.listDashboardHeadlineObservations(comparisonWindow.previous.startAt, comparisonWindow.current.endAt)
+        .then(observations => dashboardHeadlineHistory(comparisonWindow, observations), () => dashboardHeadlineHistory(comparisonWindow, [], "source_unavailable"));
       const numbers = await repository.findProjectNumbers(overview.risk.topProjects.map(project => project.projectId));
-      return { ...overview, risk: { ...overview.risk, topProjects: overview.risk.topProjects.map(project => ({
+      return { ...overview, headlineHistory, risk: { ...overview.risk, topProjects: overview.risk.topProjects.map(project => ({
         ...project, projectNumber: numbers.get(project.projectId) ?? null
       })) } };
     },

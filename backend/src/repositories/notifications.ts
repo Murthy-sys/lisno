@@ -37,6 +37,7 @@ export interface NotificationTransactions {
 export function publicNotification(row: NotificationRecord, actionable = false): ChatNotification {
   const { id, type, projectId, projectName, messageId, actor, excerpt, createdAt, readAt } = row;
   return { id, type, projectId, projectName, messageId, actor, excerpt, createdAt, readAt,
+    ...(row.vendorPayment ? { vendorPayment: row.vendorPayment } : {}),
     ...(row.pmcAward ? { pmcAward: row.pmcAward } : {}),
     ...(row.pmcPayment ? { pmcPayment: row.pmcPayment } : {}),
     ...(row.materialSignoffRole ? { materialSignoffRole: row.materialSignoffRole } : {}),

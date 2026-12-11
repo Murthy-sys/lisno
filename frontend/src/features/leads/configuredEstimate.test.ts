@@ -1,4 +1,4 @@
-import { configuredLineFixtures, pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { configuredLineFixtures, pmcPricingFixture, zeroImpactTierPricingFixture } from "./configuredEstimate.test-fixture";
 import { describe, expect, it } from "vitest";
 
 import { configuredInHouseSelectionIssue, configuredModeBaseRate, configuredTierUnavailableReason, configuredTierSelectionUnavailableReason, buildConfiguredLines, configuredLineAmountPaise, configuredLineKey, configuredLinePreviewAmountPaise, configuredQuantityUnits, createConfiguredLine, deselectConfiguredRecommendationSources, parseSellingRate, restoreConfiguredLine, updateConfiguredLinePricing } from "./configuredEstimate";
@@ -239,7 +239,7 @@ describe("configured estimate line state", () => {
   it("prefills Sub-Vendor and refreshes only configuration-derived selling rates", () => {
     const priced = { ...catalogue, items: [{ ...catalogue.items[0]!, subBaskets: [{
       ...catalogue.items[0]!.subBaskets[0]!, mainLines: [{
-        ...catalogue.items[0]!.subBaskets[0]!.mainLines[0]!, inHouseBaseRatePaise: 125_000, modeBaseRatesPaise: { pmc: 90_000, sub_vendor: 105_000, in_house: 125_000 }
+        ...catalogue.items[0]!.subBaskets[0]!.mainLines[0]!, inHouseBaseRatePaise: 125_000, modeBaseRatesPaise: { pmc: 90_000, sub_vendor: 105_000, in_house: 125_000 }, tierPricing: zeroImpactTierPricingFixture({ pmc: 90_000, sub_vendor: 105_000, in_house: 125_000 })
       }]
     }] }] };
     const rooms = [{ id: "room-a", label: "Bedroom" }];
@@ -250,7 +250,7 @@ describe("configured estimate line state", () => {
 
     const changed = { ...priced, items: [{ ...priced.items[0]!, subBaskets: [{
       ...priced.items[0]!.subBaskets[0]!, mainLines: [{
-        ...priced.items[0]!.subBaskets[0]!.mainLines[0]!, inHouseBaseRatePaise: 135_000, modeBaseRatesPaise: { pmc: 95_000, sub_vendor: 120_000, in_house: 135_000 }
+        ...priced.items[0]!.subBaskets[0]!.mainLines[0]!, inHouseBaseRatePaise: 135_000, modeBaseRatesPaise: { pmc: 95_000, sub_vendor: 120_000, in_house: 135_000 }, tierPricing: zeroImpactTierPricingFixture({ pmc: 95_000, sub_vendor: 120_000, in_house: 135_000 })
       }]
     }] }] };
     const refreshed = buildConfiguredLines(changed, rooms, selected, [{ ...first, included: true }])[0]!;
@@ -261,7 +261,7 @@ describe("configured estimate line state", () => {
 
     const zero = configuredLineFixtures({ ...priced, items: [{ ...priced.items[0]!, subBaskets: [{
       ...priced.items[0]!.subBaskets[0]!, mainLines: [{
-        ...priced.items[0]!.subBaskets[0]!.mainLines[0]!, modeBaseRatesPaise: { pmc: 900, sub_vendor: 0, in_house: 800 }
+        ...priced.items[0]!.subBaskets[0]!.mainLines[0]!, modeBaseRatesPaise: { pmc: 900, sub_vendor: 0, in_house: 800 }, tierPricing: zeroImpactTierPricingFixture({ pmc: 900, sub_vendor: 0, in_house: 800 })
       }]
     }] }] }, rooms, selected, [])[0]!;
     expect(zero.rateInput).toBe("0");
@@ -269,7 +269,7 @@ describe("configured estimate line state", () => {
   });
 
   it("distinguishes blank from zero and calculates rounded paise at the UOM precision", () => {
-    const line = configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!;
+    const line = { ...configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!, rateSource: "manual" as const };
     expect(parseSellingRate("")).toEqual({ kind: "blank", paise: null });
     expect(parseSellingRate("0")).toEqual({ kind: "value", paise: 0 });
     expect(parseSellingRate("80.05")).toEqual({ kind: "value", paise: 8005 });
@@ -286,7 +286,7 @@ describe("configured estimate line state", () => {
     const selected = new Set(["basket-a"]);
     const priced: EstimationCatalogue = { ...catalogue, items: [{ ...catalogue.items[0]!, subBaskets: [{
       ...catalogue.items[0]!.subBaskets[0]!, mainLines: [{ ...catalogue.items[0]!.subBaskets[0]!.mainLines[0]!,
-        pmcPricing: pmcPricingFixture(8005), modeBaseRatesPaise: { pmc: 8005, sub_vendor: 10500, in_house: 12000 } }]
+        pmcPricing: pmcPricingFixture(8005), modeBaseRatesPaise: { pmc: 8005, sub_vendor: 10500, in_house: 12000 }, tierPricing: zeroImpactTierPricingFixture({ pmc: 8005, sub_vendor: 10500, in_house: 12000 }) }]
     }] }] };
     const first = configuredLineFixtures(priced, rooms, selected, []);
     const special = updateConfiguredLinePricing(first[0]!, { included: true, classification: "special" });
@@ -363,7 +363,7 @@ describe("configured estimate line state", () => {
   });
 
   it("previews quantity times price without including an unchecked line in totals", () => {
-    const line = configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!;
+    const line = { ...configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!, rateSource: "manual" as const };
     const entered = { ...line, quantity: 100, rateInput: "60" };
     expect(entered.included).toBe(false);
     expect(configuredLinePreviewAmountPaise(entered)).toBe(600_000);
@@ -373,7 +373,7 @@ describe("configured estimate line state", () => {
   });
 
   it("uses each UOM's precision and rounds fractional paise half up", () => {
-    const line = configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!;
+    const line = { ...configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!, rateSource: "manual" as const };
     expect(configuredLinePreviewAmountPaise({ ...line, quantity: 1.25, rateInput: "80.05" })).toBe(10_006);
     expect(configuredLinePreviewAmountPaise({ ...line, uomName: "Rft", uomDecimalScale: 0, quantity: 1, rateInput: "60" })).toBe(6_000);
     expect(configuredLinePreviewAmountPaise({ ...line, uomName: "each", uomDecimalScale: 0, quantity: 1.5, rateInput: "60" })).toBeNull();
@@ -381,7 +381,7 @@ describe("configured estimate line state", () => {
   });
 
   it("distinguishes zero rate from incomplete, invalid, and unsafe previews", () => {
-    const line = configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!;
+    const line = { ...configuredLineFixtures(catalogue, [{ id: "room-a", label: "Bedroom" }], new Set(["basket-a"]), [])[0]!, rateSource: "manual" as const };
     expect(configuredLinePreviewAmountPaise({ ...line, quantity: 2, rateInput: "0" })).toBe(0);
     expect(configuredLinePreviewAmountPaise({ ...line, quantity: 2, rateInput: "" })).toBeNull();
     expect(configuredLinePreviewAmountPaise({ ...line, quantity: 2, rateInput: "bad" })).toBeNull();

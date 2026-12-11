@@ -30,7 +30,7 @@ describe("vendor workflow presentation", () => {
   });
 
   it.each([
-    ["assigned", 0, ["acknowledge"], "acknowledge", "Acknowledge work"],
+    ["assigned", 0, ["acknowledge"], "acknowledge", "Acknowledge and submit dates"],
     ["awaiting_schedule", 0, ["propose_schedule"], "propose_schedule", "Propose schedule"],
     ["not_started", 0, ["report", "propose_schedule"], "report", "Started working"],
     ["in_progress", 40, ["report", "propose_schedule"], "report", "Update progress"],

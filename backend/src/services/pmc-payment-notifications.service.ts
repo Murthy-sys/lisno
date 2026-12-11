@@ -1,3 +1,4 @@
+import { PmcPaymentRequestModel } from "../models/PmcPaymentRequest.js";
 import type { ClientSession } from "mongoose";
 import { lcDigest } from "../domain/procurement-lifecycle.js";
 import { ChatNotificationModel } from "../models/ChatNotification.js";
@@ -19,7 +20,8 @@ export async function notifyPmcPaymentTransition(session: ClientSession, event: 
   if (!project) return;
   const recipients: Array<{ id: string; role: "client" | "vendor" | "procurement" }> = [];
   if ((event.kind === "requested" || event.kind === "acknowledged") && project.clientId === request.clientId) recipients.push({ id: request.clientId, role: "client" });
-  if (event.kind === "submitted") {
+  const vendorOriginDecision = ["approved", "rejected"].includes(event.kind) && Boolean(await PmcPaymentRequestModel.exists({ _id: request._id, projectId: request.projectId, origin: "vendor" }).session(session));
+  if (event.kind === "submitted" || vendorOriginDecision) {
     const users = await UserModel.find({ vendorId: request.vendorId, role: "vendor", active: true, deletedAt: null }).select({ _id: 1 }).limit(2).session(session).lean();
     if (users.length === 1) recipients.push({ id: String(users[0]!._id), role: "vendor" });
   }

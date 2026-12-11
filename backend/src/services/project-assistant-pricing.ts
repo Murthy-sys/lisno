@@ -1,3 +1,4 @@
+import { readEstimateLowQuantityPolicy } from "../domain/estimate-profit.js";
 import { readInHouseUsagePolicy } from "../domain/in-house-usage-policy.js";
 import { hasInHouseComponents, readInHouseComponents, selectedInHouseComponents } from "../domain/ai-estimator-knowledge-in-house-components.js";
 import type { KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
@@ -59,16 +60,17 @@ export function assistantSellingAmount(source: AssistantPricingSource, mode: Ass
     if (!result) throw new Error("Mode settings unavailable");
     return result.lisnoFeePaise;
   }
-  let scopes = readEstimateProfitPricing(advanced)[mode];
+  let scopes = readEstimateProfitPricing(advanced, scale)[mode];
   if (mode === "in_house" && hasInHouseComponents(advanced)) {
     const selected = selectedInHouseComponents(readInHouseComponents(advanced) ?? null, selectedInHouseComponentIds);
     if (!selected || selected.some(component => !component.labor || !component.material)) throw new Error("Choose the In-house components to include.");
     const metadata = selectedInHouseComponents(source.componentMetadata ?? source.candidate.inHouseComponents ?? null, selectedInHouseComponentIds);
     if (!metadata || metadata.some(component => component.available !== true)) throw new Error("A selected In-house component is unavailable.");
     scopes = selected.flatMap(component => [component.labor!, component.material!].map(settings => ({
-      baseRatePaise: settings.baseRatePaise, profitBps: settings.startingMarkupBps
+      baseRatePaise: settings.baseRatePaise, profitBps: settings.startingMarkupBps, lowQuantity: readEstimateLowQuantityPolicy(settings, scale)!
     })));
   }
+  if (scopes?.some(scope => !scope.lowQuantity)) throw new Error("Mode settings unavailable");
   const sellingAmount = calculateEstimateSellingAmountPaise(scopes, units, scale);
   if (sellingAmount === null) throw new Error("Mode settings unavailable");
   return sellingAmount;

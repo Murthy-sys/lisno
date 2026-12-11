@@ -1,3 +1,10 @@
+import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
+import { AiEstimatorKnowledgeSpecificationMasterModel } from "../src/models/AiEstimatorKnowledgeSpecificationMaster.js";
+import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
+import { AiEstimatorKnowledgeMaterialNameModel } from "../src/models/AiEstimatorKnowledgeMaterialName.js";
+import { MaterialConfigurationAttachmentModel } from "../src/models/MaterialConfigurationAttachment.js";
+import { MaterialWorkbookImportModel } from "../src/models/MaterialWorkbookImport.js";
+import { MaterialVendorPriceModel } from "../src/models/MaterialVendorPrice.js";
 import { ProjectClientInvitationModel, ProjectInitiationReceiptModel } from "../src/models/ProjectClientInvitation.js";
 import { EstimateRequirementModel } from "../src/models/EstimateRequirement.js";
 import { EstimatePreparationSnapshotModel } from "../src/models/EstimatePreparationSnapshot.js";
@@ -461,7 +468,10 @@ describe("production server bootstrap", () => {
     });
     const writeOutput = vi.fn();
     const repositoryFactory = vi.fn(() => repository);
+    const startDashboardHistory = vi.fn(async () => undefined);
     const appFactory = vi.fn(() => ({
+      startDashboardHistory,
+      closeDashboardHistory: async () => { shutdownOrder.push("history"); },
       closeProjectChat: async () => { shutdownOrder.push("chat"); },
       listen: vi.fn((_port: number, callback: () => void) => {
         callback();
@@ -489,9 +499,10 @@ describe("production server bootstrap", () => {
     expect(writeOutput).toHaveBeenCalledWith(
       `Backend ready at http://localhost:${env.PORT}\n`
     );
+    expect(startDashboardHistory).toHaveBeenCalledOnce();
     await runtime.stop();
     expect(disconnect).toHaveBeenCalledOnce();
-    expect(shutdownOrder).toEqual(["chat", "http", "mongo"]);
+    expect(shutdownOrder).toEqual(["history", "chat", "http", "mongo"]);
   });
 
   it("fails before listening when Mongo cannot connect", async () => {
@@ -658,6 +669,9 @@ describe("production server bootstrap", () => {
       events.push("ai-estimator-knowledge-vendor-index");
       return AiEstimatorKnowledgeVendorModel as never;
     });
+    for (const model of [AiEstimatorKnowledgeMaterialSpecificationModel, AiEstimatorKnowledgeSpecificationMasterModel, AiEstimatorKnowledgeMaterialOptionModel, AiEstimatorKnowledgeMaterialNameModel, MaterialConfigurationAttachmentModel, MaterialWorkbookImportModel, MaterialVendorPriceModel]) {
+      vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
+    }
     const vendorOnboardingModels = [VendorKpiAssessmentModel, VendorKpiRequestModel, VendorInductionDraftModel,
       VendorInductionQuestionnaireModel, VendorInductionRequestModel, VendorInductionSubmissionModel, VendorInductionReviewModel];
     for (const model of vendorOnboardingModels) vi.spyOn(model, "init").mockImplementation(async () => {
@@ -750,6 +764,13 @@ describe("production server bootstrap", () => {
       "ai-estimator-knowledge-margin-operation-index",
       "ai-estimator-knowledge-main-line-index",
       "ai-estimator-knowledge-revision-index",
+      "AiEstimatorKnowledgeMaterialSpecification-index",
+      "AiEstimatorKnowledgeSpecificationMaster-index",
+      "AiEstimatorKnowledgeMaterialOption-index",
+      "AiEstimatorKnowledgeMaterialName-index",
+      "MaterialConfigurationAttachment-index",
+      "MaterialWorkbookImport-index",
+      "MaterialVendorPrice-index",
       "ai-estimator-knowledge-section-index",
       "ai-estimator-knowledge-price-version-index",
       "ai-estimator-knowledge-uom-index",

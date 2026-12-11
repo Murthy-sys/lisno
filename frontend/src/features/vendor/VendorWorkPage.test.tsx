@@ -9,7 +9,7 @@ import type { ExecutionCommand, ExecutionWork } from "../execution/executionApi"
 import { VendorWorkPage } from "./VendorWorkPage";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 const authState = vi.hoisted(() => ({ permissions: ["procurement.vendor_work.read","procurement.vendor_work.media.upload"] }));
-vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "vendor-user", role: "vendor" }, status: "authenticated", authorization: { role: "vendor", permissions: authState.permissions } }) }));
+vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "vendor-user", vendorId: "vendor-one", role: "vendor" }, status: "authenticated", authorization: { role: "vendor", permissions: authState.permissions } }) }));
 vi.mock("../execution/ExecutionLiveProvider", () => ({ useExecutionConnection: () => "live" }));
 let work: ExecutionWork;
 beforeEach(() => {
@@ -32,6 +32,7 @@ describe("vendor execution workspace", () => {
   it("puts assigned work first and keeps secondary sections accessible", async () => {
     authState.permissions.push("vendor.payments.read");
     const user = userEvent.setup();
+    server.use(http.get("/api/v1/vendor/payment-requests", () => HttpResponse.json({ data: { summary: { approvedTotalPaise: 0, paidPaise: 0, balancePaise: 0 }, orders: [], requests: [] } })));
     server.use(http.get("/api/v1/vendor/payment-checks", () => HttpResponse.json({ data: { items: [], total: 0, limit: 25, offset: 0 } })));
     renderWithQuery(<MemoryRouter><VendorWorkPage /></MemoryRouter>);
     expect(screen.getByRole("heading", { name: "Execution & Work Summary" })).toBeVisible();

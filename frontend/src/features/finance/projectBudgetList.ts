@@ -23,7 +23,8 @@ export const projectStatusLabels = {
 
 export function projectBudgetFiltersFromSearch(search: URLSearchParams): ProjectBudgetFilters {
   const offset = Number(search.get("offset") ?? 0);
-  const filters: ProjectBudgetFilters = { limit: 10, offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0 };
+  const limit = Number(search.get("limit") ?? 10);
+  const filters: ProjectBudgetFilters = { limit: [10, 25, 50, 100].includes(limit) ? limit : 10, offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0 };
   for (const key of ["search", "projectId", "clientId", "approvedFrom", "approvedTo"] as const) {
     const value = search.get(key)?.trim();
     if (value) filters[key] = value;
@@ -38,6 +39,11 @@ export function projectBudgetFiltersFromSearch(search: URLSearchParams): Project
   if (budgetStatus && Object.hasOwn(budgetStatusLabels, budgetStatus)) filters.budgetStatus = budgetStatus as ProjectBudgetFilters["budgetStatus"];
   if (financeStage && Object.hasOwn(financeStageLabels, financeStage)) filters.financeStage = financeStage as ProjectBudgetFilters["financeStage"];
   if (projectStatus && Object.hasOwn(projectStatusLabels, projectStatus)) filters.projectStatus = projectStatus as ProjectBudgetFilters["projectStatus"];
+  const sortBy = search.get("sortBy");
+  if (sortBy === "project" || sortBy === "client") {
+    filters.sortBy = sortBy;
+    filters.sortDirection = search.get("sortDirection") === "desc" ? "desc" : "asc";
+  }
   return filters;
 }
 

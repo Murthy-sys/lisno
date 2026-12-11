@@ -1,3 +1,4 @@
+import { useMilestoneFeedback } from "../../components/feedback/FeedbackProvider";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 
@@ -164,6 +165,8 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   action: DesignWorkflowAction; workflow: DesignWorkflowView; stage: DesignWorkflowStage; onClose: () => void; onSaved: (version: number, zeroValueResolution?: boolean) => void; autoFocus?: boolean; documentReady: boolean; presentation: "full" | "client" | "designer";
 }) {
   const id = useId();
+  const celebrate = useMilestoneFeedback();
+  const [refreshWarning, setRefreshWarning] = useState("");
   const refresh = useRefreshDesignWorkflow();
   const isScope = action.id === "furniture_scope";
   const isDimensionEntry = isScope || action.id === "furniture_upload";
@@ -231,7 +234,16 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
       projectId: workflow.projectId, stageId: stage.id, expectedVersion: version,
       action: action.id, data, ...(isInternalKickoff ? {} : { note: note.trim() }), file: submissionFile, mediaFiles, idempotencyKey
     }, setProgress),
-    onSuccess: async (result) => { await refresh(); onSaved(result.version); },
+    onMutate: () => ({ celebrate, action: action.id, eventKey: `${workflow.projectId}:${stage.id}` }),
+    onSuccess: async (result, _, submitted) => {
+      if (submitted?.action === "client_kickoff_complete") submitted.celebrate({ kind: "client_kickoff_completed", eventKey: `${submitted.eventKey}:${result.version}` });
+      try { await refresh(); } catch (error) {
+        if (submitted?.action !== "client_kickoff_complete") throw error;
+        setRefreshWarning("Your action was saved, but project details could not be refreshed. Refresh the page to check them.");
+        return;
+      }
+      onSaved(result.version);
+    },
     onError: async (error) => {
       if (error instanceof ApiError && (error.status === 409 || action.id === "measurement_complete" && [403, 404].includes(error.status))) await refresh();
       if (countUnitsNeeded) await uoms.refetch();
@@ -265,7 +277,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
   const unavailableItems = unavailableRoomIds.length > 0;
   const isMeasurement = action.id === "measurement_complete";
   const measurementAccessDenied = isMeasurement && mutation.error instanceof ApiError && [403, 404].includes(mutation.error.status);
-  const stale = isRetiredDesignWorkflowAction(action.id) || measurementAccessDenied || stage.operational?.version !== version || kickoffEvidenceChanged || dimensionsChanged || requirementsChanged || missingRequirementsReference || estimateItemsChanged || Boolean(blockedReason) || !stage.operational?.availableActions.some((candidate) => candidate.id === action.id);
+  const stale = Boolean(refreshWarning) || isRetiredDesignWorkflowAction(action.id) || measurementAccessDenied || stage.operational?.version !== version || kickoffEvidenceChanged || dimensionsChanged || requirementsChanged || missingRequirementsReference || estimateItemsChanged || Boolean(blockedReason) || !stage.operational?.availableActions.some((candidate) => candidate.id === action.id);
   const needsFile = !isInternalKickoff && !isMeasurement && (action.requiresProof || evidenceActions.has(action.id) || (isScope && dimensionsNeeded));
   const hasEvidence = Boolean(submissionFile || mediaFiles.length);
   // Client decisions stay beside the submitted values and protected documents.
@@ -279,7 +291,7 @@ function StageActionForm({ action, workflow, stage, onClose, onSaved, autoFocus 
     workflow.furnitureRooms?.some((source) => source.id === room.id && Array.isArray(source.estimateItems) && source.estimateItems.length === 0)
   );
   const selectRoom = (roomId: string, checked: boolean) => setRoomIds((current) => checked ? [...current.filter((value) => value !== roomId), roomId] : current.filter((value) => value !== roomId));
-  const staleMessage = measurementAccessDenied ? "Your measurement access changed. Close this form and review the current project team." : blockedReason ?? "The workflow changed while this form was open. Close it and reopen the action to review the latest state.";
+  const staleMessage = refreshWarning || (measurementAccessDenied ? "Your measurement access changed. Close this form and review the current project team." : blockedReason ?? "The workflow changed while this form was open. Close it and reopen the action to review the latest state.");
   const unavailableRoomNames = unavailableRoomIds.map((roomId) => rooms.find((room) => room.id === roomId)?.name ?? roomId);
   const unavailableRoomSummary = unavailableRoomNames.slice(0, 3).join(", ") + (unavailableRoomNames.length > 3 ? ` and ${unavailableRoomNames.length - 3} more` : "");
   const entryBlocker = !isDimensionEntry || mutation.isPending ? undefined

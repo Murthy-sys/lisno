@@ -19,6 +19,7 @@ vi.mock("./ExecutiveDashboardCharts", () => ({
   PeriodActivityComparisonChart: ({ onActivate }: { onActivate: (id: string) => void }) => <><h3>Period activity comparison</h3><button onClick={() => onActivate("design_plans_approved")}>Inspect design approvals</button></>,
   ProjectStatusChart: ({ onActivate }: { onActivate: (id: string) => void }) => <><h3>Projects by current stage</h3><button onClick={() => onActivate("active")}>View active projects</button></>
 }));
+vi.mock("./DashboardDataChart", () => ({ DashboardDataChart: ({ dataset, onActivate }: { dataset: { title: string; rows: { id: string; label: string }[] }; onActivate?: (id: string) => void }) => <><h3>{dataset.title}</h3>{onActivate ? dataset.rows.map((row) => <button key={row.id} onClick={() => onActivate(row.id)}>Inspect {row.label}</button>) : null}</> }));
 vi.mock("./DashboardActivityHeatmap", () => ({ DashboardActivityHeatmap: () => <h3>Project activity heatmap</h3> }));
 
 beforeEach(() => vi.mocked(useAuth).mockReturnValue({ user: { id: "super-admin-one", role: "super_admin" }, authorization: authorizationFor("super_admin", []) } as ReturnType<typeof useAuth>));
@@ -36,12 +37,10 @@ describe("Visual dashboard overview", () => {
     renderOverview();
     const metrics = screen.getByRole("region", { name: "Organization headline metrics" });
     expect(within(metrics).getAllByRole("article")).toHaveLength(5);
-    for (const label of ["Total projects", "Approved net value", "Approved contract value", "Current margin", "Live overdue projects"]) expect(within(metrics).getByText(label)).toBeVisible();
-    expect(metrics).toHaveTextContent("₹1 L");
-    expect(metrics).toHaveTextContent("₹1.18 L");
-    expect(within(metrics).getByRole("link", { name: /Approved net value.*₹1,00,000/ })).toBeVisible();
-    expect(within(metrics).getByRole("link", { name: /Approved contract value.*₹1,18,000/ })).toBeVisible();
-    expect(metrics).toHaveTextContent("72.00%");
+    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) expect(within(metrics).getByText(label)).toBeVisible();
+    expect(within(metrics).getByRole("link", { name: "Total projects: 2. View projects" })).toBeVisible();
+    expect(within(metrics).getByRole("link", { name: "Projects active: 1. View projects" })).toHaveAttribute("href", "/admin/dashboard?tab=projects&periodDays=30&comparison=off&projectStatus=active");
+    expect(within(metrics).getAllByText("History building")).toHaveLength(5);
     for (const name of ["Project activity trend", "Projects by current stage", "Period activity comparison", "Financial overview", "Module approvals", "Workforce summary", "Project activity heatmap", "Priority projects", "Operational actions"]) expect(screen.getByRole("heading", { name })).toBeVisible();
     expect(screen.queryByText("More portfolio context")).not.toBeInTheDocument();
     expect(screen.queryByText(/Procurement progress|Execution progress/)).not.toBeInTheDocument();
@@ -68,9 +67,9 @@ describe("Visual dashboard overview", () => {
     const onOpenDetail = vi.fn();
     renderOverview({ onOpenDetail });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "View active projects" }));
+    await user.click(screen.getByRole("button", { name: "Inspect Active" }));
     expect(onOpenDetail).toHaveBeenLastCalledWith({ tab: "projects", projectStatus: "active" }, "dashboard-lifecycle-active");
-    await user.click(screen.getByRole("button", { name: "Inspect design approvals" }));
+    await user.click(screen.getByRole("button", { name: "Inspect Design plans approved" }));
     expect(onOpenDetail).toHaveBeenLastCalledWith({ tab: "design", moduleStatus: "approved" }, "dashboard-comparison-design_plans_approved");
   });
 
@@ -159,7 +158,8 @@ describe("Visual dashboard overview", () => {
     const data = structuredClone(superAdminDashboardOverviewFixture);
     data.dataQuality = { status: "partial", totalIssueCount: 12, unavailableMetricKeys: ["projects", "clients", "finance", "estimation", "design", "procurement", "execution", "workforce", "governance", "risk", "trends", "comparison"], issues: [] };
     renderOverview({ data });
-    expect(screen.queryByRole("region", { name: "Organization headline metrics" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Organization headline metrics" })).getAllByRole("link")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "Total projects: Not available. View projects" })).toBeVisible();
     for (const name of ["Project activity trend", "Period activity comparison", "Financial overview", "Module approvals", "Workforce summary", "Project activity heatmap", "Operational actions"]) expect(screen.queryByRole("heading", { name })).not.toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Priority projects ordered by risk" })).toBeVisible();
     expect(screen.getByText("North Residence")).toBeVisible();

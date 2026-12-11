@@ -21,10 +21,10 @@ describe("In-house exact component amount", () => {
     expect(pmc.componentPricing).toBeUndefined();
     expect(configuredLineAmountPaise(pmc)).toBe(400);
     expect(configuredComponentPricing(updateConfiguredLinePricing(line, { quantity: 4 }))).toBeNull();
-    expect(configuredLineAmountPaise({ ...line, pricingMode: "sub_vendor", rateInput: "80" })).toBe(16000);
+    expect(configuredLineAmountPaise({ ...line, pricingMode: "sub_vendor", rateSource: "manual", rateInput: "80" })).toBe(16000);
   });
   it("does not activate current components on an approved legacy In-house line", () => {
-    const legacy = { ...componentDraftFixture(), persistedId: "saved-line", pricingBasis: undefined, componentPricing: undefined, rateInput: "300" };
+    const legacy = { ...componentDraftFixture(), persistedId: "saved-line", pricingBasis: undefined, componentPricing: undefined, rateInput: "300", savedStandardAmountPaise: 60000 };
     const catalogue = { ineligibleLineCount: 0, items: [{ id: "basket-source", name: "Joinery", displayOrder: 1, subBaskets: [{ id: "sub-source", basketId: "basket-source", name: "Wardrobe", displayOrder: 1,
       mainLines: [{ id: "line-a", mainLineId: "line-a", basketId: "basket-source", subBasketId: "sub-source", name: "Current line", displayOrder: 1, revisionId: "new-revision", itemVersion: 8, revisionVersion: 5,
         inHouseComponents: legacy.inHouseComponents, uom: { id: "uom-a", name: "sq ft", code: "SQFT", decimalScale: 2 } }] }] }] };

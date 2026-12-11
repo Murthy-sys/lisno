@@ -1,3 +1,4 @@
+import { collectMongoHeadlineObservation, listMongoHeadlineObservations } from "./dashboard-headline-history.js";
 import { handoffTaskState, type SalesDesignHandoff } from "../domain/sales-design-handoff.js";
 import { hasSubmittedFinalRenders, originalRenderPdfAttachment, submittedRenderScope } from "../contracts/design-layout-requirements.js";
 import { FURNITURE_VISIT_FEE_LINE_ID, FURNITURE_VISIT_FEE_PAISE } from "../contracts/furniture-visit-fee.js";
@@ -1730,6 +1731,8 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       return document ? mapUser(document) : null;
     },
 
+    collectDashboardHeadlineObservation: collectMongoHeadlineObservation,
+    listDashboardHeadlineObservations: listMongoHeadlineObservations,
     async readSuperAdminDashboardOverview(input) {
       return mongoSuperAdminDashboardOverview(input);
     },
@@ -4509,6 +4512,7 @@ function mapProjectAccessGrant(document: PlainDocument): ProjectAccessGrantRecor
 
 function mapProject(document: PlainDocument): ProjectRecord {
   return {
+    ...(document.executionTiming ? { executionTiming: document.executionTiming } : {}),
     id: idOf(document),
     ...([2, 3].includes(document.estimationWorkflowVersion) ? {
       estimationWorkflowVersion: document.estimationWorkflowVersion as 2 | 3,

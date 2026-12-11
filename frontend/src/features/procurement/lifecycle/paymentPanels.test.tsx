@@ -14,6 +14,7 @@ import type { LifecycleAudience, PaymentOrder, PaymentTransactionHistory } from 
 
 function mount(order: PaymentOrder, audience: LifecycleAudience = "procurement", path = "/?tab=payments", loader?: (url: URL) => PaymentOrder | null) {
   const base = audience === "procurement" ? "/api/v1/procurement/projects/project-a/lifecycle" : `/api/v1/${audience}/projects/project-a/procurement-lifecycle`;
+  server.use(http.get(`/api/v1/${audience}/projects/project-a/vendor-payment-requests`, () => HttpResponse.json({ data: { items: [] } })));
   server.use(http.get(`${base}/payments`, ({ request }) => { const current = loader ? loader(new URL(request.url)) : order; return HttpResponse.json({ data: current ? paymentPageFixture(current) : { ...paymentPageFixture(order), items: [] } }); }), http.get(`${base}/payments/history`, () => HttpResponse.json({ data: { projectId: "project-a", items: [], total: 0, limit: 20, offset: 0 } })));
   renderWithQuery(<MemoryRouter initialEntries={[path]}><PaymentsPanel projectId="project-a" actorId="buyer-a" audience={audience} /></MemoryRouter>);
   return base;
@@ -160,6 +161,26 @@ describe("Vendor payment workspace", () => {
     expect(screen.getByText("Original statement reconciliation")).toBeVisible();
     expect(screen.getByText("Corrects a previous opening balance.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Record payment" })).not.toBeInTheDocument();
+  });
+
+  it("preserves the vendor request association when replacing a reversed Finance payment", async () => {
+    const order = paymentOrderFixture(["record"]); const base = mount(order, "finance");
+    const commands: Record<string, unknown>[] = [];
+    server.use(http.get(`${base}/payments/history`, () => HttpResponse.json({ data: { items: [{ id: "payment-old", orderId: order.id, vendorId: order.vendorId,
+      vendorPaymentRequestId: "vendor-request-old", kind: "payment", amountPaise: 1000, allocations: [{ milestoneId: "advance", amountPaise: 1000 }], paidAt: "2026-11-20T06:00:00Z", recordedAt: "2026-11-20T06:00:00Z", actorId: "finance-a", actorName: "Finance reviewer",
+      method: "bank_transfer", reference: "Reversed original", note: null, evidenceIds: [], relatedTransactionId: null, reversed: true }], total: 1, limit: 20, offset: 0 } })),
+      http.post(`${base}/payments`, async ({ request }) => { commands.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ data: order }); }));
+    vi.spyOn(apiClient, "postMultipartWithProgress").mockImplementation(async (_path, data) => ({ items: [{ id: "replacement-evidence", entityId: data.get("entityId"), purpose: "payment", name: "replacement.pdf", mimeType: "application/pdf", kind: "document" }] }) as never);
+    await userEvent.click(await screen.findByRole("button", { name: "Record replacement payment" }));
+    const editor = within(screen.getByRole("region", { name: "Record payment" }));
+    await userEvent.type(editor.getByLabelText("Payment amount in rupees"), "10");
+    await userEvent.type(editor.getByLabelText("Advance allocation in rupees"), "10");
+    await userEvent.type(editor.getByLabelText("Transaction reference"), "REPLACEMENT-001");
+    await userEvent.upload(editor.getByLabelText("Evidence files"), new File(["proof"], "replacement.pdf", { type: "application/pdf" }));
+    await waitFor(() => expect(editor.getByText("replacement.pdf")).toBeVisible());
+    await userEvent.click(editor.getByRole("button", { name: "Record payment" }));
+    await waitFor(() => expect(commands).toHaveLength(1));
+    expect(commands[0]).toMatchObject({ replacesTransactionId: "payment-old", vendorPaymentRequestId: "vendor-request-old", amountPaise: 1000 });
   });
 
   it("keeps opening corrections and linked replacements out of Procurement controls", async () => {

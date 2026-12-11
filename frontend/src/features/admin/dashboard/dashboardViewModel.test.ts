@@ -4,6 +4,15 @@ import { DASHBOARD_TABS } from "./superAdminDashboardApi";
 import { dashboardDetailHref, getAvailableDashboardMetrics, getDashboardMetrics, metricsTable } from "./dashboardViewModel";
 
 describe("dashboard presentation sources", () => {
+  it("exports current project status counts alongside the existing finance summary", () => {
+    const rows = metricsTable("overview", fixture).rows;
+    expect(rows).toEqual(expect.arrayContaining([
+      ["Projects completed", fixture.projects.completed, "Current portfolio"],
+      ["Projects active", fixture.projects.active, "Current portfolio"],
+      ["Projects on hold", fixture.projects.onHold, "Current portfolio"]
+    ]));
+    expect(rows.some((row) => row[0] === "Approved net value")).toBe(true);
+  });
   it("builds supported detail URLs with period and comparison preserved", () => {
     expect(dashboardDetailHref({ tab: "projects", projectStatus: "active" }, 90, false)).toBe("/admin/dashboard?tab=projects&periodDays=90&comparison=off&projectStatus=active");
     expect(dashboardDetailHref({ tab: "workforce", role: "worker_electrician" }, 7)).toContain("role=worker_electrician");

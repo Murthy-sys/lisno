@@ -27,3 +27,84 @@
   .client-payment-panel .pmc-payments__request > summary { grid-template-columns: 12px minmax(0, 1fr); }
   .client-payment-panel .pmc-payments__request > summary > span { grid-column: 2; }
 }
+
+/* Compact nested disclosures share the Execution phase's header language. */
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-panels { gap: 8px; margin-block: 0; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) {
+  min-width: 0;
+  border: 1px solid var(--phase-line, var(--color-border));
+  border-color: var(--phase-line, var(--color-border)) !important;
+  border-radius: var(--radius-card);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.4;
+}
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary {
+  position: relative;
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 8px 36px 8px 10px;
+  padding-inline-start: 10px !important;
+  list-style: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: calc(var(--radius-card) - 1px);
+  background: color-mix(in srgb, var(--phase-accent, var(--color-success-strong)) 4%, var(--color-surface-subtle));
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary::-webkit-details-marker { display: none; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary::marker { content: ""; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: auto;
+  inset-inline-end: 13px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  border: 0;
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
+  transform: translateY(-70%) rotate(45deg);
+}
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request)[open] > summary { border-bottom: 1px solid var(--phase-line, var(--color-border)); border-end-start-radius: 0; border-end-end-radius: 0; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request)[open] > summary::before { transform: translateY(-25%) rotate(225deg); }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary:focus-visible { outline: 2px solid var(--phase-accent, var(--color-success-strong)); outline-offset: -3px; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure__body, .client-payment-panel__body, .pmc-payments__request-body) { min-width: 0; padding: 8px 10px; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-execution-progress > section { display: grid; gap: 8px; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-execution-progress > section > p { margin: 0; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-panel__body > .payment-section-head { gap: 8px; margin-bottom: 8px; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-panel__body > .payment-section-head > p { font-size: 12px; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] details.client-execution-disclosure.client-execution-disclosure--secondary { border: 0; border-top: 1px solid var(--phase-line, var(--color-border)); border-radius: 0; padding-top: 0; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] details.client-execution-disclosure.client-execution-disclosure--secondary > summary { min-height: 32px; font-size: 12px; background: transparent; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] details.client-execution-disclosure.client-execution-disclosure--secondary[open] > summary { border-bottom: 0; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-main-line { margin-top: 8px; }
+@media (max-width: 640px) {
+  :is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary > strong { flex-basis: 100%; }
+  :is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-panel .pmc-payments__request > summary > span { grid-column: auto; }
+}
+@media (pointer: coarse) {
+  :is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] :is(.client-execution-disclosure, .client-payment-panel details.pmc-payments__request) > summary { min-height: 44px; min-block-size: 44px; }
+}
+
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-execution-disclosure[hidden] { display: none !important; }
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-execution-progress > summary > h3 { margin: 0; font: inherit; }
+
+:is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] .client-payment-panel :is(.button--download, .button--download:hover, .button--download:focus, .button--download:active) { box-shadow: none; transform: none; transition: none; }
+@media (pointer: coarse) {
+  :is(.client-project-phase, .client-project-phase--pending)[data-phase="execution"] details.client-execution-disclosure.client-execution-disclosure--secondary > summary { min-height: 44px; min-block-size: 44px; }
+}
+
+.client-payment-order > .client-payment-order__totals { margin-block: 8px !important; padding-block: 8px; gap: 8px 16px; }
+.client-payment-order__totals dd { font-size: 1rem; }
+.client-payment-order__pending { margin-block: 6px; font-size: .8125rem; }

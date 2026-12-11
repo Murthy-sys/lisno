@@ -99,8 +99,9 @@ function ProjectContent() {
     {versions.length ? <ApprovedDocuments key={`documents-${projectId}`} versions={versions} /> : null}
     </ClientProjectPhasePanel>
     <ClientProjectPhasePanel key={`execution-phase-${projectId}`} title="Execution" enabled={initialApproved} revealKey={["#pmc-payments", "#pmc-awards"].includes(location.hash) ? location.key : signedOff ? projectId : undefined}>
-      {initialApproved ? <><section aria-labelledby="client-work-progress-title">
-        <h3 id="client-work-progress-title">Work Progress</h3>
+      {initialApproved ? <><details className="client-execution-disclosure client-execution-progress" open>
+        <summary><h3 id="client-work-progress-title">Work progress</h3></summary>
+        <section aria-labelledby="client-work-progress-title" className="client-execution-disclosure__body">
         {handoff?.executionAvailable ? <>
         <p>{Number.isFinite(project.progress) && project.progress >= 0 && project.progress <= 100
           ? `${project.progress}% complete` : "Execution released"}</p>
@@ -110,7 +111,8 @@ function ProjectContent() {
           : designSignoff.data?.state === "awaiting_designer_signoff" ? "Awaiting Designer signoff."
           : signedOff ? "Awaiting release for execution."
           : "Work progress will appear here once the project is released for execution."}</p>}
-      </section>
+        </section>
+      </details>
       <ClientPaymentPanels projectId={projectId} showLisno={Boolean(sharedEstimation || signedOff || handoff?.executionAvailable)} />
       </> : null}
     </ClientProjectPhasePanel>

@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
 import { VendorPaymentChecks } from "./VendorPaymentChecks";
+import { vendorPaymentWorkspaceFixture } from "./vendorPaymentRequestFixtures";
 import type { VendorPaymentCheck } from "./vendorPaymentChecksApi";
 const auth = vi.hoisted(() => ({ id: "actor", vendorId: "vendor-one", permissions: ["vendor.payments.read", "vendor.payments.acknowledge", "pmc.payments.acknowledge"] }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: auth.id, vendorId: auth.vendorId, role: "vendor" }, authorization: { role: "vendor", permissions: auth.permissions } }) }));
@@ -14,6 +15,7 @@ let queries: URL[];
 beforeEach(() => {
   auth.id = "actor"; auth.vendorId = "vendor-one"; auth.permissions = ["vendor.payments.read", "vendor.payments.acknowledge", "pmc.payments.acknowledge"];
   rows = [structuredClone(base)]; queries = [];
+  server.use(http.get("/api/v1/vendor/payment-requests", () => HttpResponse.json({ data: { summary: { approvedTotalPaise: 0, paidPaise: 0, balancePaise: 0 }, orders: [], requests: [] } })));
   server.use(http.get("/api/v1/vendor/payment-checks", ({ request }) => { const url = new URL(request.url); queries.push(url); const status = url.searchParams.get("status"); const items = rows.filter(row => status === "all" || row.status === status); return HttpResponse.json({ data: { items, total: items.length, limit: 20, offset: 0 } }); }));
 });
 it("renders actual mixed payer amounts and requires explicit confirmation before acknowledging Lisno payment", async () => {
@@ -119,7 +121,7 @@ it("shows complete server summaries independently of the visible page and filter
   }));
   const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
   await screen.findByText("Oak home");
-  const summary = within(screen.getByText("Total Amount").closest("dl")!);
+  const summary = within(screen.getByText("Receipt total").closest("dl")!);
   expect(summary.getByText("₹98,765.43")).toBeVisible();
   expect(summary.getByText("25")).toBeVisible(); expect(summary.getByText("16")).toBeVisible();
   expect(screen.getByText("Page 1 of 3")).toBeVisible();
@@ -218,4 +220,33 @@ it("returns to the last valid page when acknowledgement removes its final pendin
   expect(screen.getByText("Page 1 of 1")).toBeVisible();
   expect(queries.at(-1)?.searchParams.get("offset")).toBe("0");
   expect(screen.getByRole("button", { name: "Next payments" })).toBeDisabled();
+});
+
+
+it("keeps cumulative awarded totals separate from receipt summaries when filtering or searching", async () => {
+  const workspace = vendorPaymentWorkspaceFixture();
+  workspace.orders[0] = { ...workspace.orders[0]!, vendorId: "vendor-one", projectName: "Award project one" };
+  workspace.orders.push({ ...structuredClone(workspace.orders[0]!), projectId: "project-other", projectName: "Award project two", orderId: "order-other", orderNumber: "WO-OTHER", approvedTotalPaise: 250000, paidPaise: 20000, balancePaise: 230000, issuedLines: [], scopes: [] });
+  workspace.summary = { incompleteOrderCount: 0, approvedTotalPaise: 1000000, paidPaise: 30000, balancePaise: 970000 };
+  let awardReads = 0;
+  server.use(http.get("/api/v1/vendor/payment-requests", () => { awardReads++; return HttpResponse.json({ data: workspace }); }),
+    http.get("/api/v1/vendor/payment-checks", ({ request }) => {
+      const url = new URL(request.url); queries.push(url);
+      return HttpResponse.json({ data: { items: url.searchParams.get("search") ? [] : [base], total: url.searchParams.get("search") ? 0 : 1, limit: 20, offset: 0, summary: { totalAmountPaise: 123456, acknowledged: 0, pending: 1 } } });
+    }));
+  const user = userEvent.setup(); renderWithQuery(<VendorPaymentChecks />);
+  await screen.findByText("Award project one"); await screen.findByText("Oak home");
+  const totals = screen.getByLabelText("Awarded payment summary");
+  const receiptTotals = screen.getByLabelText("Payment summary");
+  const assertSummaries = () => {
+    expect(totals).toHaveTextContent("₹10,000.00"); expect(totals).toHaveTextContent("₹300.00"); expect(totals).toHaveTextContent("₹9,700.00");
+    expect(receiptTotals).toHaveTextContent("₹1,234.56"); expect(totals).not.toHaveTextContent("₹1,234.56");
+  };
+  assertSummaries();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "pending");
+  await waitFor(() => expect(queries.at(-1)?.searchParams.get("status")).toBe("pending"));
+  assertSummaries();
+  await user.type(screen.getByRole("searchbox", { name: "Search payments" }), "unmatched");
+  expect(await screen.findByText("No payments match your search.")).toBeVisible();
+  assertSummaries(); expect(awardReads).toBe(1);
 });

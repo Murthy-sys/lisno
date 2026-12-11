@@ -7,7 +7,7 @@ import type { CustomCostingProjectDuration } from "../contracts/estimate-custom-
 import { isCustomCostLine } from "./estimate-custom-costing.js";
 import { readEstimatePmcPaymentSplit } from "./estimate-pmc-payment-split.js";
 
-interface DurationLine {
+export interface DurationLine {
   included?: unknown;
   source?: unknown;
   itemType?: unknown;
@@ -31,11 +31,11 @@ function projectValueBand(valuePaise: bigint): WorkflowTimelineBandId {
   return "20_to_25_lakh";
 }
 
-export function calculateDesignerCostingDuration(
+export function calculateWorkflowCostingDuration(
   estimate: { lineItems?: readonly DurationLine[] | null },
   configuration: WorkflowTimelineConfiguration,
-  options: { capCustomPercentage?: boolean } = {}
-): CustomCostingProjectDuration {
+  options: { capCustomPercentage?: boolean; phase?: "design" | "execution" } = {}
+): WorkflowCostingDuration {
   let projectValue = 0n;
   let customValue = 0n;
   let hasCustom = false;
@@ -84,7 +84,24 @@ export function calculateDesignerCostingDuration(
   }
 
   const band = projectValueBand(projectValue);
-  const workdays = configuration.matrices.design.find(row => row.bandId === band)?.workdays[column];
+  const workdays = configuration.matrices[options.phase ?? "design"].find(row => row.bandId === band)?.workdays[column];
   if (typeof workdays !== "number" || !Number.isSafeInteger(workdays) || workdays <= 0) return unavailable;
-  return { status: pendingCustom ? "tentative" : "calculated", workdays };
+  return { status: pendingCustom ? "tentative" : "calculated", workdays, band, column: WORKFLOW_TIMELINE_PERCENTAGES[column]!, projectValuePaise: Number(projectValue), customValuePaise: Number(customValue) };
+}
+
+export interface WorkflowCostingDuration extends CustomCostingProjectDuration {
+  band?: WorkflowTimelineBandId;
+  column?: number;
+  projectValuePaise?: number;
+  customValuePaise?: number;
+}
+
+/** Preserve the established public Design shape and all selection semantics. */
+export function calculateDesignerCostingDuration(
+  estimate: { lineItems?: readonly DurationLine[] | null },
+  configuration: WorkflowTimelineConfiguration,
+  options: { capCustomPercentage?: boolean } = {}
+): CustomCostingProjectDuration {
+  const { status, workdays } = calculateWorkflowCostingDuration(estimate, configuration, options);
+  return { status, workdays };
 }

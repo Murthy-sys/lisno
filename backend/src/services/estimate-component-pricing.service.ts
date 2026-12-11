@@ -7,7 +7,7 @@ import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid, r
 import { KNOWLEDGE_MODE_TIERS, projectKnowledgeModeTierSection, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { readInHouseComponents, selectedInHouseComponents, type KnowledgeInHouseComponent } from "../domain/ai-estimator-knowledge-in-house-components.js";
 import { canonicalizeScaledDecimal } from "../domain/ai-estimator-knowledge-calculation.js";
-import { calculateEstimateSellingAmountPaise } from "../domain/estimate-mode-pricing.js";
+import { calculateEstimateSellingBreakdown, readEstimateLowQuantityPolicy, ESTIMATE_LOW_QUANTITY_FORMULA } from "../domain/estimate-profit.js";
 import { ESTIMATE_DIMENSION_INPUT_UNITS, ESTIMATE_DIMENSION_QUANTITY_UNITS, readEstimateDimensionRule } from "../domain/estimate-dimensions.js";
 import { AiEstimatorKnowledgeSectionModel } from "../models/AiEstimatorKnowledgeSection.js";
 import { ApiError } from "../middleware/errors.js";
@@ -40,14 +40,22 @@ export function calculateEstimateComponentPricing(source: Source, modeTier: Know
   try {
     const canonicalQuantity = canonicalizeScaledDecimal(String(quantity), source.line.uom.decimalScale);
     if (Number(canonicalQuantity) <= 0) throw unavailable();
+    let lowQuantityImpactPaise = 0;
     const components = selected.map(component => {
       const name = names.find(row => row.id === component.id)!;
       if (name.basketId !== component.basketId || name.subBasketId !== component.subBasketId) throw unavailable();
       const quantityValue = Number(canonicalQuantity);
       const quantityScale = source.line.uom.decimalScale;
-      const laborSellingPaise = calculateEstimateSellingAmountPaise([{ baseRatePaise: component.labor!.baseRatePaise, profitBps: component.labor!.startingMarkupBps }], quantityValue, quantityScale);
-      const materialSellingPaise = calculateEstimateSellingAmountPaise([{ baseRatePaise: component.material!.baseRatePaise, profitBps: component.material!.startingMarkupBps }], quantityValue, quantityScale);
-      if (laborSellingPaise === null || materialSellingPaise === null || !Number.isSafeInteger(laborSellingPaise + materialSellingPaise)) throw unavailable();
+      const laborPolicy = readEstimateLowQuantityPolicy(component.labor, quantityScale);
+      const materialPolicy = readEstimateLowQuantityPolicy(component.material, quantityScale);
+      if (!laborPolicy || !materialPolicy) throw unavailable();
+      const labor = calculateEstimateSellingBreakdown([{ baseRatePaise: component.labor!.baseRatePaise, profitBps: component.labor!.startingMarkupBps, lowQuantity: laborPolicy }], quantityValue, quantityScale);
+      const material = calculateEstimateSellingBreakdown([{ baseRatePaise: component.material!.baseRatePaise, profitBps: component.material!.startingMarkupBps, lowQuantity: materialPolicy }], quantityValue, quantityScale);
+      if (!labor || !material || !Number.isSafeInteger(labor.totalPaise + material.totalPaise)) throw unavailable();
+      const laborSellingPaise = labor.totalPaise;
+      const materialSellingPaise = material.totalPaise;
+      lowQuantityImpactPaise += labor.lowQuantityImpactPaise + material.lowQuantityImpactPaise;
+      if (!Number.isSafeInteger(lowQuantityImpactPaise)) throw unavailable();
       return { id: component.id, basketId: component.basketId, subBasketId: component.subBasketId,
         basketName: name.basketName, subBasketName: name.subBasketName,
         laborSellingPaise, materialSellingPaise, totalPaise: laborSellingPaise + materialSellingPaise };
@@ -57,8 +65,8 @@ export function calculateEstimateComponentPricing(source: Source, modeTier: Know
     const evidence = { formulaVersion: ESTIMATE_COMPONENT_PRICING_BASIS, mainLineId: source.line.mainLineId,
       revisionId: source.line.revisionId, sourceItemVersion: source.line.itemVersion, sourceRevisionVersion: source.line.revisionVersion,
       modeTier, quantity: canonicalQuantity, uom: source.line.uom,
-      selectedComponentIds: selected.map(row => row.id), components, totalPaise: Number(sum) };
-    const inputFingerprint = createHash("sha256").update(JSON.stringify({ ...evidence, configuredBaseProfit: true,
+      selectedComponentIds: selected.map(row => row.id), components, totalPaise: Number(sum), lowQuantityImpactPaise };
+    const inputFingerprint = createHash("sha256").update(JSON.stringify({ ...evidence, configuredBaseProfit: true, lowQuantityFormula: ESTIMATE_LOW_QUANTITY_FORMULA,
       ...(estimatorCatalogueTierPricing(source.line, modeTier)?.inHousePolicy ? { policy: estimatorCatalogueTierPricing(source.line, modeTier)!.inHousePolicy } : {}),
       settings: selected.map(row => ({ id: row.id, labor: row.labor, material: row.material })) })).digest("hex");
     const snapshot = readEstimateComponentPricing({ ...evidence, inputFingerprint });

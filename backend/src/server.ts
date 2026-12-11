@@ -42,6 +42,8 @@ import type { FileStorage } from "./storage/storage.js";
 
 type ServerApp = {
   startNotificationDelivery?: () => void;
+  startDashboardHistory?: () => Promise<void>;
+  closeDashboardHistory?: () => Promise<void>;
   startExecutionDelivery?: () => void;
   closeExecutionDelivery?: () => Promise<void>;
   closeProjectChat?: () => Promise<void>;
@@ -237,6 +239,7 @@ export async function startServer(
     server = await listen(app, env.PORT, dependencies.bindHost);
     app.startNotificationDelivery?.();
     app.startExecutionDelivery?.();
+    await app.startDashboardHistory?.();
     receiptMaintenance = startReceiptMaintenanceScheduler(
       storage,
       dependencies,
@@ -246,6 +249,7 @@ export async function startServer(
       `Backend ready at http://${dependencies.bindHost ?? "localhost"}:${env.PORT}\n`
     );
   } catch (error) {
+    if (app?.closeDashboardHistory) await app.closeDashboardHistory();
     await app?.closeExecutionDelivery?.();
     await app?.closeProjectChat?.();
     await receiptMaintenance?.stop();
@@ -260,6 +264,7 @@ export async function startServer(
   const stop = () => {
     stopping ??= (async () => {
       const maintenanceStop = receiptMaintenance?.stop();
+      if (app?.closeDashboardHistory) await app.closeDashboardHistory();
       await app?.closeExecutionDelivery?.();
       await app?.closeProjectChat?.();
       await close(runningServer);

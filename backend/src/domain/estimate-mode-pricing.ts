@@ -1,4 +1,4 @@
-import { calculateEstimateSellingAmountPaise, type EstimateProfitPricing, type EstimateProfitScope } from "./estimate-profit.js";
+import { calculateEstimateSellingAmountPaise, calculateEstimateStandardSellingAmountPaise, readEstimateLowQuantityPolicy, type EstimateProfitPricing, type EstimateProfitScope } from "./estimate-profit.js";
 import { calculateEstimatePmcPayable, readEstimatePmcPricing, type EstimatePmcPricing } from "./estimate-pmc-payable.js";
 import { isKnowledgeModeTier } from "./ai-estimator-knowledge-mode-tiers.js";
 import { hasInHouseComponents, selectedInHouseComponents, selectedInHouseBaseRate, type InHouseComponentRate } from "./ai-estimator-knowledge-in-house-components.js";
@@ -33,34 +33,35 @@ export function estimateModeBaseRatesPaise(payload: unknown): EstimateModeBaseRa
   return { pmc: base(scopes?.pmc), sub_vendor: base(scopes?.sub_vendor), in_house: hasInHouseComponents(payload) ? null : inHouse };
 }
 
-export function readEstimateProfitPricing(payload: unknown): EstimateProfitPricing {
+export function readEstimateProfitPricing(payload: unknown, quantityScale?: number): EstimateProfitPricing {
   const settings = object(payload);
   const scopes = object(settings?.modeCalculations);
-  const profitScope = (baseRatePaise: unknown, profitBps: unknown, limit: number): EstimateProfitScope | undefined => {
+  const profitScope = (baseRatePaise: unknown, profitBps: unknown, limit: number, settings: unknown): EstimateProfitScope | undefined => {
     if (typeof baseRatePaise !== "number" || !Number.isSafeInteger(baseRatePaise) || baseRatePaise < 0 ||
       typeof profitBps !== "number" || !Number.isSafeInteger(profitBps) || profitBps < 0 || profitBps > limit) return undefined;
-    return { baseRatePaise, profitBps };
+    const lowQuantity = readEstimateLowQuantityPolicy(settings, quantityScale);
+    return lowQuantity ? { baseRatePaise, profitBps, lowQuantity } : undefined;
   };
-  const subVendor = profitScope(object(scopes?.sub_vendor)?.baseRatePaise, settings?.subVendorMarginBps, 9_500);
-  const pricing: EstimateProfitPricing = subVendor ? { sub_vendor: [subVendor] } : {};
+  const subVendor = profitScope(object(scopes?.sub_vendor)?.baseRatePaise, settings?.subVendorMarginBps, 9_500, scopes?.sub_vendor);
+  const pricing: EstimateProfitPricing = { sub_vendor: subVendor ? [subVendor] : [] };
   if (!scopes || hasInHouseComponents(payload)) return pricing;
   const inHouseKeys = Object.hasOwn(scopes, "in_house_labor") || Object.hasOwn(scopes, "in_house_material")
     ? ["in_house_labor", "in_house_material"] : ["in_house"];
   const inHouse = inHouseKeys.map(key => {
     const cost = object(scopes[key]);
-    return profitScope(cost?.baseRatePaise, cost?.startingMarkupBps, 9_999);
+    return profitScope(cost?.baseRatePaise, cost?.startingMarkupBps, 9_999, cost);
   });
-  if (inHouse.every(scope => scope !== undefined)) pricing.in_house = inHouse;
+  pricing.in_house = inHouse.every(scope => scope !== undefined) ? inHouse : [];
   return pricing;
 }
 
 /** PMC publishes the vendor base. Other modes expose the unit selling price before GST. */
-export function estimateModeSellingRatesPaise(payload: unknown, pmcPricing: EstimatePmcPricing | null | undefined = readEstimatePmcPricing(payload, 3)): EstimateModeBaseRatesPaise {
-  const pricing = readEstimateProfitPricing(payload);
+export function estimateModeSellingRatesPaise(payload: unknown, pmcPricing: EstimatePmcPricing | null | undefined = readEstimatePmcPricing(payload, 3), quantityScale?: number): EstimateModeBaseRatesPaise {
+  const pricing = readEstimateProfitPricing(payload, quantityScale);
   return {
     pmc: pmcPricing?.baseRatePaise ?? null,
-    sub_vendor: calculateEstimateSellingAmountPaise(pricing.sub_vendor, 1, 0),
-    in_house: calculateEstimateSellingAmountPaise(pricing.in_house, 1, 0)
+    sub_vendor: calculateEstimateStandardSellingAmountPaise(pricing.sub_vendor, 1, 0),
+    in_house: calculateEstimateStandardSellingAmountPaise(pricing.in_house, 1, 0)
   };
 }
 

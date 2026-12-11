@@ -1082,3 +1082,9 @@
     inline-size: 100%;
   }
 }
+
+@media screen {
+  .ui-app-shell[data-role] .knowledge-page :is(.knowledge-section-heading, .knowledge-repeater__header, .knowledge-budget-alterations__heading, .knowledge-basket-quality__intro, .knowledge-mode-calculation__header) :is(h2, h3) {
+    font-size: var(--text-lg);
+  }
+}

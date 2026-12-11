@@ -124,12 +124,23 @@ function summaryRow(label: string) {
 
 async function expectBlockedFinance() {
   expect(await screen.findByText(/These financial details do not match/)).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Budget Overview" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Budget Allocation" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Refresh financial details" })).toBeEnabled();
 }
 
 describe("Project budget overview", () => {
+  it("presents five authoritative metrics and a single allocation cylinder without adding overhead twice", () => {
+    const { container } = render(<ProjectBudgetOverview bucket={bucket} />);
+    const totals = container.querySelector('.project-budget-metrics')!;
+    expect(totals.children).toHaveLength(5);
+    expect(totals).toHaveTextContent("₹25,00,000.00");
+    expect(totals).toHaveTextContent("₹18,00,000.00");
+    expect(totals).toHaveTextContent("₹2,00,000.00");
+    expect(container.querySelectorAll('.budget-allocation__cylinder svg')).toHaveLength(1);
+    expect(screen.getByText(/Overheads are included in expenses, not added again/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Budget Allocation" })).toBeInTheDocument();
+  });
   it("reconciles a 25 lakh budget, reserved margin, overhead-inclusive spending and 90% usable consumption", () => {
     render(<ProjectBudgetOverview bucket={bucket} />);
     expect(summaryRow("Total project budget")).toHaveTextContent(formatPaise(250_000_000));
@@ -139,11 +150,11 @@ describe("Project budget overview", () => {
     expect(summaryRow("Overheads")).toHaveTextContent(`${formatPaise(20_000_000)}8% of total budget`);
     expect(summaryRow("Remaining usable budget")).toHaveTextContent(`${formatPaise(20_000_000)}10% of usable budget`);
     const metrics = screen.getByRole("list", { name: "Budget buckets" });
-    expect(within(metrics).getByText("Total Budget")).toBeInTheDocument();
-    expect(within(metrics).getByText("Budget After Margin")).toBeInTheDocument();
+    expect(within(metrics).queryByText("Total Budget")).not.toBeInTheDocument();
+    expect(within(metrics).getByText("Usable budget")).toBeInTheDocument();
     expect(within(metrics).getByText("Expenses")).toBeInTheDocument();
     expect(within(metrics).getByText("Overheads")).toBeInTheDocument();
-    expect(within(metrics).getByText("Reserved Profit (20%)")).toBeInTheDocument();
+    expect(within(metrics).getByText("Reserved margin")).toBeInTheDocument();
     expect(metrics).toHaveTextContent("72% of total budget");
     expect(metrics).toHaveTextContent("₹5,00,000.00");
     expect(metrics).not.toHaveTextContent("₹7,00,000.00");
@@ -185,7 +196,7 @@ describe("Project budget overview", () => {
     expect(second[3].fill).toBe(0);
     render(<ProjectBudgetOverview bucket={{ ...small, remainingBudgetPaise: small.costBudgetPaise }} />);
     const metrics = screen.getByRole("list", { name: "Budget buckets" });
-    expect(metrics).toHaveTextContent("₹16,675.01");
+    expect(screen.getByText("₹16,675.01", { selector: ".budget-allocation__cylinder > strong" })).toBeInTheDocument();
     expect(metrics).toHaveTextContent("₹13,340.01");
     expect(metrics).toHaveTextContent("₹3,335.00");
   });
@@ -231,7 +242,7 @@ describe("Project budget overview", () => {
 describe("Project budget sections", () => {
   it("deducts the approved vendor commitment from the usable budget before an expense is recorded", async () => {
     renderPanel(committedBucket, []);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(summaryRow("Budget used")).toHaveTextContent("₹50.00");
     expect(summaryRow("Remaining usable budget")).toHaveTextContent("₹22.00");
     expect(summaryRow("Recorded expenses")).toHaveTextContent("₹0.00");
@@ -244,7 +255,7 @@ describe("Project budget sections", () => {
     renderPanel({ ...committedBucket, procurementCostPaise: 3_000, directSpendPaise: 3_000,
       recordedCostPaise: 3_000, remainingBudgetPaise: 4_200, currentProfitPaise: 6_000,
       currentMarginBps: 6_667, commitmentBudget: { ...committedBucket.commitmentBudget!, outstandingVendorCommitmentPaise: 2_000 } }, []);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(summaryRow("Budget used")).toHaveTextContent("₹50.00");
     expect(summaryRow("Recorded expenses")).toHaveTextContent("₹30.00");
     expect(summaryRow("Outstanding vendor commitments")).toHaveTextContent("₹20.00");
@@ -256,7 +267,7 @@ describe("Project budget sections", () => {
     renderPanel({ ...committedBucket, commitmentBudget: { ...committedBucket.commitmentBudget!,
       approvedVendorNetPaise: 9_000, outstandingVendorCommitmentPaise: 9_000, budgetUsedPaise: 9_000,
       availableBudgetPaise: -1_800, utilizationBps: 12_500, budgetStatus: "over_budget", overBudget: true } }, []);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(summaryRow("Usable budget")).toHaveTextContent("₹72.00");
     expect(summaryRow("Remaining usable budget")).toHaveTextContent("-₹18.00");
     expect(screen.getByText("₹18.00 over usable budget.")).toBeInTheDocument();
@@ -271,12 +282,12 @@ describe("Project budget sections", () => {
       utilizationBps: null, budgetStatus: null, overBudget: null }]
   ])("shows unavailable combined values for a %s projection while retaining recorded finance", async (_label, projection) => {
     renderPanel({ ...committedBucket, commitmentBudget: projection } as ProjectFinanceBucket, []);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     const expenses = screen.getByRole("listitem", { name: "Expenses" });
     expect(expenses).toHaveTextContent("UnavailablePercentage unavailable");
     expect(expenses).not.toHaveTextContent("₹0.00");
     expect(expenses).not.toHaveTextContent("0% of total budget");
-    expect(screen.getAllByRole("listitem", { name: /Total Budget|Budget After Margin|Expenses|Overheads|Reserved Profit/ })).toHaveLength(5);
+    expect(screen.getAllByRole("listitem", { name: /Usable budget|Expenses|Overheads|Reserved margin/ })).toHaveLength(4);
     expect(summaryRow("Remaining usable budget")).toHaveTextContent("Unavailable");
     expect(summaryRow("Recorded expenses")).toHaveTextContent("₹0.00");
     expect(summaryRow("Total project budget")).toHaveTextContent("₹90.00");
@@ -291,13 +302,13 @@ describe("Project budget sections", () => {
     const recorded = await screen.findByRole("list", { name: "Cost budget breakdown" });
     expect(within(recorded).getByText("Recorded expenses").closest("li")).toHaveTextContent("₹0.00");
     expect(screen.getByText("left to spend").closest("figcaption")).toHaveTextContent("₹72.00");
-    expect(screen.queryByRole("heading", { name: "Budget Overview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Budget Allocation" })).not.toBeInTheDocument();
     expect(screen.queryByText("₹50.00")).not.toBeInTheDocument();
   });
 
   it("renders an approved rounded total without changing the net budget or reserved margin", async () => {
     renderPanel(roundedBucket, []);
-    expect(await screen.findByRole("heading", { name: "Budget Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Budget Allocation" })).toBeInTheDocument();
     expect(summaryRow("Total project budget")).toHaveTextContent("₹121.25");
     expect(summaryRow("Reserved margin (20%)")).toHaveTextContent("₹24.25");
     expect(summaryRow("Usable budget")).toHaveTextContent("₹97.00");
@@ -308,13 +319,13 @@ describe("Project budget sections", () => {
   it("switches sections by keyboard and keeps the existing entry workspace available", async () => {
     const user = userEvent.setup();
     renderPanel();
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     const transactions = screen.getByRole("button", { name: "Transactions" });
     transactions.focus();
     await user.keyboard("{Enter}");
     expect(transactions).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByRole("heading", { name: "Spending and overhead ledger" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Budget Overview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Budget Allocation" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cost Breakdown" }));
     expect(screen.getByRole("region", { name: "Cost Breakdown" })).toHaveTextContent("Budget used₹18,00,000.00");
     await user.click(screen.getByRole("button", { name: "Record project cost" }));
@@ -325,7 +336,7 @@ describe("Project budget sections", () => {
   it("filters overheads by authoritative type and can load more when none occur in the loaded page", async () => {
     const user = userEvent.setup();
     renderPanel(bucket, [entry("direct"), entry("overhead", true)], true);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     await user.click(screen.getByRole("button", { name: "Overheads" }));
     expect(await screen.findByText("No overheads in the loaded entries.")).toBeInTheDocument();
     expect(screen.getByText(/Partial history:/)).toHaveTextContent("1 of 2 ledger entries loaded");
@@ -341,7 +352,7 @@ describe("Project budget sections", () => {
   it("does not expose cost entry or completion actions without permission", async () => {
     session(["finance.bucket.read", "finance.entry.read"]);
     renderPanel();
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
   });
@@ -349,13 +360,13 @@ describe("Project budget sections", () => {
   it("blocks the new visual and financial actions on an unsafe approved bucket", async () => {
     renderPanel({ ...bucket, projectId: "another-project" });
     expect(await screen.findByText(/These financial details do not match/)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Budget Overview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Budget Allocation" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
   });
 
   it("exposes unsafe ledger lineage even from Overview and disables entry actions", async () => {
     renderPanel(bucket, [{ ...entry("wrong"), bucketId: "wrong-baseline" }]);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(await screen.findByText(/The spending ledger contains entries from a different project/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Record project cost" })).not.toBeInTheDocument();
   });
@@ -394,7 +405,7 @@ describe("Approved finance total rounding", () => {
     } }
   ])("accepts $label while preserving approved amounts", async ({ data }) => {
     renderPanel(data, []);
-    await screen.findByRole("heading", { name: "Budget Overview" });
+    await screen.findByRole("heading", { name: "Budget Allocation" });
     expect(summaryRow("Total project budget")).toHaveTextContent(formatPaise(data.approvedSubtotalPaise));
     expect(summaryRow("Reserved margin (20%)")).toHaveTextContent(formatPaise(data.targetProfitPaise));
     expect(summaryRow("Usable budget")).toHaveTextContent(formatPaise(data.costBudgetPaise));

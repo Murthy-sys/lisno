@@ -21,12 +21,13 @@ vi.mock("../admin/dashboard/echarts/DashboardEChart", () => ({
 }));
 
 const project = (number: number, canOpen = true): ProcurementDashboardProject => ({
-  id: `project-${number}`, projectNumber: `PROJECT${number}`, name: `Example project ${number}`, status: "In progress",
+  id: `project-${number}`, projectNumber: `PROJECT${number}`, name: `Example project ${number}`, status: "In progress", stageKey: "procurement_in_progress",
   latestActivityAt: number === 11 ? "2026-12-03T05:30:00.000Z" : null, canOpen
 });
 
 function dashboard(projects: ProcurementDashboardProject[] = []): ProcurementDashboard {
   return {
+    summary: {totalProjects:projects.length, procurementReady:0, purchaseOrders:0, preProcurement:0, completed:0}, stageDistribution: projects.length ? [{stageKey:"procurement_in_progress",label:"In progress",projectIds:projects.map(p=>p.id)}] : [],
     serverNow: "2026-12-04T02:00:00.000Z", timezone: "Asia/Kolkata", projects, needsReviewProjectIds: [],
     weeks: [
       { startsOn: "2026-11-07", endsOn: "2026-11-13", projectIds: [] },
@@ -83,6 +84,7 @@ describe("Procurement projects dashboard", () => {
     const user = userEvent.setup();
     const history = within(await screen.findByRole("region", { name: /Projects handled/ }));
     expect(history.getByText("Chart unavailable.")).toBeVisible();
+    await user.click(history.getByText("Show values"));
     const dates = within(history.getByRole("list", { name: /Projects handled.*data/ }));
     const finalWeek = dates.getByRole("button", { name: /28 Nov.*4 Dec.*2/ });
     finalWeek.focus();
@@ -97,6 +99,7 @@ describe("Procurement projects dashboard", () => {
     await user.click(pipeline.getByRole("button", { name: "Chart detail for Design approval, 1 projects" }));
     expect(pipeline.getByRole("heading", { name: "Design approval" })).toBeVisible();
     expect(pipeline.getByText("Example project 2")).toBeVisible();
+    await user.click(pipeline.getByText("Show values"));
     await user.click(within(pipeline.getByRole("list", { name: "Upcoming projects data" })).getByRole("button", { name: "Initial client payment 0" }));
     expect(pipeline.getByText("No projects in this group.")).toBeVisible();
   });
@@ -108,15 +111,40 @@ describe("Procurement projects dashboard", () => {
     const { rerenderBuyer, queryClient } = mount();
     const user = userEvent.setup();
     const firstPipeline = within(await screen.findByRole("region", { name: "Upcoming projects" }));
+    await user.click(firstPipeline.getByText("Show values"));
     await user.click(within(firstPipeline.getByRole("list", { name: "Upcoming projects data" })).getByRole("button", { name: "Estimation 1" }));
     expect(firstPipeline.getByRole("link", { name: "Example project 1" })).toBeVisible();
     rerenderBuyer("buyer-two");
     expect(screen.queryAllByRole("link", { name: "Example project 1" })).toHaveLength(0);
     expect(await screen.findByRole("link", { name: "Example project 2" })).toBeVisible();
-    expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(8);
+    expect(screen.queryByRole("heading", {name:"Estimation"})).not.toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(2);
     expect(queryClient.getQueryData(["procurement", "dashboard", "buyer-one", "procurement"])).toEqual(first);
     expect(queryClient.getQueryData(["procurement", "dashboard", "buyer-two", "procurement"])).toEqual(dashboard([project(2)]));
+  });
+
+  it("filters and sorts real project rows without changing portfolio summaries", async () => {
+    const first = {...project(1), name:"Zulu", stageKey:"procurement_ready" as const, status:"Procurement ready"};
+    const second = {...project(2, false), name:"Alpha", stageKey:"completed" as const, status:"Completed"};
+    const data = dashboard([first, second]);
+    data.summary = {totalProjects:2,procurementReady:1,purchaseOrders:0,preProcurement:0,completed:1};
+    data.stageDistribution = [{stageKey:"procurement_ready", label:"Procurement ready", projectIds:[first.id]}, {stageKey:"completed", label:"Completed",projectIds:[second.id]}];
+    vi.spyOn(apiClient,"get").mockResolvedValue(data); mount();
+    const user=userEvent.setup();
+    const table=within(await screen.findByRole("region",{name:"Procurement projects table"}));
+    expect(table.getAllByRole("row")[1]).toHaveTextContent("Alpha");
+    await user.click(table.getByRole("button",{name:/Project/}));
+    expect(table.getAllByRole("row")[1]).toHaveTextContent("Zulu");
+    await user.selectOptions(screen.getByRole("combobox",{name:"Filter by stage"}),"completed");
+    expect(table.queryByText("Zulu")).not.toBeInTheDocument();
+    expect(table.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 projects");
+    await user.type(screen.getByRole("searchbox",{name:"Search projects"}),"missing");
+    expect(screen.getByText("No projects match these filters.")).toBeVisible();
+    await user.clear(screen.getByRole("searchbox",{name:"Search projects"}));
+    await user.selectOptions(screen.getByRole("combobox",{name:"Filter by stage"}),"all");
+    await user.type(screen.getByRole("searchbox",{name:"Search projects"}),"PROJECT1");
+    expect(table.getByRole("link",{name:"View Zulu"})).toHaveAttribute("href","/procurement/projects/project-1");
   });
 
   it("skips dashboard reads without permission and suppresses charts on denied responses", async () => {
@@ -138,6 +166,7 @@ describe("Procurement projects dashboard", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry dashboard" }));
     expect(await screen.findByText("No projects in your Procurement workspace yet.")).toBeVisible();
     const pipeline = within(screen.getByRole("region", { name: "Upcoming projects" }));
+    await userEvent.setup().click(pipeline.getByText("Show values"));
     expect(pipeline.getByRole("button", { name: "Estimation 0" })).toBeVisible();
     expect(get).toHaveBeenCalledTimes(2);
   });

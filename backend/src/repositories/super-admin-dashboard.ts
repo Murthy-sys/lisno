@@ -1,3 +1,4 @@
+import { memoryHeadlineCounts, mongoHeadlineCountFields } from "./dashboard-headline-history.js";
 import { effectiveFinanceBaselineExpression, financeRoundOffMatchesExpression, financeTotalsReconcileExpression } from "../domain/project-finance-rounding-expression.js";
 import type {
   DashboardClientMetrics,
@@ -218,18 +219,12 @@ export function memorySuperAdminDashboardOverview(
     observedAt: input.observedAt,
     period: period(input),
     projects: {
-      total: projects.length,
+      ...memoryHeadlineCounts(projects, input.observedAt),
       createdInPeriod: projects.filter((project) => within(project.createdAt, startAt, endAt)).length,
       completedInPeriod: projects.filter((project) =>
         project.status === "completed" && project.actualEndAt !== null && within(project.actualEndAt, startAt, endAt)
       ).length,
       planning: statusCount("planning"),
-      active: statusCount("active"),
-      onHold: statusCount("on_hold"),
-      completed: statusCount("completed"),
-      liveOverdue: projects.filter((project) =>
-        project.status !== "completed" && new Date(project.plannedEndAt) < observedAt
-      ).length,
       completedLate: projects.filter((project) =>
         project.status === "completed" && project.actualEndAt !== null &&
         new Date(project.actualEndAt) > new Date(project.plannedEndAt)
@@ -1567,14 +1562,10 @@ export async function mongoSuperAdminDashboardOverview(input: {
     ProjectModel.aggregate<MongoRow>([{
       $group: {
         _id: null,
-        total: { $sum: 1 },
+        ...mongoHeadlineCountFields(observedAt),
         createdInPeriod: { $sum: { $cond: [{ $and: [{ $gte: ["$createdAt", startAt] }, { $lt: ["$createdAt", endAt] }] }, 1, 0] } },
         completedInPeriod: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "completed"] }, { $gte: ["$actualEndAt", startAt] }, { $lt: ["$actualEndAt", endAt] }] }, 1, 0] } },
         planning: { $sum: { $cond: [{ $eq: ["$status", "planning"] }, 1, 0] } },
-        active: { $sum: { $cond: [{ $eq: ["$status", "active"] }, 1, 0] } },
-        onHold: { $sum: { $cond: [{ $eq: ["$status", "on_hold"] }, 1, 0] } },
-        completed: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] } },
-        liveOverdue: { $sum: { $cond: [{ $and: [{ $ne: ["$status", "completed"] }, { $lt: ["$plannedEndAt", observedAt] }] }, 1, 0] } },
         completedLate: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "completed"] }, { $gt: ["$actualEndAt", "$plannedEndAt"] }] }, 1, 0] } }
       }
     }]).exec(),

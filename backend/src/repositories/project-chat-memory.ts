@@ -1,4 +1,4 @@
-import { canReadPmcPaymentNotification, canReadPmcAwardNotification } from "../domain/pmc-payment-notification-access.js";
+import { canReadPmcPaymentNotification, canReadPmcAwardNotification, canReadVendorPaymentNotification } from "../domain/pmc-payment-notification-access.js";
 import { createMemoryAssistantOperations, createMemoryAssistantState, type MemoryAssistantState } from "./project-assistant-memory.js";
 import type { NotificationRecord } from "./notifications.js";
 import { chatConflict } from "../domain/project-chat.js";
@@ -11,6 +11,7 @@ import { canActOnEstimateRevisionTask } from "../services/estimate-existing-item
 export interface MemoryChatSources {
     pmcAwards?: Array<{id: string; projectId: string}>;
     pmcAwardProposals?: Array<{id: string; awardId: string; approvalRoute: string; clientId: string}>;
+    vendorPaymentRequests?: Array<{id: string; projectId: string; vendorId: string}>;
     pmcPaymentRequests?: Array<{id: string; projectId: string; clientId: string; vendorId: string}>;
     pmcActiveVendorIds?: string[];
     estimates?: ChatEstimateSource[];
@@ -110,7 +111,15 @@ function memoryTransaction(app: AppRepository, state: MemoryChatState, supplemen
             const user = await app.findUserById(actor.id);
             if (!user?.active || user.deletedAt || user.role !== actor.role) return [];
             const ids: string[] = [];
-            for (const alert of state.notifications.filter(row => row.recipientId === actor.id && (row.type === "pmc.payment.updated" || row.type === "pmc.award.updated"))) {
+            for (const alert of state.notifications.filter(row => row.recipientId === actor.id && (row.type === "pmc.payment.updated" || row.type === "pmc.award.updated" || row.type === "vendor.payment.updated"))) {
+                if (alert.type === "vendor.payment.updated") {
+                    const request = supplemental.vendorPaymentRequests?.find(r => r.id === alert.vendorPayment?.requestId) ?? null;
+                    const project = request ? await app.findProjectById(request.projectId) : null;
+                    if (!project) continue;
+                    const tasks = (supplemental.workflowTasks ?? []).filter(r => r.projectId === alert.projectId && r.kind === "finance" && r.assigneeRole === "finance_head" && !r.supersededAt);
+                    if (canReadVendorPaymentNotification({actor: {id: actor.id, role: actor.role, vendorId: user.vendorId}, notification: alert, request, financeOwnerIds: tasks.map(r => String(r.assigneeUserId)), vendorActive: Boolean(user.vendorId && supplemental.pmcActiveVendorIds?.includes(user.vendorId))})) ids.push(alert.id);
+                    continue;
+                }
                 if (alert.type === "pmc.award.updated") {
                     const award = supplemental.pmcAwards?.find(row => row.id === alert.pmcAward?.awardId) ?? null;
                     const proposal = supplemental.pmcAwardProposals?.find(row => row.id === alert.pmcAward?.proposalRevisionId) ?? null;
@@ -133,13 +142,13 @@ function memoryTransaction(app: AppRepository, state: MemoryChatState, supplemen
         async notificationProjectIds(recipientId, estimateRecipientRole, material) {
             return [...new Set(state.notifications.filter(row => row.recipientId === recipientId && (material ? row.type === "material.signoff.updated" : estimateRecipientRole
                 ? row.type === "estimate.change.requested" && row.estimateChangeRecipientRole === estimateRecipientRole
-                : row.type !== "estimate.change.requested" && row.type !== "material.signoff.updated" && row.type !== "pmc.payment.updated" && row.type !== "pmc.award.updated")).map(row => row.projectId))];
+                : row.type !== "estimate.change.requested" && row.type !== "material.signoff.updated" && row.type !== "pmc.payment.updated" && row.type !== "pmc.award.updated" && row.type !== "vendor.payment.updated")).map(row => row.projectId))];
         },
         async notificationPage(recipientId, projectIds, limit, offset, estimateChanges, materialProjectIds, pmcNotificationIds) {
             const rows = state.notifications.filter(row => row.recipientId === recipientId && (row.type === "estimate.change.requested"
                 ? estimateChanges && row.estimateChangeRecipientRole === estimateChanges.recipientRole &&
                     typeof row.estimateChange?.requestId === "string" && estimateChanges.projectIds.includes(row.projectId)
-                : (row.type === "pmc.payment.updated" || row.type === "pmc.award.updated") ? pmcNotificationIds?.includes(row.id) : row.type === "material.signoff.updated" ? materialProjectIds?.includes(row.projectId) : projectIds.includes(row.projectId))).sort((a,b) => (b.routing?.lastAlertAt ?? b.createdAt).localeCompare(a.routing?.lastAlertAt ?? a.createdAt) || b.id.localeCompare(a.id));
+                : (row.type === "pmc.payment.updated" || row.type === "pmc.award.updated" || row.type === "vendor.payment.updated") ? pmcNotificationIds?.includes(row.id) : row.type === "material.signoff.updated" ? materialProjectIds?.includes(row.projectId) : projectIds.includes(row.projectId))).sort((a,b) => (b.routing?.lastAlertAt ?? b.createdAt).localeCompare(a.routing?.lastAlertAt ?? a.createdAt) || b.id.localeCompare(a.id));
             return copy({items: rows.slice(offset, offset + limit), total: rows.length, unreadCount: rows.filter(row => row.readAt === null).length});
         },
         async actionableEstimateChangeNotifications(recipientId, role, records) {

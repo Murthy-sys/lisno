@@ -1,4 +1,4 @@
-import { pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { pmcPricingFixture, profitPricingFixture } from "./configuredEstimate.test-fixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -23,9 +23,9 @@ function fixture(withDimensions = false) {
   const source: EstimationCatalogueMainLine = { id: "main-line", mainLineId: "main-line", basketId: "basket", subBasketId: "sub", name: "Ceiling", displayOrder: 1,
     revisionId: "revision", itemVersion: 4, revisionVersion: 2, ...(withDimensions ? { dimensionsMandatory: true, dimensionRule } : {}), uom: { id: "unit", name: "sq ft", code: "SQFT", decimalScale: 2 },
     pmcPricing: pmcPricingFixture(1000), modeBaseRatesPaise: { pmc: 1000, sub_vendor: 2000, in_house: null }, applicableTiers: ["signature", "premium", "functional"], tierPricing: {
-      signature: { pmcPricing: pmcPricingFixture(1000), modeBaseRatesPaise: { pmc: 1000, sub_vendor: 2000, in_house: null } },
-      premium: { pmcPricing: pmcPricingFixture(1500), modeBaseRatesPaise: { pmc: 1500, sub_vendor: 2500, in_house: null } },
-      functional: { modeBaseRatesPaise: { pmc: 0, sub_vendor: 0, in_house: null } }
+      signature: { profitPricing: profitPricingFixture(2000), pmcPricing: pmcPricingFixture(1000), modeBaseRatesPaise: { pmc: 1000, sub_vendor: 2000, in_house: null } },
+      premium: { profitPricing: profitPricingFixture(2500), pmcPricing: pmcPricingFixture(1500), modeBaseRatesPaise: { pmc: 1500, sub_vendor: 2500, in_house: null } },
+      functional: { profitPricing: profitPricingFixture(0), modeBaseRatesPaise: { pmc: 0, sub_vendor: 0, in_house: null } }
     } };
   const line: ConfiguredEstimateLine = { id: "saved-line", source: "configuration", catalogueId: "main-line", roomId: "living", roomName: "Living & Dining",
     mainBasketId: "basket", mainBasketName: "Gypsum", subBasketId: "sub", subBasketName: "Ceilings", mainLineId: "main-line", mainLineName: "Ceiling", revisionId: "revision",
@@ -91,8 +91,8 @@ describe("Sales estimate tier persistence", () => {
     await waitFor(() => expect(toggle()).toBeEnabled());
     await user.click(toggle());
     fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity/ }), { target: { value: "2.5" } });
-    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("23.6");
-    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹250.00");
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("27.14");
+    expect(screen.getByText(/Tentative vendor payable amount without GST/)).toHaveTextContent("₹287.50");
     fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity/ }), { target: { value: "10" } });
     expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("23.6");
     expect(screen.getByLabelText(/^Amount for/)).toHaveTextContent("₹236");
@@ -145,6 +145,7 @@ describe("Sales estimate tier persistence", () => {
   it("lets a saved excluded zero-Signature row choose Premium before inclusion and saves its configured price", async () => {
     const user = userEvent.setup(), data = fixture();
     data.source.tierPricing!.signature!.modeBaseRatesPaise.sub_vendor = 0;
+    data.source.tierPricing!.signature!.profitPricing = profitPricingFixture(0);
     data.updateStored({ ...data.stored(), lineItems: data.stored().lineItems.map(line => ({ ...line, included: false })) });
     data.mount();
     const review = await screen.findByRole("region", { name: "Items without a positive base price" });
@@ -172,6 +173,7 @@ describe("Sales estimate tier persistence", () => {
   it.each([null, 0])("keeps an unpriced selected tier with rate %s pending, prevents save and restores a priced tier", async missingRate => {
     const user = userEvent.setup(), data = fixture();
     data.source.tierPricing!.premium!.modeBaseRatesPaise.sub_vendor = missingRate;
+    data.source.tierPricing!.premium!.profitPricing = profitPricingFixture(null);
     const view = data.mount();
     await waitFor(() => expect(screen.getByRole("radio", { name: /Premium tier for/ })).toBeEnabled());
     await user.click(screen.getByRole("radio", { name: /Premium tier for/ }));
@@ -349,6 +351,7 @@ describe("Sales estimate tier persistence", () => {
   it("does not overwrite a later tier choice when an earlier save response arrives", async () => {
     const user = userEvent.setup(); const data = fixture();
     data.source.tierPricing!.functional!.modeBaseRatesPaise.sub_vendor = 1800;
+    data.source.tierPricing!.functional!.profitPricing = profitPricingFixture(1800);
     data.mount();
     let finish!: () => void; data.pauseSave(new Promise(resolve => { finish = resolve; }));
     await screen.findByRole("radio", { name: /Premium tier for/ });

@@ -40,13 +40,13 @@ describe("saved PMC payment disclosure", () => {
     const calculation = calculateEstimatePmcPayable({
       baseRatePaise: 7500, lowQuantityLimit: "150", impactBps: 1000, pmcMarginBps: 2000
     }, 100, 0)!;
-    expect(calculation).toMatchObject({ finalVendorChargesPaise: 750000, lisnoFeePaise: 150000 });
-    expect(allocateEstimatePayables([calculation.lisnoFeePaise], totals(150000, 27000))).toEqual([177000]);
+    expect(calculation).toMatchObject({ finalVendorChargesPaise: 825000, lisnoFeePaise: 165000 });
+    expect(allocateEstimatePayables([calculation.lisnoFeePaise], totals(165000, 29700))).toEqual([194700]);
   });
 
   it("uses the configured vendor base and rounds a fractional maximum before fee discount", () => {
     const calculation = calculateEstimatePmcPayable({ baseRatePaise: 997, lowQuantityLimit: "2.75", impactBps: 1250, pmcMarginBps: 1525 }, 2.75, 2, 400)!;
-    expect(calculation).toMatchObject({ finalVendorChargesPaise: 2742, pmcMarginAmountPaise: 418, lisnoFeePaise: 401, discount: { amountPaise: 17 } });
+    expect(calculation).toMatchObject({ finalVendorChargesPaise: 3086, pmcMarginAmountPaise: 471, lisnoFeePaise: 452, discount: { amountPaise: 19 } });
     const source = { ...pmc(2742, 1525), amountPaise: 401, pmcMarginSnapshot: { pmcMarginBps: 1525, pmcMarginAmountPaise: 418, discountAmountPaise: 17, vendorAmountPaise: 2742 } };
     const basis = totals(401), result = buildEstimatePmcPayments([source], basis);
     expect(result.lineItems[0].pmcPaymentSplit).toMatchObject({ vendorAmountPaise: 2742, lisnoAmountPaise: 401 });

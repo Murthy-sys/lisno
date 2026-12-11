@@ -63,7 +63,7 @@ function fixture() {
   const projectStatus = { get: vi.fn(async (_actor: ChatActor, projectId: string) => summary(projectId)) };
   const service = createProcurementDashboardService({ repository: createMemoryRepository(seed), procurement, projectStatus, now: () => now,
     settledEarlierPayment: async () => false });
-  return { service, projectStatus };
+  return { service, projectStatus, procurement };
 }
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
@@ -134,6 +134,58 @@ describe("Procurement dashboard projection", () => {
     const otherDashboard = await service.get(otherBuyer, sessionActor(otherBuyer));
     expect(otherDashboard.pipeline[0]?.projectIds).toEqual(["outside"]);
     expect(otherDashboard.pipeline[3]?.projectIds).toEqual([]);
+  });
+
+  it("partitions the scoped population with stable keys and reconciles unequal summary counts", async () => {
+    const { service, projectStatus, procurement } = fixture();
+    await ClientSignoffPaymentReceiptModel.collection.insertOne({
+      _id: "verified-for-summary", projectId: "verified", signerId: "client-verified", sourceDigest: "digest-verified", status: "verified"
+    });
+    const prepared = await procurement.listProjects();
+    procurement.listProjects.mockResolvedValue([
+      ...prepared,
+      { ...prepared[0]!, projectId: "task-complete", taskStatus: "completed" },
+      { ...prepared[0]!, projectId: "task-active", taskStatus: "in_progress" }
+    ]);
+    const originalSummary = projectStatus.get.getMockImplementation()!;
+    projectStatus.get.mockImplementation(async (actor, id) => {
+      const summary = await originalSummary(actor, id);
+      // Display wording must never decide the stable category.
+      return id === "issue" ? { ...summary, currentStage: { key: "execution", label: "Purchase order" } } : summary;
+    });
+    const result = await service.get(buyer, sessionActor(buyer));
+    expect(result.summary).toEqual({ totalProjects: 12, procurementReady: 1, purchaseOrders: 1, preProcurement: 4, completed: 1 });
+    const distributed = result.stageDistribution.flatMap(bucket => bucket.projectIds);
+    expect(distributed).toHaveLength(result.projects.length);
+    expect(new Set(distributed).size).toBe(result.projects.length);
+    expect([...distributed].sort()).toEqual(result.projects.map(project => project.id).sort());
+    for (const bucket of result.stageDistribution) {
+      expect(bucket.projectIds.every(id => result.projects.find(project => project.id === id)?.stageKey === bucket.stageKey)).toBe(true);
+    }
+    expect(result.projects.find(project => project.id === "issue")).toMatchObject({ status: "Purchase order", stageKey: "other" });
+    expect(result.projects.find(project => project.id === "task-complete")).toMatchObject({ status: "Procurement complete", stageKey: "procurement_complete" });
+    expect(result.projects.find(project => project.id === "task-active")?.stageKey).toBe("procurement_in_progress");
+    expect(result.projects.find(project => project.id === "finished")?.stageKey).toBe("completed");
+    expect(result.stageDistribution.find(bucket => bucket.stageKey === "needs_review")?.projectIds.sort()).toEqual(["design-conflict", "unavailable"]);
+    expect(new Set(result.pipeline.flatMap(bucket => bucket.projectIds)).size).toBe(result.summary.preProcurement);
+    expect(distributed).not.toContain("outside");
+  });
+
+  it("reports genuine empty summary and distribution for a buyer without projects", async () => {
+    const { seed } = chatFixtureData();
+    seed.users.push(buyer);
+    seed.projects = [];
+    seed.projectAccessGrants = [];
+    const service = createProcurementDashboardService({
+      repository: createMemoryRepository(seed), procurement: { listProjects: async () => [] },
+      projectStatus: { get: vi.fn() }, now: () => now
+    });
+    const result = await service.get(buyer, sessionActor(buyer));
+    expect(result.projects).toEqual([]);
+    expect(result.stageDistribution).toEqual([]);
+    expect(result.summary).toEqual({ totalProjects: 0, procurementReady: 0, purchaseOrders: 0, preProcurement: 0, completed: 0 });
+    expect(result.weeks.every(week => week.projectIds.length === 0)).toBe(true);
+    expect(result.pipeline.every(bucket => bucket.projectIds.length === 0)).toBe(true);
   });
 
   it("protects the HTTP operation and prevents shared caching", async () => {

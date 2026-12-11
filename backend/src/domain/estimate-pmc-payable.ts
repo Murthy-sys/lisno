@@ -13,7 +13,7 @@ export function calculateEstimatePmcPayable(settings: EstimatePmcPricing | null 
   try {
     const calculation = calculateKnowledgePmcPrice({
       ...settings, quantity: String(quantity), quantityScale, ...(discountBps === undefined ? {} : { discountBps })
-    }, "configured_base");
+    }, "vendor_cost");
     const maximumUnitFee = applyBasisPoints(calculation.revisedUnitRatePaise, settings.pmcMarginBps);
     return {
       ...calculation,

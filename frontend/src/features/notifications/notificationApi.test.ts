@@ -3,6 +3,13 @@ import { tokenStorage } from "../../api/client";
 import { notificationApi, notificationPath, type ProjectNotification } from "./notificationApi";
 
 describe("notification acknowledgement contract", () => {
+  it.each([["vendor", "/vendor"], ["finance_head", "/finance/projects/project-a"]] as const)("routes %s vendor request alerts to the correct workspace", (recipientRole, path) => {
+    const alert = { type: "vendor.payment.updated", projectId: "project-a", vendorPayment: { requestId: "request-a", vendorId: "vendor-a", recipientRole } } as ProjectNotification;
+    expect(notificationPath(alert)).toBe(path);
+  });
+  it("does not guess a recipient for malformed vendor request alerts", () => {
+    expect(notificationPath({ type: "vendor.payment.updated", projectId: "project-a" } as ProjectNotification)).toBeUndefined();
+  });
   it.each([
     ["client", "/client/projects/project-a#pmc-payments"],
     ["vendor", "/vendor#pmc-payments"],

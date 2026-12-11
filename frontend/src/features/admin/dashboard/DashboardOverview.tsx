@@ -4,15 +4,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../../auth/authorization";
 import { Surface } from "../../../components/ui/Surface";
-import { DashboardMetricStrip } from "./DashboardMetricStrip";
+import { DashboardHeadlineSparkline, DashboardHeadlineHistoryDetails, headlineChange } from "./DashboardHeadlineSparkline";
+import { DashboardDataChart } from "./DashboardDataChart";
+import { CumulativeCompletionChart, StageDistributionChart, DashboardKeyInsights } from "./DashboardReferenceCharts";
 import { DashboardPriorityProjects } from "./DashboardPriorityProjects";
 import { VendorClassificationRequestQueueItem } from "./VendorClassificationRequestQueueItem";
-import { ProjectActivityChart, PeriodActivityComparisonChart, ProjectStatusChart, RecordedCostActivityChart } from "./ExecutiveDashboardCharts";
+import { RecordedCostActivityChart } from "./ExecutiveDashboardCharts";
 import { DashboardActivityHeatmap } from "./DashboardActivityHeatmap";
-import { dashboardMetricPresentation, formatBps, formatDashboardDate, formatDashboardTimestamp, formatPaise, isDashboardMetricUnavailable, workerRoleLabel } from "./dashboardPresentation";
-import { dashboardDetailHref, getAvailableDashboardMetrics, type DashboardDetailTarget, type DashboardPriorityQuery, type DashboardVendorQuery } from "./dashboardViewModel";
+import { dashboardMetricPresentation, formatBps, formatPaise, isDashboardMetricUnavailable, workerRoleLabel } from "./dashboardPresentation";
+import { dashboardDetailHref, type DashboardDetailTarget, type DashboardPriorityQuery, type DashboardVendorQuery } from "./dashboardViewModel";
 import { getVisibleDashboardChartDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, projectCreationHeatmapDataset, recordedExpenseDataset } from "./dashboardChartData";
-import type { DashboardDataQuality, DashboardProjectModuleStatus, DashboardTab, SuperAdminDashboardOverview } from "./superAdminDashboardApi";
+import type { DashboardDataQuality, DashboardTab, SuperAdminDashboardOverview } from "./superAdminDashboardApi";
 
 const dashboardHref = (tab: DashboardTab, days: number, showComparison: boolean) =>
   `/admin/dashboard?tab=${tab}&periodDays=${days}${showComparison ? "" : "&comparison=off"}`;
@@ -50,10 +52,10 @@ export function getDashboardPendingActions(data: SuperAdminDashboardOverview, {
 }
 
 
-function DetailLink({ target, origin, data, periodDays = data.period.days, showComparison, className, children }: {
-  target: DashboardDetailTarget; origin: string; data: SuperAdminDashboardOverview; periodDays?: number; showComparison: boolean; className?: string; children: ReactNode;
+function DetailLink({ target, origin, data, periodDays = data.period.days, showComparison, className, children, ariaLabel }: {
+  target: DashboardDetailTarget; origin: string; data: SuperAdminDashboardOverview; periodDays?: number; showComparison: boolean; className?: string; children: ReactNode; ariaLabel?: string;
 }) {
-  return <Link id={origin} data-dashboard-origin={origin} className={className} to={dashboardDetailHref(target, periodDays, showComparison)}>{children}</Link>;
+  return <Link aria-label={ariaLabel} id={origin} data-dashboard-origin={origin} className={className} to={dashboardDetailHref(target, periodDays, showComparison)}>{children}</Link>;
 }
 
 function Ring({ percent, value }: { percent: number | null; value: string }) {
@@ -191,12 +193,36 @@ export function DashboardOverview({ data, navigationPeriodDays = data.period.day
   const comparison = getVisibleDashboardChartDataset(periodActivityComparisonDataset(data, showComparison));
   const heatmap = getVisibleDashboardChartDataset(projectCreationHeatmapDataset(data));
   return <div className="dashboard-overview dashboard-overview--visual">
-    <section className="dashboard-reporting-context" aria-label="Reporting context"><span>Observed {formatDashboardTimestamp(data.observedAt)} UTC</span><span>{formatDashboardDate(data.period.startAt)}–{formatDashboardDate(data.period.endAt)} · {data.period.days} days</span></section>
-    <DashboardMetricStrip metrics={getAvailableDashboardMetrics("overview", data, showComparison, navigationPeriodDays).primary} label="Organization headline metrics" />
-    <div className="dashboard-visual-grid">
-      {activity ? <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--activity"><div className="dashboard-panel-action"><DetailLink target={{ tab: "projects" }} origin="dashboard-project-activity" data={data} periodDays={periodDays} showComparison={showComparison}>View project records</DetailLink></div><ProjectActivityChart data={data} /></Surface> : null}
-      {lifecycle ? <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--lifecycle"><ProjectStatusChart data={data} onActivate={(status: DashboardProjectModuleStatus) => openDetail({ tab: "projects", projectStatus: status as DashboardDetailTarget["projectStatus"] }, `dashboard-lifecycle-${status}`)} /></Surface> : null}
-      {comparison ? <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--comparison"><PeriodActivityComparisonChart data={data} showComparison={showComparison} onActivate={(id) => { if (comparisonTargets[id]) openDetail(comparisonTargets[id], `dashboard-comparison-${id}`); }} /></Surface> : null}
+    <section className="dashboard-reference-metrics" aria-label="Organization headline metrics">
+      {([
+        { key: "total", label: "Total projects", icon: "layers", target: { tab: "projects" }, context: "Current portfolio" },
+        { key: "completed", label: "Projects completed", icon: "complete", target: { tab: "projects", projectStatus: "completed" }, context: "Current portfolio" },
+        { key: "active", label: "Projects active", icon: "active", target: { tab: "projects", projectStatus: "active" }, context: "Current portfolio" },
+        { key: "onHold", label: "Projects on hold", icon: "hold", target: { tab: "projects", projectStatus: "on_hold" }, context: "Current portfolio" },
+        { key: "liveOverdue", label: "Live overdue projects", icon: "overdue", target: { tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }, context: "Current overdue deadlines" }
+      ] as const).map((item) => {
+        const value = safeValue(data.dataQuality, `projects.${item.key}`, data.projects[item.key]);
+        const origin = item.key === "total" ? "dashboard-metric-projects" : item.key === "liveOverdue" ? "dashboard-metric-overdue" : `dashboard-projects-${item.key}`;
+        return <article key={item.key} className="dashboard-reference-metric" data-tone={item.key === "liveOverdue" ? "danger" : item.key === "onHold" ? "warning" : "green"}>
+          <DetailLink ariaLabel={`${item.label}: ${value.value}. ${item.key === "liveOverdue" ? "Review schedule risk" : "View projects"}`} target={item.target} origin={origin} data={data} periodDays={periodDays} showComparison={showComparison}>
+            <span className="dashboard-reference-metric__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              {item.icon === "layers" ? <><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></> : item.icon === "complete" ? <><circle cx="12" cy="12" r="9" /><path d="m7 12 3 3 7-7" /></> : item.icon === "active" ? <path d="m7 3 14 9-14 9V3Z" /> : item.icon === "hold" ? <><circle cx="12" cy="12" r="9" /><path d="M9 8v8m6-8v8" /></> : <><path d="m12 3 10 18H2L12 3Z" /><path d="M12 9v5m0 3h.01" /></>}
+            </svg></span>
+            <div className="dashboard-reference-metric__copy"><h3>{item.label}</h3><div className="dashboard-reference-metric__reading"><strong>{value.value}</strong><DashboardHeadlineSparkline history={data.headlineHistory} metric={item.key} label={item.label} /></div><p>{value.unavailable ? "Not available" : headlineChange(data.headlineHistory, item.key, showComparison) ?? item.context}</p></div>
+          </DetailLink>
+          <DashboardHeadlineHistoryDetails history={data.headlineHistory} metric={item.key} label={item.label} />
+        </article>;
+      })}
+    </section>
+    <div className="dashboard-reference-grid">
+      <Surface as="section" className="dashboard-reference-panel">{activity ? <DashboardDataChart dataset={projectActivityDataset(data)} presentation="overview" plotHeight={220} /> : <p>Project activity is unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel">{lifecycle ? <DashboardDataChart dataset={lifecycleDataset(data)} presentation="overview" plotHeight={220} onActivate={(status) => openDetail({ tab: "projects", projectStatus: status as DashboardDetailTarget["projectStatus"] }, `dashboard-lifecycle-${status}`)} /> : <p>Current project stages are unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel">{comparison ? <DashboardDataChart dataset={periodActivityComparisonDataset(data, showComparison)} presentation="overview" plotHeight={220} onActivate={(id) => { if (comparisonTargets[id]) openDetail(comparisonTargets[id], `dashboard-comparison-${id}`); }} /> : <p>Period activity comparison is unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel"><CumulativeCompletionChart data={data} /></Surface>
+      <Surface as="section" className="dashboard-reference-panel"><StageDistributionChart data={data} /></Surface>
+      <Surface as="section" className="dashboard-reference-panel"><DashboardKeyInsights data={data} showComparison={showComparison} /></Surface>
+    </div>
+    <div className="dashboard-visual-grid dashboard-reference-supporting">
       <FinancePanel data={data} periodDays={periodDays} showComparison={showComparison} />
       <ModuleRings data={data} periodDays={periodDays} showComparison={showComparison} />
       <WorkforcePanel data={data} periodDays={periodDays} showComparison={showComparison} />

@@ -1,3 +1,4 @@
+import { validateVendorRequestSettlement } from "../vendor-payment-requests/settlement.js";
 import type { ClientSession } from "mongoose";
 import type { PublicUser } from "../auth.service.js";
 import type { ProcurementPaymentCommand } from "../../domain/procurement-payments.js";
@@ -62,6 +63,7 @@ export async function applyPaymentCommand(actor: PublicUser, projectId: string, 
     await ProcurementPaymentAuthorizationModel.create([{ _id: id, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, proposalRevisionId: source.proposal!._id, basis: input.basis, assessmentRevisionId: input.assessmentRevisionId, allocations, accountVersion: version, authorizedById: actor.id, authorizedAt: at, reason: input.reason }], { session });
     changes.currentAuthorizationId = id;
   } else if (input.action === "record") {
+    await validateVendorRequestSettlement(actor, input, source, before, rows, session);
     if (!before.openingConfirmed) lcConflict("Finance must reconcile historical payments first.");
     if (!authorizationCurrent(source, rows)) lcConflict("Current Finance authorization is required.");
     if (new Date(input.paidAt) > at) lcConflict("A completed payment cannot have a future payment time.");
@@ -99,7 +101,7 @@ export async function applyPaymentCommand(actor: PublicUser, projectId: string, 
     const duplicate = await ProcurementPaymentTransactionModel.findOne({ projectId, vendorId: source.order.vendorId, method: input.method, normalizedReference, isReferenceOrigin: true }).session(session).lean();
     if (duplicate && (!replaced || (replaced.referenceOriginId ?? replaced._id) !== duplicate._id)) lcConflict("This payment reference is already recorded. Use Finance correction/reconciliation; do not record it twice.");
     if (await ProcurementPaymentTransactionModel.exists({ _id: input.transactionId }).session(session)) lcConflict("This transaction ID is already recorded.");
-    await ProcurementPaymentTransactionModel.create([{ _id: input.transactionId, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, authorizationId: rows.authorization!._id, currency: "INR", amountPaise: input.amountPaise, allocations, paidAt: new Date(input.paidAt), recordedAt: at, actorId: actor.id, method: input.method, reference: input.reference, normalizedReference, isReferenceOrigin: !duplicate, referenceOriginId: duplicate?._id ?? null, evidenceIds: input.evidenceIds, note: input.note ?? null, replacesTransactionId: replaced?._id ?? null }], { session });
+    await ProcurementPaymentTransactionModel.create([{ _id: input.transactionId, vendorPaymentRequestId: input.vendorPaymentRequestId ?? null, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, authorizationId: rows.authorization!._id, currency: "INR", amountPaise: input.amountPaise, allocations, paidAt: new Date(input.paidAt), recordedAt: at, actorId: actor.id, method: input.method, reference: input.reference, normalizedReference, isReferenceOrigin: !duplicate, referenceOriginId: duplicate?._id ?? null, evidenceIds: input.evidenceIds, note: input.note ?? null, replacesTransactionId: replaced?._id ?? null }], { session });
   } else if (input.action === "reverse" || input.action === "request_correction") {
     if (!rows.payments.some(row => row._id === input.transactionId)) lcConflict("Choose a recorded payment from this project and order.");
     if (input.action === "reverse" && rows.corrections.some(row => row.kind === "reversal" && row.transactionId === input.transactionId)) lcConflict("This payment already has an immutable reversal.");

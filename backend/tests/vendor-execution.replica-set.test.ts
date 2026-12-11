@@ -1,3 +1,5 @@
+import { ExecutionNotificationModel } from "../src/models/ExecutionNotification.js";
+import { acknowledgementChecklist, fixtureExecutionTiming } from "./fixtures/execution-timing.js";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionAction, ExecutionCommand, ExecutionWork } from "../src/contracts/vendor-execution.js";
@@ -49,11 +51,14 @@ async function initialize(orderId = "order-a", projectId = "project-a", vendorId
 }
 async function command(who: PublicUser, action: ExecutionAction, fields: Partial<ExecutionCommand> = {}, workId = id): Promise<ExecutionWork> {
   const row = await service.detail(who, workId);
-  return service.command(who, workId, { action, expectedVersion: row.version, idempotencyKey: `command-${++serial}`, ...fields });
+  return service.command(who, workId, { action, expectedVersion: row.version, idempotencyKey: `command-${++serial}`,
+    ...(["acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision"].includes(action) ? { constraintsVersion: row.scheduleConstraints!.version } : {}),
+    ...(action === "acknowledge" ? { checklist: acknowledgementChecklist, startDate: "2026-10-09", finishDate: "2026-10-15" } : {}),
+    ...(["confirm_schedule", "request_schedule_revision"].includes(action) ? { proposalRevision: row.proposedSchedule?.revision ?? 1 } : {}), ...fields });
 }
 async function schedule() {
   await initialize(); await command(vendor, "acknowledge");
-  await command(vendor, "propose_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
+  await command(vendor, "propose_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15", reason: "Confirming the proposed window" });
   return command(manager, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" });
 }
 async function photo(imageId = "current-photo", overrides: Record<string, unknown> = {}) {
@@ -84,6 +89,7 @@ beforeEach(async () => {
   await UserModel.create([vendor, otherVendor, site, otherSite, admin, client].map(user => ({ _id: user.id, name: user.name, email: user.email, emailNormalized: user.email, passwordHash: "fixture-only", role: user.role, vendorId: user.vendorId ?? null, active: true })));
   await AiEstimatorKnowledgeVendorModel.collection.insertMany([{ _id: "vendor-a", name: "Vendor A", status: "active" }, { _id: "vendor-b", name: "Vendor B", status: "active" }] as any);
   await ProjectModel.collection.insertMany([{ _id: "project-a", name: "Project A", status: "active", programManagerId: manager.id }, { _id: "project-b", name: "Project B", status: "active", programManagerId: otherManager.id }] as any);
+  await fixtureExecutionTiming(clock);
   await ProjectWorkflowTaskModel.collection.insertMany([{ _id: "site-task-a", projectId: "project-a", kind: "site_execution", assigneeRole: "site_manager", assigneeUserId: site.id, estimateId: "estimate-a", designPlanVersion: 1, status: "open", version: 1 }, { _id: "site-task-b", projectId: "project-b", kind: "site_execution", assigneeRole: "site_manager", assigneeUserId: otherSite.id, estimateId: "estimate-b", designPlanVersion: 1, status: "open", version: 1 }] as any);
   await EstimateModel.collection.insertMany(["a", "b"].map(key => ({ _id: `estimate-${key}`, projectId: `project-${key}`, status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1 })) as any);
   for (const [orderId, projectId, vendorId] of [["order-a", "project-a", "vendor-a"], ["order-b", "project-a", "vendor-b"]]) {
@@ -180,11 +186,8 @@ describe("execution commitment and reporting", () => {
     const issuedRevision = await ProjectPurchaseOrderRevisionModel.findById("revision-order-a").lean();
     const dates = { startDate: "2026-10-09", finishDate: "2026-10-15" };
     const waiting = await service.detail(reviewer, id);
-    expect(waiting.nextOwner).toBe("vendor");
-    expect(waiting.allowedActions).not.toContain("confirm_schedule");
-    await expect(command(reviewer, "confirm_schedule", dates)).rejects.toMatchObject({ code: "EXECUTION_ACTION_NOT_ALLOWED" });
-
-    await command(vendor, "propose_schedule", dates);
+    expect(waiting.nextOwner).toBe("site_manager");
+    expect(waiting.allowedActions).toContain("confirm_schedule");
     const proposed = await service.detail(reviewer, id);
     expect(proposed.nextOwner).toBe("site_manager");
     expect(proposed.allowedActions).toContain("confirm_schedule");
@@ -199,7 +202,7 @@ describe("execution commitment and reporting", () => {
     expect(await VendorExecutionStateModel.findById(id).lean()).toEqual(saved);
     expect(await VendorExecutionEventModel.countDocuments({ assignmentId: id, action: "confirm_schedule" })).toBe(1);
 
-    const revisedDates = { startDate: "2026-10-10", finishDate: "2026-10-20", reason: "Delivery delayed" };
+    const revisedDates = { startDate: "2026-10-10", finishDate: "2026-10-19", reason: "Delivery delayed" };
     await command(vendor, "propose_schedule", revisedDates);
     const revisionPending = await service.detail(reviewer, id);
     expect(revisionPending).toMatchObject({ nextOwner: "site_manager", proposedSchedule: revisedDates, schedule: { ...dates, revision: 1 } });
@@ -215,11 +218,11 @@ describe("execution commitment and reporting", () => {
     // Commands sharing a server millisecond must retain their committed sequence.
     expect((await service.history(site, id, { limit: 2 })).items.map(event => event.action)).toEqual(["confirm_schedule", "propose_schedule"]);
     expect((await service.history(site, id, { limit: 2, offset: 2 })).items.map(event => event.action)).toEqual(["acknowledge", "issued"]);
-    await expect(command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-20" })).rejects.toMatchObject({ status: 400 });
-    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-20", reason: "Delivery delayed" });
-    await expect(command(manager, "confirm_schedule", { startDate: "2026-10-10", finishDate: "2026-10-22", reason: "Delivery delayed" })).rejects.toMatchObject({ status: 400 });
+    await expect(command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-19" })).rejects.toMatchObject({ status: 400 });
+    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-19", reason: "Delivery delayed" });
+    await expect(command(manager, "confirm_schedule", { startDate: "2026-10-10", finishDate: "2026-10-18", reason: "Delivery delayed" })).rejects.toMatchObject({ status: 400 });
     clock = new Date("2026-10-10T14:00:00Z");
-    const revised = await command(manager, "confirm_schedule", { startDate: "2026-10-10", finishDate: "2026-10-20", reason: "Delivery delay reviewed" });
+    const revised = await command(manager, "confirm_schedule", { startDate: "2026-10-10", finishDate: "2026-10-19", reason: "Delivery delay reviewed" });
     expect(revised.reportingStartsOn).toBe("2026-10-09");
     expect(revised.originalTargetDate).toBe("2026-10-15");
     expect(revised.schedule?.revision).toBe(2);
@@ -439,7 +442,7 @@ describe("simplified vendor updates", () => {
 describe("individual Site Manager verification", () => {
   it("keeps verification and Client handoff ahead of an unconfirmed schedule revision", async () => {
     await schedule();
-    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-20", reason: "Delivery delayed" });
+    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-19", reason: "Delivery delayed" });
     await command(vendor, "report", { progress: 100, status: "in_progress", note: "Work completed before revised dates were reviewed" });
     await photo();
     const submitted = await command(vendor, "submit", { note: "Ready for inspection" });
@@ -448,7 +451,7 @@ describe("individual Site Manager verification", () => {
     expect(awaitingReview.allowedActions).toContain("verify");
     expect(awaitingReview.allowedActions).not.toContain("confirm_schedule");
     const verified = await command(site, "verify", { submissionId: submitted.submission!.id });
-    expect(verified).toMatchObject({ status: "site_verified", nextOwner: "client", schedule: { revision: 1 }, proposedSchedule: { finishDate: "2026-10-20" } });
+    expect(verified).toMatchObject({ status: "site_verified", nextOwner: "client", schedule: { revision: 1 }, proposedSchedule: { finishDate: "2026-10-19" } });
     expect(verified.allowedActions).not.toContain("confirm_schedule");
   });
   it("requires current photos, exact submission and the assigned Site Manager", async () => {
@@ -571,4 +574,83 @@ it("exposes global delivery health to each active Super Admin", async () => {
   await UserModel.create({ ...peer, _id: peer.id, emailNormalized: peer.email, passwordHash: "fixture-only", active: true, superAdminSeat: 2 });
   expect((await scoped.portfolio(peer)).deliveryHealth).toMatchObject({ pendingEmails: 3, failedEmails: 1 });
   expect(readDeliveryHealth).toHaveBeenCalledTimes(2);
+});
+
+describe("combined acknowledgement and bounded schedule review", () => {
+  it("atomically rejects incomplete checklist and out-of-window dates", async () => {
+    await initialize();
+    const current = await service.detail(vendor, id);
+    const before = await savedWork();
+    const input = { action: "acknowledge" as const, expectedVersion: current.version, idempotencyKey: "combined-invalid",
+      constraintsVersion: current.scheduleConstraints!.version, startDate: "2026-10-09", finishDate: "2026-10-15" };
+    await expect(service.command(vendor, id, input)).rejects.toMatchObject({ status: 400 });
+    await expect(service.command(vendor, id, { ...input, checklist: acknowledgementChecklist, finishDate: "2026-10-20" })).rejects.toMatchObject({ code: "EXECUTION_SCHEDULE_OUTSIDE_TIMELINE" });
+    expect(await savedWork()).toEqual(before);
+  });
+  it("records checklist/proposal once and rejects stale source token, replay remains deduplicated", async () => {
+    await initialize();
+    const current = await service.detail(vendor, id);
+    const input = { action: "acknowledge" as const, expectedVersion: current.version, idempotencyKey: "combined-replay",
+      checklist: acknowledgementChecklist, constraintsVersion: current.scheduleConstraints!.version, startDate: "2026-10-09", finishDate: "2026-10-15" };
+    await expect(service.command(vendor, id, { ...input, constraintsVersion: "stale" })).rejects.toMatchObject({ code: "EXECUTION_VERSION_CONFLICT" });
+    const result = await service.command(vendor, id, input);
+    expect(result).toMatchObject({ nextOwner: "site_manager", acknowledgementChecklist: { actorId: vendor.id, version: 1 }, proposedSchedule: { status: "pending", revision: 1 } });
+    expect(await service.command(vendor, id, input)).toMatchObject({ version: result.version });
+    expect(await VendorExecutionEventModel.countDocuments({ assignmentId: id, action: "acknowledge" })).toBe(1);
+    const notices = await ExecutionNotificationModel.find({ kind: "schedule_proposed" }).lean();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ recipientId: site.id, deliveryStatus: "suppressed", semanticKeys: [`${id}:${result.version}`] });
+  });
+  it("requests revised dates with reason, preserves old commitment and requires vendor reason", async () => {
+    const confirmed = await schedule();
+    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-19", reason: "Resource plan changed" });
+    const revised = await command(site, "request_schedule_revision", { reason: "Coordinate site access first" });
+    expect(revised).toMatchObject({ nextOwner: "vendor", schedule: confirmed.schedule, reportingStartsOn: confirmed.reportingStartsOn,
+      proposedSchedule: { status: "revision_requested", revisionRequest: { reason: "Coordinate site access first", actorId: site.id } } });
+    await expect(command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-18" })).rejects.toMatchObject({ status: 400 });
+    await command(vendor, "propose_schedule", { startDate: "2026-10-10", finishDate: "2026-10-18", reason: "Site access confirmed" });
+    expect(await command(site, "confirm_schedule", { startDate: "2026-10-10", finishDate: "2026-10-18", reason: "Revised dates reviewed" })).toMatchObject({ schedule: { revision: 2 }, reportingStartsOn: confirmed.reportingStartsOn });
+  });
+  it("revalidates elapsed dates and permits PM to request revision after expiry", async () => {
+    await initialize(); await command(vendor, "acknowledge");
+    clock = new Date("2026-10-20T00:00:00Z");
+    await expect(command(site, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" })).rejects.toMatchObject({ code: "EXECUTION_SCHEDULE_OUTSIDE_TIMELINE" });
+    expect(await command(site, "request_schedule_revision", { reason: "Window expired; review original deadline" })).toMatchObject({ proposedSchedule: { status: "revision_requested" } });
+  });
+  it("allows only one concurrent approval/revision decision", async () => {
+    await initialize(); await command(vendor, "acknowledge");
+    const current = await service.detail(site, id);
+    const shared = { expectedVersion: current.version, constraintsVersion: current.scheduleConstraints!.version, proposalRevision: current.proposedSchedule!.revision! };
+    const results = await Promise.allSettled([
+      service.command(site, id, { ...shared, action: "confirm_schedule", startDate: "2026-10-09", finishDate: "2026-10-15", idempotencyKey: "concurrent-approve" }),
+      service.command(site, id, { ...shared, action: "request_schedule_revision", reason: "Review site access", idempotencyKey: "concurrent-revision" })
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(await VendorExecutionEventModel.countDocuments({ assignmentId: id, action: { $in: ["confirm_schedule", "request_schedule_revision"] } })).toBe(1);
+  });
+});
+
+it("keeps legacy acknowledgement time while collecting evidence now and never writes timing on GET", async () => {
+  await initialize();
+  const originalAck = new Date("2026-10-07T00:00:00Z");
+  await VendorExecutionStateModel.updateOne({ _id: id }, { $set: { acknowledgedAt: originalAck, status: "awaiting_schedule" } });
+  const legacy = await service.detail(vendor, id);
+  await expect(command(vendor, "propose_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" })).rejects.toMatchObject({ status: 400 });
+  const collected = await command(vendor, "propose_schedule", { checklist: acknowledgementChecklist, startDate: "2026-10-09", finishDate: "2026-10-15" });
+  expect(collected.acknowledgedAt).toBe(originalAck.toISOString());
+  expect(collected.acknowledgementChecklist?.acknowledgedAt).toBe(clock.toISOString());
+  await ProjectModel.updateOne({ _id: "project-a" }, { $unset: { executionTiming: "" } });
+  expect((await service.detail(vendor, id)).scheduleConstraints?.status).toBe("unavailable");
+  expect((await ProjectModel.findById("project-a").lean())!.executionTiming).toBeUndefined();
+  expect(legacy.acknowledgementChecklist).toBeNull();
+});
+it("rejects changed timeline token and unassigned reviewers without changing the proposal", async () => {
+  await initialize(); await command(vendor, "acknowledge");
+  const pending = await service.detail(site, id);
+  await expect(command(otherSite, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" })).rejects.toMatchObject({ status: 404 });
+  await expect(command(vendor, "request_schedule_revision", { reason: "Cannot self-review" })).rejects.toMatchObject({ status: 403 });
+  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { plannedEndAt: new Date("2026-10-16T00:00:00Z") } });
+  await expect(service.command(site, id, { action: "confirm_schedule", expectedVersion: pending.version, constraintsVersion: pending.scheduleConstraints!.version,
+    proposalRevision: pending.proposedSchedule!.revision!, startDate: "2026-10-09", finishDate: "2026-10-15", idempotencyKey: "changed-commitment" })).rejects.toMatchObject({ code: "EXECUTION_VERSION_CONFLICT" });
+  expect((await service.detail(site, id)).proposedSchedule).toEqual(pending.proposedSchedule);
 });

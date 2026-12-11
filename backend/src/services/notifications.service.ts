@@ -59,7 +59,7 @@ export function createNotificationService(options: {repository: ProjectChatRepos
         if (await canReadMaterialSignoffNotification(tx, actor, projectId)) materialProjects.push(projectId);
       }
     }
-    const pmcIds = hasPermission(actor.role, "pmc.payments.read") ? await tx.authorizedPmcNotificationIds(actor) : [];
+    const pmcIds = (hasPermission(actor.role, "pmc.payments.read") || hasPermission(actor.role, "finance.procurement_payments.manage")) ? await tx.authorizedPmcNotificationIds(actor) : [];
     const rows = await tx.notificationPage(actor.id, allowed, query.limit, query.offset, recipientRole
       ? { projectIds: estimateProjects, recipientRole } : undefined, materialProjects, pmcIds);
     const actionable = recipientRole && hasPermission(recipientRole, "estimation.estimate.save")
@@ -78,8 +78,8 @@ export function createNotificationService(options: {repository: ProjectChatRepos
         const row = await tx.notification(id, actor.id);
         if (!row) chatNotFound();
         const recipientRole = estimateChangeRole(actor);
-        if ((row.type === "pmc.payment.updated" || row.type === "pmc.award.updated")) {
-          if (!hasPermission(actor.role, "pmc.payments.read") || !(await tx.authorizedPmcNotificationIds(actor)).includes(row.id)) chatNotFound();
+        if ((row.type === "pmc.payment.updated" || row.type === "pmc.award.updated" || row.type === "vendor.payment.updated")) {
+          if (!(row.type === "vendor.payment.updated" ? hasPermission(actor.role, "vendor.payments.read") || hasPermission(actor.role, "finance.procurement_payments.manage") : hasPermission(actor.role, "pmc.payments.read")) || !(await tx.authorizedPmcNotificationIds(actor)).includes(row.id)) chatNotFound();
         } else if (row.type === "estimate.change.requested") {
           if (!row.estimateChange || !recipientRole || row.estimateChangeRecipientRole !== recipientRole ||
             !await canReadEstimateChangeProject(tx, actor, row.projectId)) chatNotFound();

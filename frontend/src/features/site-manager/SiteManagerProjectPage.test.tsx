@@ -17,7 +17,7 @@ beforeEach(() => { statusAccess.enabled = false; });
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authenticated", user: { id: "site-one", role: "site_manager" }, authorization: { role: "site_manager", permissions: ["procurement.site_completion.manage", ...(statusAccess.enabled ? ["projects.status.read"] : [])] } }) }));
 vi.mock("../execution/ExecutionLiveProvider", () => ({ useExecutionConnection: () => "live" }));
 const proposal: ExecutionWork = { ...executionFixture, status: "awaiting_schedule", progress: 0, latestNote: "Staff internal note", schedule: null, latestVendorReport: null, latestReportAt: null,
-  proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: "Site ready" }, allowedActions: ["hold", "confirm_schedule"] };
+  proposedSchedule: { status: "pending" as const, revision: 1, constraintsVersion: "timing-one", submittedAt: "2026-10-08T09:00:00Z", submittedById: "vendor-user", startDate: "2026-10-09", finishDate: "2026-10-13", reason: "Site ready" }, allowedActions: ["hold", "confirm_schedule"] };
 function mount(path = "/projects/project-one/execution") { return renderWithQuery(<MemoryRouter initialEntries={[path]}><SiteManagerProjectPage projectId="project-one" /></MemoryRouter>); }
 function setup(items: ExecutionWork[] = [proposal]) {
   server.use(http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: { ...executionPageFixture(items), project: { ...executionPageFixture(items).project!, projectNumber: "Lisno000011" } } })), http.get("/api/v1/execution/work/:id", ({ params }) => HttpResponse.json({ data: items.find(item => item.id === params.id) ?? proposal })),
@@ -65,7 +65,7 @@ describe("selected Project Manager project", () => {
     expect(historyReads).toBe(0);
     await user.click(within(dialog).getByText("Activity history"));
     await waitFor(() => expect(historyReads).toBe(1));
-    await user.click(within(dialog).getByRole("button", { name: "Confirm schedule" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve schedule" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ action: "confirm_schedule", expectedVersion: 4, startDate: "2026-10-09", finishDate: "2026-10-13" });
     await screen.findByText("Update saved.");

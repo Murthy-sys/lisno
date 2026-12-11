@@ -97,6 +97,34 @@ function renderList(url = "/finance") {
 beforeEach(() => { vi.mocked(getProjectBudgetPage).mockReset().mockResolvedValue(response()); });
 
 describe("Super Admin project budgets", () => {
+  it("sorts through the server and resets pagination while preserving filters", async () => {
+    const user = userEvent.setup();
+    renderList("/finance?clientId=client-one&offset=10&limit=25");
+    await screen.findByRole("rowheader", { name: /Aurora Villa/ });
+    await user.click(screen.getByRole("button", { name: "Sort by project" }));
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit:25, offset:0, clientId:"client-one", sortBy:"project", sortDirection:"asc" }));
+    expect(screen.getByRole("button", { name:"Sort by project" }).closest("th")).toHaveAttribute("aria-sort", "ascending");
+    await user.click(screen.getByRole("button", { name:"Sort by project" }));
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith(expect.objectContaining({ sortDirection:"desc" })));
+    await user.click(screen.getByRole("button", { name:"Sort by client" }));
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith(expect.objectContaining({ sortBy:"client", sortDirection:"asc" })));
+  });
+
+  it("uses server page size for numbered navigation and resets offset on size changes", async () => {
+    vi.mocked(getProjectBudgetPage).mockImplementation(async filters => ({ ...response([bucket], 78), pagination:{ limit:filters?.limit ?? 10, offset:filters?.offset ?? 0, total:78, hasMore:(filters?.offset ?? 0)+(filters?.limit ?? 10)<78 } }));
+    const user = userEvent.setup(); renderList();
+    await screen.findByRole("rowheader", { name:/Aurora Villa/ });
+    await user.selectOptions(screen.getByRole("combobox", { name:"Projects per page" }), "25");
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit:25, offset:0 }));
+    await user.click(screen.getByRole("button", { name:"Page 2" }));
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit:25, offset:25 }));
+    expect(screen.getByRole("button", { name:"Page 2" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name:"Next" }));
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit:25, offset:50 }));
+    await user.selectOptions(screen.getByRole("combobox", { name:"Projects per page" }), "50");
+    await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit:50, offset:0 }));
+  });
+
   it("uses the same combined basis for unequal project rows, portfolio summary and CSV while labelling recorded costs", async () => {
     const page = committedPage();
     vi.mocked(getProjectBudgetPage).mockResolvedValue(page);
@@ -183,7 +211,7 @@ describe("Super Admin project budgets", () => {
     expect(screen.getByRole("definition", { name: formatPaise(200_008_002) })).toBeInTheDocument();
     expect(screen.getByText("Showing 1 to 1 of 2 projects")).toBeInTheDocument();
     const row = screen.getByRole("rowheader", { name: /Aurora Villa/ }).closest("tr")!;
-    expect(within(row).getByText("90% of usable budget used or committed")).toBeInTheDocument();
+    expect(within(row).getByText("90% used")).toBeInTheDocument();
     expect(within(row).getByText("₹18,00,000")).toBeInTheDocument();
     expect(within(row).getAllByText("₹2,00,000")).toHaveLength(2);
     expect(within(row).getByText("At risk")).toBeInTheDocument();
@@ -196,7 +224,7 @@ describe("Super Admin project budgets", () => {
     renderList();
     const row = (await screen.findByRole("rowheader", { name: /Cedar Court/ })).closest("tr")!;
     expect(within(row).getByText(formatPaise(-2001))).toBeInTheDocument();
-    expect(within(row).getByText("125.01% of usable budget used or committed")).toBeInTheDocument();
+    expect(within(row).getByText("125.01% used")).toBeInTheDocument();
     const unknown = screen.getByRole("rowheader", { name: /Aurora Villa/ }).closest("tr")!;
     expect(within(unknown).getByText("Utilization unavailable")).toBeInTheDocument();
     expect(within(unknown).getByText("Not available")).toBeInTheDocument();
@@ -227,9 +255,14 @@ describe("Super Admin project budgets", () => {
     expect(new URL(link.getAttribute("href")!, "http://localhost").searchParams.get("returnTo")).toBe("/finance?search=Aurora&financeStage=open&offset=10");
     await user.selectOptions(screen.getByRole("combobox", { name: "Budget status" }), "at_risk");
     await user.selectOptions(screen.getByRole("combobox", { name: "Client" }), "__unlinked__");
-    await user.click(screen.getByText("More filters"));
+    const filterControl = screen.getByLabelText("More filters");
+    expect(filterControl).toHaveTextContent(/^$/);
+    expect(filterControl).toHaveAttribute("title", "More filters");
+    await user.click(filterControl);
+    expect(filterControl.closest("details")).toHaveAttribute("open");
     await user.selectOptions(screen.getByRole("combobox", { name: "Project lifecycle" }), "active");
     await waitFor(() => expect(getProjectBudgetPage).toHaveBeenLastCalledWith({ limit: 10, offset: 0, search: "Aurora", financeStage: "open", budgetStatus: "at_risk", unlinkedClient: true, projectStatus: "active" }));
+    expect(screen.getByLabelText("More filters (1 active)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/finance$/);
   });
@@ -278,16 +311,23 @@ describe("Super Admin project budgets", () => {
     expect(screen.getByRole("button", { name: "Export current page" })).toBeDisabled();
   });
 
-  it("keeps the wide table in an explicitly labelled keyboard-focusable region and payment workflow in a disclosure", async () => {
+  it("keeps budget navigation accessible without the portfolio initial-payment panel", async () => {
     renderList();
     const region = await screen.findByRole("region", { name: "Project budget details" });
     expect(region).toHaveAttribute("tabindex", "0");
     expect(region).toHaveAccessibleDescription("Scroll horizontally to view all budget columns.");
-    expect(screen.getByText("Existing payment workflow").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByText("Initial payment confirmations")).not.toBeInTheDocument();
+    expect(screen.queryByText("Existing payment workflow")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View details for Aurora Villa" })).toHaveAttribute("href", expect.stringContaining("/finance/projects/project-one"));
+    expect(screen.getByRole("navigation", { name: "Project budgets pagination" })).toBeInTheDocument();
   });
 });
 
 describe("current-page budget CSV", () => {
+  it("normalizes unsupported paging and sorting options", () => {
+    expect(projectBudgetFiltersFromSearch(new URLSearchParams("limit=11&offset=-1&sortBy=money&sortDirection=desc"))).toEqual({ limit:10, offset:0 });
+    expect(projectBudgetFiltersFromSearch(new URLSearchParams("limit=25&sortBy=client&sortDirection=invalid"))).toEqual({ limit:25, offset:0, sortBy:"client", sortDirection:"asc" });
+  });
   it("exports exact paise-to-rupee values and separate matching totals without inventing unreturned rows", () => {
     const csv = projectBudgetPageCsv(response([unequalBucket], 24), { limit: 10, offset: 0, approvedFrom: "2026-09-01", clientId: "client-two" });
     expect(csv).toContain('"Matching projects","24"');
@@ -309,7 +349,7 @@ describe("current-page budget CSV", () => {
     expect(csv).not.toContain('"\'-20.01"');
   });
 
-  it("parses known URL filters without allowing paging overrides or ambiguous client selection", () => {
-    expect(projectBudgetFiltersFromSearch(new URLSearchParams("limit=100&offset=-10&clientId=client-one&unlinkedClient=true&budgetStatus=garbage"))).toEqual({ limit: 10, offset: 0, unlinkedClient: true });
+  it("parses supported page sizes without allowing ambiguous client selection", () => {
+    expect(projectBudgetFiltersFromSearch(new URLSearchParams("limit=100&offset=-10&clientId=client-one&unlinkedClient=true&budgetStatus=garbage"))).toEqual({ limit: 100, offset: 0, unlinkedClient: true });
   });
 });

@@ -69,8 +69,8 @@ beforeEach(async () => {
       { _id: `overview-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "overview", applicability: "configured", version: 1,
         payload: { uomId: "tier-uom", clientVisible: id !== "hidden", applicableTiers: ["signature", "premium", "functional"] } },
       { _id: `advanced-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "advanced", applicability: "configured", version: 1,
-        payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 2000 } }, privateMargin: "never-expose-this",
-          tierConfigurations: { premium: { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 5000 } } } } } } }
+        payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 2000 } }, privateMargin: "never-expose-this",
+          tierConfigurations: { premium: { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 5000 } } } } } } }
     ]);
   }
   const line = (id: string, mainLineId: string, roomName: string, quantity: number, ratePaise: number) => ({ id, source: "configuration", itemType: "main_line",
@@ -225,8 +225,8 @@ describe("quotation pricing-mode changes", () => {
     await Section.collection.updateOne({ _id: "advanced-visible" as never }, { $set: {
       "payload.pmcMarginBps": 1500,
       "payload.modeCalculations.pmc": { baseRatePaise: 4100, lowQuantityLimit: "0", impactBps: 0 },
-      "payload.modeCalculations.in_house_labor": { baseRatePaise: 1000, startingMarkupBps: 0 },
-      "payload.modeCalculations.in_house_material": { baseRatePaise: 2300, startingMarkupBps: 0 }
+      "payload.modeCalculations.in_house_labor": { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 1000, startingMarkupBps: 0 },
+      "payload.modeCalculations.in_house_material": { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 2300, startingMarkupBps: 0 }
     } });
   }
   async function handoff() {
@@ -327,17 +327,17 @@ describe("quotation pricing-mode changes", () => {
       .rejects.toMatchObject({ code: "ESTIMATE_INCOMPLETE" });
   });
 
-  it("uses the same configured PMC base on either side of the low-quantity threshold", async () => {
+  it("applies PMC impact only inside the configured low-quantity threshold", async () => {
     await eligibleModes();
     await Section.updateOne({ _id: "advanced-visible" }, { $set: {
       "payload.modeCalculations.pmc": { baseRatePaise: 10000, lowQuantityLimit: "5", impactBps: 1000 }
     } });
     const first = await service.save(client, "tier-project", modeChange("pmc"));
-    expect(first.lines[0]).toMatchObject({ quantity: 2, ratePaise: 1500, amountPaise: 3000, taxInclusiveAmountPaise: 3540 });
+    expect(first.lines[0]).toMatchObject({ quantity: 2, ratePaise: 1650, amountPaise: 3300, taxInclusiveAmountPaise: 3894 });
     const next = await service.save(client, "tier-project", quantityChange(2, 10));
     expect(next.lines[0]).toMatchObject({ quantity: 10, ratePaise: 1500, amountPaise: 15000, taxInclusiveAmountPaise: 17700 });
     expect(next.lines[0]!.choices.find(row => row.modeTier === "signature")!.vendorRateSchedule)
-      .toEqual({ lowQuantityLimit: "5", marginBps: 1500, standardRatePaise: 10000, lowQuantityRatePaise: 10000 });
+      .toEqual({ lowQuantityLimit: "5", marginBps: 1500, standardRatePaise: 10000, lowQuantityRatePaise: 11000 });
     expect(next.totalPaise).toBe(26000);
     await service.save(client, "tier-project", { expectedVersion: 3, operations: [
       { kind: "update", lineItemId: "line-two", source, quantity: 3.5 }
@@ -445,7 +445,7 @@ describe("quotation pricing-mode changes", () => {
     const detail = await request(app).get("/api/v1/projects/tier-project/quotation").set("Authorization", "Bearer sales").expect(200);
     const modes = detail.body.data.lines.find((line: any) => line.id === "line-one").pricingModeChoices;
     expect(modes.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
-      .toMatchObject({ available: true, ratePaise: null, amountPaise: 4800, aggregatePricing: { totalPaise: 4800 } });
+      .toMatchObject({ available: true, ratePaise: null, amountPaise: 5000, aggregatePricing: { totalPaise: 5000 } });
     for (const [mode, ratePaise, amountPaise] of [["pmc", 615, 1230], ["sub_vendor", 2000, 4000]] as const) {
       expect(modes.find((option: any) => option.pricingMode === mode).choices.find((choice: any) => choice.modeTier === "signature"))
         .toMatchObject({ available: true, ratePaise, amountPaise });
@@ -453,7 +453,7 @@ describe("quotation pricing-mode changes", () => {
     const candidates = await request(app).get("/api/v1/projects/tier-project/quotation/items").set("Authorization", "Bearer sales").expect(200);
     const candidate = candidates.body.data.items.find((line: any) => line.mainLineId === "visible");
     expect(candidate.pricingModeChoices.find((option: any) => option.pricingMode === "in_house").choices.find((choice: any) => choice.modeTier === "signature"))
-      .toMatchObject({ available: true, ratePaise: null, amountPaise: 2400, aggregatePricing: { totalPaise: 2400 } });
+      .toMatchObject({ available: true, ratePaise: null, amountPaise: 2500, aggregatePricing: { totalPaise: 2500 } });
     expect(JSON.stringify([detail.body, candidates.body])).not.toMatch(/configured-private-component|selectedInHouseComponentIds|laborSellingPaise|materialSellingPaise/);
   });
 
@@ -519,7 +519,7 @@ async function recommendationLine(id: string, input: { visible?: boolean; basket
     { _id: `overview-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "overview", applicability: "configured", version: 1,
       payload: { uomId: "tier-uom", clientVisible: input.visible !== false, applicableTiers: ["signature"] } },
     { _id: `advanced-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "advanced", applicability: "configured", version: 1,
-      payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: input.priced === false ? {} : { sub_vendor: { baseRatePaise: 2000 } } } }
+      payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: input.priced === false ? {} : { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 2000 } } } }
   ]);
 }
 const mustRule = (targetMainLineId: string, overrides: Record<string, unknown> = {}) => ({ id: `rule-${targetMainLineId}`, active: true,
@@ -546,23 +546,23 @@ describe("Client inline non-negotiable recommendations", () => {
   it("filters Standard PMC-only and unusable tier targets before Client choices and setup counts", async () => {
     for (const id of ["pmc-only", "default-only", "missing-margin", "premium-only"]) await recommendationLine(id, { priced: false });
     await Section.updateOne({ _id: "advanced-pmc-only" }, { $set: { payload: {
-      pmcMarginBps: 0, modeCalculations: { pmc: { baseRatePaise: 3000 }, sub_vendor: { baseRatePaise: 0 } }
+      pmcMarginBps: 0, modeCalculations: { pmc: { baseRatePaise: 3000 }, sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 0 } }
     } } });
     await Section.updateOne({ _id: "advanced-default-only" }, { $set: { payload: { tierConfigurations: {
-      default: { applicability: "configured", payload: { subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 1000 } } } }
+      default: { applicability: "configured", payload: { subVendorMarginBps: 0, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 1000 } } } }
     } } } });
-    await Section.updateOne({ _id: "advanced-missing-margin" }, { $set: { payload: { modeCalculations: { sub_vendor: { baseRatePaise: 1000 } } } } });
+    await Section.updateOne({ _id: "advanced-missing-margin" }, { $set: { payload: { modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 1000 } } } } });
     await Section.updateOne({ _id: "overview-premium-only" }, { $set: { "payload.applicableTiers": ["signature", "premium"] } });
     await Section.updateOne({ _id: "advanced-premium-only" }, { $set: { payload: {
-      subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 0 } }, tierConfigurations: {
-        premium: { applicability: "configured", payload: { subVendorMarginBps: 2000, modeCalculations: { sub_vendor: { baseRatePaise: 2000 } } } }
+      subVendorMarginBps: 0, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 0 } }, tierConfigurations: {
+        premium: { applicability: "configured", payload: { subVendorMarginBps: 2000, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 2000 } } } }
       }
     } } });
     await recommendationRules("visible", ["pmc-only", "default-only", "missing-margin", "premium-only"].map(id => mustRule(id)));
     const before = await EstimateModel.findById("tier-estimate").lean();
     const items = await service.items(client, "tier-project", { search: "only", limit: 1 });
     expect(items).toMatchObject({ total: 1, items: [{ mainLineId: "premium-only", modeTier: "premium", choices: [
-      { modeTier: "signature", available: false }, { modeTier: "premium", available: true, ratePaise: 2400 }, { modeTier: "functional", available: false }
+      { modeTier: "signature", available: false }, { modeTier: "premium", available: true, ratePaise: 2500 }, { modeTier: "functional", available: false }
     ] }] });
     expect(await service.recommendations(client, "tier-project", recommendationRead()))
       .toMatchObject({ total: 1, reviewMessage: expect.any(String), items: [{ candidate: { mainLineId: "premium-only" } }] });
@@ -1214,7 +1214,7 @@ async function extraBasket(id = "floor-basket", visible = true) {
     { _id: `${id}-overview` as never, mainLineId: `${id}-line`, revisionId: `${id}-revision`, sectionKey: "overview", applicability: "configured", version: 1,
       payload: { uomId: "tier-uom", clientVisible: visible, applicableTiers: ["signature"] } },
     { _id: `${id}-advanced` as never, mainLineId: `${id}-line`, revisionId: `${id}-revision`, sectionKey: "advanced", applicability: "configured", version: 1,
-      payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { baseRatePaise: 3210 } } } }
+      payload: { pmcMarginBps: 0, subVendorMarginBps: 0, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 3210 } } } }
   ]);
 }
 

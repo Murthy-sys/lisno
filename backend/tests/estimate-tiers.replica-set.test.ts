@@ -55,8 +55,8 @@ beforeEach(async () => {
       { _id: `overview-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "overview", applicability: "configured", version: 1,
         payload: { uomId: "tier-uom", clientVisible: id !== "hidden", applicableTiers: ["signature", "premium", "functional"] } },
       { _id: `advanced-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "advanced", applicability: "configured", version: 1,
-        payload: { pmcMarginBps: 0, subVendorMarginBps: 2500, modeCalculations: { sub_vendor: { baseRatePaise: 1600 } }, privateMargin: "never-expose-this",
-          tierConfigurations: { premium: { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 2500, modeCalculations: { sub_vendor: { baseRatePaise: 4000 } } } } } } }
+        payload: { pmcMarginBps: 0, subVendorMarginBps: 2500, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 1600 } }, privateMargin: "never-expose-this",
+          tierConfigurations: { premium: { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 2500, modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 4000 } } } } } } }
     ]);
   }
   const line = (id: string, mainLineId: string, roomName: string, quantity: number, ratePaise: number) => ({ id, source: "configuration", itemType: "main_line",
@@ -72,6 +72,29 @@ beforeEach(async () => {
 });
 
 describe("client working estimate tier selection", () => {
+  it("applies each stored tier policy at the inclusive boundary and saves authoritative GST totals", async () => {
+    const policies = { signature: { limit: "2", impactBps: 1000 }, premium: { limit: "3", impactBps: 2000 }, functional: { limit: "4", impactBps: 3000 } };
+    for (const [modeTier, policy] of Object.entries(policies)) {
+      const key = modeTier === "signature" ? "payload" : `payload.tierConfigurations.${modeTier}.payload`;
+      await Section.updateOne({ _id: "advanced-visible" }, { $set: { [`${key}.subVendorMarginBps`]: 2500,
+        [`${key}.modeCalculations.sub_vendor`]: { baseRatePaise: 1600, lowQuantityLimit: policy.limit, impactBps: policy.impactBps },
+        ...(modeTier === "signature" ? {} : { [`payload.tierConfigurations.${modeTier}.applicability`]: "configured" }) } });
+    }
+    for (const [modeTier, policy] of Object.entries(policies)) for (const quantity of [Number(policy.limit) - 1, Number(policy.limit), Number(policy.limit) + 1]) {
+      await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.quantity": quantity } });
+      const before = await service.detail(sales, "tier-project");
+      await service.select(sales, "tier-project", "line-one", { ...command, expectedVersion: before.estimateVersion, modeTier: modeTier as "signature" });
+      const stored = await EstimateModel.findById("tier-estimate").lean();
+      const adjustedBase = 1600 + (quantity <= Number(policy.limit) ? 1600 * policy.impactBps / 10000 : 0);
+      const amount = Math.round(adjustedBase * quantity / .75);
+      expect(stored!.lineItems[0]).toMatchObject({ quantity, ratePaise: 2133, amountPaise: amount, modeTier });
+      const subtotal = stored!.lineItems.filter(row => row.included).reduce((sum, row) => sum + row.amountPaise!, 0);
+      expect(stored).toMatchObject({ subtotalPaise: subtotal, gstPaise: Math.round(subtotal * .18) });
+      const reopened = await service.detail(sales, "tier-project");
+      expect(reopened.lines[0]).toMatchObject({ quantity, amountPaise: amount, modeTier });
+    }
+  });
+
   it("exposes saved descriptions without internal specification metadata and preserves project access", async () => {
     await Section.updateOne({ _id: "advanced-visible" }, { $set: {
       "payload.modeDescription": "Carefully prepared walls.\nReady for your chosen finish.",
@@ -139,7 +162,7 @@ describe("client working estimate tier selection", () => {
       "payload.tierConfigurations.premium.payload.inHouseUsage": "execution", "payload.tierConfigurations.premium.payload.inHousePresetComponentIds": ["chosen"]
     } });
     const after = await service.detail(sales, "tier-project");
-    for (const [id, ratePaise, amountPaise] of [["line-one", 5000, 10000], ["line-two", 1050, 3150]] as const) {
+    for (const [id, ratePaise, amountPaise] of [["line-one", 5333, 10667], ["line-two", 1050, 3150]] as const) {
       const original = before.lines.find(line => line.id === id)!.choices.find(choice => choice.modeTier === "premium");
       const current = after.lines.find(line => line.id === id)!.choices.find(choice => choice.modeTier === "premium");
       expect(current).toEqual(original);
@@ -161,10 +184,10 @@ describe("client working estimate tier selection", () => {
     await expect(service.select(client, "tier-project", "line-one", { ...command, selectedInHouseComponentIds: ["private-unselected"] })).rejects.toMatchObject({ code: "ESTIMATE_IN_HOUSE_PRESET_READ_ONLY" });
     expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
     const selected = await service.select(client, "tier-project", "line-one", command);
-    expect(selected.lines[0]).toMatchObject({ modeTier: "premium", aggregatePricing: { totalPaise: 14400 }, amountPaise: 14400 });
+    expect(selected.lines[0]).toMatchObject({ modeTier: "premium", aggregatePricing: { totalPaise: 15000 }, amountPaise: 15000 });
     expect(JSON.stringify(selected)).not.toMatch(/private-unselected|selectedInHouseComponentIds|laborSellingPaise|inHouseComponents/);
     const internal = await EstimateModel.findById("tier-estimate").lean();
-    expect(internal!.lineItems[0]).toMatchObject({ selectedInHouseComponentIds: ["chosen"], componentPricing: { totalPaise: 14400 } });
+    expect(internal!.lineItems[0]).toMatchObject({ selectedInHouseComponentIds: ["chosen"], componentPricing: { totalPaise: 15000 } });
     const staff = await service.detail(sales, "tier-project");
     expect(JSON.stringify(staff)).not.toMatch(/private-unselected|selectedInHouseComponentIds|laborSellingPaise|inHouseComponents/);
   });
@@ -228,7 +251,7 @@ describe("client working estimate tier selection", () => {
     expect(view.lines.map(line => line.id)).toEqual(["line-one", "line-two"]);
     expect(view.totalPaise).toBe(12980);
     expect(view.lines[0]!.choices.map(choice => [choice.modeTier, choice.available, choice.ratePaise])).toEqual([
-      ["signature", true, 2000], ["premium", true, 5000], ["functional", false, null]
+      ["signature", true, 2133], ["premium", true, 5333], ["functional", false, null]
     ]);
     expect(JSON.stringify(view)).not.toMatch(/privateMargin|never-expose|modeCalculations|tierConfigurations|hidden painting/u);
   });
@@ -236,13 +259,13 @@ describe("client working estimate tier selection", () => {
   it("keeps default Configuration separate from client tier choices and selection", async () => {
     await Section.collection.updateOne({ _id: "advanced-visible" as never }, { $set: {
       "payload.tierConfigurations.functional": { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 2500,
-        modeCalculations: { sub_vendor: { baseRatePaise: 5840 } } } },
+        modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 5840 } } } },
       "payload.tierConfigurations.default": { applicability: "configured", payload: { pmcMarginBps: 0, subVendorMarginBps: 0,
-        modeCalculations: { sub_vendor: { baseRatePaise: 999900 } } } }
+        modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 999900 } } } }
     } });
     const view = await service.detail(client, "tier-project");
     expect(view.lines[0]!.choices.map(choice => [choice.modeTier, choice.ratePaise])).toEqual([
-      ["signature", 2000], ["premium", 5000], ["functional", 7300]
+      ["signature", 2133], ["premium", 5333], ["functional", 7787]
     ]);
     expect(view.totalPaise).toBe(12980);
     expect(JSON.stringify(view)).not.toMatch(/999900|tierConfigurations|modeCalculations/u);
@@ -251,7 +274,7 @@ describe("client working estimate tier selection", () => {
       .rejects.toMatchObject({ status: 400 });
     expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
     const selected = await service.select(client, "tier-project", "line-one", { ...command, modeTier: "functional" });
-    expect(selected.lines[0]).toMatchObject({ modeTier: "functional", ratePaise: 7300, amountPaise: 14600 });
+    expect(selected.lines[0]).toMatchObject({ modeTier: "functional", ratePaise: 7787, amountPaise: 15573 });
     expect(selected.lines[1]).toMatchObject({ modeTier: "signature", ratePaise: 2000, amountPaise: 6000 });
   });
 
@@ -261,13 +284,13 @@ describe("client working estimate tier selection", () => {
     } });
     const view = await service.detail(client, "tier-project");
     expect(view.lines[0]!.choices.map(choice => [choice.modeTier, choice.ratePaise])).toEqual([
-      ["signature", 1760], ["premium", 5000], ["functional", null]
+      ["signature", 1778], ["premium", 5333], ["functional", null]
     ]);
     expect(JSON.stringify(view)).not.toMatch(/subVendorMarginBps|privateMargin|modeCalculations/u);
     const result = await service.select(client, "tier-project", "line-one", command);
-    expect(result.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: 5000, amountPaise: 10000 });
+    expect(result.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: 5333, amountPaise: 10667 });
     expect(result.lines[1]).toMatchObject({ ratePaise: 2000, amountPaise: 6000 });
-    expect(result).toMatchObject({ totalPaise: 20100, roundOffPaise: 40 });
+    expect(result).toMatchObject({ totalPaise: 20800, roundOffPaise: -47 });
   });
 
   it("calculates the tier's non-PMC selling amount from the extended base before GST", async () => {
@@ -276,15 +299,15 @@ describe("client working estimate tier selection", () => {
     } });
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.quantity": 3 } });
     const result = await service.select(client, "tier-project", "line-one", command);
-    expect(result.lines[0]).toMatchObject({ modeTier: "premium", quantity: 3, ratePaise: 126, amountPaise: 379 });
-    expect(await EstimateModel.findById("tier-estimate").lean()).toMatchObject({ subtotalPaise: 7379, gstPaise: 1328 });
+    expect(result.lines[0]).toMatchObject({ modeTier: "premium", quantity: 3, ratePaise: 135, amountPaise: 404 });
+    expect(await EstimateModel.findById("tier-estimate").lean()).toMatchObject({ subtotalPaise: 7404, gstPaise: 1333 });
   });
 
   it("prices just the selected room line, saves tier provenance, and includes hidden costs in full totals", async () => {
     const result = await service.select(client, "tier-project", "line-one", command);
     expect(result.estimateVersion).toBe(2);
-    expect(result).toMatchObject({ totalPaise: 20100, roundOffPaise: 40 });
-    expect(result.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: 5000, amountPaise: 10000 });
+    expect(result).toMatchObject({ totalPaise: 20800, roundOffPaise: -47 });
+    expect(result.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: 5333, amountPaise: 10667 });
     expect(result.lines[1]).toMatchObject({ modeTier: "signature", ratePaise: 2000, amountPaise: 6000 });
     const saved = await EstimateModel.findById("tier-estimate").lean();
     expect(saved!.lineItems[0]).toMatchObject({ modeTier: "premium", rateSource: "configuration", sourceItemVersion: 1 });
@@ -359,7 +382,7 @@ describe("client working estimate tier selection", () => {
       "lineItems.0.selectedInHouseComponentIds": ["same-local-id"] } });
     await expect(service.select(client, "tier-project", "line-one", command)).rejects.toMatchObject({ code: "ESTIMATE_TIER_UNAVAILABLE" });
     const saved = await service.select(client, "tier-project", "line-one", { ...command, selectedInHouseComponentIds: ["same-local-id"] });
-    expect(saved.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: null, amountPaise: 14400, pricingBasis: "in_house_components_v1", selectedInHouseComponentIds: ["same-local-id"] });
+    expect(saved.lines[0]).toMatchObject({ modeTier: "premium", ratePaise: null, amountPaise: 16500, pricingBasis: "in_house_components_v1", selectedInHouseComponentIds: ["same-local-id"] });
   });
 });
 
@@ -367,6 +390,8 @@ const measurementCommand = { expectedVersion: 1, revisionId: "revision-visible",
   expectedDimensionRule: { formula: "length_width" as const, inputUnit: "ft" as const, quantityUnit: "sq_ft" as const, uomId: "tier-uom", decimalScale: 2 },
   uomId: "tier-uom", dimensions: { length: "12.500", width: "2", height: "9" } };
 async function requireDimensions() {
+  // Measurement edits require current Configuration rates; untouched historical amounts stay saved.
+  await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.ratePaise": 2133, "lineItems.1.ratePaise": 2133 } });
   await Section.collection.updateOne({ _id: "overview-visible" as never }, { $set: { "payload.dimensionsMandatory": true } });
 }
 
@@ -376,11 +401,11 @@ describe("client required measurements", () => {
     const before = await service.detail(client, "tier-project");
     expect(before.lines[0]).toMatchObject({ dimensionsMandatory: true, dimensionsNeedReview: true, dimensionRule: { inputUnit: "ft", quantityUnit: "sq_ft" } });
     const result = await service.updateDimensions(client, "tier-project", "line-one", measurementCommand);
-    expect(result.lines[0]).toMatchObject({ quantity: 25, ratePaise: 2000, amountPaise: 50000,
+    expect(result.lines[0]).toMatchObject({ quantity: 25, ratePaise: 2133, amountPaise: 53333,
       dimensions: { length: "12.5", width: "2", height: "9" }, dimensionsNeedReview: false });
     expect(result.lines[1]).toMatchObject({ quantity: 3, amountPaise: 6000, dimensionsNeedReview: true });
     expect(result.isIncomplete).toBe(true);
-    expect(result).toMatchObject({ totalPaise: 67300, roundOffPaise: 40 });
+    expect(result).toMatchObject({ totalPaise: 71200, roundOffPaise: 7 });
     expect(await AuditEventModel.countDocuments({ action: "estimate_dimensions_updated" })).toBe(1);
     expect((await service.detail(client, "tier-project")).lines[0]).toMatchObject(result.lines[0]!);
   });
@@ -417,7 +442,7 @@ describe("client required measurements", () => {
     await expect(service.select(client, "tier-project", "line-one", command)).rejects.toMatchObject({ code: "ESTIMATE_DIMENSIONS_REQUIRED" });
     await service.updateDimensions(client, "tier-project", "line-one", measurementCommand);
     const selected = await service.select(client, "tier-project", "line-one", { ...command, expectedVersion: 2 });
-    expect(selected.lines[0]).toMatchObject({ modeTier: "premium", quantity: 25, amountPaise: 125000,
+    expect(selected.lines[0]).toMatchObject({ modeTier: "premium", quantity: 25, amountPaise: 133333,
       dimensions: { length: "12.5", width: "2", height: "9" } });
   });
 
@@ -439,6 +464,16 @@ describe("client required measurements", () => {
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "estimation.status": "sent_to_client" } });
     await expect(service.updateDimensions(client, "tier-project", "line-one", measurementCommand)).rejects.toMatchObject({ code: "ESTIMATE_LOCKED" });
     expect((await EstimateModel.findById("tier-estimate").lean())!.version).toBe(1);
+  });
+
+  it("requires review of a historical additive rate before editing measurements", async () => {
+    await Section.updateOne({ _id: "overview-visible" }, { $set: { "payload.dimensionsMandatory": true } });
+    const before = await EstimateModel.findById("tier-estimate").lean();
+    expect(before!.lineItems[0]).toMatchObject({ ratePaise: 2000, amountPaise: 4000 });
+    await expect(service.updateDimensions(client, "tier-project", "line-one", measurementCommand))
+      .rejects.toMatchObject({ code: "ESTIMATE_DIMENSIONS_PRICE_CHANGED" });
+    expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
+    expect(await AuditEventModel.countDocuments()).toBe(0);
   });
 
   it("requires review if a configured price changed instead of silently adopting it", async () => {
@@ -488,14 +523,14 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     await Section.updateOne({ _id: "advanced-visible" }, { $set: { "payload.subVendorMarginBps": 2500 } });
     await Section.collection.updateOne({ _id: "advanced-visible" as never }, { $set: {
       "payload.tierConfigurations.default": { applicability: "configured", payload: { subVendorMarginBps: 0,
-        modeCalculations: { sub_vendor: { baseRatePaise: 999900 } } } }
+        modeCalculations: { sub_vendor: { lowQuantityLimit: "0", impactBps: 0, baseRatePaise: 999900 } } } }
     } });
     const before = await EstimateModel.findById("tier-estimate").lean();
     const sources = await Section.find().lean();
     const result = await compareProjectEstimateTiers(client, "tier-project", comparison({ rateSource: "manual" }));
     expect(result).toMatchObject({ mainBasketId: "tier-basket", subBasketId: "tier-sub", roomId: "Room1", roomName: "Room1", estimateVersion: 1 });
     expect(result.tiers.map(tier => [tier.modeTier, tier.available, tier.subtotalPaise])).toEqual([
-      ["current", true, 3702], ["signature", true, 6000], ["premium", true, 15000], ["functional", false, null]
+      ["current", true, 3702], ["signature", true, 6400], ["premium", true, 16000], ["functional", false, null]
     ]);
     expect(result.tiers[0]!.lines[0]).toMatchObject({ quantity: 3, ratePaise: 1234, amountPaise: 3702 });
     expect(JSON.stringify(result)).not.toMatch(/hidden painting|privateMargin|subVendorMarginBps|modeCalculations/);
@@ -504,7 +539,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     const document = await getDocument({ data: new Uint8Array(pdf), useSystemFonts: true }).promise;
     const text = (await (await document.getPage(4)).getTextContent()).items.map(item => "str" in item ? item.str : "").join(" ");
     expect(text).toMatch(/Mode.*Signature.*Premium.*Functional/);
-    expect(text).toContain("37.02"); expect(text).toContain("150"); expect(text).toContain("Sub-basket subtotal");
+    expect(text).toContain("37.02"); expect(text).toContain("160"); expect(text).toContain("Sub-basket subtotal");
     expect(text).not.toMatch(/hidden painting|margin|profit/i);
     await document.destroy();
     expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
@@ -517,7 +552,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     const result = await compareProjectEstimateTiers(client, "tier-project", comparison({ rateSource: "manual", manualRateChanged: true }));
     expect(result.tiers[0]).toMatchObject({ available: false, subtotalPaise: null,
       lines: [{ ratePaise: null, amountPaise: null, unavailableReason: expect.stringContaining("Save the manual price") }] });
-    expect(result.tiers[2]).toMatchObject({ available: true, subtotalPaise: 15000 });
+    expect(result.tiers[2]).toMatchObject({ available: true, subtotalPaise: 16000 });
   });
 
   it("rejects outsiders, hidden rows, stale sources, foreign row IDs and stale estimates", async () => {
@@ -528,7 +563,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     await expect(compareProjectEstimateTiers(client, "tier-project", comparison({ mainLineId: "hidden", lineItemId: "line-hidden", revisionId: "revision-hidden" }))).rejects.toMatchObject({ status: 404 });
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.clientVisible": false } });
     await expect(compareProjectEstimateTiers(client, "tier-project", comparison())).rejects.toMatchObject({ status: 404 });
-    expect((await compareProjectEstimateTiers(sales, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6000);
+    expect((await compareProjectEstimateTiers(sales, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6400);
     expect((await EstimateModel.findById("tier-estimate").lean())!.version).toBe(1);
   });
 
@@ -546,7 +581,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     expect(incomplete.tiers.every(tier => tier.subtotalPaise === null)).toBe(true);
     const priced = await compareProjectEstimateTiers(client, "tier-project", comparison({ quantity: 999,
       dimensions: measurementCommand.dimensions, expectedDimensionRule: measurementCommand.expectedDimensionRule }));
-    expect(priced.tiers[0]).toMatchObject({ subtotalPaise: 50000, lines: [{ quantity: 25, amountPaise: 50000 }] });
+    expect(priced.tiers[0]).toMatchObject({ subtotalPaise: 53333, lines: [{ quantity: 25, amountPaise: 53333 }] });
   });
 
   it("never borrows current component IDs to price another In-house tier", async () => {
@@ -556,7 +591,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
       "payload.tierConfigurations.premium.payload.inHouseComponents": [component(3000)] } });
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.pricingMode": "in_house" } });
     const result = await compareProjectEstimateTiers(client, "tier-project", comparison({ pricingMode: "in_house", quantity: 2, selectedInHouseComponentIds: ["same-local-id"] }));
-    expect(result.tiers[0]).toMatchObject({ available: true, subtotalPaise: 4800 });
+    expect(result.tiers[0]).toMatchObject({ available: true, subtotalPaise: 5500 });
     expect(result.tiers[2]).toMatchObject({ available: false, subtotalPaise: null,
       lines: [{ amountPaise: null, unavailableReason: expect.stringContaining("Choose the components") }] });
   });
@@ -570,8 +605,8 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     expect(await EstimateModel.findById("tier-estimate").lean()).toEqual(before);
     expect(await AuditEventModel.countDocuments()).toBe(0);
     const result = await service.selectBatch(client, "tier-project", body);
-    expect(result).toMatchObject({ estimateVersion: 2, totalPaise: 30700, roundOffPaise: 20 });
-    expect(result.lines.map(line => [line.id, line.modeTier, line.amountPaise])).toEqual([["line-one", "premium", 10000], ["line-two", "premium", 15000]]);
+    expect(result).toMatchObject({ estimateVersion: 2, totalPaise: 32600, roundOffPaise: -47 });
+    expect(result.lines.map(line => [line.id, line.modeTier, line.amountPaise])).toEqual([["line-one", "premium", 10667], ["line-two", "premium", 16000]]);
     expect((await EstimateModel.findById("tier-estimate").lean())!.lineItems[2]).toEqual(before!.lineItems[2]);
     await expect(service.selectBatch(client, "tier-project", body)).rejects.toMatchObject({ code: "ESTIMATE_VERSION_CONFLICT" });
   });
@@ -584,7 +619,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     await LeadModel.collection.insertOne({ _id: "comparison-lead" as never, projectId: "comparison-project", ownerId: sales.id });
     await EstimateModel.create({ ...original, _id: "comparison-estimate", projectId: "comparison-project", leadId: "comparison-lead",
       lineItems: original.lineItems.map((line, index) => index ? line : { ...line, rateSource: "manual", ratePaise: 9999 }) });
-    expect((await compareProjectEstimateTiers(client, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6000);
+    expect((await compareProjectEstimateTiers(client, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6400);
     expect((await compareProjectEstimateTiers(other, "comparison-project", comparison())).tiers[0]!.subtotalPaise).toBe(29997);
     await expect(compareProjectEstimateTiers(client, "comparison-project", comparison())).rejects.toMatchObject({ status: 404 });
     await expect(compareProjectEstimateTiers(client, "tier-project", comparison({ pricingMode: "pmc" }))).rejects.toMatchObject({ code: "ESTIMATE_PRICING_MODE_FORBIDDEN" });
@@ -593,7 +628,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     await ProjectModel.updateOne({ _id: "tier-project" }, { $set: { estimationWorkflowVersion: 3, primaryDesignerId: designer.id } });
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { designPlanDesignerId: designer.id, "estimation.workflowVersion": 3,
       "estimation.phase": "post", "estimation.preApproval": { reviewRoundId: "comparison-approved", estimateVersion: 1, approvedAt: new Date().toISOString() } } });
-    expect((await compareProjectEstimateTiers(designer, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6000);
+    expect((await compareProjectEstimateTiers(designer, "tier-project", comparison())).tiers[0]!.subtotalPaise).toBe(6400);
     await expect(compareProjectEstimateTiers(sales, "tier-project", comparison({ pricingMode: "pmc" }))).rejects.toMatchObject({ code: "ESTIMATE_PRICING_MODE_FORBIDDEN" });
   });
 
@@ -603,7 +638,7 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
     const path = "/api/v1/projects/tier-project/estimate-tier-comparison";
     const result = await request(app).post(path).set("Authorization", "Bearer sales").send(comparison()).expect(200);
     expect(result.headers["cache-control"]).toBe("private, no-store");
-    expect(result.body.data.tiers[0].subtotalPaise).toBe(6000);
+    expect(result.body.data.tiers[0].subtotalPaise).toBe(6400);
     const pdf = await request(app).post(`${path}/pdf`).set("Authorization", "Bearer sales").send(comparison()).expect(200);
     expect(pdf.headers["content-type"]).toContain("application/pdf");
     expect(pdf.headers["content-disposition"]).toContain("attachment");

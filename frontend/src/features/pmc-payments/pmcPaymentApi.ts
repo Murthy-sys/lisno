@@ -35,7 +35,8 @@ export const acknowledgePmcPaymentReceipt = (receiptId: string, command: Acknowl
 export const getPmcReceiptFile = (projectId: string, receiptId: string) =>
   apiClient.getBlob(`/projects/${encode(projectId)}/pmc-payments/receipts/${encode(receiptId)}/file`, { showGlobalLoader: false });
 export async function refreshPmcPayments(client: QueryClient) {
-  await Promise.all([pmcPaymentKeys, ["procurement-lifecycle"], ["procurement"], ["execution"], ["vendor", "work"],
+  await Promise.all([
+    ["signoff-payments"], ["vendor-payment-requests"], ["vendor-payment-checks"], pmcPaymentKeys, ["procurement-lifecycle"], ["procurement"], ["execution"], ["vendor", "work"],
     ["vendor-work"], ["project-workflow"], ["client", "projects"], ["project-status"], ["project-manager"],
     ["notifications"], ["procurement-lifecycle-notifications"], ["site-completion"], ["client", "pmc-awards"]
   ].map(queryKey => client.invalidateQueries({ queryKey })));

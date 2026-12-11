@@ -127,7 +127,15 @@ function tabbableElements(container: HTMLElement) {
     .map(({ element }) => element);
 }
 
+// Only dedicated body-portaled notification roots remain operable alongside a
+// modal. Never exempt an application ancestor or arbitrary background content.
+function feedbackRoots() {
+  return Array.from(document.body.children).filter((element): element is HTMLElement =>
+    element instanceof HTMLElement && element.hasAttribute("data-ui-feedback-root"));
+}
+
 function handleOverlayKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented) return;
   const topmost = overlayStack.at(-1);
   const container = topmost?.containerRef.current;
   if (!topmost || !container) return;
@@ -142,7 +150,18 @@ function handleOverlayKeyDown(event: KeyboardEvent) {
 
   if (event.key !== "Tab") return;
 
-  const focusable = tabbableElements(container);
+  const feedbackControls = feedbackRoots().flatMap(root => tabbableElements(root));
+  const focusable = [...tabbableElements(container), ...feedbackControls];
+  // Portals can occur before or after the modal in DOM order. Explicitly route
+  // this combined boundary so Tab never visits inert background controls.
+  if (feedbackControls.length) {
+    event.preventDefault();
+    const index = focusable.indexOf(document.activeElement as HTMLElement);
+    const next = index < 0 ? (event.shiftKey ? focusable.length - 1 : 0)
+      : (index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length;
+    focusable[next]?.focus();
+    return;
+  }
   if (focusable.length === 0) {
     event.preventDefault();
     container.focus();
@@ -204,6 +223,7 @@ function syncBackgroundIsolation() {
       const parent = branch.parentElement;
       for (const sibling of parent.children) {
         if (!(sibling instanceof HTMLElement) || sibling === branch) continue;
+        if (parent === document.body && sibling.hasAttribute("data-ui-feedback-root")) continue;
         isolatedElements.set(sibling, sibling.getAttribute("inert"));
         sibling.setAttribute("inert", "");
       }

@@ -1,3 +1,4 @@
+import { VENDOR_PAYMENT_REQUEST_SCHEMAS, VENDOR_PAYMENT_REQUEST_BODIES, VENDOR_PAYMENT_REQUEST_RESPONSES } from "./openapi/vendor-payment-requests.js";
 import { SIGNOFF_PAYMENT_SCHEMAS } from "./openapi/signoff-payments.js";
 import { VENDOR_PAYMENT_CHECK_SCHEMAS, VENDOR_PAYMENT_CHECK_REQUESTS, VENDOR_PAYMENT_CHECK_RESPONSES, VENDOR_PAYMENT_CHECK_QUERIES } from "./openapi/vendor-payment-checks.js";
 import { PMC_AWARD_SCHEMAS, PMC_AWARD_REQUESTS, PMC_AWARD_RESPONSES } from "./openapi/pmc-awards.js";
@@ -169,7 +170,8 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
     type: "object", required: ["receipt", "amountPaise", "method", "paidOn", "reference", "sourceDigest"],
     properties: { receipt: { type: "string", format: "binary" }, amountPaise: { type: "string" },
       method: { type: "string", enum: ["online", "upi"] }, paidOn: { type: "string", format: "date" },
-      reference: { type: "string" }, sourceDigest: { type: "string" } }
+      reference: { type: "string" }, sourceDigest: { type: "string" },
+      allocation: { type: "string", description: "JSON-encoded ReceiptAllocation containing estimateId, estimateVersion, estimateReviewRoundId and sourceLineItemKey. Required for new receipts; omission is accepted only for exact replay of a previously accepted unallocated receipt." } }
   } } } },
   "POST /projects/:projectId/design-plan/client-signoff": jsonRequest("ClientDesignSignoffCommand"),
   "POST /projects/:projectId/design-plan/signoff": jsonRequest("DesignSignoffCommand"),
@@ -195,6 +197,7 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...VENDOR_ACCESS_REQUESTS,
   ...PROJECT_COMPLETION_REQUESTS,
   ...PROCUREMENT_LIFECYCLE_REQUESTS,
+  ...VENDOR_PAYMENT_REQUEST_BODIES,
   ...VENDOR_PAYMENT_CHECK_REQUESTS,
   ...PMC_PAYMENT_REQUESTS,
   ...PMC_AWARD_REQUESTS,
@@ -352,6 +355,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...VENDOR_ACCESS_RESPONSES,
   ...PROJECT_COMPLETION_RESPONSES,
   ...PROCUREMENT_LIFECYCLE_RESPONSES,
+  ...VENDOR_PAYMENT_REQUEST_RESPONSES,
   ...VENDOR_PAYMENT_CHECK_RESPONSES,
   ...PMC_PAYMENT_RESPONSES,
   ...PMC_AWARD_RESPONSES,
@@ -827,6 +831,8 @@ const queryParametersByOperation: Readonly<
     { name: "budgetStatus", in: "query", required: false, schema: { type: "string", enum: ["over_budget", "at_risk", "within_budget", "no_budget"] }, description: "Authoritative budget risk using the existing 90% usable-budget threshold for unfinished projects." },
     { name: "financeStage", in: "query", required: false, schema: { type: "string", enum: [...PROJECT_FINANCE_BUCKET_STATUSES] } },
     { name: "projectStatus", in: "query", required: false, schema: { type: "string", enum: ["planning", "active", "on_hold", "completed"] } },
+    { name: "sortBy", in: "query", required: false, schema: { type: "string", enum: ["project", "client"] }, description: "Sort all matching authorized projects before pagination. Omit to retain default order." },
+    { name: "sortDirection", in: "query", required: false, schema: { type: "string", enum: ["asc", "desc"] }, description: "Defaults to ascending when sortBy is supplied. Unnamed clients remain last; project ID breaks ties." },
     { name: "approvedFrom", in: "query", required: false, schema: { type: "string", format: "date" }, description: "Inclusive UTC approval day for the applicable canonical budget baseline. Filters the approval cohort; amounts remain current lifetime values." },
     { name: "approvedTo", in: "query", required: false, schema: { type: "string", format: "date" }, description: "Inclusive UTC approval day through 23:59:59.999Z; must not precede approvedFrom. Invalid calendar dates are rejected." }
   ],
@@ -1951,22 +1957,38 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   ...VENDOR_ACCESS_SCHEMAS,
     ...PROJECT_COMPLETION_SCHEMAS,
     ...PROCUREMENT_LIFECYCLE_SCHEMAS,
+  ...VENDOR_PAYMENT_REQUEST_SCHEMAS,
   ...VENDOR_PAYMENT_CHECK_SCHEMAS,
   ...SIGNOFF_PAYMENT_SCHEMAS,
   ...PMC_PAYMENT_SCHEMAS,
   ...PMC_AWARD_SCHEMAS,
     ProcurementProjectsDashboard: {
       type: "object",
-      required: ["serverNow", "timezone", "projects", "weeks", "pipeline", "needsReviewProjectIds"],
+      required: ["serverNow", "timezone", "projects", "summary", "stageDistribution", "weeks", "pipeline", "needsReviewProjectIds"],
       properties: {
         serverNow: { type: "string", format: "date-time" },
         timezone: { type: "string" },
         projects: { type: "array", items: { type: "object",
-          required: ["id", "projectNumber", "name", "status", "latestActivityAt", "canOpen"],
+          required: ["id", "projectNumber", "name", "status", "stageKey", "latestActivityAt", "canOpen"],
           properties: {
             id: { type: "string" }, projectNumber: { type: "string", nullable: true },
             name: { type: "string" }, status: { type: "string" }, latestActivityAt: { type: "string", format: "date-time", nullable: true },
+            stageKey: { type: "string", enum: ["estimation", "estimation_approval", "design_approval", "initial_payment", "procurement_ready", "procurement_in_progress", "procurement_complete", "purchase_order", "completed", "needs_review", "other"] },
             canOpen: { type: "boolean" }
+          }
+        } },
+        summary: { type: "object", required: ["totalProjects", "procurementReady", "purchaseOrders", "preProcurement", "completed"],
+          properties: {
+            totalProjects: { type: "integer", minimum: 0 }, procurementReady: { type: "integer", minimum: 0 },
+            purchaseOrders: { type: "integer", minimum: 0, description: "Projects currently at the purchase-order stage, not order documents." },
+            preProcurement: { type: "integer", minimum: 0, description: "Distinct projects across the upstream pipeline buckets." },
+            completed: { type: "integer", minimum: 0, description: "Completed projects, excluding completion of procurement tasks alone." }
+          }
+        },
+        stageDistribution: { type: "array", items: { type: "object", required: ["stageKey", "label", "projectIds"],
+          properties: {
+            stageKey: { type: "string", enum: ["estimation", "estimation_approval", "design_approval", "initial_payment", "procurement_ready", "procurement_in_progress", "procurement_complete", "purchase_order", "completed", "needs_review", "other"] }, label: { type: "string" },
+            projectIds: { type: "array", uniqueItems: true, items: { type: "string" } }
           }
         } },
         weeks: { type: "array", minItems: 4, maxItems: 4, items: { type: "object", required: ["startsOn", "endsOn", "projectIds"],
@@ -3054,7 +3076,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       properties: Object.fromEntries(["sub_vendor", "in_house"].map(mode => [mode, { type: "array", maxItems: 2,
         items: { type: "object", additionalProperties: false, required: ["baseRatePaise", "profitBps"],
           properties: { baseRatePaise: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-            profitBps: { type: "integer", minimum: 0, maximum: 9999 } } } }])),
+            profitBps: { type: "integer", minimum: 0, maximum: 9999 }, lowQuantity: { type: "object", additionalProperties: false, required: ["limit", "impactBps"], properties: { limit: { type: "string" }, impactBps: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 10000 } } } } } }])),
       description: "Internal estimate inputs used to calculate the pre-tax profit for a configured quantity."
     },
     EstimatePmcPricing: {

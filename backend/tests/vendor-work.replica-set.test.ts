@@ -1,3 +1,5 @@
+import { acknowledgementChecklist, fixtureApprovedExecutionTiming } from "./fixtures/execution-timing.js";
+import { executionLocalDate } from "../src/domain/vendor-execution.js";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import mongoose from "mongoose";
@@ -77,8 +79,8 @@ beforeEach(async () => {
     { _id: "order-a", orderNumber: "PO-A", projectId: "project-a", vendorId: "vendor-a", status: "approved", approvedRevision: 1, approvedRevisionId: "revision-a", cancelledAt: null },
     { _id: "order-b", orderNumber: "PO-B", projectId: "project-b", vendorId: "vendor-b", status: "approved", approvedRevision: 1, approvedRevisionId: "revision-b", cancelledAt: null }
   ] as any);
-  await EstimateClientReviewRoundModel.collection.insertOne({ _id: "estimate-round-a", estimateId: "estimate-a", estimateVersion: 2, projectId: null, status: "approved", decision: "approve",
-    estimateSnapshot: { lineItems: [{ id: "source-cabinet" }, { id: "source-electric" }] } } as any);
+  await EstimateClientReviewRoundModel.collection.insertOne({ _id: "estimate-round-a", estimateId: "estimate-a", estimateVersion: 2, projectId: "project-a", status: "approved", decision: "approve",
+    estimateSnapshot: { lineItems: [{ id: "source-cabinet", included: true, amountPaise: 10000, pricingMode: "sub_vendor" }, { id: "source-electric", included: true, amountPaise: 20000, pricingMode: "sub_vendor" }] } } as any);
   await ProjectWorkflowTaskModel.collection.insertOne({ _id: "site-task", projectId: "project-a", kind: "site_execution", assigneeRole: "site_manager", assigneeUserId: site.id, estimateId: "estimate-a", status: "open", designPlanVersion: 1, version: 1 } as any);
   await EstimateModel.collection.insertOne({ _id: "estimate-a", projectId: "project-a", status: "client_approved", designPlanStatus: "approved", designPlanVersion: 1 } as any);
 });
@@ -94,13 +96,19 @@ async function approve(orderId = "order-a", projectId = "project-a", vendorId = 
 
 async function executionCommand(actor: PublicUser, assignmentId: string, action: ExecutionCommand["action"], fields: Partial<ExecutionCommand> = {}) {
   const current = await execution.detail(actor, assignmentId);
-  return execution.command(actor, assignmentId, { action, expectedVersion: current.version, idempotencyKey: `execution-command-${++executionCommandNumber}`, ...fields });
+  return execution.command(actor, assignmentId, { action, expectedVersion: current.version, idempotencyKey: `execution-command-${++executionCommandNumber}`,
+    ...(["acknowledge", "confirm_schedule"].includes(action) ? { constraintsVersion: current.scheduleConstraints!.version } : {}),
+    ...(action === "confirm_schedule" ? { proposalRevision: current.proposedSchedule!.revision } : {}), ...fields });
 }
 async function prepareTracked(assignmentId: string) {
+  const assignment = (await VendorWorkAssignmentModel.findById(assignmentId).lean())!;
+  const timing = await fixtureApprovedExecutionTiming({ at: now, projectId: assignment.projectId, estimateId: assignment.estimateId,
+    estimateVersion: assignment.estimateVersion, estimateReviewRoundId: assignment.estimateReviewRoundId,
+    sourceLineItemKey: assignment.sourceLineItemKey, actorId: admin.id });
+  const dates = { startDate: "2026-10-02", finishDate: executionLocalDate(timing.originalDueAt, timing.timezone) };
   if ((await execution.detail(site, assignmentId)).tracking === "setup_required") await executionCommand(site, assignmentId, "setup");
-  await executionCommand(vendorA, assignmentId, "acknowledge");
-  await executionCommand(vendorA, assignmentId, "propose_schedule", { startDate: "2026-10-02", finishDate: "2026-11-01" });
-  await executionCommand(site, assignmentId, "confirm_schedule", { startDate: "2026-10-02", finishDate: "2026-11-01" });
+  await executionCommand(vendorA, assignmentId, "acknowledge", { ...dates, checklist: acknowledgementChecklist });
+  await executionCommand(site, assignmentId, "confirm_schedule", dates);
 }
 async function report(assignmentId: string, progress: number, note: string) {
   await executionCommand(vendorA, assignmentId, "report", { status: "in_progress", progress, note, reason: "Current execution update" });

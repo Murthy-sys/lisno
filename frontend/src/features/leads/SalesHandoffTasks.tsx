@@ -54,20 +54,26 @@ function TaskList({ actorId, reviewId }: { actorId: string; reviewId?: string })
   const denied = projectReadDenied(query.error);
   const page = denied ? null : query.data;
   useEffect(() => { if (denied) setSelected(null); }, [denied]);
-  return <Surface as="section" className="sales-handoff-tasks" aria-labelledby={id}>
-    <header><h2 id={id}>Sales tasks</h2><p>Sales to Design handoff</p></header>
+  return <Surface as="section" className="sales-handoff-tasks" padding="compact" aria-labelledby={id}>
+    <header className="sales-handoff-tasks__heading"><h2 id={id}>Sales to Design handoff</h2></header>
     {query.isPending ? <p role="status">Loading handoff tasks…</p> : null}
     {query.isError ? <div role="alert"><p>{denied ? "Handoff tasks are unavailable." : "Handoff tasks could not be refreshed. Refresh before opening a task."}</p>
       <Button variant="secondary" onClick={() => void query.refetch()}>Retry handoff tasks</Button></div> : null}
     {query.isFetching && !query.isPending ? <p role="status">Refreshing handoff tasks…</p> : null}
     {page ? <>
-      {page.items.length ? <ul className="sales-handoff-tasks__list">{page.items.map(task => <li key={taskIdentity(task)}>
-        <div><h3>{task.projectName}</h3><p>{task.clientName}</p>
-          <p className="sales-handoff-tasks__identity">Project: {task.projectId ?? "Awaiting project creation"} · Lead: {task.leadId} · Estimate: {task.estimateId}</p>
-          <p>{statusLabels[task.status]}{task.readOnly ? " · Read only" : ""}</p></div>
-        <Button variant="secondary" size="compact" disabled={query.isError || query.isFetching}
-          aria-label={`Open handoff for ${task.projectName}, ${task.clientName}, estimate ${task.estimateId}`} onClick={() => setSelected(task)}>Open handoff</Button>
-      </li>)}</ul> : <p>No handoff tasks are assigned to you.</p>}
+      {page.items.length ? <table className="sales-handoff-tasks__table" aria-label="Handover tasks">
+        <thead><tr><th scope="col">Project</th><th scope="col">Client</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <tbody>{page.items.map(task => <tr key={taskIdentity(task)}>
+          <th scope="row"><span className="sales-handoff-tasks__mobile-label" aria-hidden="true">Project</span>
+            <strong>{task.projectName}</strong>{!task.projectId ? <small>Awaiting project creation</small> : null}</th>
+          <td className="sales-handoff-tasks__client"><span className="sales-handoff-tasks__mobile-label" aria-hidden="true">Client</span>{task.clientName}</td>
+          <td><span className="sales-handoff-tasks__mobile-label" aria-hidden="true">Status</span>
+            <span className={`sales-handoff-tasks__status sales-handoff-tasks__status--${task.status}`}>{statusLabels[task.status]}</span>
+            {task.readOnly ? <small className="sales-handoff-tasks__read-only">Read only</small> : null}</td>
+          <td className="sales-handoff-tasks__action"><Button variant="secondary" size="compact" disabled={query.isError || query.isFetching}
+            aria-label={`Open handoff for ${task.projectName}, ${task.clientName}, estimate ${task.estimateId}`} onClick={() => setSelected(task)}>Open handoff</Button></td>
+        </tr>)}</tbody>
+      </table> : <p>No handoff tasks are assigned to you.</p>}
       <nav aria-label="Handoff task pages" className="sales-handoff-tasks__pages">
         <Button variant="secondary" size="compact" disabled={offset === 0 || query.isFetching} onClick={() => setOffset(Math.max(0, offset - 25))}>Previous handoff tasks</Button>
         <span>{page.total ? `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}` : "0 tasks"}</span>
@@ -84,7 +90,7 @@ function TaskPanel({ task, onClose }: { task: SalesHandoffTask; onClose: () => v
   const client = useQueryClient();
   const guard = useUnsavedKnowledgeGuard({ hasUnsavedChanges: dirty || busy, onSave: async () => false, onDiscard: () => !busy });
   return <>
-    <ContextPanel title="Sales to Design handoff" eyebrow="Sales task" description={`${task.projectName} · ${task.clientName}`} width="wide"
+    <ContextPanel className="sales-handoff-tasks-panel" title="Sales to Design handoff" eyebrow="Sales task" description={`${task.projectName} · ${task.clientName}`} width="wide"
       dirty={dirty} busy={busy} onClose={onClose}>
       <SalesDesignHandoff audience="sales" estimateId={task.estimateId} leadId={task.leadId} projectId={task.projectId} initiallyOpen
         onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => void client.invalidateQueries({ queryKey: salesHandoffTaskKey })} />

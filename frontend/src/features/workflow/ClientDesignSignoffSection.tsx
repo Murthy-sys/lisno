@@ -1,3 +1,4 @@
+import { useMilestoneFeedback } from "../../components/feedback/FeedbackProvider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import type { ClientDesignSignoffCommand, ClientDesignSignoffView } from "../../../../shared/projects/designSignoff";
@@ -85,6 +86,7 @@ function ClientSignoffForm({ projectId, actorId, source, disabled, onRecorded, o
   onRecorded: (view: ClientDesignSignoffView) => void;
   onRefresh: () => void;
 }) {
+  const celebrate = useMilestoneFeedback();
   const [confirmed, setConfirmed] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -93,7 +95,11 @@ function ClientSignoffForm({ projectId, actorId, source, disabled, onRecorded, o
   const pending = useRef(false);
   const mutation = useMutation({
     mutationFn: (input: ClientDesignSignoffCommand) => submitClientDesignSignoff(projectId, actorId, input),
-    onSuccess: onRecorded,
+    onMutate: () => ({ celebrate, projectId }),
+    onSuccess: (next, input, submitted) => {
+      submitted?.celebrate({ kind: "client_signoff_completed", eventKey: `${submitted.projectId}:${input.expectedReviewRoundId}:${input.expectedDesignLifecycleVersion}:${input.expectedSourceDigest}` });
+      onRecorded(next);
+    },
     onError: cause => {
       if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
         const stale = [401, 403, 404, 409].includes(cause.status);

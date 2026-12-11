@@ -19,7 +19,8 @@ import { AiEstimatorKnowledgeSectionModel as Section } from "../src/models/AiEst
 import { createMongoRepository } from "../src/repositories/mongo.js";
 import { createAuditService } from "../src/services/audit.service.js";
 import { createEstimateCustomCostingService } from "../src/services/estimate-custom-costing.service.js";
-import { assertEstimateCustomCostingReady, customCostCurrentFields, normalizeCustomCostLine, customCostEstimateTotals } from "../src/services/estimate-custom-costing-pricing.js";
+import * as customCostDomain from "../src/domain/estimate-custom-costing.js";
+import { customCostPricingContext, assertEstimateCustomCostingReady, customCostCurrentFields, normalizeCustomCostLine, customCostEstimateTotals } from "../src/services/estimate-custom-costing-pricing.js";
 import { resolveEstimatorCatalogueLines } from "../src/services/estimator-catalogue.service.js";
 import { createEstimatePublicationService, toEstimateSnapshot } from "../src/services/estimate-publication.service.js";
 import { estimatePmcPaymentsAreValid } from "../src/domain/estimate-pmc-payment-split.js";
@@ -100,6 +101,64 @@ function publicationHarness(afterGenerate?: () => Promise<void>) {
 }
 
 describe("Custom item costing before Client publication", () => {
+  it.each(["sub_vendor", "pmc"] as const)("versions the changed impact formula while preserving %s fingerprint compatibility", async mode => {
+    const source = await fixture(mode);
+    const estimate = (await EstimateModel.findById("estimate").lean())!;
+    const digest = vi.spyOn(customCostDomain, "customCostDigest");
+    const context = await customCostPricingContext("estimate", estimate.lineItems[0], source);
+    const inputs = digest.mock.calls.find(([value]) => typeof value === "object" && value !== null && "lowQuantityFormula" in value)![0] as Record<string, unknown>;
+    digest.mockRestore();
+    const priorFingerprint = customCostDomain.customCostDigest({ ...inputs, lowQuantityFormula: mode === "pmc" ? "selling_impact_v1" : "base_impact_v2" });
+    if (mode === "pmc") expect(context.fingerprint).toBe(priorFingerprint);
+    else expect(context.fingerprint).not.toBe(priorFingerprint);
+    expect(inputs.lowQuantityFormula).toBe(mode === "pmc" ? "selling_impact_v1" : "configuration_margin_v3");
+  });
+
+  it("persists and publishes gross margin on impact-adjusted base cost", async () => {
+    await fixture();
+    await Section.collection.updateOne({ _id: "advanced" as never }, { $set: { "payload.subVendorMarginBps": 1500 } });
+    await EstimateModel.updateOne({ _id: "estimate" }, { $set: { "lineItems.0.quantity": 1 } });
+    await assign(); await approve(20000);
+    const estimate = (await EstimateModel.findById("estimate").lean())!;
+    expect(estimate).toMatchObject({ subtotalPaise: 25882, gstPaise: 4659, totalPaise: 30500,
+      lineItems: [{ ratePaise: 23529, amountPaise: 25882 }] });
+    const harness = publicationHarness();
+    await harness.service.publishEstimateToClient({ estimateId: "estimate", leadId: "lead", actorId: sales.id,
+      expectedEstimateVersion: estimate.version, expectedStatus: "draft" });
+    const round = (await EstimateClientReviewRoundModel.findOne({ estimateId: "estimate" }).lean())!;
+    expect(round.estimateSnapshot).toMatchObject({ subtotalPaise: 25882, gstPaise: 4659, totalPaise: 30500,
+      lineItems: [{ amountPaise: 25882 }] });
+  });
+
+  it.each([["selling_impact_v1", 41254], ["base_impact_v2", 40504]] as const)("rejects prior %s approval as current while retaining its immutable history and snapshot", async (oldFormula, historicalAmountPaise) => {
+    const source = await fixture(); await assign(); await approve();
+    const estimate = (await EstimateModel.findById("estimate").lean())!;
+    const digest = vi.spyOn(customCostDomain, "customCostDigest");
+    await customCostPricingContext("estimate", estimate.lineItems[0], source);
+    const inputs = digest.mock.calls.find(([value]) => typeof value === "object" && value !== null && "lowQuantityFormula" in value)![0] as Record<string, unknown>;
+    digest.mockRestore();
+    const oldFingerprint = customCostDomain.customCostDigest({ ...inputs, lowQuantityFormula: oldFormula });
+    await EstimateCustomCostDecisionModel.collection.updateOne({ _id: estimate.lineItems[0].customCostApproval.decisionId },
+      { $set: { sourceFingerprint: oldFingerprint, "selling.amountPaise": historicalAmountPaise, "selling.amount": historicalAmountPaise / 100 } });
+    await EstimateModel.updateOne({ _id: "estimate" }, { $set: {
+      "lineItems.0.customCostApproval.sourceFingerprint": oldFingerprint, "lineItems.0.amountPaise": historicalAmountPaise, "lineItems.0.amount": historicalAmountPaise / 100
+    } });
+    const historical = (await EstimateModel.findById("estimate").lean())!;
+    const decisionBefore = await EstimateCustomCostDecisionModel.findOne({ action: "approved" }).lean();
+    const snapshot = toEstimateSnapshot(historical as any, { clientName: "Synthetic", projectName: "Synthetic", location: "Pune" } as any);
+    expect(snapshot.lineItems[0]).toMatchObject({ amountPaise: historicalAmountPaise, customCostApproval: { sourceFingerprint: oldFingerprint } });
+    expect((await service.history(designer)).items[0]!.latestDecision).toMatchObject({ selling: { amountPaise: historicalAmountPaise } });
+    await expect(assertEstimateCustomCostingReady(historical)).rejects.toMatchObject({ code: "CUSTOM_COST_APPROVAL_REQUIRED" });
+    const normalized = await normalizeCustomCostLine("estimate", historical.lineItems[0], historical.lineItems[0], source);
+    expect(normalized.amountPaise).toBeNull();
+    const harness = publicationHarness();
+    await expect(harness.service.publishEstimateToClient({ estimateId: "estimate", leadId: "lead", actorId: sales.id,
+      expectedEstimateVersion: historical.version, expectedStatus: "draft" })).rejects.toMatchObject({ code: "CUSTOM_COST_APPROVAL_REQUIRED" });
+    expect(harness.generate).not.toHaveBeenCalled();
+    expect(await EstimateClientReviewRoundModel.countDocuments()).toBe(0);
+    expect(await EstimateCustomCostDecisionModel.findOne({ action: "approved" }).lean()).toEqual(decisionBefore);
+    expect((await EstimateModel.findById("estimate").lean())!.lineItems[0].amountPaise).toBe(historicalAmountPaise);
+  });
   it("requests before Client approval, keeps preview private and grants no project Design assignment", async () => {
     await fixture();
     await expect(service.workspace(outsider, "estimate")).rejects.toMatchObject({ status: 404 });
@@ -175,16 +234,16 @@ describe("Custom item costing before Client publication", () => {
     const source = await fixture(); await assign();
     const approved = await approve();
     expect(approved).toMatchObject({ requiredCount: 1, approvedCount: 1, readyToSend: true });
-    expect(approved.lines[0]).toMatchObject({ state: "approved", unitRatePaise: 12501, amountPaise: 37504, draft: { kind: "unit", baseCostPaise: 10001 } });
+    expect(approved.lines[0]).toMatchObject({ state: "approved", unitRatePaise: 13335, amountPaise: 44004, draft: { kind: "unit", baseCostPaise: 10001 } });
     const saved = await EstimateModel.findById("estimate").lean();
-    expect(saved).toMatchObject({ subtotalPaise: 37504, gstPaise: 6751, totalPaise: 44300, isIncomplete: false });
+    expect(saved).toMatchObject({ subtotalPaise: 44004, gstPaise: 7921, totalPaise: 51900, isIncomplete: false });
     await expect(assertEstimateCustomCostingReady(saved!)).resolves.toBeUndefined();
     expect((await service.workspace(sales, "estimate")).lines[0]!.draft).toBeNull();
     expect(JSON.stringify(saved)).not.toMatch(/baseCostPaise|laborCostPaise|materialCostPaise/u);
     expect(JSON.stringify(await AuditEventModel.find().lean())).not.toMatch(/baseCostPaise/u);
     expect((await Section.findById("advanced").lean())!.payload.modeCalculations.sub_vendor.baseRatePaise).toBe(5000);
     const normalized = await normalizeCustomCostLine("estimate", { ...saved!.lineItems[0], roomName: "Renamed kitchen" }, saved!.lineItems[0], source);
-    expect(normalized).toMatchObject({ rateSource: "designer_approved", amountPaise: 37504 });
+    expect(normalized).toMatchObject({ rateSource: "designer_approved", amountPaise: 44004 });
     const changed = await normalizeCustomCostLine("estimate", { ...saved!.lineItems[0], quantity: 4 }, saved!.lineItems[0], source);
     expect(changed).toMatchObject({ rateSource: "configuration", amountPaise: null });
     expect(changed.customCostApproval).toBeUndefined();
@@ -217,10 +276,10 @@ describe("Custom item costing before Client publication", () => {
 
     const approved = await service.decideCost(designer, "estimate", "line", command);
     expect(approved).toMatchObject({ approvedCount: 1, readyToSend: true, estimateVersion: before.estimateVersion + 1,
-      lines: [{ state: "approved", version: 1, amountPaise: 37504, latestDecision: { action: "approved" } }] });
+      lines: [{ state: "approved", version: 1, amountPaise: 44004, latestDecision: { action: "approved" } }] });
     expect(await EstimateModel.findById("estimate").lean()).toMatchObject({
-      subtotalPaise: 37504, gstPaise: 6751, totalPaise: 44300, isIncomplete: false,
-      lineItems: [{ rateSource: "designer_approved", amountPaise: 37504 }]
+      subtotalPaise: 44004, gstPaise: 7921, totalPaise: 51900, isIncomplete: false,
+      lineItems: [{ rateSource: "designer_approved", amountPaise: 44004 }]
     });
     expect(await EstimateCustomCostDecisionModel.find().lean()).toMatchObject([{ action: "approved", costs: command.costs, note: "Confirmed with supplier." }]);
     expect(await service.decideCost(designer, "estimate", "line", command)).toMatchObject({ estimateVersion: approved.estimateVersion });
@@ -285,11 +344,11 @@ describe("Custom item costing before Client publication", () => {
   it("reconciles Custom PMC vendor and Lisno amounts without changing the configured base", async () => {
     await fixture("pmc"); await assign(); await approve();
     const saved = await EstimateModel.findById("estimate").lean();
-    expect(saved!.lineItems[0]).toMatchObject({ ratePaise: 2000, amountPaise: 6001, pmcPaymentSplit: { version: 2, vendorAmountPaise: 30003, vendorPayablePaise: 30003, lisnoAmountPaise: 6001, estimatedValuePaise: 36004 } });
+    expect(saved!.lineItems[0]).toMatchObject({ ratePaise: 2200, amountPaise: 6601, pmcPaymentSplit: { version: 2, vendorAmountPaise: 33003, vendorPayablePaise: 33003, lisnoAmountPaise: 6601, estimatedValuePaise: 39604 } });
     expect(estimatePmcPaymentsAreValid(saved as any, { requirePmcSplit: true })).toBe(true);
     await expect(assertEstimateCustomCostingReady(saved!)).resolves.toBeUndefined();
     expect((await service.history(designer)).items[0]!.latestDecision).toMatchObject({ context: { pricingMode: "pmc", quantity: 3 },
-      costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 10001, amountPaise: 30003, pmcMarginAmountPaise: 6001, components: [] } });
+      costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 11001, amountPaise: 33003, pmcMarginAmountPaise: 6601, components: [] } });
     // A completed review is read-only. A real quantity revision requires fresh costing.
     await EstimateModel.updateOne({ _id: "estimate" }, { $set: { "lineItems.0.quantity": 4 }, $inc: { version: 1 } });
     const view = await service.workspace(designer, "estimate");
@@ -339,7 +398,7 @@ describe("Custom item costing before Client publication", () => {
     other = await service.saveDraft(second, "estimate-two", "line", { ...lineCommand(other, "other-draft"), costs: { kind: "unit", baseCostPaise: 20000 } });
     await service.decideCost(second, "estimate-two", "line", { ...lineCommand(other, "other-approve"), decision: "approve" });
     const first = (await EstimateModel.findById("estimate").lean())!, next = (await EstimateModel.findById("estimate-two").lean())!;
-    expect(first.subtotalPaise).toBe(37504); expect(next.subtotalPaise).toBe(125000);
+    expect(first.subtotalPaise).toBe(44004); expect(next.subtotalPaise).toBe(133333);
     expect(first.lineItems[0].customCostApproval!.decisionId).not.toBe(next.lineItems[0].customCostApproval!.decisionId);
     await expect(assertEstimateCustomCostingReady(first)).resolves.toBeUndefined();
     await expect(assertEstimateCustomCostingReady(next)).resolves.toBeUndefined();
@@ -349,8 +408,8 @@ describe("Custom item costing before Client publication", () => {
     expect((await service.workspace(outsider, "estimate-two")).lines[0]!.draft).toBeNull();
     const firstHistory = await service.history(designer), secondHistory = await service.history(second);
     expect(firstHistory.items).toHaveLength(1); expect(secondHistory.items).toHaveLength(1);
-    expect(firstHistory.items[0]).toMatchObject({ estimateId: "estimate", lineId: "line", latestDecision: { context: { projectName: "First residence", quantity: 3 }, selling: { amountPaise: 37504 } } });
-    expect(secondHistory.items[0]).toMatchObject({ estimateId: "estimate-two", lineId: "line", latestDecision: { context: { projectName: "Second residence", quantity: 5 }, selling: { amountPaise: 125000 } } });
+    expect(firstHistory.items[0]).toMatchObject({ estimateId: "estimate", lineId: "line", latestDecision: { context: { projectName: "First residence", quantity: 3 }, selling: { amountPaise: 44004 } } });
+    expect(secondHistory.items[0]).toMatchObject({ estimateId: "estimate-two", lineId: "line", latestDecision: { context: { projectName: "Second residence", quantity: 5 }, selling: { amountPaise: 133333 } } });
   });
 
   it("retains immutable approvals after reassignment but denies old or inactive assignees", async () => {
@@ -388,10 +447,10 @@ describe("Custom item costing before Client publication", () => {
     await EstimateModel.updateOne({ _id: "estimate" }, { $push: { lineItems: otherLine } });
     await assign(); await approve(10001); await approve(23003, "line-two");
     const saved = await EstimateModel.findById("estimate").lean();
-    expect(saved!.lineItems.map((line: any) => line.amountPaise)).toEqual([37504, 201276]);
+    expect(saved!.lineItems.map((line: any) => line.amountPaise)).toEqual([44004, 214695]);
     const first = await normalizeCustomCostLine("estimate", { ...saved!.lineItems[0], quantity: 4 }, saved!.lineItems[0], source);
     const secondLine = await normalizeCustomCostLine("estimate", saved!.lineItems[1], saved!.lineItems[1], source);
-    expect(first.amountPaise).toBeNull(); expect(secondLine.amountPaise).toBe(201276);
+    expect(first.amountPaise).toBeNull(); expect(secondLine.amountPaise).toBe(214695);
     const snapshot = toEstimateSnapshot(saved as any, { clientName: "Synthetic", projectName: "Synthetic", location: "Pune" } as any);
     expect(snapshot.lineItems[0]!.customCostApproval).toEqual(saved!.lineItems[0].customCostApproval);
     expect(JSON.stringify(snapshot)).not.toMatch(/baseCostPaise|laborCostPaise|materialCostPaise/u);
@@ -409,14 +468,14 @@ describe("Custom item costing before Client publication", () => {
     expect(before.lines[0]!.components).toHaveLength(1);
     const approved = await service.decideCost(designer, "estimate", "line", { ...lineCommand(before, "inhouse-approve"), decision: "approve",
       costs: { kind: "components", components: [{ componentId: "component", laborCostPaise: 101, materialCostPaise: 301 }] } });
-    // Labour: round(101*3*1.2)=364; material: round(301*3*1.25)=1129.
-    expect(approved.lines[0]).toMatchObject({ amountPaise: 1493, unitRatePaise: null, state: "approved" });
+    // Labour: round(101*3/.8)=379; material: round(round(301*1.1)*3/.75)=1324.
+    expect(approved.lines[0]).toMatchObject({ amountPaise: 1703, unitRatePaise: null, state: "approved" });
     const saved = (await EstimateModel.findById("estimate").lean())!;
-    expect(saved.lineItems[0].componentPricing.components[0]).toMatchObject({ laborSellingPaise: 364, materialSellingPaise: 1129 });
+    expect(saved.lineItems[0].componentPricing.components[0]).toMatchObject({ laborSellingPaise: 379, materialSellingPaise: 1324 });
     expect((await service.history(designer)).items[0]!.latestDecision).toMatchObject({ context: { pricingMode: "in_house", components: [{ id: "component", name: "Works" }] },
       costs: { kind: "components", components: [{ componentId: "component", laborCostPaise: 101, materialCostPaise: 301 }] },
-      selling: { ratePaise: null, amountPaise: 1493, pmcMarginAmountPaise: null,
-        components: [{ id: "component", name: "Works", laborSellingPaise: 364, materialSellingPaise: 1129, totalPaise: 1493 }] } });
+      selling: { ratePaise: null, amountPaise: 1703, pmcMarginAmountPaise: null,
+        components: [{ id: "component", name: "Works", laborSellingPaise: 379, materialSellingPaise: 1324, totalPaise: 1703 }] } });
     await expect(assertEstimateCustomCostingReady(saved)).resolves.toBeUndefined();
     expect(JSON.stringify(toEstimateSnapshot(saved as any, { clientName: "Synthetic", projectName: "Synthetic", location: "Pune" } as any))).not.toMatch(/laborCostPaise|materialCostPaise/u);
     const harness = publicationHarness();
@@ -425,7 +484,7 @@ describe("Custom item costing before Client publication", () => {
     expect(published.estimate.status).toBe("sent_to_client");
     const round = (await EstimateClientReviewRoundModel.findOne({ estimateId: "estimate" }).lean())!;
     expect(parseClientQuotationSource(round.estimateSnapshot)).not.toBeNull();
-    expect(round.estimateSnapshot.lineItems[0]).toMatchObject({ customizationType: "custom", rateSource: "designer_approved", amountPaise: 1493 });
+    expect(round.estimateSnapshot.lineItems[0]).toMatchObject({ customizationType: "custom", rateSource: "designer_approved", amountPaise: 1703 });
   });
 
   it("rejects new costing on completed projects and never publishes a concurrently changed source", async () => {
@@ -513,7 +572,7 @@ describe("Custom item costing before Client publication", () => {
     expect(original.items[0]).toMatchObject({ estimateId: "estimate", lineId: "line", roomId: "room", mainLineId: "main",
       latestDecision: { action: "approved",
         context: { projectName: "Synthetic residence", itemName: "Custom cabinet", roomName: "Kitchen", quantity: 3, unit: "Nos", pricingMode: "sub_vendor", modeTier: "signature" },
-        costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 12501, amountPaise: 37504, pmcMarginAmountPaise: null } },
+        costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 13335, amountPaise: 44004, pmcMarginAmountPaise: null } },
       revisions: [{ action: "approved" }] });
     expect(JSON.stringify(original)).not.toMatch(/idempotencyKey|payloadDigest|passwordHash|clientEmail|createIdempotencyKey/u);
     await LeadModel.updateOne({ _id: "lead" }, { $set: { projectName: "Later name" } });
@@ -541,7 +600,7 @@ describe("Custom item costing before Client publication", () => {
     expect(history.pagination).toMatchObject({ total: 1, hasMore: false });
     expect(history.items[0]).toMatchObject({ context: { projectName: "Synthetic residence", itemName: "Custom cabinet", roomName: "Kitchen",
       itemNameProvenance: "recovered_current", roomNameProvenance: "recovered_current", quantity: null, unit: null, pricingMode: null },
-      latestDecision: { costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 12501, amountPaise: 37504 } } });
+      latestDecision: { costs: { kind: "unit", baseCostPaise: 10001 }, selling: { ratePaise: 13335, amountPaise: 44004 } } });
     expect(JSON.stringify(history)).not.toContain("unrelatedSecret");
     const savedDecision = (await EstimateCustomCostDecisionModel.findOne({ action: "approved" }).lean())!;
     await EstimateCustomCostDecisionModel.collection.insertOne({ ...savedDecision, _id: "other-estimate-decision", estimateId: "other-estimate",

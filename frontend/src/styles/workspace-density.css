@@ -1,0 +1,120 @@
+/* Screen-only, authenticated density. Body scope also reaches portaled menus
+   and dialogs; public routes and printed documents retain the root defaults. */
+@media screen {
+  body:has(.ui-common-shell) {
+    --type-page-title: 600 1.25rem/1.3 var(--font-main);
+    --type-section-title: 500 1rem/1.35 var(--font-subheading);
+    --type-body: .8125rem/1.45 var(--font-interface);
+    --type-heading-3: 500 .9375rem/1.4 var(--font-interface);
+    --type-heading-sm: 500 .8125rem/1.4 var(--font-interface);
+    --text-md: .8125rem;
+    --text-base: .8125rem;
+    --text-lg: .9375rem;
+    --text-xl: 1rem;
+    --text-2xl: 1.125rem;
+    --text-3xl: 1.25rem;
+    --text-4xl: 1.25rem;
+    --text-title-size: .9375rem;
+    --title-size: var(--text-3xl);
+    --text-mainheading-size: 1.25rem;
+    --main-heading-size: var(--text-mainheading-size);
+    --text-subheading-size: 1rem;
+    --subheading-size: var(--text-subheading-size);
+    --text-subheading2-size: .8125rem;
+    --subheading-secondary-size: var(--text-subheading2-size);
+    --text-paragraph-size: .8125rem;
+    --text-mainheading2-size: 1rem;
+    --text-text2-size: .8125rem;
+    --space-2: 6px;
+    --space-3: 8px;
+    --space-4: 12px;
+    --space-5: 16px;
+    --space-6: 20px;
+    --space-7: 24px;
+    --space-8: 28px;
+    --space-9: 32px;
+    --space-10: 40px;
+    --control-height: 32px;
+    --control-height-compact: 28px;
+    --control-height-large: 36px;
+    --form-control-font-size: 13px;
+    --form-field-gap: 4px;
+    --form-group-gap: 10px;
+    font: var(--type-body);
+  }
+
+  /* Keep unstyled metadata readable when its surrounding body text shrinks.
+     Feature-specific small-text rules retain their established hierarchy. */
+  :where(body:has(.ui-common-shell)) small {
+    font-size: .75rem;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference {
+    --dialog-padding: 12px;
+    --text-md: .8125rem;
+    --text-lg: .9375rem;
+    --text-xl: 1rem;
+    font: var(--type-body);
+  }
+
+  body:has(.ui-common-shell) .ui-dialog.modal.ui-dialog--reference > .ui-dialog__header {
+    padding-block: 12px 8px;
+    gap: 8px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog.modal.ui-dialog--reference .ui-dialog__header h2 {
+    font-size: 1rem;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference :is(.ui-dialog__body, .modal-form) {
+    padding-block: 6px 12px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference :is(.ui-dialog__actions, .modal__actions, .modal-form__actions) {
+    padding-block: 8px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference .modal-form > :is(.modal-form__actions, .ui-dialog__actions) {
+    margin-block: 8px -12px;
+  }
+}
+
+@media screen and (min-width: 768px) and (pointer: fine) {
+  body:has(.ui-common-shell) .ui-dialog-toolbar {
+    min-height: 38px;
+    padding-block: 3px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference .ui-control {
+    padding-block: 4px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference :is(.ui-dialog__actions, .modal__actions, .modal-form__actions) > .ui-button {
+    padding-block: 4px;
+  }
+}
+
+/* A nearer body token must repeat the root touch overrides from base.css. */
+@media screen and (max-width: 767px), screen and (pointer: coarse) {
+  body:has(.ui-common-shell) {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+    --control-height-large: 48px;
+    --form-control-font-size: 16px;
+    --form-choice-target-size: 44px;
+    --form-choice-target-inline-size: 44px;
+  }
+
+  body:has(.ui-common-shell) .ui-dialog--reference .ui-dialog-toolbar .ui-dialog__close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  body:has(.ui-common-shell) {
+    --type-page-title: 600 1.125rem/1.3 var(--font-main);
+  }
+}

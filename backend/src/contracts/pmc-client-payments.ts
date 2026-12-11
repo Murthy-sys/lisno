@@ -1,3 +1,12 @@
+export interface PmcClientOrderPaymentSummary {
+  status: "available" | "unavailable";
+  awardedAmountPaise: number | null;
+  paidPaise: number | null;
+  pendingAcknowledgementPaise: number | null;
+  balancePaise: number | null;
+  nextPayableDate: string | null;
+  nextPayableStatus: "scheduled" | "not_scheduled" | "fully_paid" | "unavailable";
+}
 /** Presentation-only identities; never included in payment routing digests. */
 export interface PmcScopeLine {
   sourceLineItemKey: string;
@@ -9,6 +18,7 @@ export interface PmcClientScope {
   orders: Array<{
     orderId: string; orderNumber: string; vendorId: string; vendorName: string;
     awardId: string | null; scopeLines: PmcScopeLine[]; requestCount: number;
+    paymentSummary: PmcClientOrderPaymentSummary;
   }>;
   sourceAvailable: boolean;
 }

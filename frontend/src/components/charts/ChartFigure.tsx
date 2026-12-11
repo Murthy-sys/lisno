@@ -30,6 +30,7 @@ export interface ChartTableView {
 
 export interface ChartFigureProps {
   title: string;
+  headingIcon?: ReactNode;
   eyebrow?: string;
   subtitle?: string;
   actions?: ReactNode;
@@ -47,6 +48,7 @@ export interface ChartFigureProps {
 
 export function ChartFigure({
   title,
+  headingIcon,
   eyebrow,
   subtitle,
   actions,
@@ -70,6 +72,7 @@ export function ChartFigure({
       aria-labelledby={headingId}
     >
       <div className="chart-figure__head">
+        {headingIcon ? <span className="chart-figure__heading-icon" aria-hidden="true">{headingIcon}</span> : null}
         <div className="chart-figure__title">
           {eyebrow ? <p className="chart-figure__eyebrow">{eyebrow}</p> : null}
           <h3 id={headingId}>{title}</h3>

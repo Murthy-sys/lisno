@@ -100,3 +100,22 @@ it("previews the selected tier’s Lisno unit fee using its configured maximum a
   view.rerender(<ClientQuotationLine {...props} currentLine={pmc} item={{ ...item, quantity: "3" }} />);
   expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent(/^1770$/);
 });
+
+it("keeps non-PMC saved money while changed quantity awaits authoritative pricing", () => {
+  const changed = { ...props.item, quantity: "2.5" };
+  const view = render(<ClientQuotationLine {...props} item={changed} />);
+  expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent("After save");
+  expect(screen.getByLabelText(/Saved amount including GST/)).toHaveTextContent("118001");
+  expect(screen.getByText(/Save your changes to calculate the price for this quantity/)).toBeVisible();
+  expect(screen.queryByText(/profit|margin/i)).not.toBeInTheDocument();
+  view.rerender(<ClientQuotationLine {...props} item={props.item} />);
+  expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent("11800");
+  expect(screen.queryByText(/Save your changes to calculate the price for this quantity/)).not.toBeInTheDocument();
+});
+
+it("does not show a stale governed aggregate when quantity changes", () => {
+  const governed: QuotationLine = { ...line, pricingMode: "in_house", choices: [{ ...line.choices[0]!, inHouseUsage: "estimator", inHousePricingState: "ready" }] };
+  render(<ClientQuotationLine {...props} currentLine={governed} item={{ ...draftQuotationItem(governed), quantity: "2" }} />);
+  expect(screen.getByLabelText(/Configured price including GST/)).toHaveTextContent("After save");
+  expect(screen.getByLabelText(/Saved amount including GST/)).toHaveTextContent("118001");
+});

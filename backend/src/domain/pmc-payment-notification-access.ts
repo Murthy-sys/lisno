@@ -35,3 +35,16 @@ export function canReadPmcAwardNotification(input: {
   if (actor.role === "client") return actor.id === context.clientId;
   return actor.role === "procurement" && input.procurementOwnerIds.length === 1 && input.procurementOwnerIds[0] === actor.id;
 }
+
+export function canReadVendorPaymentNotification(input: {
+  actor: { id: string; role: string; vendorId?: string | null };
+  notification: { projectId: string; vendorPayment?: { requestId: string; vendorId: string; recipientRole: string } };
+  request: { id: string; projectId: string; vendorId: string } | null;
+  financeOwnerIds: string[]; vendorActive: boolean;
+}): boolean {
+  const { actor, notification, request } = input;
+  const context = notification.vendorPayment;
+  if (!context || !request || context.requestId !== request.id || context.recipientRole !== actor.role || context.vendorId !== request.vendorId || notification.projectId !== request.projectId) return false;
+  if (actor.role === "vendor") return input.vendorActive && actor.vendorId === request.vendorId;
+  return actor.role === "finance_head" && input.financeOwnerIds.length === 1 && input.financeOwnerIds[0] === actor.id;
+}

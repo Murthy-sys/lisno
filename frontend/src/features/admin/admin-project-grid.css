@@ -579,3 +579,23 @@
 .admin-project-estimate-stages dt { color: var(--admin-projects-muted); }
 .admin-project-estimate-stages dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
 .admin-projects .admin-project-card__meta dd.admin-project-estimate-stage { margin-block-start: 3px; font-weight: 400; }
+
+@media screen and (min-width: 768px) and (pointer: fine) {
+  :is(.ui-app-shell[data-role="admin"], .ui-app-shell[data-role="super_admin"]) .admin-projects .admin-project-card {
+    --admin-project-action-space: calc(var(--control-height) + 0.35rem);
+    padding-block: 8px;
+  }
+
+  :is(.ui-app-shell[data-role="admin"], .ui-app-shell[data-role="super_admin"]) .admin-projects .admin-project-card:has(.admin-project-card__actions a) {
+    --admin-project-action-space: calc(2 * var(--control-height) + 0.6rem);
+  }
+
+  :is(.ui-app-shell[data-role="admin"], .ui-app-shell[data-role="super_admin"]) .admin-projects .admin-projects__header-row {
+    padding-block: 6px;
+  }
+
+  :is(.ui-app-shell[data-role="admin"], .ui-app-shell[data-role="super_admin"]) .admin-projects :is(.admin-project-card__view, .admin-project-card__actions .ui-button, .admin-project-card__actions .button) {
+    min-block-size: var(--control-height);
+    padding-block: var(--space-1);
+  }
+}

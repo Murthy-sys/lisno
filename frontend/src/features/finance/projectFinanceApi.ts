@@ -21,6 +21,8 @@ export interface ProjectBudgetFilters {
   projectStatus?: "planning" | "active" | "on_hold" | "completed";
   approvedFrom?: string;
   approvedTo?: string;
+  sortBy?: "project" | "client";
+  sortDirection?: "asc" | "desc";
   limit?: number;
   offset?: number;
 }
@@ -44,7 +46,7 @@ export const projectFinanceKeys = {
 
 export const getProjectBudgetPage = (filters: ProjectBudgetFilters = {}) => {
   const params = new URLSearchParams({ limit: String(filters.limit ?? 10), offset: String(filters.offset ?? 0), budgetBasis: "including_commitments" });
-  for (const key of ["search", "projectId", "clientId", "budgetStatus", "financeStage", "projectStatus", "approvedFrom", "approvedTo"] as const) {
+  for (const key of ["search", "projectId", "clientId", "budgetStatus", "financeStage", "projectStatus", "approvedFrom", "approvedTo", "sortBy", "sortDirection"] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }

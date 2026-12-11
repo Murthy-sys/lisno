@@ -678,3 +678,38 @@
   .ui-app-shell[data-role] .lead-workspace .lead-row__project,
   .ui-app-shell[data-role] .lead-workspace .lead-row__actions { grid-column: 1 / -1; }
 }
+
+/* Handover navigation keeps the same compact density as the workspace. */
+.lead-workspace__tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--lead-line, var(--color-border));
+}
+.lead-workspace__tabs > button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lead-muted, var(--color-text-muted));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lead-workspace__tabs > button[aria-selected="true"] {
+  border-bottom-color: var(--lead-forest, currentColor);
+  color: var(--lead-forest, var(--color-text));
+}
+.lead-workspace__tab-content {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.lead-workspace__tab-content[hidden] { display: none; }
+.lead-workspace__tab-content:focus-visible {
+  outline: 2px solid var(--lead-forest, var(--color-success-strong));
+  outline-offset: 2px;
+}

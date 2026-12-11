@@ -9,6 +9,65 @@
 @import "./panel-section.css" layer(components);
 @import "./expansion-panels.css";
 
+/* Authenticated screen density; public and printed documents retain their scale. */
+@media screen {
+  .ui-app-shell[data-role] .estimate-workspace:not(.estimate-workspace--compact-builder):not(.estimate-workspace--revision-workspace) {
+    gap: var(--space-4);
+  }
+
+  .ui-app-shell[data-role] .estimate-workspace:not(.estimate-workspace--compact-builder):not(.estimate-workspace--revision-workspace) .estimate-panel {
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .ui-app-shell[data-role] .estimate-tabs button {
+    min-block-size: var(--control-height);
+    padding: var(--space-1) var(--space-3);
+  }
+
+  .ui-app-shell[data-role] .estimate-line {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .ui-app-shell[data-role] .estimate-workspace .estimate-summary-row {
+    padding-block: var(--space-2);
+  }
+
+  .ui-app-shell[data-role] .estimate-line :is(select, input:not([type="checkbox"]):not([type="radio"])) {
+    min-block-size: var(--control-height);
+    padding-block: var(--space-1);
+    font-size: var(--form-control-font-size);
+  }
+
+  .ui-app-shell[data-role] :is(.projects-section, .project-structure) {
+    margin-block-start: var(--space-5);
+  }
+
+  .ui-app-shell[data-role] .project-hero__meta {
+    gap: var(--space-3);
+    margin-block-start: var(--space-3);
+  }
+
+  .ui-app-shell[data-role] .workspace-overview {
+    margin-block-start: var(--space-4);
+  }
+
+  .ui-app-shell[data-role] .workspace-overview > div {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .ui-app-shell[data-role] .activity-list {
+    gap: var(--space-3);
+    margin-block-start: var(--space-4);
+  }
+
+  .ui-app-shell[data-role] .risk-item {
+    gap: var(--space-2) var(--space-3);
+    padding-block: var(--space-3) var(--space-1);
+  }
+}
+
 @theme {
   --color-lisno-navy: #17213f;
   --color-lisno-violet: #7057ff;

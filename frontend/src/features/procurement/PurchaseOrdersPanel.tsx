@@ -153,6 +153,7 @@ export function PurchaseOrdersPanel({ projectId, projectName, projectSourceStale
   }
   const refresh = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["signoff-payments", projectId] }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.project(projectId) }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.commitments(projectId) }),
       queryClient.invalidateQueries({ queryKey: purchaseOrderKeys.pending }),

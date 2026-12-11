@@ -856,3 +856,77 @@
   min-block-size: 44px;
   cursor: pointer;
 }
+
+/* Keep the Configuration overview aligned with the compact authenticated workspace. */
+@media screen {
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration {
+    gap: var(--space-4);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .ui-surface.knowledge-overview__configuration-card {
+    gap: var(--space-4);
+    padding: var(--space-4);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-card-heading__identity {
+    gap: var(--space-3);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-card-heading__icon {
+    flex-basis: 32px;
+    inline-size: 32px;
+    block-size: 32px;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-card-heading__icon svg {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-card-heading h2 {
+    font-size: var(--text-lg);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration :is(.knowledge-card-heading p, .knowledge-overview__description, .knowledge-overview__source-state) {
+    font-size: var(--text-md);
+    line-height: 1.45;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview__dimension-note {
+    padding: var(--space-3);
+    gap: var(--space-3);
+    line-height: 1.45;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__table {
+    font-size: var(--text-md);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__table tbody th {
+    font-size: inherit;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__table :is(th, td) {
+    padding-block: 8px;
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__identity {
+    gap: var(--space-2);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__artwork {
+    flex-basis: 32px;
+    inline-size: 32px;
+    block-size: 32px;
+  }
+}
+
+/* Fine-pointer desktop commands can be smaller without shrinking touch targets. */
+@media screen and (min-width: 768px) and (pointer: fine) {
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table .knowledge-overview-surfaces__row-action,
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__row-action {
+    flex-basis: var(--control-height);
+    inline-size: var(--control-height);
+    min-inline-size: var(--control-height);
+    max-inline-size: var(--control-height);
+    block-size: var(--control-height);
+    min-block-size: var(--control-height);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview__visibility-option {
+    min-block-size: var(--control-height);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-md);
+  }
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table .knowledge-overview-surfaces__table :is(th, td),
+  .ui-app-shell[data-role] .knowledge-page.knowledge-page--item-workspace .knowledge-overview.knowledge-overview--surface-table.knowledge-overview--configuration .knowledge-overview-surfaces__table :is(th, td) {
+    padding-block: 6px;
+  }
+}
