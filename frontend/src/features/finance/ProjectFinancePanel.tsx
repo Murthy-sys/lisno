@@ -2,7 +2,7 @@ import { DesignSignoffNotice } from "../workflow/DesignSignoffSection";
 import { useProjectDesignSignoff } from "../workflow/useProjectDesignSignoff";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { estimateTotalsReconcile } from "../../../../shared/estimation/estimateTotalRounding";
 import { ApiError, apiClient } from "../../api/client";
@@ -47,16 +47,18 @@ export function ProjectFinancePanel({
   enabled = true,
   title = "Finance bucket",
   expectedSource,
-  presentation = "standard"
+  presentation = "standard",
+  budgetContent
 }: {
   projectId: string;
   enabled?: boolean;
   title?: string;
   expectedSource?: ProjectFinanceExpectedSource | null;
   presentation?: "standard" | "project-budget";
+  budgetContent?: { documents?: ReactNode; workflow?: ReactNode; overview?: ReactNode | ((openWorkflow: () => void) => ReactNode) };
 }) {
   const auth = useAuth();
-  const [budgetSection, setBudgetSection] = useState<"Overview" | "Transactions" | "Cost Breakdown" | "Overheads">("Overview");
+  const [budgetSection, setBudgetSection] = useState<"Overview" | "Transactions" | "Cost Breakdown" | "Overheads" | "Workflow" | "Documents">("Overview");
   useEffect(() => setBudgetSection("Overview"), [projectId]);
   const isBudgetPresentation = presentation === "project-budget";
   const showLedger = !isBudgetPresentation || budgetSection === "Transactions" || budgetSection === "Overheads";
@@ -117,10 +119,10 @@ export function ProjectFinancePanel({
       className={`project-finance-panel${isBudgetPresentation ? " project-finance-panel--budget" : ""}`}
       aria-labelledby={`project-finance-${projectId}`}
     >
-      <div className="section-heading">
+      <div className={`section-heading${isBudgetPresentation ? " finance-budget-identity" : ""}`}>
         <div>
-          <p className="eyebrow">Project financial details</p>
-          <h2 id={`project-finance-${projectId}`}>{heading}</h2>
+          {!isBudgetPresentation ? <p className="eyebrow">Project financial details</p> : null}
+          <h2 id={`project-finance-${projectId}`}>{isBudgetPresentation && trustedBucket ? trustedBucket.projectName : heading}</h2>
           {trustedBucket ? <ProjectId projectNumber={trustedBucket.projectNumber} /> : null}
         </div>
         {trustedBucket ? (
@@ -162,9 +164,14 @@ export function ProjectFinancePanel({
         <>
           {trustedBucket.quotationReplacementPending ? <p role="status">Showing the last Client-approved amounts until the Client approves a revised quotation.</p> : null}
           {isBudgetPresentation ? <>
-            <nav className="project-budget-sections" aria-label="Project budget sections">
-              {(["Overview", "Transactions", "Cost Breakdown", "Overheads"] as const).map((section) => <button key={section} type="button" aria-pressed={budgetSection === section} onClick={() => setBudgetSection(section)}>{section}</button>)}
-            </nav>
+            <div className="finance-budget-toolbar"><nav className="project-budget-sections" aria-label="Project budget sections">
+              {(["Overview", "Transactions", "Cost Breakdown", "Overheads", "Workflow", "Documents"] as const).map((section) => <button key={section} type="button" aria-pressed={budgetSection === section} onClick={() => setBudgetSection(section)}>{section}</button>)}
+            </nav><div className="finance-budget-toolbar__actions">
+              {canRecordCost || canCloseProject ? <FinanceEntryWorkspace key={`entry-form-${projectId}`} projectId={projectId} projectName={trustedBucket.projectName} projectStatus={trustedBucket.projectStatus} canRecordCost={canRecordCost} canCloseProject={canCloseProject} onCompleted={() => setCompletedProjectId(projectId)} compact /> : null}
+              {budgetContent?.documents ? <Button onClick={() => setBudgetSection("Documents")}>Publish PDF</Button> : null}
+            </div></div>
+            <div hidden={budgetSection !== "Workflow"}>{budgetContent?.workflow ?? <p>Workflow information is unavailable with your current access.</p>}</div>
+            <div hidden={budgetSection !== "Documents"}>{budgetContent?.documents ?? <p>No document access is available.</p>}</div>
             {budgetSection === "Overview" ? <ProjectBudgetOverview bucket={trustedBucket} /> : null}
             {budgetSection === "Cost Breakdown" ? <ProjectBudgetCostBreakdown bucket={trustedBucket} /> : null}
             {commitment?.message && !showLedger ? <Button variant="secondary" disabled={bucket.isFetching} onClick={() => void Promise.all([bucket.refetch(), entries.refetch()])}>Refresh financial details</Button> : null}
@@ -174,8 +181,12 @@ export function ProjectFinancePanel({
           {isBudgetPresentation && !showLedger && entries.isError && !entries.data ? <PageState state="error" message="The spending and overhead ledger could not be loaded. The approved financial baseline remains available above." action={{ label: "Retry ledger", onAction: () => void entries.refetch() }} /> : null}
           {isBudgetPresentation && bucket.isFetching ? <p role="status">Refreshing project budget…</p> : null}
           {isBudgetPresentation && showLedger && entries.isRefetchError ? <InlineMessage tone="warning" action={<Button variant="secondary" onClick={() => void entries.refetch()}>Retry ledger refresh</Button>}>The ledger could not be refreshed. Previously loaded entries are shown.</InlineMessage> : null}
-          {isBudgetPresentation ? <details className="ui-expansion-panel project-budget-baseline"><summary className="ui-expansion-trigger">Approved contract, GST and baseline details</summary><FinanceBaselineDetails bucket={trustedBucket} showUndefinedRatio /></details> : <FinanceBaselineDetails bucket={trustedBucket} />}
-          {canRecordCost || canCloseProject ? (
+          {isBudgetPresentation ? <div hidden={budgetSection !== "Overview"}>
+            <div className="finance-budget-contract-row"><details className="ui-expansion-panel project-budget-baseline"><summary className="ui-expansion-trigger">Approved contract, GST and baseline details<small>View approved contract value, GST details and baseline information.</small></summary><FinanceBaselineDetails bucket={trustedBucket} showUndefinedRatio /></details>
+            {budgetContent?.documents ? <div className="finance-budget-document-link"><div><h3>Terms &amp; Conditions</h3><p>Review or publish the project agreement.</p></div><Button variant="secondary" onClick={() => setBudgetSection("Documents")}>Upload &amp; Publish PDF</Button></div> : null}</div>
+            {typeof budgetContent?.overview === "function" ? budgetContent.overview(() => setBudgetSection("Workflow")) : budgetContent?.overview}
+          </div> : <FinanceBaselineDetails bucket={trustedBucket} />}
+          {!isBudgetPresentation && (canRecordCost || canCloseProject) ? (
             <FinanceEntryWorkspace key={`entry-form-${projectId}`} projectId={projectId} projectName={trustedBucket.projectName}
               projectStatus={trustedBucket.projectStatus} canRecordCost={canRecordCost} canCloseProject={canCloseProject}
               onCompleted={() => setCompletedProjectId(projectId)} />
@@ -432,15 +443,15 @@ export function ProjectCompletionControl({ projectId, projectName, projectStatus
   </>;
 }
 
-function FinanceEntryWorkspace({ projectId, projectName, projectStatus, canRecordCost, canCloseProject, onCompleted }: {
-  projectId: string; projectName: string; projectStatus: string;
+function FinanceEntryWorkspace({ projectId, projectName, projectStatus, canRecordCost, canCloseProject, onCompleted, compact = false }: {
+  projectId: string; projectName: string; projectStatus: string; compact?: boolean;
   canRecordCost: boolean; canCloseProject: boolean; onCompleted: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [recorded, setRecorded] = useState(false);
   return (
-    <div className="finance-entry-workspace">
-      <div><h3>{canCloseProject ? "Project actions" : "Project costs"}</h3><p>{canCloseProject ? "Review final completion or record a project cost." : "Record employee payments, other expenses, and ledger overheads."}</p></div>
+    <div className={`finance-entry-workspace${compact ? " finance-entry-workspace--compact" : ""}`}>
+      {!compact ? <div><h3>{canCloseProject ? "Project actions" : "Project costs"}</h3><p>{canCloseProject ? "Review final completion or record a project cost." : "Record employee payments, other expenses, and ledger overheads."}</p></div> : null}
       <div className="finance-entry-workspace__actions">
         {canRecordCost ? <Button variant={canCloseProject ? "secondary" : "primary"} onClick={() => { setRecorded(false); setOpen(true); }}>Record project cost</Button> : null}
         {canCloseProject ? <ProjectCompletionControl projectId={projectId} projectName={projectName} projectStatus={projectStatus} onCompleted={onCompleted} /> : null}

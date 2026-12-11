@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -13,17 +14,15 @@ import type {
 } from "../../api/types";
 import { ProjectWorkflowSnapshot } from "./FinanceProjectWorkflowControl";
 import { renderWithQuery, renderApp } from "../../test/render";
+import { baseBucket } from "../../test/fixtures/enterpriseFinanceData";
 import { server } from "../../test/server";
 
-vi.mock("./ProjectFinancePanel", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./ProjectFinancePanel")>(),
-  ProjectFinancePanel: () => (
-    <section aria-labelledby="test-finance-bucket-title">
-      <h2 id="test-finance-bucket-title">Finance bucket</h2>
-      <p>No project costs have been recorded.</p>
-    </section>
-  )
-}));
+vi.mock("./ProjectFinancePanel", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./ProjectFinancePanel")>();
+  return { ...original, ProjectFinancePanel: (props: ComponentProps<typeof original.ProjectFinancePanel>) => props.presentation === "project-budget"
+    ? <original.ProjectFinancePanel {...props} />
+    : <section aria-labelledby="test-finance-bucket-title"><h2 id="test-finance-bucket-title">Finance bucket</h2><p>No project costs have been recorded.</p></section> };
+});
 
 const project: AdminProjectSummary = {
   id: "project-one",
@@ -252,11 +251,16 @@ describe("Finance project workflow control", () => {
         });
       })
     );
+    server.use(
+      http.get("/api/v1/finance/projects/project-one", () => HttpResponse.json({ data: baseBucket })),
+      http.get("/api/v1/finance/projects/project-one/entries", () => HttpResponse.json({ data: { items: [], pagination: { total: 0, offset: 0, limit: 100, hasMore: false } } }))
+    );
     const user = userEvent.setup();
 
     renderApp(["/finance/projects/project-one"]);
 
     expect(await screen.findByRole("heading", { name: "Project budget" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Workflow" }));
     expect(await screen.findByRole("heading", { name: "Entire project workflow" })).toBeVisible();
     const estimateStage = screen.getByRole("heading", { name: "2. Estimate approved" }).closest("section")!;
     expect(estimateStage).toHaveTextContent("Approved");

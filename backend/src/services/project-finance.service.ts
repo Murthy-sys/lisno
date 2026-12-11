@@ -75,6 +75,8 @@ export interface ProjectFinanceListQuery extends ProjectFinancePagination {
   budgetBasis?: "recorded" | "including_commitments";
   financeStage?: ProjectFinanceBucketStatus;
   projectStatus?: "planning" | "active" | "on_hold" | "completed";
+  sortBy?: "project" | "client";
+  sortDirection?: "asc" | "desc";
   approvedFrom?: string;
   approvedTo?: string;
 }
@@ -618,6 +620,18 @@ export function createProjectFinanceService(input: {
           return bucketDto(bucket, projectsById.get(projectId)!, enrichments.get(projectId), observedAt);
         });
         const matching = eligible.filter((bucket) => matchesFinanceListQuery(bucket, query));
+        if (query.sortBy) {
+          const direction = query.sortDirection === "desc" ? -1 : 1;
+          matching.sort((left, right) => {
+            const leftName = query.sortBy === "project" ? left.projectName : left.clientName ?? "";
+            const rightName = query.sortBy === "project" ? right.projectName : right.clientName ?? "";
+            // Unnamed clients remain last in either direction; IDs make page boundaries stable.
+            if (!leftName && rightName) return 1;
+            if (leftName && !rightName) return -1;
+            return direction * leftName.localeCompare(rightName, "en", { sensitivity: "base", numeric: true }) ||
+              left.projectId.localeCompare(right.projectId, "en");
+          });
+        }
         const matchingIds = new Set(matching.map((bucket) => bucket.projectId));
         return {
           items: matching.slice(query.offset, query.offset + query.limit),

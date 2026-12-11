@@ -283,8 +283,15 @@ describe("FinanceOverviewPage", () => {
     renderApp(["/finance?search=Aurora&budgetStatus=within_budget"]);
     expect(await screen.findByRole("heading", { name: "Project Budgets" })).toBeVisible();
     await user.click(await screen.findByRole("link", { name: "View details for Aurora Villa" }));
-    expect(await screen.findByRole("heading", { name: "Budget Overview" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Budget Allocation" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Project budget" })).toBeVisible();
+    const sections = screen.getByRole("navigation", { name: "Project budget sections" });
+    expect(within(sections).getAllByRole("button")).toHaveLength(6);
+    await user.click(within(sections).getByRole("button", { name: "Documents" }));
+    expect(within(sections).getByRole("button", { name: "Documents" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("heading", { name: "Budget Allocation" })).not.toBeInTheDocument();
+    await user.click(within(sections).getByRole("button", { name: "Overview" }));
+    expect(screen.getByRole("heading", { name: "Budget Allocation" })).toBeVisible();
     const back = screen.getByRole("link", { name: "Back to Project Budgets" });
     expect(back).toHaveAttribute("href", "/finance?search=Aurora&budgetStatus=within_budget");
     await user.click(back);

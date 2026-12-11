@@ -3,7 +3,7 @@ import { useId } from "react";
 import type { ProjectFinanceBucket } from "../../api/types";
 import { formatPaise } from "./financeFormat";
 import { budgetLiquidMetrics } from "./budgetLiquidMetrics";
-import { BudgetLiquidStage } from "./BudgetLiquidStage";
+import { BudgetAllocationStage } from "./BudgetLiquidStage";
 import { readProjectCommitmentBudget } from "./projectCommitmentBudget";
 import "./ProjectBudgetOverview.css";
 
@@ -46,11 +46,17 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
     { label: "Remaining usable budget", hint: overrun ? "Negative balance is the budget overrun" : "After recorded costs and outstanding commitments", amount: available, ratio: remainingShare, denominator: "of usable budget", tone: overrun ? "overrun" : "remaining" }
   ];
 
+  const cards = [rows[0], rows[1], rows[2], rows[3], rows[rows.length - 1]];
   return <div className="project-budget-overview">
+    <dl className="project-budget-metrics" aria-label="Project budget totals">{cards.map((row, index) => <div key={row.label} data-tone={row.tone}>
+      <span className="project-budget-metrics__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{index === 1 ? <><path d="m6 18 12-12"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></> : index === 3 ? <><path d="m3 18 6-7 5 3 7-10M15 4h6v6"/></> : index === 4 ? <><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M5 6V3h12v3M21 12h-6v5h6"/></> : <><path d="m12 3 9 5-9 5-9-5Z M3 12l9 5 9-5 M3 16l9 5 9-5"/></>}</svg></span>
+      <dt>{row.label}</dt><dd>{row.amount === null ? "Unavailable" : formatPaise(row.amount)}<small>{index === 0 ? "Excl. GST" : row.ratio ? `${row.ratio} ${row.denominator}` : row.hint}</small></dd>
+    </div>)}</dl>
+    <div className="project-budget-overview__panels">
     <section className="project-budget-overview__visual" aria-labelledby={titleId}>
-      <h3 id={titleId}>Budget Overview</h3>
+      <h3 id={titleId}>Budget Allocation</h3>
       {commitment.message ? <p role="status">{commitment.message}</p> : null}
-      <BudgetLiquidStage metrics={budgetLiquidMetrics(bucket)} />
+      <BudgetAllocationStage metrics={budgetLiquidMetrics(bucket)} />
       {overrun ? <p className="project-budget-overview__overrun"><strong>{formatPaise(Math.abs(available!))} over usable budget.</strong> Recorded costs and outstanding commitments exceed the budget after the reserved margin.</p> : null}
     </section>
 
@@ -62,7 +68,7 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
           <dd><strong>{row.amount === null ? "Unavailable" : formatPaise(row.amount)}</strong>{row.ratio ? <small>{row.ratio} {row.denominator}</small> : row.denominator ? <small>{row.amount === null ? "Percentage unavailable" : "Percentage not defined"}</small> : null}</dd>
         </div>)}</dl>
       </section>
-      <section className="project-budget-overview__insights" aria-label="Budget insights">
+      <section className="project-budget-overview__insights" aria-label="Budget insights" data-budget-status={budget?.budgetStatus ?? "unavailable"}>
         <h3>Budget insights</h3>
         <ul>
           {status ? <li><strong>{status}.</strong>{budget?.budgetStatus === "at_risk" ? " At least 90% of the usable budget is used or committed on this unfinished project." : null}</li> : null}
@@ -72,6 +78,7 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
           <li>{formatPaise(bucket.targetProfitPaise)} is reserved and is not usable budget.</li>
         </ul>
       </section>
+    </div>
     </div>
   </div>;
 }

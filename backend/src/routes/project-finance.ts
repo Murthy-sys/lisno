@@ -27,6 +27,8 @@ const projectListSchema = paginationSchema.extend({
   budgetBasis: z.enum(["recorded", "including_commitments"]).optional(),
   financeStage: z.enum(["pending_design", "open", "closed"]).optional(),
   projectStatus: z.enum(["planning", "active", "on_hold", "completed"]).optional(),
+  sortBy: z.enum(["project", "client"]).optional(),
+  sortDirection: z.enum(["asc", "desc"]).optional(),
   approvedFrom: calendarDateSchema.optional(),
   approvedTo: calendarDateSchema.optional()
 }).strict().refine((query) => !(query.clientId && query.unlinkedClient), {

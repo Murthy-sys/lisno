@@ -1,149 +1,102 @@
 .project-budgets {
-  --budget-ink: #19281f;
-  --budget-muted: #526057;
-  --budget-green: #225d3b;
-  --budget-line: #d4dbd0;
-  --budget-paper: #fafaf5;
-  --budget-warm: #eeefe6;
-  color: var(--budget-ink);
-  background: var(--budget-warm);
-  padding: 0;
-  min-width: 0;
-  max-width: 100%;
+  --budget-ink:#1c2b23; --budget-muted:#546359; --budget-green:#175a35;
+  --budget-line:#dce4de; --budget-paper:#fbfcfa; --budget-warm:#f1f6ef;
+  color:var(--budget-ink); background:transparent; min-width:0; max-width:100%;
+  font-size:13px; line-height:1.45;
 }
+.project-budgets :is(input,select,button,summary,a):focus-visible,.project-budgets__table-scroll:focus-visible { outline:2px solid var(--budget-green); outline-offset:3px; }
+.project-budgets__header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; margin-bottom:22px; }
+.project-budgets__heading { position:relative; flex:1 1 390px; padding-left:55px; }
+.project-budgets__heading-icon { position:absolute; left:0; top:3px; color:var(--budget-green); width:40px; height:40px; }
+.project-budgets__heading-icon svg { width:100%; height:100%; }
+.project-budgets__breadcrumb { display:none; }
+.project-budgets h1 { margin:0 0 5px; color:var(--budget-ink); font-size:clamp(24px,2vw,30px); line-height:1.15; letter-spacing:-.03em; }
+.project-budgets__heading > p:last-child { margin:0; color:var(--budget-muted); font-size:12px; }
+.project-budgets__scope { display:flex; gap:16px; align-items:flex-end; padding:12px 14px; border:1px solid var(--budget-line); border-radius:12px; background:var(--budget-paper); box-shadow:0 2px 7px #17382008; min-width:0; }
+.project-budgets label { display:grid; gap:5px; font-size:12px; font-weight:600; min-width:0; color:var(--budget-ink); }
+.project-budgets :is(input,select) { min-height:36px; width:100%; min-width:0; border:1px solid var(--budget-line); border-radius:7px; background:var(--budget-paper); color:var(--budget-ink); padding:7px 10px; font:inherit; font-size:12px; }
+.project-budgets select { padding-right:26px; }
+.project-budgets button { min-height:36px; padding:7px 12px; border:1px solid #b9cfc0; border-radius:7px; background:var(--budget-paper); color:var(--budget-green); cursor:pointer; font:inherit; font-size:12px; font-weight:600; white-space:nowrap; }
+.project-budgets button:disabled { opacity:.5; cursor:default; }
+.project-budgets__scope > label { width:180px; }
+.project-budgets__dates { min-width:0; border-left:1px solid var(--budget-line); padding-left:16px; }
+.project-budgets__dates fieldset { border:0; padding:0; margin:0; min-width:0; }
+.project-budgets__dates legend { font-size:12px; font-weight:600; padding:0 0 5px; }
+.project-budgets__dates fieldset > div { display:flex; align-items:center; gap:9px; }
+.project-budgets__dates input { width:135px; }
+.project-budgets__dates button,.project-budgets .project-budgets__export { background:var(--budget-green); border-color:var(--budget-green); color:#fff; }
+.project-budgets__totals { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; margin:0 0 16px; }
+.project-budgets__total { position:relative; padding:16px 12px 14px 66px; border:1px solid var(--budget-line); border-radius:13px; background:var(--budget-paper); min-width:0; box-shadow:0 2px 5px #1738200a; }
+.project-budgets__total:first-child { background:#f4f9f1; border-color:#d0e2d2; }
+.project-budgets__total--margin { background:#fcf8ef; border-color:#eee1c7; }
+.project-budgets__total dt { font-size:12px; font-weight:600; line-height:1.4; }
+.project-budgets__total dd { margin:8px 0 0; color:var(--budget-ink); font-variant-numeric:tabular-nums; font-size:clamp(20px,1.6vw,27px); font-weight:700; line-height:1.2; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.project-budgets__total .project-budgets__total-note { margin:8px 0 0; font-weight:400; letter-spacing:normal; font-size:11px; line-height:1.45; color:var(--budget-muted); }
+.project-budgets__total-icon { position:absolute; left:13px; top:16px; display:grid; place-items:center; width:42px; height:48px; border-radius:11px; color:var(--budget-green); background:#e7f2e4; }
+.project-budgets__total-icon svg { width:29px; height:29px; }
+.project-budgets__total--margin .project-budgets__total-icon,.project-budgets__total--overheads .project-budgets__total-icon { color:#a67620; background:#faf0db; }
+.project-budgets__notice { display:flex; align-items:center; gap:12px; border:1px solid #d7e5d4; background:#f1f6ec; border-radius:10px; padding:11px 15px; margin:0 0 14px; font-size:12px; }
+.project-budgets__notice svg { width:21px; height:21px; flex:none; color:var(--budget-green); }
+.project-budgets__summary-context { display:flex; gap:8px 20px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:10px 14px; margin:0 0 10px; background:#f0f2f3; border-radius:9px; }
+.project-budgets__summary-context p { margin:0; color:var(--budget-muted); font-size:11px; }
+.project-budgets__workspace { min-width:0; }
+.project-budgets__toolbar { display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; padding:4px 0 14px; }
+.project-budgets__search { display:flex; position:relative; flex:1 1 250px; min-width:0; }
+.project-budgets__search label { flex:1; }
+.project-budgets__search input { padding-left:36px; }
+.project-budgets__search button { position:absolute; left:1px; bottom:1px; min-height:34px; width:34px; border:0; padding:8px; background:transparent; color:var(--budget-muted); }
+.project-budgets__toolbar > label { flex:1 1 130px; max-width:200px; }
+.project-budgets__toolbar svg { width:18px; height:18px; flex:none; }
+.project-budgets .project-budgets__more-filters.ui-expansion-panel { flex:0 0 auto; position:relative; border:0 !important; background:transparent; }
+.project-budgets .project-budgets__more-filters > summary { display:flex; align-items:center; justify-content:center; width:36px; height:36px; min-height:36px; padding:7px !important; box-sizing:border-box; cursor:pointer; font-size:12px; font-weight:600; border:1px solid #b9cfc0; border-radius:7px; color:var(--budget-green); list-style:none; }
+.project-budgets .project-budgets__more-filters > summary::before { display:none; }
+.project-budgets__more-filters > summary::-webkit-details-marker { display:none; }
+.project-budgets__more-filters > label { position:absolute; z-index:2; right:0; top:42px; padding:12px; width:220px; border:1px solid var(--budget-line); border-radius:8px; background:var(--budget-paper); }
+.project-budgets__export { display:flex; gap:7px; align-items:center; }
+.project-budgets__help { font-size:11px; color:var(--budget-muted); margin:0 0 10px; }
+.project-budgets__help summary { cursor:pointer; width:fit-content; }
+.project-budgets__help p { margin:7px 0; }
+.project-budgets__table-scroll { overflow-x:auto; max-width:100%; border:1px solid var(--budget-line); border-radius:11px; scrollbar-color:#9cac9f #f1f5ef; overscroll-behavior-x:contain; }
+.project-budgets__table { width:100%; min-width:1120px; border-collapse:collapse; table-layout:auto; color:var(--budget-ink); font-size:12px; }
+.project-budgets .project-budgets__table th,.project-budgets .project-budgets__table td { padding:13px 10px; border:0; border-bottom:1px solid #e8ede7; vertical-align:middle; text-align:left; }
+.project-budgets .project-budgets__table thead th { background:#eaf3e9; color:var(--budget-ink); font-size:11px; font-weight:650; white-space:nowrap; }
+.project-budgets .project-budgets__table thead small { font-size:10px; font-weight:400; }
+.project-budgets .project-budgets__table tbody tr { background:#fcfdfb; }
+.project-budgets .project-budgets__table tbody tr:nth-child(even) { background:#f1f7ed; }
+.project-budgets .project-budgets__table tr:last-child > * { border-bottom:0; }
+.project-budgets__table td:nth-child(n+4):nth-child(-n+9) { font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
+.project-budgets .project-budgets__table thead th:nth-child(n+4):nth-child(-n+9) { text-align:right; }
+.project-budgets .project-budgets__table tbody th { min-width:190px; max-width:270px; font-weight:650; }
+.project-budgets__table td:nth-child(3) { min-width:100px; max-width:180px; }
+.project-budgets__table a { color:var(--budget-ink); text-decoration:none; }
+.project-budgets .project-budgets__table small { display:block; margin-top:4px; font-size:10px; font-weight:400; color:var(--budget-muted); }
+.project-budgets__client { display:flex; align-items:center; gap:7px; }
+.project-budgets__client svg { width:17px; height:17px; flex:none; color:#69776d; }
+.project-budgets__row-badges { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+.project-budgets__stage,.project-budgets__utilization,.project-budgets__status { display:inline-block; padding:3px 7px; border-radius:6px; background:#e8eee9; font-size:10px; font-weight:600; }
+.project-budgets__stage--open,.project-budgets__utilization,.project-budgets__status--within_budget { color:#225d35; background:#e1f1d8; }
+.project-budgets__stage--pending_design { color:#4e5c68; background:#eaf0f4; }
+.project-budgets__stage--closed { color:#526057; background:#edf0eb; }
+.project-budgets__status { white-space:nowrap; }
+.project-budgets__status--at_risk { color:#855b16; background:#fbefd0; }
+.project-budgets__status--over_budget,.project-budgets__negative { color:#9d3831; }
+.project-budgets__status--over_budget { background:#f8e6e2; }
+.project-budgets .project-budgets__details-link { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; border:1px solid #adc8b5; border-radius:7px; padding:7px 10px; color:var(--budget-green); font-size:11px; font-weight:600; }
+.project-budgets__details-link svg { width:16px; height:16px; }
+.project-budgets .project-budgets__sort { display:inline-flex; align-items:center; gap:5px; border:0; padding:0; min-height:25px; border-radius:2px; background:transparent; color:inherit; font:inherit; }
+.project-budgets__sort svg { width:13px; height:13px; }
+.project-budgets__pagination { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:14px 0; font-size:12px; }
+.project-budgets__pagination p { margin:0; }
+.project-budgets__page-controls,.project-budgets__pagination nav,.project-budgets__page-number { display:flex; gap:8px; align-items:center; }
+.project-budgets__pagination nav button { min-width:32px; min-height:32px; padding:5px 8px; border-color:transparent; }
+.project-budgets__pagination nav button[aria-current="page"] { color:#fff; background:var(--budget-green); }
+.project-budgets__pagination svg { width:15px; height:15px; }
+.project-budgets__state { padding:22px; border:1px solid var(--budget-line); border-radius:10px; background:var(--budget-paper); }
+.project-budgets__error { color:#9d3831; }
+@media(max-width:1100px) { .project-budgets__scope { flex:1 1 100%; justify-content:space-between; } .project-budgets__scope > label { flex:1; } .project-budgets__totals { grid-template-columns:repeat(3,minmax(0,1fr)); } .project-budgets__toolbar > label { max-width:none; } }
+@media(max-width:700px) { .project-budgets__totals { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .project-budgets__total:last-child { grid-column:1/-1; } .project-budgets__scope { flex-wrap:wrap; } .project-budgets__scope > label { width:100%; flex-basis:100%; } .project-budgets__dates { width:100%; padding:0; border:0; } .project-budgets__dates fieldset > div { flex-wrap:wrap; } .project-budgets__dates label { flex:1; } .project-budgets__dates input { width:100%; } .project-budgets__search { flex-basis:100%; } .project-budgets__header { margin-bottom:16px; } }
+@media(max-width:450px) { .project-budgets__heading { flex-basis:100%; padding-left:42px; } .project-budgets__heading-icon { width:31px; height:31px; } .project-budgets h1 { font-size:24px; } .project-budgets__dates button { flex-basis:100%; } .project-budgets__total { padding:12px 10px 12px 48px; } .project-budgets__total-icon { left:9px; top:12px; width:30px; height:36px; border-radius:8px; } .project-budgets__total-icon svg { width:23px; height:23px; } .project-budgets__total dd { font-size:20px; } .project-budgets__total dt { font-size:11px; } .project-budgets__toolbar { gap:10px; } .project-budgets__toolbar > label { flex-basis:calc(50% - 5px); } .project-budgets__page-controls { width:100%; justify-content:space-between; } .project-budgets__pagination nav { gap:3px; } .project-budgets__page-number { gap:3px; } }
 
-.project-budgets :is(input, select, button, summary, a):focus-visible,
-.project-budgets__table-scroll:focus-visible {
-  outline: 2px solid var(--budget-green);
-  outline-offset: 3px;
-  box-shadow: none;
-}
-
-.project-budgets__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 0 0 12px;
-}
-
-.project-budgets__heading { flex: 1 1 340px; }
-.project-budgets__breadcrumb { display: none; gap: 10px; margin: 0 0 12px; color: var(--budget-muted); font-size: 13px; }
-.project-budgets h1 { margin: 0 0 4px; color: var(--budget-ink); font-size: clamp(22px, 2vw, 26px); line-height: 1.12; letter-spacing: -.035em; }
-.project-budgets__heading > p:last-child { margin: 0; color: var(--budget-muted); font-size: 14px; max-width: 56ch; }
-.project-budgets__scope { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; min-width: 0; }
-.project-budgets label { display: grid; gap: 5px; color: var(--budget-muted); font-size: 12px; font-weight: 500; min-width: 0; }
-.project-budgets :is(input, select) { min-height: 36px; width: 100%; min-width: 0; border: 1px solid var(--budget-line); border-radius: 2px; background: var(--budget-paper); color: var(--budget-ink); padding: 6px 10px; font-size: 13px; }
-.project-budgets select { padding-right: 28px; }
-.project-budgets button { min-height: 36px; padding: 6px 10px; border: 1px solid var(--budget-line); border-radius: 2px; background: var(--budget-paper); color: var(--budget-ink); cursor: pointer; font-size: 12px; font-weight: 600; white-space: normal; box-shadow: none; }
-.project-budgets button:disabled { opacity: .5; cursor: default; }
-.project-budgets__scope > label { min-width: 150px; }
-.project-budgets__dates { min-width: 0; }
-.project-budgets__dates fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.project-budgets__dates legend { color: var(--budget-muted); font-size: 12px; font-weight: 500; padding: 0 0 5px; }
-.project-budgets__dates fieldset > div { display: flex; align-items: center; gap: 8px; }
-.project-budgets__dates fieldset > div > span { color: var(--budget-muted); font-size: 12px; }
-.project-budgets__dates input { min-width: 135px; }
-.project-budgets .project-budgets__date-note { flex-basis: 100%; margin: -6px 0 0; font-size: 12px; color: var(--budget-muted); }
-
-.project-budgets__totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0; }
-.project-budgets__total { position: relative; padding: 12px 12px 12px 52px; border: 1px solid var(--budget-line); background: var(--budget-paper); min-width: 0; }
-.project-budgets__total dt { color: var(--budget-muted); font-size: 12px; line-height: 1.4; }
-.project-budgets__total dd { margin: 8px 0 0; color: var(--budget-ink); font-family: inherit; font-variant-numeric: tabular-nums; font-size: clamp(21px, 1.9vw, 29px); font-weight: 650; white-space: nowrap; line-height: 1.15; letter-spacing: -.03em; }
-.project-budgets__total .project-budgets__total-note { margin: 8px 0 0; font-family: inherit; font-weight: 400; letter-spacing: normal; white-space: normal; font-size: 11px; line-height: 1.5; color: var(--budget-muted); }
-.project-budgets__total-icon { position: absolute; left: 12px; top: 12px; display: flex; width: 28px; height: 32px; align-items: center; justify-content: center; color: var(--budget-green); background: #e5ebdd; }
-.project-budgets__total-icon svg { width: 26px; height: 26px; }
-.project-budgets__total--margin .project-budgets__total-icon,
-.project-budgets__total--overheads .project-budgets__total-icon { color: #845c1a; background: #f0e6cf; }
-.project-budgets__summary-context { display: flex; gap: 8px 20px; justify-content: space-between; flex-wrap: wrap; margin: 8px 0 12px; }
-.project-budgets__summary-context p { margin: 0; color: var(--budget-muted); font-size: 11px; }
-.project-budgets__workspace { border: 1px solid var(--budget-line); background: var(--budget-paper); min-width: 0; }
-.project-budgets__toolbar { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; padding: 12px; }
-.project-budgets__search { display: flex; flex: 1 1 230px; gap: 6px; }
-.project-budgets__search label { flex: 1; }
-.project-budgets__toolbar > label { flex: 0 1 165px; }
-.project-budgets__toolbar > label:first-of-type { max-width: 220px; }
-.project-budgets__more-filters { flex: 0 0 auto; position: relative; }
-.project-budgets__more-filters summary { min-height: 36px; padding: 8px 10px; cursor: pointer; font-size: 12px; font-weight: 500; }
-.project-budgets__more-filters > label { margin-top: 10px; }
-.project-budgets .project-budgets__export { background: #294d32; border-color: #294d32; color: #fafaf5; margin-left: auto; }
-.project-budgets__risk-note { margin: 0 12px 8px; font-size: 11px; color: var(--budget-muted); }
-.project-budgets__scroll-note { margin: 0; padding: 8px 20px; border-top: 1px solid var(--budget-line); background: var(--budget-warm); color: var(--budget-muted); font-size: 11px; }
-.project-budgets__table-scroll { overflow-x: auto; max-width: 100%; scrollbar-color: #84947c var(--budget-warm); overscroll-behavior-x: contain; }
-.project-budgets__table { width: 100%; min-width: 1080px; border-collapse: collapse; table-layout: auto; color: var(--budget-ink); font-size: 12px; }
-.project-budgets__table th,
-.project-budgets__table td { padding: 10px 8px; border: 0; border-bottom: 1px solid #e0e4db; vertical-align: middle; text-align: left; }
-.project-budgets__table thead th { background: #f0f2e9; color: #485447; font-size: 10px; font-weight: 600; white-space: nowrap; padding-top: 10px; padding-bottom: 10px; }
-.project-budgets__table thead small { color: var(--budget-muted); font-size: 9px; font-weight: 400; }
-.project-budgets__table :is(th, td):first-child { padding-left: 12px; }
-.project-budgets__table td:nth-child(n+4):nth-child(-n+9) { font-family: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
-.project-budgets__table thead th:nth-child(n+4):nth-child(-n+9) { text-align: right; }
-.project-budgets__table tbody th { min-width: 145px; max-width: 200px; font-weight: 600; }
-.project-budgets__table td:nth-child(3) { min-width: 90px; max-width: 160px; color: var(--budget-muted); }
-.project-budgets__table a { color: var(--budget-ink); text-underline-offset: 3px; }
-.project-budgets__table th a { text-decoration-thickness: 1px; }
-.project-budgets__table small { display: block; margin-top: 5px; font-size: 10px; font-weight: 400; color: var(--budget-muted); }
-.project-budgets__table tbody tr:last-child :is(th, td) { border-bottom: 0; }
-.project-budgets__table .project-budgets__negative { color: #a42e21; font-weight: 650; }
-.project-budgets__status { display: inline-block; padding: 6px 8px; font-size: 10px; font-weight: 600; white-space: nowrap; }
-.project-budgets__status--within_budget { color: #215234; background: #e6eddf; }
-.project-budgets__status--at_risk { color: #78510c; background: #f5ebd6; }
-.project-budgets__status--over_budget { color: #a12c24; background: #f7e6e0; }
-.project-budgets__status--no_budget { color: #4a514a; background: #e9ece5; }
-.project-budgets__details-link { display: inline-block; padding: 12px 0; white-space: nowrap; }
-.project-budgets__pagination { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid var(--budget-line); }
-.project-budgets__pagination p { margin: 0; font-size: 12px; color: var(--budget-muted); }
-.project-budgets__pagination nav { display: flex; align-items: center; gap: 12px; font-size: 12px; }
-.project-budgets__state { margin: 14px 0; padding: 28px 20px; background: var(--budget-paper); color: var(--budget-muted); }
-.project-budgets__state h2 { color: var(--budget-ink); font-size: 18px; margin: 0 0 8px; }
-.project-budgets__state p { font-size: 13px; }
-.project-budgets__notice { background: #eceee3; padding: 12px 16px; color: #455441; font-size: 12px; border: 1px solid var(--budget-line); }
-.project-budgets__error { color: #8d2d24; }
-.project-budgets__payments { margin-top: 24px; border-block: 1px solid var(--budget-line); }
-.project-budgets__payments > summary { cursor: pointer; padding: 18px 0; color: var(--budget-green); font-size: 14px; font-weight: 600; }
-.project-budgets__payments .design-payment-confirmations { margin-bottom: 20px; }
-
-@media (max-width: 767px), (pointer: coarse) {
-  .project-budgets :is(input, select, button, summary),
-  .project-budgets .project-budgets__more-filters summary { min-height: 44px; }
-}
-
-@media (max-width: 1250px) {
-  .project-budgets__total { padding: 46px 12px 12px; }
-  .project-budgets__total-icon { left: 12px; top: 12px; width: 30px; height: 28px; }
-}
-
-@media (max-width: 850px) {
-  .project-budgets__totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .project-budgets__total { padding: 16px 12px 16px 52px; }
-  .project-budgets__total:last-child { grid-column: 1 / -1; }
-  .project-budgets__total dd { font-size: 24px; }
-  .project-budgets__scope { width: 100%; }
-  .project-budgets__scope > label { flex: 1 1 170px; }
-  .project-budgets__toolbar > label { flex: 1 1 150px; }
-  .project-budgets__toolbar > label:first-of-type { max-width: none; }
-  .project-budgets__search { flex-basis: 100%; }
-}
-
-@media (max-width: 500px) {
-  .project-budgets { padding: 0; }
-  .project-budgets__heading { flex-basis: 100%; }
-  .project-budgets__header { gap: 12px; }
-  .project-budgets__dates { width: 100%; }
-  .project-budgets__dates fieldset > div { flex-wrap: wrap; }
-  .project-budgets__dates label { flex: 1; }
-  .project-budgets__dates input { min-width: 0; padding-inline: 7px; font-size: 12px; }
-  .project-budgets__dates button { flex-basis: 100%; }
-  .project-budgets__total { padding: 58px 10px 14px; }
-  .project-budgets__total:last-child { padding: 14px 10px 14px 52px; }
-  .project-budgets__total dt { font-size: 11px; }
-  .project-budgets__total dd { font-size: 22px; }
-  .project-budgets__toolbar { padding: 14px; gap: 12px; }
-  .project-budgets__toolbar > label { flex-basis: 100%; }
-  .project-budgets__more-filters { width: 100%; }
-  .project-budgets .project-budgets__export { flex: 1; margin-left: 0; }
-  .project-budgets__risk-note { margin-inline: 14px; }
-  .project-budgets__pagination { padding: 16px 14px; }
-  .project-budgets__pagination nav { width: 100%; justify-content: space-between; }
-}
+.project-budgets__utilization--over_budget { color:#9d3831; background:#f8e6e2; }
+.project-budgets__utilization--at_risk { color:#855b16; background:#fbefd0; }
+.project-budgets__utilization--unavailable,.project-budgets__utilization--no_budget { color:#526057; background:#edf0eb; }

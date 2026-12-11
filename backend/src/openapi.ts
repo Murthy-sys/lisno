@@ -831,6 +831,8 @@ const queryParametersByOperation: Readonly<
     { name: "budgetStatus", in: "query", required: false, schema: { type: "string", enum: ["over_budget", "at_risk", "within_budget", "no_budget"] }, description: "Authoritative budget risk using the existing 90% usable-budget threshold for unfinished projects." },
     { name: "financeStage", in: "query", required: false, schema: { type: "string", enum: [...PROJECT_FINANCE_BUCKET_STATUSES] } },
     { name: "projectStatus", in: "query", required: false, schema: { type: "string", enum: ["planning", "active", "on_hold", "completed"] } },
+    { name: "sortBy", in: "query", required: false, schema: { type: "string", enum: ["project", "client"] }, description: "Sort all matching authorized projects before pagination. Omit to retain default order." },
+    { name: "sortDirection", in: "query", required: false, schema: { type: "string", enum: ["asc", "desc"] }, description: "Defaults to ascending when sortBy is supplied. Unnamed clients remain last; project ID breaks ties." },
     { name: "approvedFrom", in: "query", required: false, schema: { type: "string", format: "date" }, description: "Inclusive UTC approval day for the applicable canonical budget baseline. Filters the approval cohort; amounts remain current lifetime values." },
     { name: "approvedTo", in: "query", required: false, schema: { type: "string", format: "date" }, description: "Inclusive UTC approval day through 23:59:59.999Z; must not precede approvedFrom. Invalid calendar dates are rejected." }
   ],

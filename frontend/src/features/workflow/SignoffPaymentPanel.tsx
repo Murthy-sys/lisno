@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
@@ -156,7 +156,7 @@ export function PmcEstimatedVendorAmount({ projectId }: { projectId: string }) {
   return <section aria-label="PMC estimated vendor amount"><dl className="signoff-evidence__totals"><div><dt>Estimated direct vendor amount</dt><dd>{amount(breakdown.pmcVendorPayablePaise)}</dd></div></dl><p>From the approved estimation. Actual payments follow each approved vendor order below.</p></section>;
 }
 
-export function SignoffPaymentHistory({ projectId, enabled = true, staff = false, lisnoCollection = false }: { projectId: string; enabled?: boolean; staff?: boolean; lisnoCollection?: boolean }) {
+export function SignoffPaymentHistory({ projectId, enabled = true, staff = false, lisnoCollection = false, budgetWorkflow }: { projectId: string; enabled?: boolean; staff?: boolean; lisnoCollection?: boolean; budgetWorkflow?: ReactNode }) {
   const { authorization } = useAuth();
   const canRead = enabled && hasFrontendPermission(authorization, "projects.signoff_payments.read");
   const canSubmit = hasFrontendPermission(authorization, "projects.signoff_payments.submit");
@@ -180,7 +180,9 @@ export function SignoffPaymentHistory({ projectId, enabled = true, staff = false
     onRetry={() => void query.refetch()}
     amountDetails={isPlainNonPmcBreakdown(data.paymentBreakdown) ? null : <PaymentBreakdown data={data.paymentBreakdown} lisnoOnly={lisnoCollection} compactClient />} />;
   const recipientKnown = data.paymentBreakdown?.hasPmc != null;
-  return <section className="signoff-evidence" aria-label="Payment details">
+  return <section className={`signoff-evidence${budgetWorkflow ? " finance-budget-payments" : ""}`} aria-label="Payment details">
+    {budgetWorkflow ? <div className="finance-budget-workflow-preview">{budgetWorkflow}</div> : null}
+    <div className="finance-budget-payment-summary">
     <h3>Payment details</h3>
     <PaymentBreakdown data={data.paymentBreakdown} lisnoOnly={lisnoCollection} />
     <p className="signoff-evidence__breakdown-note">Approved project balance. Payment availability is limited to awarded work below.</p>
@@ -189,12 +191,15 @@ export function SignoffPaymentHistory({ projectId, enabled = true, staff = false
       <div><dt>{recipientKnown ? "Paid to Lisno and verified" : "Paid and verified"}</dt><dd>{amount(data.paidPaise)}</dd></div>
       <div><dt>Remaining approved project balance</dt><dd>{amount(data.outstandingPaise)}</dd></div>
     </dl>
+    </div>
     <AwardedPaymentScope payments={data} />
+    <div className="finance-budget-payment-history">
     <h4>Payments to Lisno · Transaction history</h4>
     {data.items.length ? <ul className="signoff-evidence__transactions">
       {data.items.map(receipt => <ReceiptRow key={receipt.id} projectId={projectId} receipt={receipt}
         canReview={staff && canReview && data.canReview && !query.isFetching} />)}
     </ul> : <p>No payment receipts submitted yet.</p>}
+    </div>
   </section>;
 }
 

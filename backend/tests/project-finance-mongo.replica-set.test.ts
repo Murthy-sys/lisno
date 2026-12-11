@@ -198,6 +198,47 @@ describe("project finance lifecycle and ledger", () => {
       .rejects.toMatchObject({ status: 409, code: "FINANCE_APPROVAL_SOURCE_CONFLICT" });
   });
 
+  it("sorts the entire filtered portfolio before pagination with stable names and unchanged totals", async () => {
+    const service = createProjectFinanceService({ now: () => NOW });
+    const rows = [
+      { id: "sort-z", name: "Alpha", clientName: "Zulu", subtotal: 1200 },
+      { id: "sort-b", name: "Same", clientName: "alpha", subtotal: 2300 },
+      { id: "sort-a", name: "same", clientName: "Alpha", subtotal: 3400 },
+      { id: "sort-missing", name: "Zulu", subtotal: 4500 }
+    ];
+    for (const row of rows) await createProject(row.id, row.name, {
+      ...(row.clientName ? { clientId: `client-${row.id}`, clientName: row.clientName } : {}),
+      approvedMoney: { subtotalRupees: row.subtotal, gstRupees: 0, totalRupees: row.subtotal }
+    });
+    // Legacy project without client presentation metadata must sort deterministically.
+    await ProjectModel.collection.updateOne({ _id: "sort-missing" }, { $unset: { clientName: "" } });
+    const initial = await service.listProjects(superAdminActor(), { limit: 100, offset: 0 });
+    const expected = {
+      project: { asc: ["sort-z", "sort-a", "sort-b", "sort-missing"], desc: ["sort-missing", "sort-a", "sort-b", "sort-z"] },
+      client: { asc: ["sort-a", "sort-b", "sort-z", "sort-missing"], desc: ["sort-z", "sort-a", "sort-b", "sort-missing"] }
+    };
+    for (const sortBy of ["project", "client"] as const) {
+      for (const sortDirection of ["asc", "desc"] as const) {
+        const ids: string[] = [];
+        for (let offset = 0; offset < 4; offset++) {
+          const page = await service.listProjects(superAdminActor(), { limit: 1, offset, sortBy, sortDirection });
+          expect(page.total).toBe(4);
+          expect(page.summary).toEqual(initial.summary);
+          expect(page.filterOptions).toEqual(initial.filterOptions);
+          ids.push(page.items[0]!.projectId);
+        }
+        expect(ids).toEqual(expected[sortBy][sortDirection]);
+      }
+    }
+    const defaultAscending = await service.listProjects(superAdminActor(), { limit: 100, offset: 0, sortBy: "project" });
+    expect(defaultAscending.items.map(row => row.projectId)).toEqual(expected.project.asc);
+    const unchanged = await service.listProjects(superAdminActor(), { limit: 100, offset: 0, sortDirection: "desc" });
+    expect(unchanged.items).toEqual(initial.items);
+    const filtered = await service.listProjects(superAdminActor(), { limit: 1, offset: 1, sortBy: "project", search: "same" });
+    expect(filtered.total).toBe(2);
+    expect(filtered.items[0]!.projectId).toBe("sort-b");
+  });
+
   it("filters unequal budgets before summary and pagination, retaining scoped client and project choices", async () => {
     const service = createProjectFinanceService({ now: () => NOW });
     const rows = [

@@ -1,0 +1,83 @@
+.finance-project-page--reference { --finance-reference-green:#175a35; display:grid; gap:.8rem; color:#202c27; }
+.finance-project-page--reference .ui-page-header h1 { color:var(--finance-reference-green); }
+/* Keep the dedicated budget presentation above generic Super Admin surfaces. */
+.ui-app-shell[data-role="super_admin"] .finance-project-page--reference .ui-page-header__title {
+ color:var(--finance-reference-green);
+}
+.ui-app-shell[data-role="super_admin"] .finance-project-page--reference .ui-surface.project-finance-panel--budget {
+ padding:0;
+ border:0;
+ background:transparent;
+ box-shadow:none;
+}
+.finance-project-page--reference .project-finance-panel--budget { padding:0; border:0; background:transparent; }
+.finance-project-page--reference .finance-budget-identity { padding:.65rem .85rem; border:1px solid #dce2dd; border-radius:12px; background:#fbfcfa; }
+.finance-budget-identity h2 { font-size:1rem; }
+.finance-budget-toolbar { display:flex; align-items:center; justify-content:space-between; gap:.7rem; border-block:1px solid #dce2dd; padding:.4rem 0; flex-wrap:wrap; }
+.finance-budget-toolbar .project-budget-sections { gap:.25rem; border:0; }
+.finance-budget-toolbar .project-budget-sections button { padding:.65rem .85rem; font-size:.83rem; border-radius:8px; }
+.finance-budget-toolbar .project-budget-sections button[aria-pressed="true"] { color:#174c2e; background:#e0efdf; border-bottom:3px solid #225b35; }
+.finance-budget-toolbar__actions,.finance-entry-workspace--compact { display:flex; align-items:center; gap:.5rem; }
+.finance-budget-toolbar .finance-entry-workspace--compact { padding:0; border:0; margin:0; }
+.finance-budget-toolbar button { white-space:nowrap; }
+.finance-budget-contract-row { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; margin-block:.8rem; }
+.finance-project-page--reference .project-budget-baseline,.finance-budget-document-link { border:1px solid #d5ded7; border-radius:12px; background:#fafbf9; padding:.8rem 1rem; }
+.finance-budget-document-link { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+.finance-budget-document-link h3 { margin:0; font-size:.95rem; }
+.finance-budget-document-link p,.project-budget-baseline small { display:block; margin:.2rem 0 0; font-size:.76rem; font-weight:400; color:#59675e; }
+.finance-project-page--reference .finance-budget-payments { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; background:transparent; border:0; padding:0; }
+.finance-budget-payments > div,.finance-budget-payments > .signoff-evidence__awarded { min-width:0; margin:0; padding:1rem; border:1px solid #d5ded7; border-radius:12px; background:#fafbf9; box-shadow:0 2px 5px #1838220a; }
+.finance-budget-payments h3,.finance-budget-payments h4 { margin:0 0 .6rem; font-size:1rem; }
+.finance-budget-payments .signoff-evidence__breakdown { display:grid; grid-template-columns:1fr 1fr; gap:.7rem; }
+.finance-budget-payments .signoff-evidence__breakdown-note { grid-column:1 / -1; margin:0; font-size:.76rem; }
+.finance-budget-payments .signoff-evidence__breakdown > section { border-radius:10px; padding:.7rem; background:#e9f2e7; }
+.finance-budget-payments .signoff-evidence__breakdown > section + section { background:#faf1df; }
+.finance-budget-payments .signoff-evidence__totals { gap:.6rem; font-size:.78rem; }
+.finance-budget-payments .signoff-evidence__totals dd { font-size:1rem; }
+.finance-budget-payments .signoff-evidence__transactions { margin:0; padding:0; }
+.finance-budget-payments .signoff-evidence__transactions > li { padding:.6rem 0; font-size:.8rem; }
+.finance-budget-payments .signoff-evidence__awarded-table { overflow-x:auto; }
+.finance-budget-payments table { font-size:.77rem; }
+.finance-budget-stage-list { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); padding:0; list-style:none; margin:1.5rem 0 .3rem; }
+.finance-budget-stage-list li { position:relative; text-align:center; font-size:.7rem; display:grid; gap:.35rem; align-content:start; }
+.finance-budget-stage-list li::before { content:""; position:absolute; top:.8rem; left:-50%; width:100%; border-top:2px solid #cbd4ce; }
+.finance-budget-stage-list li:first-child::before { display:none; }
+.finance-budget-stage-list li[data-complete="true"]::before { border-color:#4e8a54; }
+.finance-budget-stage-list li > span { position:relative; justify-self:center; display:grid; place-items:center; width:1.6rem; height:1.6rem; background:#fafbf9; border:2px solid #a6b0a9; border-radius:50%; color:#58715e; }
+.finance-budget-stage-list li[data-complete="true"] > span { border-color:#3f8447; background:#e2f0dc; color:#285f31; }
+.finance-budget-workflow-preview > p { margin:0; font-size:.78rem; color:#59675e; }
+.finance-budget-vendor-controls { margin-top:.8rem; padding:.8rem; border:1px solid #d5ded7; border-radius:10px; }
+.finance-budget-vendor-controls > summary { cursor:pointer; font-weight:600; }
+@media(max-width:1000px) { .finance-budget-contract-row,.finance-project-page--reference .finance-budget-payments { grid-template-columns:1fr; } }
+@media(max-width:560px) { .finance-budget-toolbar__actions { flex-wrap:wrap; } .finance-budget-stage-list { grid-template-columns:repeat(3,1fr); row-gap:1rem; } .finance-budget-stage-list li:nth-child(4)::before { display:none; } .finance-budget-document-link { align-items:start; flex-direction:column; } .finance-budget-payments .signoff-evidence__breakdown { grid-template-columns:1fr; } }
+.finance-budget-preview-heading { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+.finance-budget-preview-heading h3 { margin:0; }
+.finance-budget-preview-heading button { white-space:nowrap; font-size:.75rem; }
+.finance-project-page--reference .ui-page-header__content { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:.2rem 1rem; }
+.finance-project-page--reference .ui-page-header__eyebrow { font-size:1.1rem; text-transform:none; letter-spacing:normal; border-right:1px solid #cdd7cf; padding-right:1rem; }
+.finance-project-page--reference .ui-page-header__description { grid-column:1 / -1; }
+@media(max-width:560px) { .finance-project-page--reference .ui-page-header__content { grid-template-columns:1fr; } .finance-project-page--reference .ui-page-header__eyebrow { border:0; } .finance-budget-preview-heading { flex-wrap:wrap; } }
+.finance-project-page--reference [hidden] { display:none !important; }
+.finance-project-page--reference .ui-button--primary { background:#175a35; border-color:#175a35; color:#fff; }
+.finance-budget-payments .signoff-evidence__breakdown .signoff-evidence__totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.finance-budget-payments .signoff-evidence__breakdown .signoff-evidence__totals > div { min-width:0; }
+.finance-budget-payments .signoff-evidence__transactions > li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem; }
+.finance-budget-payments .signoff-evidence__transactions .design-signoff__actions { margin-left:auto; }
+@media(min-width:1200px) {
+ .finance-project-page--reference { position:relative; }
+ .finance-project-page--reference > .ui-page-header { min-height:5.2rem; }
+ .finance-project-page--reference > .ui-page-header .ui-page-header__content { max-width:none; }
+ .finance-project-page--reference .finance-budget-identity { position:static; }
+ .finance-project-page--reference > .ui-page-header .ui-page-header__description { font-size:.8rem; }
+}
+@media(max-width:560px) { .finance-budget-payments .signoff-evidence__breakdown .signoff-evidence__totals { grid-template-columns:1fr; } }
+
+.finance-project-page--reference .finance-budget-identity { display:none; }
+.finance-project-page--reference > .ui-page-header { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:.5rem 1rem; }
+.finance-project-page--reference > .ui-page-header .ui-page-header__breadcrumb { grid-column:1 / -1; }
+.finance-project-page--reference > .ui-page-header .ui-page-header__actions { display:flex; flex-wrap:wrap; align-items:center; gap:.7rem; min-width:0; justify-content:flex-end; }
+.finance-budget-header-identity { min-width:0; flex:1 1 15rem; padding:.7rem; border:1px solid #dce2dd; border-radius:12px; background:#fbfcfa; font-size:.9rem; overflow-wrap:anywhere; }
+.finance-project-page--reference .button--download { background:#175a35; border-color:#175a35; color:white; }
+@media(max-width:1100px) { .finance-project-page--reference > .ui-page-header { grid-template-columns:1fr; } .finance-project-page--reference > .ui-page-header .ui-page-header__actions { justify-content:flex-start; } }
+.finance-budget-header-identity { display:grid; gap:.2rem; }
+.finance-budget-header-identity > strong { display:block; }

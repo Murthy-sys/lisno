@@ -1,4 +1,4 @@
-const LIST_FILTER_KEYS = ["search", "projectId", "clientId", "unlinkedClient", "budgetStatus", "financeStage", "projectStatus", "approvedFrom", "approvedTo", "limit", "offset"];
+const LIST_FILTER_KEYS = ["search", "projectId", "clientId", "unlinkedClient", "budgetStatus", "financeStage", "projectStatus", "approvedFrom", "approvedTo", "limit", "offset", "sortBy", "sortDirection"];
 
 /** Only Finance list filters may be carried through a project detail link. */
 export function projectBudgetListHref(candidate: unknown): string {
