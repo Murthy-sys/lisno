@@ -1,4 +1,5 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "working_calendar_updated",
   "vendor_payment.acknowledged",
   "sales_design_handoff_acknowledged",
   "material_selection_action_recorded",

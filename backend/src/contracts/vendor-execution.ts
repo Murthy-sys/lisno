@@ -1,3 +1,4 @@
+import type { WorkflowTimelineBandId } from "./workflow-timelines.js";
 import type { ExecutionScheduleConstraints } from "./execution-timing.js";
 import type { PmcExecutionPaymentReadiness } from "./pmc-client-payments.js";
 import type { VendorMaterialRequirement } from "../domain/material-demand.js";
@@ -85,7 +86,22 @@ export interface ExecutionReportQuery {
   reportId?: string;
 }
 export interface ExecutionReportPage { items: ExecutionReport[]; total: number; limit: number; offset: number }
+export interface ExecutionProjectCalculation {
+  state: "scheduled" | "awaiting_start" | "review_required";
+  provenance: "activation" | "historical_recovery" | "approved_preview";
+  estimateId: string; estimateVersion: number; estimateReviewRoundId: string | null;
+  configurationVersion: number; band: WorkflowTimelineBandId; column: number;
+  executionBaseWorkdays: number; maximumExecutionWorkdays: number; designWorkdays: number | null; startedAt: string | null;
+}
+/** Current saved-configuration estimate only; never scheduling authority. */
+export interface ExecutionDurationEstimate {
+  status: "ready" | "tentative" | "unavailable";
+  workdays: number | null;
+  reason: string | null;
+  calculation: Omit<ExecutionProjectCalculation, "state" | "provenance" | "startedAt"> | null;
+}
 export interface ExecutionProjectDeadline {
+  calculation?: ExecutionProjectCalculation | null;
   date: string | null;
   status: "ready" | "tentative" | "unavailable";
   timezone: string;

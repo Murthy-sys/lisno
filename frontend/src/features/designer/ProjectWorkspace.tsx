@@ -392,6 +392,6 @@ const monthFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC"
 });
 
-function formatMonth(value: string): string {
-  return monthFormatter.format(new Date(value));
+function formatMonth(value: string | null): string {
+  return value && Number.isFinite(Date.parse(value)) ? monthFormatter.format(new Date(value)) : "Not scheduled";
 }

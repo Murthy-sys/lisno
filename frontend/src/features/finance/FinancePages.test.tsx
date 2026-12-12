@@ -798,6 +798,19 @@ describe("ProjectFinancePanel", () => {
     expect(screen.getByRole("button", { name: "View entry for Installation" })).toBeVisible();
   });
 
+  it("shows an unavailable deadline without inventing an epoch date or on-track state", async () => {
+    installFinanceSession();
+    server.use(
+      http.get("/api/v1/finance/projects/project-one", () => HttpResponse.json({ data: { ...baseBucket, deadlineAt: null, deadlineStatus: "unavailable" } })),
+      http.get("/api/v1/finance/projects/project-one/entries", () => HttpResponse.json({ data: { items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false } } }))
+    );
+    renderApp(["/finance/projects/project-one"]);
+    expect(await screen.findByText("Deadline unavailable")).toBeVisible();
+    expect(screen.getByText("Not scheduled")).toBeVisible();
+    expect(screen.queryByText("On track")).not.toBeInTheDocument();
+    expect(screen.queryByText(/1970/)).not.toBeInTheDocument();
+  });
+
   it("reuses the same idempotency key when a committed request fails at the network boundary and is retried unchanged", async () => {
     installFinanceSession();
     const attempts: Array<Record<string, unknown>> = [];

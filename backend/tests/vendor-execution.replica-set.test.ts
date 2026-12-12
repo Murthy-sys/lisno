@@ -649,7 +649,8 @@ it("rejects changed timeline token and unassigned reviewers without changing the
   const pending = await service.detail(site, id);
   await expect(command(otherSite, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" })).rejects.toMatchObject({ status: 404 });
   await expect(command(vendor, "request_schedule_revision", { reason: "Cannot self-review" })).rejects.toMatchObject({ status: 403 });
-  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { plannedEndAt: new Date("2026-10-16T00:00:00Z") } });
+  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { plannedEndAt: new Date("2026-10-16T00:00:00Z"),
+    plannedEndProvenance: { source: "manual", date: "2026-10-16T00:00:00.000Z", recordedAt: clock.toISOString(), recordedById: site.id } } });
   await expect(service.command(site, id, { action: "confirm_schedule", expectedVersion: pending.version, constraintsVersion: pending.scheduleConstraints!.version,
     proposalRevision: pending.proposedSchedule!.revision!, startDate: "2026-10-09", finishDate: "2026-10-15", idempotencyKey: "changed-commitment" })).rejects.toMatchObject({ code: "EXECUTION_VERSION_CONFLICT" });
   expect((await service.detail(site, id)).proposedSchedule).toEqual(pending.proposedSchedule);

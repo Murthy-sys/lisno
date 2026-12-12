@@ -1,3 +1,4 @@
+import { operationalProjectDeadline } from "../domain/project-deadlines.js";
 import mongoose, { type ClientSession } from "mongoose";
 import { designSignoffDigest } from "../domain/design-signoff.js";
 import { normalizedMaterialItems, type KnowledgeMaterialItem, type MaterialSpecificationField } from "../domain/ai-estimator-knowledge-material.js";
@@ -80,7 +81,7 @@ export async function readMaterialSignoffSource(
     ...unavailable(reason), ...projectChecklist, digest: designSignoffDigest([approvalDigest, "project-checklist"]),
     options: { ...common.options, brands: brandOptions() }
   });
-  const targetDeliveryDate = project.plannedEndAt?.toISOString().slice(0, 10);
+  const targetDeliveryDate = operationalProjectDeadline(project)?.slice(0, 10);
   const applicable = approved.lineItems.filter(line => line.mainLineId);
   const demand = await readProjectMaterialDemand(projectId, approved.estimateId, applicable.map(line => ({
     sourceLineItemKey: line.key, mainLineId: line.mainLineId!, quantity: String(line.quantity), workUomId: line.uomId ?? null

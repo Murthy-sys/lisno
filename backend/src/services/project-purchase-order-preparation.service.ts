@@ -1,3 +1,4 @@
+import { operationalProjectDeadline } from "../domain/project-deadlines.js";
 import type { ProcurementBiddingBase } from "../contracts/procurement-bidding-base.js";
 import { readDesignSignoff } from "./design-signoff.service.js";
 import { estimateDimensionSnapshotFields } from "../domain/estimate-dimension-snapshot.js";
@@ -55,10 +56,10 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
   options: { at?: Date; digestVersion?: "current" | "legacy"; biddingReferenceSink?: Map<string, ProcurementBiddingBase> } = {}): Promise<ProjectPurchaseOrderPreparationDto> {
   if (!session.inTransaction()) throw new Error("Purchase order preparation requires an active transaction.");
   const source = await procurementItemSourceSnapshot(projectId, session);
-  const project = await ProjectModel.findById(projectId).select({ plannedEndAt: 1, location: 1 }).session(session).lean();
+  const project = await ProjectModel.findById(projectId).select({ plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, location: 1 }).session(session).lean();
   if (!project) throw new ApiError(404, "PROJECT_NOT_FOUND", "Project not found.");
-  const plannedEndAt = project.plannedEndAt instanceof Date ? project.plannedEndAt : new Date(project.plannedEndAt);
-  const orderDefaults = { targetDate: Number.isNaN(plannedEndAt.getTime()) ? null : plannedEndAt.toISOString().slice(0, 10),
+  const plannedEndAt = operationalProjectDeadline(project);
+  const orderDefaults = { targetDate: plannedEndAt?.slice(0, 10) ?? null,
     deliveryLocation: String(project.location ?? "").trim() || null };
   const estimateSource = { estimateId: source.estimateId, estimateVersion: source.estimateVersion,
     estimateReviewRoundId: source.estimateReviewRoundId };
@@ -284,7 +285,12 @@ export async function buildProjectPurchaseOrderPreparation(projectId: string, se
           mode: eligibleIds.length ? digestMode(modeResolutions.get(line.key) ?? null, new Set(eligibleIds)) : null,
           itemIds: [...itemIds].sort() };
       });
-  const digest = createHash("sha256").update(JSON.stringify({ projectId, estimateSource, ...(source.preparationSource ? { preparationSource: source.preparationSource } : {}), orderDefaults,
+  // Historical requests retain their original hash inputs; the returned defaults still exclude unverified dates.
+  const legacyDate = project.plannedEndAt == null ? null : new Date(project.plannedEndAt);
+  const digestOrderDefaults = options.digestVersion === "legacy"
+    ? { ...orderDefaults, targetDate: legacyDate && Number.isFinite(legacyDate.getTime()) ? legacyDate.toISOString().slice(0, 10) : null }
+    : orderDefaults;
+  const digest = createHash("sha256").update(JSON.stringify({ projectId, estimateSource, ...(source.preparationSource ? { preparationSource: source.preparationSource } : {}), orderDefaults: digestOrderDefaults,
     sourceLines: digestSourceLines,
     items: digestItems, manualOrders: orders.map((order) => ({ id: String(order._id), status: String(order.status),
       approvedRevisionId: order.approvedRevisionId ?? null, draftItemIds: (order.draftLines ?? []).map((line: Row) => String(line.procurementItemId)).sort() }))

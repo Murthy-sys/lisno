@@ -1,3 +1,4 @@
+import { verifiedProjectCommitment } from "../domain/project-deadlines.js";
 import { projectExecutionDeadline, reportReviewDto, reportActions } from "./execution-report-reviews.js";
 import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
 import { executionScheduleConstraints } from "../domain/execution-timing.js";
@@ -164,7 +165,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   const priorityDeadline = await executionCached(cache, `priority-deadline:${JSON.stringify([assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey])}`,
     () => readExecutionPriorityDeadline(assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey, at, session));
   const scheduleConstraints = executionScheduleConstraints({ timing: project?.executionTiming ?? null,
-    actualStartAt: iso(project?.actualStartAt), plannedEndAt: iso(project?.plannedEndAt), priority: priorityDeadline,
+    actualStartAt: iso(project?.actualStartAt), plannedEndAt: verifiedProjectCommitment(project), priority: priorityDeadline,
     sourceAvailable, sourceIdentity: { orderId: assignment.orderId, orderRevision: assignment.orderRevision,
       sourceLineItemKey: assignment.sourceLineItemKey, estimateId: assignment.estimateId, estimateVersion: assignment.estimateVersion,
       estimateReviewRoundId: assignment.estimateReviewRoundId, source }, policyVersion: policy.version, timezone: policy.timezone, now: at });

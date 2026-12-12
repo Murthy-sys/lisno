@@ -44,6 +44,7 @@ export type FinanceExpenseClass =
   (typeof FINANCE_EXPENSE_CLASSES)[number];
 
 export const PROJECT_DEADLINE_STATUSES = [
+  "unavailable",
   "on_track",
   "overdue",
   "completed_on_time",

@@ -3,6 +3,7 @@ import type { ExecutionCounts, ExecutionWork } from "../../features/execution/ex
 import { executionFixture, executionPageFixture } from "../../features/execution/executionTestFixtures";
 import { chatTestSummary } from "../../features/messages/projectChatFixtures";
 import { PM_TABS, type PMAlert, type PMItem, type PMPanel, type PMPortfolio, type PMProgress, type PMProject, type PMTab } from "../../features/project-manager/projectManagerTypes";
+import { unrecordedWorkflow } from "../../features/project-manager/pmWorkflowFixtures";
 
 const calculatedAt = "2026-10-28T09:00:00.000Z";
 
@@ -15,14 +16,14 @@ function progress(actual: number | null): PMProgress {
 }
 
 const projects: PMProject[] = [
-  { id: "pm-cedar", name: "Cedar residence", clientName: "Cedar household", location: "Hyderabad", status: "active", health: "critical", progress: progress(62.5), plannedEndAt: "2026-11-20T00:00:00.000Z", approvedNetPaise: 125000000, issues: [], activeAlerts: 0 },
-  { id: "pm-courtyard", name: "Courtyard apartment", clientName: "Courtyard household", location: "Bengaluru", status: "active", health: "at_risk", progress: progress(34), plannedEndAt: "2026-12-12T00:00:00.000Z", approvedNetPaise: 48750000, issues: [], activeAlerts: 0 },
-  { id: "pm-garden", name: "Garden house · living and dining extension", clientName: "Garden household", location: "Whitefield, Bengaluru", status: "on_hold", health: "at_risk", progress: progress(18), plannedEndAt: "2027-01-15T00:00:00.000Z", approvedNetPaise: 63250000, issues: [], activeAlerts: 0 },
-  { id: "pm-studio", name: "North studio", clientName: "North studio team", location: "Chennai", status: "planning", health: "setup", progress: progress(0), plannedEndAt: null, approvedNetPaise: 0, issues: [], activeAlerts: 0 },
+  { id: "pm-cedar", executionDeadline: { date: "2026-11-18", status: "ready", timezone: "Asia/Kolkata", workdays: 40, reason: null, calculation: { state: "scheduled", provenance: "activation", estimateId: "synthetic-cedar-estimate", estimateVersion: 3, estimateReviewRoundId: "synthetic-cedar-round", configurationVersion: 2, band: "below_10_lakh", column: 0, executionBaseWorkdays: 40, maximumExecutionWorkdays: 64, designWorkdays: 15, startedAt: "2026-09-23T09:00:00Z" } }, name: "Cedar residence", clientName: "Cedar household", location: "Hyderabad", status: "active", health: "critical", progress: progress(62.5), plannedEndAt: "2026-11-20T00:00:00.000Z", approvedNetPaise: 125000000, issues: [], activeAlerts: 0 },
+  { id: "pm-courtyard", executionDeadline: { date: "2026-12-10", status: "tentative", timezone: "Asia/Kolkata", workdays: 25, reason: null }, name: "Courtyard apartment", clientName: "Courtyard household", location: "Bengaluru", status: "active", health: "at_risk", progress: progress(34), plannedEndAt: "2026-12-12T00:00:00.000Z", approvedNetPaise: 48750000, issues: [], activeAlerts: 0 },
+  { id: "pm-garden", executionDeadline: { date: null, status: "unavailable", timezone: "Asia/Kolkata", workdays: null, reason: "The original execution timeline cannot be proven from saved approval and configuration history." }, executionDurationEstimate: { status: "ready", workdays: 56, reason: null, calculation: { estimateId: "synthetic-garden-estimate", estimateVersion: 3, estimateReviewRoundId: "synthetic-garden-round", configurationVersion: 2, band: "below_10_lakh", column: 20, executionBaseWorkdays: 40, maximumExecutionWorkdays: 64, designWorkdays: 21 } }, name: "Garden house · living and dining extension", clientName: "Garden household", location: "Whitefield, Bengaluru", status: "on_hold", health: "at_risk", progress: progress(18), plannedEndAt: "2027-01-15T00:00:00.000Z", approvedNetPaise: 63250000, issues: [], activeAlerts: 0 },
+  { id: "pm-studio", executionDeadline: { date: null, status: "ready", timezone: "Asia/Kolkata", workdays: 56, reason: "Estimated duration from approved scope; execution has not started.", calculation: { state: "awaiting_start", provenance: "approved_preview", estimateId: "synthetic-studio-estimate", estimateVersion: 2, estimateReviewRoundId: "synthetic-studio-round", configurationVersion: 2, band: "below_10_lakh", column: 20, executionBaseWorkdays: 40, maximumExecutionWorkdays: 64, designWorkdays: 21, startedAt: null } }, name: "North studio", clientName: "North studio team", location: "Chennai", status: "planning", health: "setup", progress: progress(0), plannedEndAt: null, approvedNetPaise: 80000000, issues: [], activeAlerts: 0 },
   { id: "pm-riverside", name: "Riverside duplex", clientName: "Riverside household", location: "Hyderabad", status: "active", health: "on_track", progress: progress(83), plannedEndAt: "2026-11-08T00:00:00.000Z", approvedNetPaise: 98600000, issues: [], activeAlerts: 0 },
   { id: "pm-orchard", name: "Orchard residence", clientName: "Orchard household", location: "Pune", status: "active", health: "on_track", progress: progress(47), plannedEndAt: "2026-12-04T00:00:00.000Z", approvedNetPaise: 71500000, issues: [], activeAlerts: 0 },
-  { id: "pm-terrace", name: "Terrace renovation", clientName: "", location: "", status: "planning", health: "incomplete", progress: progress(null), plannedEndAt: null, approvedNetPaise: null, issues: ["Approved execution scope needs reconciliation."], activeAlerts: 0 },
-  { id: "pm-lakeside", name: "Lakeside home", clientName: "Lakeside household", location: "Kochi", status: "completed", health: "completed", progress: progress(100), plannedEndAt: "2026-09-30T00:00:00.000Z", approvedNetPaise: 82400000, issues: [], activeAlerts: 0 }
+  { id: "pm-terrace", executionDurationEstimate: { status: "unavailable", workdays: null, calculation: null, reason: "An approved estimate is required to calculate project duration." }, name: "Terrace renovation", clientName: "", location: "", status: "planning", health: "incomplete", progress: progress(null), plannedEndAt: null, approvedNetPaise: null, issues: ["Approved execution scope needs reconciliation."], activeAlerts: 0 },
+  { id: "pm-lakeside", executionDeadline: { date: "2026-09-28", status: "ready", timezone: "Asia/Kolkata", workdays: 60, reason: null }, name: "Lakeside home", clientName: "Lakeside household", location: "Kochi", status: "completed", health: "completed", progress: progress(100), plannedEndAt: "2026-09-30T00:00:00.000Z", approvedNetPaise: 82400000, issues: [], activeAlerts: 0 }
 ];
 
 function projectAlerts(project: PMProject): PMAlert[] {
@@ -49,7 +50,10 @@ const detailProjectIds = ["pm-cedar", "pm-garden", "pm-studio", "pm-terrace"];
 
 function detailProject(project: PMProject): PMProject {
   if (project.id === "pm-cedar") return { ...project, issues: [detailNotes.overview], progress: { ...project.progress, reportedComplete: 3, siteVerified: 3, clientAccepted: 1 } };
-  if (project.id === "pm-garden") return { ...project, name: "Garden house · first-floor living, dining and covered terrace extension", clientName: "Garden household and extended family renovation team", issues: [detailNotes.overview],
+  if (project.id === "pm-garden") return { ...project,
+    executionPreview: { startDate: "2026-09-01", finishDate: "2026-11-18", reason: null,
+      estimate: { ...project.executionDurationEstimate!, calculation: { ...project.executionDurationEstimate!.calculation!, configurationVersion: 0 } } },
+    name: "Garden house · first-floor living, dining and covered terrace extension", clientName: "Garden household and extended family renovation team", issues: [detailNotes.overview],
     progress: { ...progress(62.5), reportedComplete: 3, siteVerified: 3, clientAccepted: 1 } };
   return project;
 }
@@ -174,7 +178,7 @@ export function createEnterpriseProjectManager({ empty = false, paging = false, 
         const filtered = all.filter(item => (!params.get("q") || [item.itemName, item.vendorName, item.roomName].join(" ").toLowerCase().includes(params.get("q")!.trim().toLowerCase())) &&
           (!params.get("status") || item.status === params.get("status")) && (!params.get("flag") || item.flags.includes(params.get("flag")!)));
         const result = executionPageFixture(filtered.slice(offset, offset + limit));
-        return { ...result, project: { ...result.project!, id: project.id, name: project.name, status: project.status }, counts: executionCounts(filtered), projectCounts: executionCounts(all),
+        return { ...result, project: { ...result.project!, id: project.id, name: project.name, status: project.status, executionDeadline: project.executionDeadline }, counts: executionCounts(filtered), projectCounts: executionCounts(all),
           total: filtered.length, offset, limit, policy: result.policy ? { ...result.policy, projectId: project.id } : null };
       }
       const workMatch = path.match(/^\/execution\/work\/([^/]+)(\/history)?$/u);
@@ -195,6 +199,18 @@ export function createEnterpriseProjectManager({ empty = false, paging = false, 
     const project = records.find(record => record.id === decodeURIComponent(match[1]!));
     if (!project) return Response.json({ error: { code: "PM_NOT_FOUND", message: "Synthetic project is unavailable." } }, { status: 404 });
     if (match[2] === "overview") return { project, capabilities: ["project_messages", "execution_detail"], calculatedAt };
+    if (match[2] === "workflow") {
+      const workflow = unrecordedWorkflow(project.id);
+      workflow.serverNow = calculatedAt;
+      workflow.executionDeadline = project.executionDeadline;
+      workflow.executionDurationEstimate = project.executionDurationEstimate;
+      workflow.historical = project.status === "completed";
+      workflow.deadlineWarnings = [project.executionDeadline?.calculation?.state === "awaiting_start" ? "Execution has not started. A stage plan can be recorded after execution begins." : "Stage planning has not been recorded for this existing project. Its issued execution records remain available."];
+      workflow.stages = workflow.stages.map(stage => stage.key === "execution"
+        ? { ...stage, progress: project.progress.actual, status: project.progress.actual === null ? "blocked" : project.progress.actual > 0 ? "in_progress" : "not_started",
+          blockers: project.progress.actual === null ? project.progress.issues : [] } : stage);
+      return workflow;
+    }
     if (PM_TABS.includes(match[2] as PMTab)) return panel(project, match[2] as PMTab);
     return undefined;
   } };

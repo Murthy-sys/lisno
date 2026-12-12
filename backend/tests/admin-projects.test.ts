@@ -659,10 +659,8 @@ describe("Admin-initiated projects", () => {
       managerId: null,
       status: "planning"
     });
-    expect(
-      new Date(projects[0]!.plannedEndAt).getTime() -
-        new Date(projects[0]!.plannedStartAt).getTime()
-    ).toBe(90 * 24 * 60 * 60 * 1000);
+    expect(projects[0]!.plannedEndAt).toBeNull();
+    expect(projects[0]!.plannedEndProvenance).toBeUndefined();
     await expect(repository.findLeadById(response.body.data.lead.id)).resolves.toMatchObject({
       projectId: projects[0]!.id,
       ownerId: "user-estimator-sales",
@@ -681,7 +679,7 @@ describe("Admin-initiated projects", () => {
     );
     expect(initiationAudits).toEqual(expect.arrayContaining([
         expect.objectContaining({ action: "project_created", newValues: {
-          status: "planning", assignedEstimatorId: "user-estimator-sales",
+          plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: "user-estimator-sales",
           programManagerId: defaultProjectManagerId, projectManagerDefaultVersion: 1
         }}),
         expect.objectContaining({ action: "project_access.granted", newValues: {

@@ -1,3 +1,5 @@
+import { executionCalculation } from "../domain/execution-timing.js";
+import { executionProjectDeadlineDate } from "../domain/project-deadlines.js";
 import type { ExecutionProjectDeadline, ExecutionReport, ExecutionReportAction, ExecutionReportReview } from "../contracts/vendor-execution.js";
 import { executionLocalDate } from "../domain/vendor-execution.js";
 import type { PublicUser } from "./auth.service.js";
@@ -6,10 +8,10 @@ type Row = Record<string, any>;
 export function projectExecutionDeadline(project: Row | null, timezone: string): ExecutionProjectDeadline {
   const timing = project?.executionTiming;
   const zone = timing?.timezone ?? timezone;
-  const valid = timing && typeof timing.timezone === "string" && timing.timezone.length > 0 && ["calculated", "tentative"].includes(timing.duration?.status) && Number.isSafeInteger(timing.duration?.workdays) && timing.duration.workdays >= 0 && Number.isFinite(Date.parse(timing.calculatedDueAt ?? "")) && Number.isFinite(Date.parse(timing.startedAt ?? "")) && Date.parse(timing.startedAt) === new Date(project?.actualStartAt ?? "").getTime();
+  const dueAt = executionProjectDeadlineDate(project);
   let date: string | null = null;
-  if (valid) { try { date = executionLocalDate(new Date(timing.calculatedDueAt), zone); } catch { /* Invalid historical timezone remains unavailable. */ } }
-  return { date, status: !date ? "unavailable" : timing.duration.status === "tentative" ? "tentative" : "ready", timezone: zone,
+  if (dueAt && typeof timing?.timezone === "string" && timing.timezone.trim()) { try { date = executionLocalDate(new Date(dueAt), timing.timezone); } catch { /* Invalid historical timezone remains unavailable. */ } }
+  return { date, calculation: date ? executionCalculation(timing) : null, status: !date ? "unavailable" : timing.duration.status === "tentative" ? "tentative" : "ready", timezone: zone,
     workdays: timing?.duration?.workdays ?? null, reason: date ? null : timing ? "The approved execution duration is unavailable. Project timing requires review." : "Project execution timing needs setup. Ask the Project Manager to recover the approved timeline." };
 }
 export function reportReviewDto(review: Row | null): ExecutionReportReview {

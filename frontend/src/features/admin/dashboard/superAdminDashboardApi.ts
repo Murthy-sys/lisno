@@ -245,7 +245,7 @@ export interface HeadlineHistoryPoint {
   reason: "not_observed" | "source_unavailable" | null;
 }
 export interface DashboardHeadlineHistory {
-  definitionVersion: 1;
+  definitionVersion: 2;
   cadence: "hourly";
   window: DashboardComparisonWindow;
   current: HeadlineHistoryPoint[];
@@ -273,7 +273,7 @@ export interface DashboardProjectRow {
   readonly projectNumber?: string | null;
 
   projectId: string; projectName: string; projectStatus: ProjectStatus; location: string;
-  plannedStartAt: string; plannedEndAt: string; actualEndAt: string | null;
+  plannedStartAt: string; plannedEndAt: string | null; actualEndAt: string | null;
   manager: { id: string; name: string } | null;
   estimate: { id: string; projectId: string | null; resolvedProjectId: string;
     projectLinkSource: "estimate" | "lead" | "estimate_and_lead"; version: number;

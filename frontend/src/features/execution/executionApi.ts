@@ -97,13 +97,8 @@ export interface ExecutionReportQuery {
   reportId?: string;
 }
 export interface ExecutionReportPage { items: ExecutionReport[]; total: number; limit: number; offset: number }
-export interface ExecutionProjectDeadline {
-  date: string | null;
-  status: "ready" | "tentative" | "unavailable";
-  timezone: string;
-  workdays: number | null;
-  reason: string | null;
-}
+export type { ExecutionProjectDeadline, ExecutionDurationEstimate } from "../../../../shared/projects/executionDeadline";
+import type { ExecutionProjectDeadline } from "../../../../shared/projects/executionDeadline";
 export interface ExecutionVendorReport {
   imageIds?: string[];
   review?: ExecutionReportReview;

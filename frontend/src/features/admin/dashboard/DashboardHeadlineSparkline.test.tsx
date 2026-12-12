@@ -9,7 +9,7 @@ function point(date: string, value: number | null): HeadlineHistoryPoint {
   return { date, observedAt: value === null ? null : `${date}T23:02:00.000Z`, partialDay: false, source: value === null ? "unavailable" : "observation", counts: { total: value, completed: value, active: value, onHold: value, liveOverdue: value }, reason: value === null ? "not_observed" : null };
 }
 function history(): DashboardHeadlineHistory {
-  return { definitionVersion: 1, cadence: "hourly", window: { timezone: "UTC", partialFinalDay: false, current: { days: 7, startAt: "2026-12-08T00:00:00.000Z", endAt: "2026-12-15T00:00:00.000Z" }, previous: { days: 7, startAt: "2026-12-01T00:00:00.000Z", endAt: "2026-12-08T00:00:00.000Z" } }, current: Array.from({ length: 7 }, (_, i) => point(`2026-12-${String(i + 8).padStart(2, "0")}`, 4)), previous: Array.from({ length: 7 }, (_, i) => point(`2026-12-0${i + 1}`, 2)) };
+  return { definitionVersion: 2, cadence: "hourly", window: { timezone: "UTC", partialFinalDay: false, current: { days: 7, startAt: "2026-12-08T00:00:00.000Z", endAt: "2026-12-15T00:00:00.000Z" }, previous: { days: 7, startAt: "2026-12-01T00:00:00.000Z", endAt: "2026-12-08T00:00:00.000Z" } }, current: Array.from({ length: 7 }, (_, i) => point(`2026-12-${String(i + 8).padStart(2, "0")}`, 4)), previous: Array.from({ length: 7 }, (_, i) => point(`2026-12-0${i + 1}`, 2)) };
 }
 describe("headline observation sparklines", () => {
   it("draws verified zero history flat and never bridges gaps", () => {

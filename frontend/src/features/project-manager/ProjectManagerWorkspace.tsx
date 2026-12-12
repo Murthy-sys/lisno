@@ -1,3 +1,4 @@
+import { ExecutionProjectDeadline } from "../execution/ExecutionProjectDeadline";
 import { MaterialVerificationPanel } from "../procurement/lifecycle/MaterialVerificationPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
@@ -23,6 +24,8 @@ import { PM_TABS, type PMAlert, type PMHealth, type PMPanel, type PMPortfolio, t
 import "./project-manager.css";
 import "./project-manager-dashboard.css";
 import "./project-manager-project-detail.css";
+import { PMWorkflow } from "./PMWorkflow";
+import { LifecycleDraftGuard } from "../procurement/ProcurementMainLineContext";
 
 const TAB_LABELS: Record<PMTab, string> = { site: "Site", procurement: "Procurement", selections: "Selections", supply: "Critical Supply", vendors: "Vendors", client: "Client", snagging: "Snagging", quality: "Quality" };
 const PAGE_SIZE = 20;
@@ -141,6 +144,9 @@ function AlertList({ alerts, returnTo }: { alerts: PMAlert[]; returnTo: string }
 function Pagination({ offset, count, total, busy, onChange }: { offset: number; count: number; total: number; busy: boolean; onChange: (offset: number) => void }) { return total > PAGE_SIZE || offset ? <div className="pm-pagination"><span>{total ? `${Math.min(offset + 1, total)}–${Math.min(offset + count, total)} of ${total}` : "0 results"}</span><div className="pm-actions"><Button size="compact" variant="secondary" disabled={!offset || busy} onClick={() => onChange(Math.max(0, offset - PAGE_SIZE))}>Previous</Button><Button size="compact" variant="secondary" disabled={offset + count >= total || busy} onClick={() => onChange(offset + PAGE_SIZE)}>Next</Button></div></div> : null; }
 
 export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId?: string }) {
+  return <LifecycleDraftGuard><ProjectManagerProjectContent projectId={suppliedId} /></LifecycleDraftGuard>;
+}
+function ProjectManagerProjectContent({ projectId: suppliedId }: { projectId?: string }) {
   const auth = useAuth();
   const [showKpi, setShowKpi] = useState(false);
   const navigation = useRef<HTMLElement>(null);
@@ -159,8 +165,8 @@ export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId
     if (item.left < bounds.left) rail.scrollLeft += item.left - bounds.left;
     else if (item.right > bounds.right) rail.scrollLeft += item.right - bounds.right;
   }, [tab, fullDetail, hasOverview]);
-  function tabHref(next: PMTab) { const query = new URLSearchParams(params); query.set("tab", next); query.delete("detail"); query.delete("entity"); query.delete("locate"); query.delete("tabOffset"); query.delete("assignment"); return `?${query}`; }
-  function detail() { setParams(previous => { const next = new URLSearchParams(previous); next.set("detail", "1"); return next; }); }
+  function tabHref(next: PMTab) { const query = new URLSearchParams(params); query.set("tab", next); query.set("stage", ["quality", "snagging"].includes(next) ? "quality" : "execution"); query.delete("detail"); query.delete("entity"); query.delete("locate"); query.delete("tabOffset"); query.delete("assignment"); return `?${query}`; }
+  function detail() { setParams(previous => { const next = new URLSearchParams(previous); next.set("stage", "execution"); next.set("detail", "1"); return next; }); }
   if (!projectId) return <section className="pm-workspace pm-project-detail"><PMEmpty title="Project unavailable">Choose an assigned project from the dashboard.</PMEmpty><Link to="/execution">Dashboard</Link></section>;
   return <section className="pm-workspace pm-project-detail" aria-label="Project Manager project workspace">
     <Link to={returnTo} className="pm-back pm-project-detail__back"><PMDashboardIcon name="chevron" />All projects</Link>
@@ -172,7 +178,7 @@ export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId
           <p className="pm-project-detail__client">{[data.project.clientName, data.project.location].filter(Boolean).join(" · ") || "Project details pending"}</p>
           <dl className="pm-project-detail__metadata">
             <div><dt>Approved net value</dt><dd>{pmMoney(data.project.approvedNetPaise)}</dd></div>
-            <div><dt>Target handover</dt><dd>{pmDate(data.project.plannedEndAt)}</dd></div>
+            {data.project.plannedEndAt ? <div><dt>Recorded handover commitment</dt><dd>{pmDate(data.project.plannedEndAt)}</dd></div> : null}
           </dl>
         </div>
         <div className="pm-actions pm-project-detail__actions project-status-header-actions">
@@ -186,9 +192,10 @@ export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId
           {fullDetail ? <Link className="pm-link-button" to={tabHref(tab)}>Back to project tabs</Link> : <Button size="compact" onClick={detail}>Open full detail</Button>}
         </div>
       </header>
+      {data.project.id === projectId ? <ExecutionProjectDeadline deadline={data.project.executionDeadline} durationEstimate={data.project.executionDurationEstimate} preview={data.project.executionPreview} /> : null}
       {data.project.issues.length ? <details className="ui-expansion-panel pm-disclosure pm-issues pm-project-detail__review"><summary className="ui-expansion-trigger">Project details to review ({data.project.issues.length})</summary>{data.project.issues.map((issue, index) => <p key={index}>{issue}</p>)}</details> : null}
       {showKpi ? <div className="pm-project-detail__kpi"><KPIOverview /></div> : null}
-      {fullDetail ? <div className="pm-full-detail"><ProjectExecutionPage projectId={projectId} embedded /></div> : <>
+      <PMWorkflow projectId={projectId} execution={fullDetail ? <div className="pm-full-detail"><ProjectExecutionPage projectId={projectId} embedded showProjectDeadline={false} /></div> : <>
         <nav ref={navigation} className="pm-tabs pm-project-detail__nav" aria-label="Project sections">{PM_TABS.map(value => <Link key={value} to={tabHref(value)} aria-current={value === tab ? "page" : undefined}>{TAB_LABELS[value]}</Link>)}</nav>
         <div className="pm-tab-content pm-project-detail__content" key={`${projectId}:${tab}`}><PMTargetRecord projectId={projectId} tab={tab}>
           {tab === "site" ? <SitePanel projectId={projectId} /> : ["procurement", "selections", "supply"].includes(tab) ? <PMRequestsPanel projectId={projectId} tab={tab as "procurement" | "selections" | "supply"} /> : <PMOperationsPanel projectId={projectId} tab={tab as "vendors" | "client" | "snagging" | "quality"} progress={data.project.progress} />}
@@ -196,7 +203,11 @@ export function ProjectManagerProjectPage({ projectId: suppliedId }: { projectId
             ? <MaterialVerificationPanel projectId={projectId} actorId={auth.user.id}
               mayRecord={hasFrontendPermission(auth.authorization, "procurement.material_verification.record")} /> : null}
         </PMTargetRecord>{tab === "procurement" ? <PMVendorSuggestions projectId={projectId} /> : null}</div>
-      </>}
+      </>} quality={<>
+        <nav className="pm-tabs" aria-label="Quality sections"><Link to={tabHref("quality")} aria-current={tab !== "snagging" ? "page" : undefined}>Quality</Link><Link to={tabHref("snagging")} aria-current={tab === "snagging" ? "page" : undefined}>Snagging</Link></nav>
+        <PMOperationsPanel projectId={projectId} tab={tab === "snagging" ? "snagging" : "quality"} progress={data.project.progress} />
+        {auth.user && hasFrontendPermission(auth.authorization, "procurement.material_verification.read") ? <MaterialVerificationPanel projectId={projectId} actorId={auth.user.id} mayRecord={hasFrontendPermission(auth.authorization, "procurement.material_verification.record")} /> : null}
+      </>} />
     </>}</PMQueryState>
   </section>;
 }
@@ -218,5 +229,5 @@ function SitePanel({ projectId }: { projectId: string }) {
     }, { replace: true });
   }, [locating, target.isSuccess, assignmentId, setParams]);
   if (locating) return <PMQueryState query={target}>{() => assignmentId ? <p role="status">Opening work…</p> : <div role="status"><p>This update is no longer in the current work list.</p><Button size="compact" onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.delete("entity"); next.delete("locate"); next.delete("tabOffset"); return next; }, { replace: true })}>View current work</Button></div>}</PMQueryState>;
-  return <SiteManagerProjectPage projectId={projectId} embedded preserveProjectTabs />;
+  return <SiteManagerProjectPage projectId={projectId} embedded preserveProjectTabs showProjectDeadline={false} />;
 }

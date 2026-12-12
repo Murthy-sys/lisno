@@ -1,5 +1,5 @@
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
-import { headlineObservationSlot } from "../domain/dashboard-headline-history.js";
+import { HEADLINE_DEFINITION_VERSION, headlineObservationSlot } from "../domain/dashboard-headline-history.js";
 import { memoryHeadlineCounts } from "./dashboard-headline-history.js";
 import { createExecutionTimingSnapshot } from "../domain/execution-timing.js";
 import { calculateWorkflowTimelines, defaultWorkflowTimelines } from "../contracts/workflow-timelines.js";
@@ -236,6 +236,7 @@ export function createMemoryRepository(seed: SeedData = demoSeedData): AppReposi
   );
   normalizedSeed.projects = normalizedSeed.projects.map((project) => ({
     ...project,
+    plannedEndAt: project.plannedEndAt ?? null,
     initiatingDesignerId: project.initiatingDesignerId ?? null,
     assignedEstimatorId: project.assignedEstimatorId ?? null,
     assignedDesignerIds: project.assignedDesignerIds ?? [],
@@ -1399,8 +1400,9 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
 
     async collectDashboardHeadlineObservation(observedAt) {
       const slot = headlineObservationSlot(observedAt);
-      if (!headlineObservations.has(slot)) headlineObservations.set(slot, {
-        definitionVersion: 1, slot, observedAt, counts: memoryHeadlineCounts(state.projects, observedAt), reason: null
+      const key = `${HEADLINE_DEFINITION_VERSION}:${slot}`;
+      if (!headlineObservations.has(key)) headlineObservations.set(key, {
+        definitionVersion: HEADLINE_DEFINITION_VERSION, slot, observedAt, counts: memoryHeadlineCounts(state.projects, observedAt), reason: null
       });
     },
     async listDashboardHeadlineObservations(startAt, endAt) {

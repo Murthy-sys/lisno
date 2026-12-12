@@ -54,6 +54,23 @@ afterAll(async () => {
 });
 
 describe("project finance lifecycle and ledger", () => {
+  it("excludes unknown legacy deadlines from finance risk while retaining verified commitments", async () => {
+    await createProject("legacy-date", "Legacy date", { plannedEndAt: new Date("2026-01-01T00:00:00.000Z") });
+    await createProject("verified-date", "Verified date", { plannedEndAt: new Date("2026-08-20T09:00:00.000Z"),
+      approvedMoney: { subtotalRupees: 500_000, gstRupees: 90_000, totalRupees: 590_000 } });
+    await ProjectModel.updateOne({ _id: "legacy-date" }, { $unset: { plannedEndProvenance: 1 } });
+    const service = createProjectFinanceService({ now: () => NOW });
+    const page = await service.listProjects(superAdminActor(), { limit: 10, offset: 0 });
+    expect(page.items.find(row => row.projectId === "legacy-date")).toMatchObject({ deadlineAt: null, overdueDays: 0, deadlineStatus: "unavailable" });
+    expect(page.items.find(row => row.projectId === "verified-date")).toMatchObject({ deadlineAt: "2026-08-20T09:00:00.000Z", deadlineStatus: "overdue", overdueDays: 6 });
+    expect(page.summary.overdueProjectCount).toBe(1);
+    expect((await ProjectModel.findById("legacy-date").lean())!.plannedEndAt!.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    await ProjectModel.updateOne({ _id: "legacy-date" }, { $set: { plannedEndAt: null } });
+    const missing = await service.listProjects(superAdminActor(), { limit: 10, offset: 0 });
+    expect(missing.items.find(row => row.projectId === "legacy-date")).toMatchObject({ deadlineAt: null, deadlineStatus: "unavailable" });
+    expect(missing.summary.approvedContractTotalPaise).toBe(page.summary.approvedContractTotalPaise);
+  });
+
   it("preserves final total round-off through frozen approval, persisted buckets and portfolio totals", async () => {
     const cases = [
       { id: "rounded-total-a", subtotalPaise: 12_125, gstPaise: 2_183, totalPaise: 14_300, roundOffPaise: -8 },
@@ -1236,6 +1253,7 @@ async function createProject(
     location: "Bengaluru",
     plannedStartAt: NOW,
     plannedEndAt: input.plannedEndAt ?? new Date("2026-11-26T09:00:00.000Z"),
+    plannedEndProvenance: { source: "manual", date: (input.plannedEndAt ?? new Date("2026-11-26T09:00:00.000Z")).toISOString(), recordedAt: NOW.toISOString(), recordedById: SUPER_ADMIN_ID },
     actualStartAt: NOW,
     actualEndAt: input.actualEndAt ?? null
   });

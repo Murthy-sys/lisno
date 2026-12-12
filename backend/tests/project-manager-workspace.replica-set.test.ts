@@ -27,6 +27,41 @@ beforeAll(async()=>{replica=await startMongoReplicaSet("pm-workspace-isolated");
 afterAll(async()=>replica?.stop());
 beforeEach(async()=>{vi.restoreAllMocks();await replica.clear();await UserModel.create([pm,other].map(user=>({...user,_id:user.id,emailNormalized:user.email,passwordHash:"fixture-only",active:true})));await ProjectModel.create([['a',pm.id,'active'],['b',pm.id,'on_hold'],['c',other.id,'active']].map(([id,owner,status])=>({_id:id,name:`Project ${id}`,programManagerId:owner,clientName:`Client ${id}`,clientEmail:`client-${id}@example.test`,clientEmailNormalized:`client-${id}@example.test`,clientMobile:"9000000000",status,plannedStartAt:at,plannedEndAt:new Date("2026-12-01")})));});
 describe("PM workspace scoping and truthful portfolio",()=>{
+ it("retains distinct saved deadlines and allocations for active and completed projects without writes", async () => {
+  const startedAt = "2026-10-26T09:00:00.000Z";
+  await ProjectModel.updateOne({ _id: "a" }, { $set: { actualStartAt: startedAt,
+   executionTiming: { startedAt, timezone: "Asia/Kolkata", duration: { status: "calculated", workdays: 40 }, calculatedDueAt: "2026-12-15T01:00:00.000Z" } } });
+  await ProjectModel.updateOne({ _id: "b" }, { $set: { status: "completed", actualStartAt: startedAt,
+   executionTiming: { startedAt, timezone: "America/Los_Angeles", duration: { status: "tentative", workdays: 25 }, calculatedDueAt: "2026-11-20T01:00:00.000Z" } } });
+  const before = await ProjectModel.find().sort({ _id: 1 }).lean();
+  const eventsBefore = await ProjectManagerEventModel.countDocuments();
+  const service = createProjectManagerWorkspace({ audit, now: () => at, panels: {} });
+  const a = (await service.overview(pm, "a")).project;
+  const b = (await service.overview(pm, "b")).project;
+  expect(a.executionDeadline).toEqual({ calculation: null, date: "2026-12-15", status: "ready", timezone: "Asia/Kolkata", workdays: 40, reason: null });
+  expect(b.executionDeadline).toEqual({ calculation: null, date: "2026-11-19", status: "tentative", timezone: "America/Los_Angeles", workdays: 25, reason: null });
+  expect(a.executionPreview).toEqual({ startDate: "2026-10-26", estimate: null, finishDate: null, reason: null });
+  expect(b.executionPreview).toBeUndefined();
+  expect(a.plannedEndAt).toBeNull(); // Raw legacy date has no recorded commitment evidence.
+  expect(b).toMatchObject({ status: "completed", plannedEndAt: null });
+  const portfolio = await service.portfolio(pm, { status: "all" });
+  expect(portfolio.items.every(project => project.executionPreview === undefined)).toBe(true);
+  expect(portfolio.items.find(project => project.id === "a")?.executionDeadline).toEqual(a.executionDeadline);
+  expect(portfolio.items.find(project => project.id === "b")?.executionDeadline).toEqual(b.executionDeadline);
+  expect((await service.overview(pm, "a")).project.executionDeadline).toEqual(a.executionDeadline);
+  expect(await ProjectModel.find().sort({ _id: 1 }).lean()).toEqual(before);
+  expect(await ProjectManagerEventModel.countDocuments()).toBe(eventsBefore);
+ });
+ it("returns explicit unavailable timing for missing and inconsistent legacy baselines without recovery writes", async () => {
+  await ProjectModel.updateOne({ _id: "b" }, { $set: { actualStartAt: "2026-10-27T09:00:00.000Z",
+   executionTiming: { startedAt: "2026-10-26T09:00:00.000Z", timezone: "Asia/Kolkata", duration: { status: "calculated", workdays: 25 }, calculatedDueAt: "2026-11-20T01:00:00.000Z" } } });
+  const before = await ProjectModel.find().sort({ _id: 1 }).lean();
+  const service = createProjectManagerWorkspace({ audit, now: () => at, panels: {} });
+  expect((await service.overview(pm, "a")).project.executionDeadline).toMatchObject({ date: null, status: "unavailable", workdays: null, reason: expect.stringContaining("approved estimate") });
+  expect((await service.overview(pm, "b")).project.executionDeadline).toMatchObject({ date: null, status: "unavailable", reason: expect.stringContaining("requires review") });
+  expect(await ProjectModel.find().sort({ _id: 1 }).lean()).toEqual(before);
+ });
+
  it("uses live Lead numbers for authorized project identities without copying them into Projects",async()=>{
   await LeadModel.collection.insertMany([{_id:"id-lead-a",projectId:"a",projectNumber:"Lisno000012"},{_id:"id-lead-b",projectId:"b",projectNumber:"Lisno000087"}] as never);
   const service=createProjectManagerWorkspace({audit,now:()=>at,panels:{}});

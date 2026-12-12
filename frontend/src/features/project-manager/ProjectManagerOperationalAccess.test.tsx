@@ -9,6 +9,7 @@ import { authorizationFor } from "../../test/authFixtures";
 import { executionFixture, executionPageFixture } from "../execution/executionTestFixtures";
 import { ProjectManagerProjectPage } from "./ProjectManagerWorkspace";
 import type { PMPanel, PMProgress } from "./projectManagerTypes";
+import { unrecordedWorkflow } from "./pmWorkflowFixtures";
 
 const actor = vi.hoisted(() => ({ id: "former-site-user" }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authenticated", user: { id: actor.id, role: "site_manager" }, authorization: authorizationFor("site_manager", ["projects.read", "pm.workspace.read", "execution.verify", "procurement.site_completion.manage", "procurement.work_order_approval.read"]) }) }));
@@ -24,6 +25,7 @@ function install(completionAuthority: "vendor_client" | "legacy_staff" = "vendor
     }]
   }] };
   server.use(
+    http.get("/api/v1/projects/project-one/pm/workflow", () => HttpResponse.json({ data: unrecordedWorkflow("project-one") })),
     http.get("/api/v1/projects/project-one/pm/overview", () => HttpResponse.json({ data: { project: { ...hierarchy, health: "at_risk", approvedNetPaise: 12000000, issues: [], activeAlerts: 0, progress }, capabilities: [], calculatedAt: "2026-10-27T09:00:00Z" } })),
     http.get("/api/v1/projects/project-one/pm/site", () => HttpResponse.json({ data: site })),
     http.get("/api/v1/projects/project-one", () => HttpResponse.json({ data: hierarchy })),

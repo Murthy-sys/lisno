@@ -237,7 +237,7 @@ function FinanceBaselineDetails({ bucket, showUndefinedRatio = false }: { bucket
               <div><dt>Recorded cost budget consumed</dt><dd>{showUndefinedRatio && bucket.costBudgetPaise <= 0 ? "Not defined (no usable budget)" : formatPercentage(bucket.recordedCostPaise, bucket.costBudgetPaise)}</dd></div>
               <div><dt>Approved estimate baseline</dt><dd>{bucket.baselinePhase === "post" ? "Final estimate · " : bucket.baselinePhase === "pre" ? "Pre-estimate · " : ""}Version {bucket.estimateVersion}</dd></div>
               <div><dt>Design plan baseline</dt><dd>Version {bucket.designPlanVersion}</dd></div>
-              <div><dt>Project deadline</dt><dd>{date.format(new Date(bucket.deadlineAt))}</dd></div>
+              <div><dt>Project deadline</dt><dd>{bucket.deadlineAt ? date.format(new Date(bucket.deadlineAt)) : "Not scheduled"}</dd></div>
               <div><dt>Schedule position</dt><dd>{deadlineLabel(bucket)}</dd></div>
             </dl>
           </div>;
@@ -707,6 +707,8 @@ function financeEntryLabel(entry: { type: "direct_spend" | "overhead"; expenseCl
 
 function deadlineLabel(bucket: Pick<ProjectFinanceBucket, "deadlineStatus" | "overdueDays" | "overdueTaskCount">) {
   switch (bucket.deadlineStatus) {
+    case "unavailable":
+      return "Deadline unavailable";
     case "overdue":
       return `${bucket.overdueDays} days late · ${bucket.overdueTaskCount} overdue ${bucket.overdueTaskCount === 1 ? "task" : "tasks"}`;
     case "completed_late":

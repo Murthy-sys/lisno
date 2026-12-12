@@ -116,7 +116,8 @@ async function seedProject(id: string, first: number, second: number) {
   const subtotal = first + second;
   await ProjectModel.create({ _id: id, name: id, clientId: client.id, clientName: "Client", clientEmail: "client@example.test",
     clientEmailNormalized: "client@example.test", clientMobile: "9000000000", clientAddress: "Bengaluru", status: "active",
-    location: "Bengaluru", plannedStartAt: now, plannedEndAt: new Date("2026-12-17T10:00:00.000Z") });
+    location: "Bengaluru", plannedStartAt: now, plannedEndAt: new Date("2026-12-17T10:00:00.000Z"),
+    plannedEndProvenance: { source: "manual", date: "2026-12-17T10:00:00.000Z", recordedAt: now.toISOString(), recordedById: buyer.id } });
   await EstimateModel.create({ _id: estimateId, leadId: `lead-${id}`, ownerId: buyer.id, version: 2, status: "client_approved",
     propertyType: "villa", rooms: [], scopes: [], lineItems, subtotal, gst: subtotal * 0.18, total: subtotal * 1.18,
     approvalRequired: false, projectId: id, reviews: [{ actorId: buyer.id, action: "client_approved", note: "Approved", occurredAt: now }],

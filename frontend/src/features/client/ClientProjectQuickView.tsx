@@ -56,4 +56,4 @@ export function ClientProjectQuickView({ project, stale, latest, loading, failed
 }
 
 const date = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
-function formatDate(value: string) { return date.format(new Date(value)); }
+function formatDate(value: string | null) { return value && Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : "Not scheduled"; }

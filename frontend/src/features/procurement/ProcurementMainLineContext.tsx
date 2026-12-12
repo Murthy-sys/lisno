@@ -17,7 +17,7 @@ interface MainLineContext {
 }
 const Context = createContext<MainLineContext | null>(null);
 function NavigationGuard({ enabled, bypass, onBlock }: { enabled: boolean; bypass: MutableRefObject<boolean>; onBlock: (blocker: Blocker) => void }) {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => enabled && !bypass.current && (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(currentLocation.search).get("scope") !== new URLSearchParams(nextLocation.search).get("scope") || ["basket", "inspectionScope", "inspectionSchedule"].some(key => new URLSearchParams(currentLocation.search).get(key) !== new URLSearchParams(nextLocation.search).get(key))));
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => enabled && !bypass.current && (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(currentLocation.search).get("scope") !== new URLSearchParams(nextLocation.search).get("scope") || ["basket", "inspectionScope", "inspectionSchedule", "stage", "tab", "detail"].some(key => new URLSearchParams(currentLocation.search).get(key) !== new URLSearchParams(nextLocation.search).get(key))));
   useEffect(() => { if (blocker.state === "blocked") onBlock(blocker); }, [blocker, onBlock]);
   return null;
 }

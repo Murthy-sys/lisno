@@ -1001,7 +1001,9 @@ describe("user invitation Mongo replica-set races", () => {
         actorId: projectFixture.designer.id,
         entityType: "project",
         entityId: storedProject!._id,
-        newValues: { name: "Race Project", status: "planning", programManagerId: defaultProjectManagerId, projectManagerDefaultVersion: 1 }
+        newValues: { name: "Race Project", status: "planning", programManagerId: defaultProjectManagerId, projectManagerDefaultVersion: 1,
+          plannedEndAt: projectFixture.input.plannedEndAt,
+          plannedEndProvenance: { source: "manual", date: projectFixture.input.plannedEndAt, recordedAt: NOW, recordedById: projectFixture.designer.id } }
       }], [RAW_TOKEN, ACCEPTED_PASSWORD, ACCEPTED_PASSWORD_HASH]);
     }
   });

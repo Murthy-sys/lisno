@@ -31,6 +31,11 @@ import { createProjectManagerClientService } from "./services/project-manager/cl
 import { createProjectManagerVendorsService } from "./services/project-manager/vendors.js";
 import { createProjectManagerQualityService } from "./services/project-manager/quality.js";
 import { createProjectManagerRouter } from "./routes/project-manager.js";
+import { createPMWorkflowRouter } from "./routes/project-manager-workflow.js";
+import { createPMWorkflowService } from "./services/project-manager/workflow.js";
+import { createWorkingCalendarService } from "./services/working-calendar.service.js";
+import { createPMHandoverDocuments } from "./services/project-manager/handover.js";
+import { createPMWorkflowQueryReader } from "./services/project-manager/workflow-query-read.js";
 import { createProjectManagerRequestsRouter } from "./routes/project-manager-requests.js";
 import { createProjectManagerClientRouter } from "./routes/project-manager-client.js";
 import { createProjectManagerVendorsRouter } from "./routes/project-manager-vendors.js";
@@ -871,6 +876,8 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1", createSiteCompletionRouter(authService, siteCompletionService));
   app.use("/api/v1", createProjectManagerEstimatesRouter(authService, pmEstimateReads, pmSuggestionCommands, procurementMainLineSuggestions));
   app.use("/api/v1", createProjectManagerRouter(authService, pmWorkspace, pmEvidence, maxUploadBytes, createProcurementFindingEvidenceService(storage)));
+  const pmHandoverDocuments = createPMHandoverDocuments(storage);
+  app.use("/api/v1", createPMWorkflowRouter(authService, createPMWorkflowService({ ...pmDependencies, verifyHandoverDocuments: pmHandoverDocuments.verify }), createWorkingCalendarService(pmDependencies), pmHandoverDocuments, createPMWorkflowQueryReader(storage)));
   app.use("/api/v1", createProjectManagerRequestsRouter(authService, pmRequests));
   app.use("/api/v1", createProjectManagerClientRouter(authService, pmClient));
   app.use("/api/v1", createProjectManagerVendorsRouter(authService, pmVendors, pmQuality));

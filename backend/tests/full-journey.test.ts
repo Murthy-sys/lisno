@@ -1029,7 +1029,7 @@ describe("complete cross-role journey", () => {
       cityName: null,
       cityKey: null,
       plannedStartAt: expect.any(Date),
-      plannedEndAt: expect.any(Date)
+      plannedEndAt: null
     }]);
     expect(AuditEventModel.create).toHaveBeenCalledTimes(3);
     expect(fixture.state.auditEvents).toEqual([
@@ -1042,6 +1042,8 @@ describe("complete cross-role journey", () => {
         occurredAt: decisionAt,
         oldValues: {},
         newValues: {
+          plannedEndAt: null,
+          commitmentSource: "none",
           status: "planning",
           assignedEstimatorId: "user-estimator-sales",
           programManagerId: "journey-default-pm",

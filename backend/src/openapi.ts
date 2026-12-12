@@ -7,6 +7,7 @@ import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONS
 import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
 import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
 import { WORKFLOW_TIMELINE_SCHEMAS } from "./openapi/workflow-timelines.js";
+import { PM_WORKFLOW_SCHEMAS, PM_WORKFLOW_REQUESTS, PM_WORKFLOW_RESPONSES } from "./openapi/project-manager-workflow.js";
 import { USER_LOCATION_MAX_LENGTH } from "./domain/user-location.js";
 import { DESIGNER_ASSIGNMENT_SCHEMAS, DESIGNER_ASSIGNMENT_REQUESTS, DESIGNER_ASSIGNMENT_RESPONSES, DESIGNER_ASSIGNMENT_QUERIES } from "./openapi/designer-assignment.js";
 import { ROOM_CATEGORIES } from "./domain/estimate-room-options.js";
@@ -194,6 +195,7 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...EXECUTION_REQUESTS,
   ...PM_ESTIMATE_REQUESTS,
   ...PROJECT_MANAGER_REQUESTS,
+  ...PM_WORKFLOW_REQUESTS,
   ...VENDOR_ACCESS_REQUESTS,
   ...PROJECT_COMPLETION_REQUESTS,
   ...PROCUREMENT_LIFECYCLE_REQUESTS,
@@ -352,6 +354,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...EXECUTION_RESPONSES,
   ...PM_ESTIMATE_RESPONSES,
   ...PROJECT_MANAGER_RESPONSES,
+  ...PM_WORKFLOW_RESPONSES,
   ...VENDOR_ACCESS_RESPONSES,
   ...PROJECT_COMPLETION_RESPONSES,
   ...PROCUREMENT_LIFECYCLE_RESPONSES,
@@ -1531,6 +1534,8 @@ function requestBodyFor(
 }
 
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
+  if (key === "GET /projects/:projectId/pm/workflow/queries/:queryId/evidence/:evidenceId") return binaryResponses(storedAttachmentContentTypes, "Query evidence available only to its current recipient, raiser or assigned Project Manager.");
+  if (key === "GET /projects/:projectId/pm/workflow/handover/documents/:documentId") return binaryResponses(storedAttachmentContentTypes, "Authenticated submitted handover or approved design document. Draft evidence is excluded.");
   if (key === "GET /procurement/material-configuration/workbook/reference.pdf")
     return binaryResponses("application/pdf", "Material workbook operator guide.");
   if (key === "POST /procurement/material-configuration/master-options")
@@ -1954,6 +1959,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   ...EXECUTION_SCHEMAS,
   ...PM_ESTIMATE_SCHEMAS,
   ...PROJECT_MANAGER_SCHEMAS,
+  ...PM_WORKFLOW_SCHEMAS,
   ...VENDOR_ACCESS_SCHEMAS,
     ...PROJECT_COMPLETION_SCHEMAS,
     ...PROCUREMENT_LIFECYCLE_SCHEMAS,
@@ -2231,7 +2237,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       required: ["projectId", "projectName", "projectStatus", "location", "plannedStartAt", "plannedEndAt", "actualEndAt", "manager", "estimate", "designPlan", "procurement", "execution", "finance", "risk"],
       properties: {
         projectNumber,
-        projectId: id, projectName: { type: "string" }, projectStatus: { type: "string", enum: ["planning", "active", "on_hold", "completed"] }, location: { type: "string" }, plannedStartAt: dateTime, plannedEndAt: dateTime, actualEndAt: { ...dateTime, nullable: true },
+        projectId: id, projectName: { type: "string" }, projectStatus: { type: "string", enum: ["planning", "active", "on_hold", "completed"] }, location: { type: "string" }, plannedStartAt: dateTime, plannedEndAt: { ...dateTime, nullable: true }, actualEndAt: { ...dateTime, nullable: true },
         manager: { type: "object", nullable: true, additionalProperties: false, required: ["id", "name"], properties: { id, name: { type: "string" } } },
         estimate: { type: "object", nullable: true, additionalProperties: false, required: ["id", "projectId", "resolvedProjectId", "projectLinkSource", "version", "reviewRoundId", "status"], properties: { id, projectId: { type: "string", nullable: true }, resolvedProjectId: id, projectLinkSource: { type: "string", enum: ["estimate", "lead", "estimate_and_lead"] }, version: { type: "integer", minimum: 1 }, reviewRoundId: { type: "string", nullable: true }, status: { type: "string" } } },
         designPlan: { type: "object", nullable: true, additionalProperties: false, required: ["estimateId", "version", "status", "reviewRoundId"], properties: { estimateId: id, version: { type: "integer", minimum: 0 }, status: { type: "string", enum: [...DESIGN_PLAN_STATUSES] }, reviewRoundId: { type: "string", nullable: true } } },
@@ -4649,7 +4655,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         },
         deadlineAt: {
           ...dateTime,
-          title: "Planned project deadline"
+          nullable: true,
+          title: "Verified project deadline"
         },
         overdueDays: {
           type: "integer",

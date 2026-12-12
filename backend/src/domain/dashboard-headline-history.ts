@@ -1,5 +1,8 @@
 import type { DashboardComparisonWindow, DashboardHeadlineCounts, DashboardHeadlineHistory, DashboardHeadlineHistoryPoint, DashboardHeadlineObservation, DashboardPeriod } from "../contracts/super-admin-dashboard.js";
 
+/** Version 2 excludes unproven project commitment dates from overdue counts. */
+export const HEADLINE_DEFINITION_VERSION = 2 as const;
+
 export const unavailableHeadlineCounts = (): DashboardHeadlineCounts => ({ total: null, completed: null, active: null, onHold: null, liveOverdue: null });
 export function headlineObservationSlot(observedAt: string): string {
   const time = new Date(observedAt);
@@ -11,7 +14,7 @@ export function dashboardHeadlineHistory(window: DashboardComparisonWindow, obse
   function points(period: DashboardPeriod): DashboardHeadlineHistoryPoint[] {
     const byDay = new Map<string, DashboardHeadlineObservation>();
     for (const observation of observations) {
-      if (observation.definitionVersion !== 1 || observation.observedAt < period.startAt || observation.observedAt > period.endAt) continue;
+      if (observation.definitionVersion !== HEADLINE_DEFINITION_VERSION || observation.observedAt < period.startAt || observation.observedAt > period.endAt) continue;
       const day = observation.observedAt.slice(0, 10);
       if (!byDay.has(day) || byDay.get(day)!.observedAt < observation.observedAt) byDay.set(day, observation);
     }
@@ -22,5 +25,5 @@ export function dashboardHeadlineHistory(window: DashboardComparisonWindow, obse
         source: observation ? "observation" : "unavailable", counts: observation?.counts ?? unavailableHeadlineCounts(), reason: observation ? observation.reason : unavailableReason };
     });
   }
-  return { definitionVersion: 1, cadence: "hourly", window, current: points(window.current), previous: points(window.previous) };
+  return { definitionVersion: HEADLINE_DEFINITION_VERSION, cadence: "hourly", window, current: points(window.current), previous: points(window.previous) };
 }

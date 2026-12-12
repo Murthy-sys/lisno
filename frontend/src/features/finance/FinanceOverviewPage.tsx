@@ -151,6 +151,7 @@ function FinanceProjectCard({ bucket }: { bucket: ProjectFinanceBucket }) {
 }
 
 function schedulePresentation(bucket: ProjectFinanceBucket): { label: string; detail: string; tone: StatusTone } {
+  if (!bucket.deadlineAt || bucket.deadlineStatus === "unavailable") return { label: "Deadline unavailable", detail: "No verified project deadline is recorded", tone: "warning" };
   const formatted = deadlineDate.format(new Date(bucket.deadlineAt));
   switch (bucket.deadlineStatus) {
     case "overdue":

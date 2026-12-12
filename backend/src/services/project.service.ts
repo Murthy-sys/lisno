@@ -1,3 +1,4 @@
+import { verifiedProjectCommitment } from "../domain/project-deadlines.js";
 import { handoffDesignerId } from "./sales-design-handoff.service.js";
 import { handoffAcknowledged } from "../domain/sales-design-handoff.js";
 import { resolveProjectManagerDefault } from "./project-initiation-default-resolution.js";
@@ -582,6 +583,7 @@ export function createProjectService(
           cityKey: city?.key ?? null,
           plannedStartAt: input.plannedStartAt,
           plannedEndAt: input.plannedEndAt,
+          plannedEndProvenance: { source: "manual", date: input.plannedEndAt, recordedAt: timestamp, recordedById: actor.id },
           actualStartAt: null,
           actualEndAt: null,
           createdAt: timestamp,
@@ -595,7 +597,7 @@ export function createProjectService(
             entityType: "project",
             entityId: project.id,
             occurredAt: timestamp,
-            newValues: { name: project.name, status: project.status, programManagerId: projectManagerDefault.projectManagerId, projectManagerDefaultVersion: projectManagerDefault.version, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
+            newValues: { plannedEndAt: project.plannedEndAt, plannedEndProvenance: project.plannedEndProvenance, name: project.name, status: project.status, programManagerId: projectManagerDefault.projectManagerId, projectManagerDefaultVersion: projectManagerDefault.version, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
           },
           transaction
         );
@@ -863,7 +865,7 @@ function toClientProject(project: NumberedProject): ClientProject {
     status: project.status,
     location: project.location,
     plannedStartAt: project.plannedStartAt,
-    plannedEndAt: project.plannedEndAt,
+    plannedEndAt: verifiedProjectCommitment(project),
     actualStartAt: project.actualStartAt,
     actualEndAt: project.actualEndAt,
     createdAt: project.createdAt,
@@ -881,6 +883,7 @@ function deriveHierarchy(
   const project = deriveProjectRead(hierarchy, allTasks);
   return {
     ...hierarchy,
+    plannedEndAt: project.plannedEndAt,
     status: project.status,
     progress: project.progress,
     floors: hierarchy.floors.map((floor) => {
@@ -896,6 +899,7 @@ export function deriveProjectRead(
 ): DerivedProject {
   return {
     ...project,
+    plannedEndAt: verifiedProjectCommitment(project),
     status:
       tasks.length === 0
         ? "planning"

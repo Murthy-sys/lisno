@@ -164,7 +164,7 @@ export interface Project {
   status: ProjectStatus;
   location: string;
   plannedStartAt: string;
-  plannedEndAt: string;
+  plannedEndAt: string | null;
   actualStartAt: string | null;
   actualEndAt: string | null;
   createdAt: string;
@@ -724,9 +724,10 @@ export interface ProjectFinanceBucket {
   currentProfitPaise: number;
   currentMarginBps: number | null;
   overBudget: boolean;
-  deadlineAt: string;
+  deadlineAt: string | null;
   overdueDays: number;
   deadlineStatus:
+    | "unavailable"
     | "on_track"
     | "overdue"
     | "completed_on_time"
@@ -1423,7 +1424,7 @@ export interface ClientProjectSummary {
   status: ProjectStatus;
   location: string;
   plannedStartAt: string;
-  plannedEndAt: string;
+  plannedEndAt: string | null;
   actualStartAt: string | null;
   actualEndAt: string | null;
   createdAt: string;

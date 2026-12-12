@@ -20,6 +20,7 @@ import type { PMPortfolio, PMAlert, PMOverview, PMPanel } from "../../features/p
 import type { ExecutionPage, ExecutionWork } from "../../features/execution/executionApi";
 import type { PMEstimateView, PMVendorCandidatePage, PMVendorSuggestionPage } from "../../features/project-manager/pmEstimateTypes";
 import type { DesignerAssignmentRequestSummary, DesignerSuggestionsPage } from "../../../../shared/projects/designerAssignment";
+import type { PMWorkflowView } from "../../../../shared/projects/managerWorkflow";
 
 let transport: ReturnType<typeof installEnterpriseTransport> | undefined;
 let cleanup: (() => void) | undefined;
@@ -208,6 +209,11 @@ describe("synthetic enterprise route harness", () => {
 
     transport = installEnterpriseTransport({ route: "/projects/pm-cedar/execution?qaProjectDashboard=ready&qaProjectDetail=ready", role: "site_manager", state: "populated" });
     const overview = await read<PMOverview>("/projects/pm-cedar/pm/overview");
+    const workflow = await read<PMWorkflowView>("/projects/pm-cedar/pm/workflow");
+    expect(workflow).toMatchObject({ projectId: "pm-cedar", version: 0, availability: "unrecorded", plan: null, originalPlan: null, readiness: null, signoff: null, allowedActions: [] });
+    expect(workflow.stages.map(stage => stage.key)).toEqual(["handover", "mobilization", "execution", "quality"]);
+    expect(workflow.stages.find(stage => stage.key === "execution")?.progress).toBe(overview.project.progress.actual);
+    expect(workflow.handover.acknowledgement).toBeNull();
     const site = await read<PMPanel>("/projects/pm-cedar/pm/site");
     expect(overview.project).toMatchObject({ id: "pm-cedar", progress: { actual: 62.5, planned: 70, siteVerified: 3, clientAccepted: 1 } });
     expect(overview.project.issues[0]).toContain("estimate-line-synthetic-");
@@ -248,22 +254,25 @@ describe("synthetic enterprise route harness", () => {
     const user = userEvent.setup();
     const { client, router } = mount("/projects/pm-cedar/execution?qaProjectDashboard=ready&qaProjectDetail=ready", "site_manager");
     expect(await screen.findByRole("heading", { name: "Cedar residence" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Living & dining" })).toBeVisible();
-    await user.click(screen.getByRole("link", { name: "Open POP false ceiling in Living & dining" }));
+    expect(await screen.findByRole("navigation", { name: "Project workflow stages" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Work monitoring" })).toBeVisible();
+    const workRow = await screen.findByRole("article", { name: "POP false ceiling, Ceiling works team, PO-SYNTHETIC-CEDAR" });
+    await user.click(within(workRow).getByRole("button"));
     expect(router.state.location.search).toContain("assignment=pm-cedar-work-1");
-    expect(await screen.findByRole("link", { name: "Back to project tabs" })).toBeVisible();
     expect(await screen.findByRole("heading", { name: "POP false ceiling", level: 2 })).toBeVisible();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(transport!.requests.filter(request => request.unexpected)).toEqual([]);
     await user.keyboard("{Escape}");
     expect(screen.getByText("Project details to review (1)")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open full detail" }));
+    expect(await screen.findByRole("link", { name: "Back to project tabs" })).toBeVisible();
     await user.click(screen.getByRole("link", { name: "Back to project tabs" }));
     expect(await screen.findByRole("navigation", { name: "Project sections" })).toBeVisible();
   });
 
   it.each(["/execution", "/home"])("renders the opted-in Project Manager dashboard through %s and opens its source project", async path => {
     const user = userEvent.setup();
-    const { client, router } = mount(`${path}?qaProjectDashboard=ready`, "site_manager");
+    const { client, router } = mount(`${path}?qaProjectDashboard=ready&qaProjectDetail=ready`, "site_manager");
     expect(await screen.findByRole("heading", { name: "Project Dashboard" })).toBeVisible();
     const projectLink = await screen.findByRole("link", { name: "Open project Cedar residence" });
     expect(within(screen.getByRole("region", { name: "Project summary" })).getByRole("button", { name: /Active projects 7/ })).toBeVisible();
@@ -272,7 +281,8 @@ describe("synthetic enterprise route harness", () => {
     expect(screen.queryByRole("link", { name: "New project" })).not.toBeInTheDocument();
     await user.click(projectLink);
     expect(await screen.findByRole("heading", { name: "Cedar residence" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Living & dining" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Work monitoring" })).toBeVisible();
+    expect(await screen.findByRole("article", { name: "POP false ceiling, Ceiling works team, PO-SYNTHETIC-CEDAR" })).toBeVisible();
     expect(within(screen.getByRole("navigation", { name: "Project sections" })).getAllByRole("link")).toHaveLength(8);
     await user.click(screen.getByRole("link", { name: "All projects" }));
     expect(await screen.findByRole("heading", { name: "Project Dashboard" })).toBeVisible();
@@ -289,7 +299,7 @@ describe("synthetic enterprise route harness", () => {
     const all = await read<PMPortfolio>("/project-manager/projects");
     expect(all).toMatchObject({ total: 7, counts: { active: 7, atRisk: 3, critical: 1, setup: 1, onTrack: 2, incomplete: 1 }, alertTotal: 9 });
     expect(all.alerts).toHaveLength(8);
-    expect(all.items.find(project => project.id === "pm-studio")).toMatchObject({ progress: { actual: 0 }, approvedNetPaise: 0, plannedEndAt: null });
+    expect(all.items.find(project => project.id === "pm-studio")).toMatchObject({ progress: { actual: 0 }, approvedNetPaise: 80000000, plannedEndAt: null, executionDeadline: { date: null, workdays: 56, calculation: { state: "awaiting_start", maximumExecutionWorkdays: 64 } } });
     expect(all.items.find(project => project.id === "pm-terrace")).toMatchObject({ progress: { actual: null }, approvedNetPaise: null, plannedEndAt: null });
     const critical = await read<PMPortfolio>("/project-manager/projects?health=critical");
     expect(critical.total).toBe(1);
@@ -319,6 +329,19 @@ describe("synthetic enterprise route harness", () => {
     transport.restore();
     transport = installEnterpriseTransport({ route: "/execution?qaProjectDashboard=ready", role: "site_manager", state: "empty" });
     expect(await read<PMPortfolio>("/project-manager/projects")).toMatchObject({ total: 0, alertTotal: 0, counts: { active: 0, atRisk: 0 } });
+  });
+
+  it("keeps a legacy Project Manager estimate independent from its timeline and planning actions", async () => {
+    transport = installEnterpriseTransport({ route: "/projects/pm-garden/execution?qaProjectDashboard=ready&qaProjectDetail=ready", role: "site_manager", state: "populated" });
+    const overview = (await (await fetch("/api/v1/projects/pm-garden/pm/overview")).json()).data as PMOverview;
+    expect(overview.project.executionDeadline).toMatchObject({ date: null, status: "unavailable", workdays: null });
+    expect(overview.project.executionDurationEstimate).toMatchObject({ status: "ready", workdays: 56, calculation: { maximumExecutionWorkdays: 64 } });
+    const workflow = (await (await fetch("/api/v1/projects/pm-garden/pm/workflow")).json()).data as PMWorkflowView;
+    expect(workflow.executionDurationEstimate).toEqual(overview.project.executionDurationEstimate);
+    expect(workflow.allowedActions).toEqual([]);
+    expect(workflow.suggestedTotalDays).toBeNull();
+    expect(workflow.plan).toBeNull();
+    expect(transport.requests.filter(request => request.unexpected)).toEqual([]);
   });
 
   it("renders component estimate previews, retries failures and saves exact null-rate amounts", async () => {

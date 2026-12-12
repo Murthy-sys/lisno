@@ -2,8 +2,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { useQueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unrecordedWorkflow } from "./pmWorkflowFixtures";
 import { renderWithQuery } from "../../test/render";
 import { server } from "../../test/server";
 import { RouteFocusManager } from "../../components/layout/RouteFocusManager";
@@ -14,23 +15,24 @@ const statusAccess = vi.hoisted(() => ({ enabled: false }));
 vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ status: "authenticated", user: { id: "pm-a", role: "site_manager", name: "Project Manager A" }, authorization: { role: "site_manager", permissions: ["pm.workspace.read", "pm.performance.read", ...(statusAccess.enabled ? ["projects.status.read"] : [])] } }) }));
 const connection = vi.hoisted(() => ({ state: "live" }));
 vi.mock("../execution/ExecutionLiveProvider", () => ({ useExecutionConnection: () => connection.state }));
-vi.mock("../execution/ExecutionWorkspace", () => ({ ProjectExecutionPage: ({ projectId }: { projectId: string }) => <p>Full execution detail for {projectId}</p> }));
+vi.mock("../execution/ExecutionWorkspace", () => ({ ProjectExecutionPage: ({ projectId, showProjectDeadline }: { projectId: string; showProjectDeadline?: boolean }) => <p data-show-deadline={String(showProjectDeadline)}>Full execution detail for {projectId}</p> }));
 vi.mock("../site-manager/SiteManagerProjectPage", async () => {
   const { useState } = await import("react");
-  return { SiteManagerProjectPage: ({ projectId, embedded, preserveProjectTabs }: { projectId: string; embedded: boolean; preserveProjectTabs: boolean }) => {
+  return { SiteManagerProjectPage: ({ projectId, embedded, preserveProjectTabs, showProjectDeadline }: { projectId: string; embedded: boolean; preserveProjectTabs: boolean; showProjectDeadline?: boolean }) => {
     const [draft, setDraft] = useState("");
-    return <section aria-label="Work monitoring" data-embedded={String(embedded)} data-preserve-tabs={String(preserveProjectTabs)}><h2>Work monitoring</h2><p>Monitoring {projectId}</p><label>Monitoring draft<input value={draft} onChange={event => setDraft(event.target.value)} /></label></section>;
+    return <section aria-label="Work monitoring" data-show-deadline={String(showProjectDeadline)} data-embedded={String(embedded)} data-preserve-tabs={String(preserveProjectTabs)}><h2>Work monitoring</h2><p>Monitoring {projectId}</p><label>Monitoring draft<input value={draft} onChange={event => setDraft(event.target.value)} /></label></section>;
   } };
 });
 vi.mock("./PMRequestsPanel", () => ({ PMRequestsPanel: ({ tab }: { tab: string }) => <h2>{tab} request panel</h2> }));
 vi.mock("./PMOperationsPanel", () => ({ PMOperationsPanel: ({ tab }: { tab: string }) => <h2>{tab} operations panel</h2> }));
 
 const progress: PMProgress = { basis: "approved_execution_scope_v1", actual: 37.5, planned: 60, availability: "available", sourceRevision: "approved-a", issues: [], requiredLines: 5, coveredLines: 4, zeroValueLines: 1, reportedComplete: 1, siteVerified: 0, clientAccepted: 0 };
-const project: PMProject = { id: "project-a", name: "Cedar residence", clientName: "Client A", location: "North district", status: "active", health: "at_risk", progress, plannedEndAt: "2026-11-30T00:00:00.000Z", approvedNetPaise: 12500000, issues: [], activeAlerts: 1 };
+const project: PMProject = { executionDeadline: { date: "2026-11-18", status: "ready", timezone: "Asia/Kolkata", workdays: 40, reason: null }, id: "project-a", name: "Cedar residence", clientName: "Client A", location: "North district", status: "active", health: "at_risk", progress, plannedEndAt: "2026-11-30T00:00:00.000Z", approvedNetPaise: 12500000, issues: [], activeAlerts: 1 };
 const portfolio: PMPortfolio = { items: [project], total: 1, counts: { active: 7, atRisk: 2, critical: 1, setup: 2, onTrack: 2, incomplete: 1 }, alerts: [{ id: "alert-a", projectId: "project-a", projectName: "Cedar residence", tab: "selections", entityId: "selection-a", title: "Finish decision overdue", detail: "Living room finish requires review", severity: "warning", dueAt: "2026-10-20" }], alertTotal: 1, calculatedAt: "2026-10-27T09:00:00Z" };
 const site: PMPanel = { tab: "site", availability: "available", calculatedAt: portfolio.calculatedAt, total: 1, issues: [], sources: [], people: [], actions: [], items: [{ id: "room-a", kind: "room", title: "Living room", status: "execution", severity: "neutral", version: 0, sourceToken: null, facts: [], actions: [], children: [{ id: "work-a", assignmentId: "work-a", kind: "execution", title: "Custom joinery", status: "in_progress", severity: "warning", version: 2, sourceToken: null, ownerName: "Workshop A", progress: 50, description: "Finish sample pending", facts: [{ label: "Vendor", value: "Workshop A" }, { label: "Site verified", value: "Pending" }, { label: "Client acceptance", value: "Pending" }], actions: [] }] }] };
 
 beforeEach(() => {
+  server.use(http.get("/api/v1/projects/:projectId/pm/workflow", ({ params }) => HttpResponse.json({ data: unrecordedWorkflow(String(params.projectId)) })));
   connection.state = "live"; statusAccess.enabled = false;
   server.use(http.get("/api/v1/project-manager/projects", () => HttpResponse.json({ data: portfolio })),
     http.get("/api/v1/projects/project-a/pm/overview", () => HttpResponse.json({ data: { project, capabilities: ["execution_detail"], calculatedAt: portfolio.calculatedAt } })),
@@ -54,6 +56,91 @@ function expectFact(label: string, value: string) {
 }
 
 describe("Project Manager workspace", () => {
+  it("retains the saved timeline above all stages and full detail without a stage plan", async () => {
+    const user = userEvent.setup(); renderWorkspace("/projects/project-a/execution");
+    const summary = await screen.findByRole("region", { name: "Saved project timeline" });
+    expect(within(summary).getByText("18 Nov 2026")).toBeVisible();
+    expect(within(summary).getByText("40 working days")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Work monitoring" })).toHaveAttribute("data-show-deadline", "false");
+    for (const name of [/Design Handover & Acknowledgement/, /Site Inspection & Mobilization/, /Execution, Procurement & Queries/, /Quality Inspection & Sign-off/]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(screen.getAllByRole("region", { name: "Saved project timeline" })).toHaveLength(1);
+      expect(summary).toBeVisible();
+      expect(within(summary).getByText("40 working days")).toBeVisible();
+      expectFact("Recorded handover commitment", "30 Nov 2026");
+    }
+    await user.click(screen.getByRole("button", { name: "Open full detail" }));
+    expect(screen.getByText("Full execution detail for project-a")).toHaveAttribute("data-show-deadline", "false");
+    expect(summary).toBeVisible();
+  });
+
+  it("switches and reloads unequal saved project timelines without borrowing cached dates", async () => {
+    const other = { ...project, id: "project-b", name: "Birch residence", executionDeadline: { date: "2026-12-10", status: "tentative", timezone: "Asia/Kolkata", workdays: 25, reason: null } };
+    server.use(http.get("/api/v1/projects/project-b/pm/overview", () => HttpResponse.json({ data: { project: other, capabilities: [], calculatedAt: portfolio.calculatedAt } })));
+    const user = userEvent.setup();
+    const first = renderWithQuery(<MemoryRouter initialEntries={["/projects/project-a/execution?stage=handover"]}><Routes><Route path="/projects/:projectId/execution" element={<ProjectManagerProjectPage />} /></Routes><Link to="/projects/project-b/execution?stage=handover">Open Birch</Link></MemoryRouter>);
+    expect(await screen.findByText("40 working days")).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Open Birch" }));
+    expect(screen.queryByText("18 Nov 2026")).not.toBeInTheDocument();
+    expect(await screen.findByText("25 working days (tentative)")).toBeVisible();
+    expect(screen.getByText("10 Dec 2026 (tentative)")).toBeVisible();
+    first.unmount(); renderWorkspace("/projects/project-b/execution?stage=quality");
+    expect(await screen.findByText("25 working days (tentative)")).toBeVisible();
+    expect(screen.queryByText("40 working days")).not.toBeInTheDocument();
+  });
+
+  it("shows a default-based detail forecast even when the old duration read requires a saved configuration", async () => {
+    const user = userEvent.setup();
+    installProject({ ...project, plannedEndAt: null,
+      executionDeadline: { date: null, status: "unavailable", timezone: "Asia/Kolkata", workdays: null, reason: "Original timeline cannot be recovered." },
+      executionDurationEstimate: { status: "unavailable", workdays: null, reason: "Save the Execution workdays configuration.", calculation: null },
+      executionPreview: { startDate: "2026-09-01", finishDate: "2026-11-18", reason: null,
+        estimate: { status: "ready", workdays: 56, reason: null, calculation: { estimateId: "approved-a", estimateVersion: 3, estimateReviewRoundId: "round-a", configurationVersion: 0, band: "below_10_lakh", column: 20, executionBaseWorkdays: 40, maximumExecutionWorkdays: 64, designWorkdays: 21 } } } });
+    renderWorkspace("/projects/project-a/execution?stage=execution");
+    const section = within(await screen.findByRole("region", { name: "Saved project timeline" }));
+    expect(section.getByText(/^1 Sept? 2026$/)).toHaveAttribute("datetime", "2026-09-01");
+    expect(section.getByText("18 Nov 2026")).toHaveAttribute("datetime", "2026-11-18");
+    expect(section.getByText("Estimated execution deadline")).toBeVisible();
+    expect(section.getByText("56 working days")).toBeVisible();
+    expect(section.getByText("Needs timeline review")).toBeVisible();
+    expect(section.queryByText(/Save the Execution workdays/)).not.toBeInTheDocument();
+    await user.click(section.getByText("How this duration was estimated"));
+    expect(section.getByText("Built-in defaults")).toBeVisible();
+    expect(section.getByText("64 working days")).toBeVisible();
+    expect(section.queryByText(/Revision 0/)).not.toBeInTheDocument();
+  });
+
+  it("retains a legacy duration estimate across stages without enabling planning and clears it on project switch", async () => {
+    installProject({ ...project, plannedEndAt: null,
+      executionDeadline: { date: null, status: "unavailable", timezone: "Asia/Kolkata", workdays: null, reason: "Original timeline cannot be recovered." },
+      executionDurationEstimate: { status: "ready", workdays: 56, reason: null, calculation: { estimateId: "approved-a", estimateVersion: 3, estimateReviewRoundId: "round-a", configurationVersion: 2, band: "below_10_lakh", column: 20, executionBaseWorkdays: 40, maximumExecutionWorkdays: 64, designWorkdays: 21 } } });
+    server.use(http.get("/api/v1/projects/project-b/pm/overview", () => HttpResponse.json({ data: { project: { ...project, id: "project-b", name: "Birch residence" }, capabilities: [], calculatedAt: portfolio.calculatedAt } })));
+    server.use(http.get("/api/v1/projects/project-a/pm/workflow", () => HttpResponse.json({ data: { ...unrecordedWorkflow("project-a"), executionDurationEstimate: { status: "ready", workdays: 56, reason: null, calculation: null } } })));
+    const user = userEvent.setup();
+    renderWithQuery(<MemoryRouter initialEntries={["/projects/project-a/execution?stage=handover"]}><Routes><Route path="/projects/:projectId/execution" element={<ProjectManagerProjectPage />} /></Routes><Link to="/projects/project-b/execution?stage=handover">Open Birch</Link></MemoryRouter>);
+    expect(await screen.findByText("56 working days")).toBeVisible();
+    expect(await screen.findByText("The current duration estimate does not establish an approved stage plan. Review the original execution timeline before recording the plan.")).toBeVisible();
+    expect(screen.getByText("Needs timeline review")).toBeVisible();
+    for (const name of [/Design Handover & Acknowledgement/, /Site Inspection & Mobilization/, /Execution, Procurement & Queries/, /Quality Inspection & Sign-off/]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(screen.getByText("56 working days")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Save.*plan|Record.*plan/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("spinbutton", { name: "Total working days" })).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("link", { name: "Open Birch" }));
+    expect(await screen.findByText("40 working days")).toBeVisible();
+    expect(screen.queryByText("56 working days")).not.toBeInTheDocument();
+    expect(screen.queryByText("Original timeline cannot be recovered.")).not.toBeInTheDocument();
+  });
+
+  it("keeps an explicit unavailable timeline for a completed legacy project", async () => {
+    installProject({ ...project, status: "completed", executionDeadline: { date: null, status: "unavailable", timezone: "Asia/Kolkata", workdays: 40, reason: "Recorded timing requires review." } });
+    renderWorkspace("/projects/project-a/execution?stage=handover");
+    expect(await screen.findByText("Recorded timing requires review.")).toBeVisible();
+    expect(screen.getByText("Needs timeline review")).toBeVisible();
+    expect(screen.queryByText("40 working days")).not.toBeInTheDocument();
+  });
+
   it("keeps one current-project status chip in the outer header across tabs and full detail", async () => {
     statusAccess.enabled = true;
     server.use(http.get("/api/v1/projects/project-a/status", () => HttpResponse.json({ data: {
@@ -205,7 +292,7 @@ describe("Project Manager workspace", () => {
   });
 
   it.each(["list", "grid"])("retains unequal source values, exact health and unavailable data in %s view", async view => {
-    const second: PMProject = { ...project, id: "project-b", name: "Courtyard annex", clientName: "Client B", location: "West district", health: "critical", approvedNetPaise: 9400000, progress: { ...progress, actual: 0 }, plannedEndAt: null };
+    const second: PMProject = { ...project, id: "project-b", name: "Courtyard annex", clientName: "Client B", location: "West district", health: "critical", approvedNetPaise: 9400000, progress: { ...progress, actual: 0 }, plannedEndAt: null, executionDeadline: undefined };
     const third: PMProject = { ...project, id: "project-c", name: "Workshop conversion", health: "incomplete", approvedNetPaise: null, progress: { ...progress, actual: null, availability: "source_unavailable" }, issues: ["Approved scope is unavailable."] };
     server.use(http.get("/api/v1/project-manager/projects", () => HttpResponse.json({ data: { ...portfolio, items: [project, second, third], total: 41 } })));
     renderWorkspace(`/execution?view=${view}&offset=20`);
@@ -215,7 +302,7 @@ describe("Project Manager workspace", () => {
     expect(screen.getByText("Approved net value: Unavailable")).toBeVisible();
     expect(screen.getByText("Critical", { selector: ".pm-badge" })).toBeVisible();
     expect(screen.getByText("Incomplete", { selector: ".pm-badge" })).toBeVisible();
-    expect(screen.getByText("Not scheduled")).toBeVisible();
+    expect(screen.getByText("Needs timeline review")).toBeVisible();
     expect(screen.getByText("Details need review")).toBeVisible();
     expect(screen.queryByText("Approved scope is unavailable.")).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
@@ -465,7 +552,7 @@ describe("Project Manager opened project", () => {
     renderWorkspace("/projects/project-a/execution");
     expect(await screen.findByRole("heading", { name: "Cedar residence", level: 1 })).toBeVisible();
     expectFact("Approved net value", "₹1,25,000");
-    expectFact("Target handover", "30 Nov 2026");
+    expectFact("Recorded handover commitment", "30 Nov 2026");
     const monitor = screen.getByRole("region", { name: "Work monitoring" });
     expect(monitor).toHaveAttribute("data-embedded", "true");
     expect(monitor).toHaveAttribute("data-preserve-tabs", "true");
@@ -480,7 +567,7 @@ describe("Project Manager opened project", () => {
     renderWorkspace("/projects/project-a/execution");
     await screen.findByRole("heading", { name: "Cedar residence" });
     expectFact("Approved net value", "Unavailable");
-    expectFact("Target handover", "Not scheduled");
+    expect(screen.queryByText("Recorded handover commitment")).not.toBeInTheDocument();
     expect(screen.getByText("Project details pending")).toBeVisible();
     expect(screen.getByText("Incomplete", { selector: ".pm-badge" })).toBeVisible();
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
@@ -520,6 +607,7 @@ describe("Project Manager opened project", () => {
       for (const transient of ["detail", "entity", "locate", "tabOffset", "assignment"]) expect(url.searchParams.has(transient)).toBe(false);
     }
     for (const [label, heading] of [["Procurement", "procurement request panel"], ["Selections", "selections request panel"], ["Critical Supply", "supply request panel"], ["Vendors", "vendors operations panel"], ["Client", "client operations panel"], ["Snagging", "snagging operations panel"], ["Quality", "quality operations panel"], ["Site", "Work monitoring"]]) {
+      if (label === "Site") await userEvent.click(screen.getByRole("button", { name: /Execution, Procurement & Queries/ }));
       await userEvent.click(screen.getByRole("link", { name: label }));
       expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
       expect(screen.getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
@@ -550,6 +638,7 @@ describe("Project Manager opened project", () => {
     renderWorkspace("/projects/project-a/execution");
     expect(within(screen.getByRole("region", { name: "Project Manager project workspace" })).getByRole("status")).toHaveTextContent("Loading workspace");
     expect(screen.queryByRole("heading", { name: "Cedar residence" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saved project timeline" })).not.toBeInTheDocument();
     expect(screen.queryByText("Monitoring project-a")).not.toBeInTheDocument();
     expect(await screen.findByText("Monitoring project-a")).toBeVisible();
   });
@@ -572,10 +661,12 @@ describe("Project Manager opened project", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh project data" }));
     expect(await screen.findByText(/Refresh failed. These details may be out of date/, {}, { timeout: 4000 })).toBeVisible();
     expect(screen.getByLabelText("Monitoring draft")).toHaveValue("Keep the review");
+    expect(within(screen.getByRole("region", { name: "Saved project timeline" })).getByText("40 working days")).toBeVisible();
     installProject();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByText(/Refresh failed/)).not.toBeInTheDocument());
     expect(screen.getByLabelText("Monitoring draft")).toHaveValue("Keep the review");
+    expect(within(screen.getByRole("region", { name: "Saved project timeline" })).getByText("40 working days")).toBeVisible();
   });
 
   it.each([401, 403, 404])("removes cached project, KPI and full-detail content after a %s response", async status => {
@@ -593,6 +684,7 @@ describe("Project Manager opened project", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh project data" }));
     expect(await screen.findByRole("heading", { name: "Project access unavailable" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Cedar residence" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saved project timeline" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "My performance" })).not.toBeInTheDocument();
     expect(screen.queryByText("Full execution detail for project-a")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "My KPI" })).not.toBeInTheDocument();

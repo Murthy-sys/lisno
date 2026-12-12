@@ -25,6 +25,15 @@ function setup(items: ExecutionWork[] = [proposal]) {
 }
 
 describe("selected Project Manager project", () => {
+  it.each([undefined, false])("keeps the deadline by default and suppresses it only explicitly (%s)", async showProjectDeadline => {
+    setup([]);
+    server.use(http.get("/api/v1/projects/project-one/execution", () => HttpResponse.json({ data: { ...executionPageFixture([]), project: { ...executionPageFixture([]).project!, executionDeadline: { date: "2026-12-20", status: "ready", timezone: "Asia/Kolkata", workdays: 40, reason: null } } } })));
+    renderWithQuery(<MemoryRouter><SiteManagerProjectPage projectId="project-one" showProjectDeadline={showProjectDeadline} /></MemoryRouter>);
+    await screen.findByText("No issued vendor work for this project yet.");
+    if (showProjectDeadline === false) expect(screen.queryByRole("region", { name: "Saved project timeline" })).not.toBeInTheDocument();
+    else expect(within(screen.getByRole("region", { name: "Saved project timeline" })).getByText("40 working days")).toBeVisible();
+  });
+
   it.each([false, true])("owns a project-header chip only when embedded is %s", async embedded => {
     statusAccess.enabled = true; setup([]); let statusReads = 0;
     server.use(http.get("/api/v1/projects/project-one/status", () => { statusReads++; return HttpResponse.json({ data: {

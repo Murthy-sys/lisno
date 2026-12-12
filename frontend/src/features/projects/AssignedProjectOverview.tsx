@@ -3,7 +3,7 @@ import { Surface } from "../../components/ui/Surface";
 import "./projectRead.css";
 
 const statusLabels: Record<Project["status"], string> = { planning: "Planning", active: "Active", on_hold: "On hold", completed: "Completed" };
-function projectDate(value: string) {
+function projectDate(value: string | null) {
   const date = value ? new Date(value) : null;
   return date && Number.isFinite(date.getTime()) ? date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "Not set";
 }

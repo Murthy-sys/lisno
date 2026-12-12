@@ -1,3 +1,4 @@
+import { operationalProjectDeadline, mongoOperationalProjectDeadlineExpression } from "../domain/project-deadlines.js";
 import { memoryHeadlineCounts, mongoHeadlineCountFields } from "./dashboard-headline-history.js";
 import { effectiveFinanceBaselineExpression, financeRoundOffMatchesExpression, financeTotalsReconcileExpression } from "../domain/project-finance-rounding-expression.js";
 import type {
@@ -227,7 +228,7 @@ export function memorySuperAdminDashboardOverview(
       planning: statusCount("planning"),
       completedLate: projects.filter((project) =>
         project.status === "completed" && project.actualEndAt !== null &&
-        new Date(project.actualEndAt) > new Date(project.plannedEndAt)
+        operationalProjectDeadline(project) !== null && new Date(project.actualEndAt) > new Date(operationalProjectDeadline(project)!)
       ).length,
       completionRate: dashboardRatio(statusCount("completed"), projects.length),
       atRisk: rows.filter((row) => row.risk.level === "red" || row.risk.level === "yellow").length
@@ -395,7 +396,7 @@ export function memorySuperAdminDashboardProjects(
     : filters.sort === "created_desc"
       ? (left, right) => right.projectId.localeCompare(left.projectId)
       : filters.sort === "deadline_asc"
-        ? (left, right) => left.plannedEndAt.localeCompare(right.plannedEndAt) || left.projectId.localeCompare(right.projectId)
+        ? (left, right) => (left.plannedEndAt ?? "9999").localeCompare(right.plannedEndAt ?? "9999") || left.projectId.localeCompare(right.projectId)
         : compareProjectRows);
   return {
     items: rows.slice(filters.offset, filters.offset + filters.limit).map((row) => ({
@@ -1566,7 +1567,7 @@ export async function mongoSuperAdminDashboardOverview(input: {
         createdInPeriod: { $sum: { $cond: [{ $and: [{ $gte: ["$createdAt", startAt] }, { $lt: ["$createdAt", endAt] }] }, 1, 0] } },
         completedInPeriod: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "completed"] }, { $gte: ["$actualEndAt", startAt] }, { $lt: ["$actualEndAt", endAt] }] }, 1, 0] } },
         planning: { $sum: { $cond: [{ $eq: ["$status", "planning"] }, 1, 0] } },
-        completedLate: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "completed"] }, { $gt: ["$actualEndAt", "$plannedEndAt"] }] }, 1, 0] } }
+        completedLate: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $gt: ["$actualEndAt", mongoOperationalProjectDeadlineExpression()] }] }, 1, 0] } }
       }
     }]).exec(),
     ProjectWorkflowTaskModel.aggregate<MongoRow>([
@@ -1904,12 +1905,13 @@ export function mongoSuperAdminDashboardProjectPipeline(
     match.$or = [{ name: pattern }, { location: pattern }];
   }
   const sort: Record<string, 1 | -1> = filters.sort === "name_asc" ? { name: 1, _id: 1 }
-    : filters.sort === "deadline_asc" ? { plannedEndAt: 1, _id: 1 }
+    : filters.sort === "deadline_asc" ? { _dashboardDeadlineMissing: 1, _dashboardDeadline: 1, _id: 1 }
       : filters.sort === "created_desc" ? { createdAt: -1, _id: -1 }
         : { _dashboardRiskRank: -1, _dashboardOverdueMagnitudeMs: -1, _dashboardFactorOccurrenceCount: -1, name: 1, _id: 1 };
   const pipeline: PipelineStage[] = [
     { $match: match },
     ...mongoProjectDerivedFilterStages(filters, new Date(observedAt)),
+    { $set: { _dashboardDeadline: mongoOperationalProjectDeadlineExpression(), _dashboardDeadlineMissing: { $eq: [mongoOperationalProjectDeadlineExpression(), null] } } },
     { $facet: {
       items: [{ $sort: sort }, { $skip: filters.offset }, { $limit: filters.limit }],
       total: [{ $count: "value" }]
@@ -2257,11 +2259,12 @@ function memoryProjectRows(state: SeedData, observedAt: string): DashboardProjec
     const estimate = estimates.get(project.id) ?? null;
     const projectTasks = state.tasks.filter((task) => task.projectId === project.id);
     const factors: DashboardRiskFactor[] = [];
-    if (project.status !== "completed" && new Date(project.plannedEndAt) < new Date(observedAt)) {
+    const projectDeadline = operationalProjectDeadline(project);
+    if (project.status !== "completed" && projectDeadline && new Date(projectDeadline) < new Date(observedAt)) {
       factors.push(riskFactor({
         kind: "schedule", level: "red", reasonCode: "project_deadline_overdue",
         reason: "Project is past its planned completion date.", entityType: "project",
-        entityId: project.id, observedValue: project.plannedEndAt, threshold: observedAt,
+        entityId: project.id, observedValue: projectDeadline, threshold: observedAt,
         drillDownTarget: `/admin/projects/${encodeURIComponent(project.id)}`
       }));
     }
@@ -2300,7 +2303,7 @@ function memoryProjectRows(state: SeedData, observedAt: string): DashboardProjec
       projectStatus: project.status,
       location: project.location,
       plannedStartAt: project.plannedStartAt,
-      plannedEndAt: project.plannedEndAt,
+      plannedEndAt: projectDeadline,
       actualEndAt: project.actualEndAt,
       manager: manager ? { id: manager.id, name: manager.name } : null,
       estimate: estimate ? {
@@ -2340,7 +2343,7 @@ function memoryProjectRows(state: SeedData, observedAt: string): DashboardProjec
       finance: null,
       risk: overallDashboardRisk(
         factors,
-        project.status !== "completed" || projectTasks.length > 0 || estimate !== null
+        projectDeadline !== null && (project.status !== "completed" || projectTasks.length > 0 || estimate !== null)
       )
     };
   });
@@ -2745,11 +2748,12 @@ function mongoProjectRow(input: {
       )
     : [];
   const factors: DashboardRiskFactor[] = [];
-  if (input.project.status !== "completed" && new Date(input.project.plannedEndAt) < observedAt) {
+  const projectDeadline = operationalProjectDeadline(input.project);
+  if (input.project.status !== "completed" && projectDeadline && new Date(projectDeadline) < observedAt) {
     factors.push(riskFactor({
       kind: "schedule", level: "red", reasonCode: "project_deadline_overdue",
       reason: "Project is past its planned completion date.", entityType: "project",
-      entityId: projectId, observedValue: new Date(input.project.plannedEndAt).toISOString(),
+      entityId: projectId, observedValue: projectDeadline,
       threshold: input.observedAt, drillDownTarget: `/admin/projects/${encodeURIComponent(projectId)}`
     }));
   }
@@ -2894,8 +2898,8 @@ function mongoProjectRow(input: {
     : null;
   const risk = overallDashboardRisk(
     factors,
-    input.project.status !== "completed" || input.tasks.length > 0 ||
-        input.finance !== null || input.estimate !== null || input.designTasks.length > 0 || input.lead !== null
+    projectDeadline !== null && (input.project.status !== "completed" || input.tasks.length > 0 ||
+        input.finance !== null || input.estimate !== null || input.designTasks.length > 0 || input.lead !== null)
   );
   const completeRiskLevel = input.project._dashboardRiskLevel;
   if (["gray", "green", "yellow", "red"].includes(String(completeRiskLevel))) {
@@ -2926,7 +2930,7 @@ function mongoProjectRow(input: {
     projectId, projectName: String(input.project.name), projectStatus: input.project.status,
     location: String(input.project.location),
     plannedStartAt: new Date(input.project.plannedStartAt).toISOString(),
-    plannedEndAt: new Date(input.project.plannedEndAt).toISOString(),
+    plannedEndAt: projectDeadline,
     actualEndAt: input.project.actualEndAt ? new Date(input.project.actualEndAt).toISOString() : null,
     manager: input.manager ? { id: String(input.manager._id), name: String(input.manager.name) } : null,
     estimate: input.estimate ? {
@@ -4590,7 +4594,7 @@ async function mongoRiskFactorDistribution(
           $concatArrays: [
             {
               $cond: [
-                { $and: [{ $ne: ["$status", "completed"] }, { $lt: ["$plannedEndAt", observedAt] }] },
+                { $and: [{ $ne: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $lt: [mongoOperationalProjectDeadlineExpression(), observedAt] }] },
                 [{ kind: "schedule", level: "red", reasonCode: "project_deadline_overdue" }],
                 []
               ]
@@ -5561,7 +5565,7 @@ function mongoProjectDerivedFilterStages(
       $set: {
         _dashboardScheduleRed: {
           $or: [
-            { $and: [{ $ne: ["$status", "completed"] }, { $lt: ["$plannedEndAt", observedAt] }] },
+            { $and: [{ $ne: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $lt: [mongoOperationalProjectDeadlineExpression(), observedAt] }] },
             { $eq: ["$_dashboardWorkflowFact.scheduleRed", 1] },
             { $eq: ["$_dashboardDesignFact.scheduleRed", 1] }
           ]
@@ -5610,14 +5614,14 @@ function mongoProjectDerivedFilterStages(
       $set: {
         _dashboardOverdueMagnitudeMs: {
           $max: [
-            { $cond: [{ $and: [{ $ne: ["$status", "completed"] }, { $lt: ["$plannedEndAt", observedAt] }] }, { $subtract: [observedAt, "$plannedEndAt"] }, 0] },
+            { $cond: [{ $and: [{ $ne: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $lt: [mongoOperationalProjectDeadlineExpression(), observedAt] }] }, { $subtract: [observedAt, mongoOperationalProjectDeadlineExpression()] }, 0] },
             { $ifNull: ["$_dashboardWorkflowFact.maxOverdueMs", 0] },
             { $ifNull: ["$_dashboardDesignFact.maxOverdueMs", 0] }
           ]
         },
         _dashboardFactorOccurrenceCount: {
           $add: [
-            { $cond: [{ $and: [{ $ne: ["$status", "completed"] }, { $lt: ["$plannedEndAt", observedAt] }] }, 1, 0] },
+            { $cond: [{ $and: [{ $ne: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $lt: [mongoOperationalProjectDeadlineExpression(), observedAt] }] }, 1, 0] },
             { $cond: [{ $eq: ["$status", "on_hold"] }, 1, 0] },
             { $ifNull: ["$_dashboardLeadFact.overdueCount", 0] },
             { $ifNull: ["$_dashboardWorkflowFact.riskOccurrenceCount", 0] },
@@ -5642,14 +5646,14 @@ function mongoProjectDerivedFilterStages(
               { case: "$_dashboardYellow", then: "yellow" },
               {
                 case: {
-                  $or: [
+                  $and: [{ $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $or: [
                     { $ne: ["$status", "completed"] },
                     { $gt: [{ $ifNull: ["$_dashboardWorkflowFact.total", 0] }, 0] },
                     { $gt: [{ $ifNull: ["$_dashboardDesignFact.total", 0] }, 0] },
                     "$_dashboardFinanceLineageValid",
                     { $gt: [{ $ifNull: ["$_dashboardLeadFact.trackedCount", 0] }, 0] },
                     { $gt: [{ $size: "$_dashboardEstimates" }, 0] }
-                  ]
+                  ] }]
                 },
                 then: "green"
               }

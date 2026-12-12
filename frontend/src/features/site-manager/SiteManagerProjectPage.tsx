@@ -23,13 +23,13 @@ import { isSiteAccessError, SiteExecutionSummary, SitePagination, siteManagerRet
 import "../execution/execution.css";
 import "./site-manager.css";
 
-export function SiteManagerProjectPage({ projectId: suppliedProjectId, embedded = false, showProjectIdentity = !embedded, preserveProjectTabs = false }: { projectId?: string; embedded?: boolean; showProjectIdentity?: boolean; preserveProjectTabs?: boolean }) {
+export function SiteManagerProjectPage({ projectId: suppliedProjectId, embedded = false, showProjectIdentity = !embedded, preserveProjectTabs = false, showProjectDeadline = true }: { projectId?: string; embedded?: boolean; showProjectIdentity?: boolean; preserveProjectTabs?: boolean; showProjectDeadline?: boolean }) {
   const { projectId: routeProjectId } = useParams();
   const projectId = suppliedProjectId ?? routeProjectId;
-  return projectId ? <SelectedSiteProject key={projectId} projectId={projectId} embedded={embedded} showProjectIdentity={showProjectIdentity} preserveProjectTabs={preserveProjectTabs} /> : <PageState state="error" message="Choose a project to view its execution." />;
+  return projectId ? <SelectedSiteProject key={projectId} projectId={projectId} embedded={embedded} showProjectIdentity={showProjectIdentity} preserveProjectTabs={preserveProjectTabs} showProjectDeadline={showProjectDeadline} /> : <PageState state="error" message="Choose a project to view its execution." />;
 }
 
-function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserveProjectTabs }: { projectId: string; embedded: boolean; showProjectIdentity: boolean; preserveProjectTabs: boolean }) {
+function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserveProjectTabs, showProjectDeadline }: { projectId: string; embedded: boolean; showProjectIdentity: boolean; preserveProjectTabs: boolean; showProjectDeadline: boolean }) {
   const client = useQueryClient();
   const location = useLocation();
   const connection = useExecutionConnection();
@@ -83,7 +83,7 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
       <details className="ui-expansion-panel site-workspace__team" onToggle={event => setTeamOpen(event.currentTarget.open)}><summary className="ui-expansion-trigger">Project team</summary>{teamOpen ? <PMCounterpartPanel projectId={projectId} /> : null}</details>
       {query.isError && data ? <InlineMessage tone="warning">Refresh failed. Project information may be out of date. Retry before making a decision.</InlineMessage> : null}
       {data?.projectCounts ? <SiteExecutionSummary counts={data.projectCounts} compact /> : query.isPending ? <p role="status">Loading project statistics…</p> : query.isError ? null : <InlineMessage tone="warning">Project statistics are unavailable. Refresh this project.</InlineMessage>}
-      {project ? <ExecutionProjectDeadline deadline={project.executionDeadline} /> : null}
+      {project && showProjectDeadline ? <ExecutionProjectDeadline deadline={project.executionDeadline} /> : null}
       <ExecutionUnissuedPriorityDeadlines items={data?.unissuedPriorityDeadlines} />
       {query.isError && !data ? <PageState state="error" message={procurementError(query.error, "Project execution could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <section aria-labelledby="site-project-vendor-work" className="site-workspace__work">
         <h2 id="site-project-vendor-work" className="sr-only">Project vendor work</h2>

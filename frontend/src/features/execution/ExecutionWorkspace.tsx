@@ -127,7 +127,7 @@ function WorkRow({ work, vendor, onOpen }: { work: ExecutionWork; vendor: boolea
 
 export function VendorExecutionWorkspace({ renderLegacy, connection }: { renderLegacy?: LegacyRenderer; connection?: ExecutionConnectionState }) { return <ExecutionWorkspace vendor renderLegacy={renderLegacy} connection={connection} />; }
 export function ProjectExecutionTracker({ projectId, projectName, connection, showProjectIdentity = false }: { projectId: string; projectName?: string; connection?: ExecutionConnectionState; showProjectIdentity?: boolean }) { return <ExecutionWorkspace projectId={projectId} projectName={projectName} connection={connection} showProjectIdentity={showProjectIdentity} />; }
-export function ProjectExecutionPage({ projectId: suppliedProjectId, embedded = false }: { projectId?: string; embedded?: boolean }) {
+export function ProjectExecutionPage({ projectId: suppliedProjectId, embedded = false, showProjectDeadline = true }: { projectId?: string; embedded?: boolean; showProjectDeadline?: boolean }) {
   const auth = useAuth();
   const { projectId: routeProjectId } = useParams();
   const projectId = suppliedProjectId ?? routeProjectId;
@@ -136,7 +136,7 @@ export function ProjectExecutionPage({ projectId: suppliedProjectId, embedded = 
     {details.project ? <><AssignedProjectOverview project={details.project} />{hasFrontendPermission(auth.authorization, "projects.design_workflow.read") ? <ProjectWorkflowPanel showAppointmentTimer={false} projectId={details.project.id} showInitialPayment={false} /> : null}</>
       : details.canRead && details.query.isPending ? <PageState state="loading" message="Loading project details…" />
         : details.canRead && details.query.isError ? <PageState state="error" message={procurementError(details.query.error, "Project details could not be loaded.")} action={{ label: "Retry project details", onAction: () => void details.query.refetch() }} /> : null}
-    {projectId ? <>{auth.user?.role === "site_manager" ? <SiteManagerProjectPage projectId={projectId} embedded showProjectIdentity={!embedded && !details.project} /> : <ProjectExecutionTracker projectId={projectId} showProjectIdentity={!embedded && !details.project} />}<VendorAccessPanel projectId={projectId} /></> : <PageState state="error" message="A project is required to open this tracker." />}</div>;
+    {projectId ? <>{auth.user?.role === "site_manager" ? <SiteManagerProjectPage projectId={projectId} embedded showProjectDeadline={showProjectDeadline} showProjectIdentity={!embedded && !details.project} /> : <ProjectExecutionTracker projectId={projectId} showProjectIdentity={!embedded && !details.project} />}<VendorAccessPanel projectId={projectId} /></> : <PageState state="error" message="A project is required to open this tracker." />}</div>;
 }
 
 export function ExecutionPortfolioPage() {

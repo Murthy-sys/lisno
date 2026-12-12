@@ -1,0 +1,34 @@
+.pm-workflow { display: grid; gap: 1.5rem; min-width: 0; }
+.pm-workflow__tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border-color, #d1d0c7); gap: 0; }
+.pm-workflow__tabs button { flex: 1 0 13rem; display: flex; gap: .7rem; text-align: left; border: 0; border-bottom: 3px solid transparent; padding: 1rem .8rem; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.pm-workflow__tabs button[aria-current] { border-bottom-color: currentColor; font-weight: 650; }
+.pm-workflow__tabs button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+.pm-workflow__tabs small { display: block; font-weight: 400; margin-top: .4rem; }
+.pm-workflow__number { font-size: .75rem; opacity: .7; padding-top: .2rem; }
+.pm-workflow__timeline { order: -1; border-block: 1px solid var(--border-color, #d1d0c7); padding: 1rem 0; }
+.pm-workflow__checks fieldset { border: 0; padding: 0; margin: 1.5rem 0; }
+.pm-workflow__checks legend { font-size: 1.05rem; font-weight: 600; }
+.pm-workflow__check { border-bottom: 1px solid var(--border-color, #d1d0c7); padding-block: .7rem; }
+.pm-workflow__check label { display: grid; gap: .4rem; margin-block: .8rem; }
+.pm-workflow__check .pm-upload { font-size: .85rem; }
+.pm-workflow__allocation { display: flex; gap: 3px; height: 7px; margin: 1rem 0; }
+.pm-workflow__allocation span { background: #52634b; min-width: 2px; }
+.pm-workflow__allocation span:nth-child(2) { background: #77816e; }
+.pm-workflow__allocation span:nth-child(3) { background: #384a35; }
+.pm-workflow__allocation span:nth-child(4) { background: #9a9d88; }
+.pm-workflow__timeline-row { display: grid; grid-template-columns: minmax(14rem, 1.4fr) .6fr 1fr 1fr; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border-color, #d1d0c7); padding: .8rem 0; font-size: .85rem; }
+.pm-workflow__timeline-row label, .pm-workflow__timeline-row small { display: block; }
+.pm-workflow progress { display: block; width: 100%; height: 5px; accent-color: #52634b; margin: .4rem 0; }
+.pm-workflow__stage { min-width: 0; }
+.pm-workflow__blockers { padding-left: 1.25rem; font-size: .9rem; line-height: 1.6; }
+.pm-workflow__handover > div { display: grid; grid-template-columns: minmax(12rem, 1fr) 2fr; gap: 1rem; border-bottom: 1px solid var(--border-color, #d1d0c7); padding: .75rem 0; }
+.pm-workflow__handover dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pm-workflow__form { max-width: 48rem; margin-block: 1rem; }
+.pm-workflow form, .pm-workflow fieldset { min-width: 0; }
+.pm-workflow textarea { min-height: 5rem; }
+.pm-workflow input:not([type="checkbox"]), .pm-workflow select, .pm-workflow textarea { max-width: 100%; }
+.pm-workflow__approvals { display: flex; flex-wrap: wrap; gap: 1rem 2rem; padding-left: 1.25rem; }
+.pm-workflow details { margin-block: 1rem; }
+.pm-workflow summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 1024px) { .pm-workflow__timeline-row { grid-template-columns: 1.5fr 1fr; gap: .5rem 1rem; } }
+@media (max-width: 600px) { .pm-workflow__timeline-row, .pm-workflow__handover > div { grid-template-columns: 1fr; } .pm-workflow__tabs button { flex-basis: 15rem; } .pm-workflow__approvals { display: block; } .pm-workflow__approvals li { margin-block: .5rem; } }

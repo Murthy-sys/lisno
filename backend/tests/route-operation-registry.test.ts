@@ -104,6 +104,8 @@ const EXPECTED_PMC_PAYMENT_OPERATIONS = [
 ] as const;
 
 const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
+  { key: "GET /admin/working-calendar", permission: "workflow_timelines.read", scope: { kind: "non_project", namespace: "organization" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "PUT /admin/working-calendar", permission: "workflow_timelines.update", scope: { kind: "non_project", namespace: "organization" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
   ...EXPECTED_PMC_PAYMENT_OPERATIONS,
   ...EXPECTED_MATERIAL_SIGNOFF_OPERATIONS,
   ...EXPECTED_SALES_REVISION_REQUEST_OPERATIONS,

@@ -170,8 +170,6 @@ export function createAdminProjectService(
         const occurredAt = clock();
         const city = confirmedCity(input.cityName);
         const timestamp = occurredAt.toISOString();
-        const plannedEndAt = new Date(occurredAt);
-        plannedEndAt.setUTCDate(plannedEndAt.getUTCDate() + 90);
         const projectId = `project-${randomUUID()}`;
         const project: ProjectRecord = {
           id: projectId,
@@ -199,7 +197,7 @@ export function createAdminProjectService(
           cityName: city?.name ?? null,
           cityKey: city?.key ?? null,
           plannedStartAt: timestamp,
-          plannedEndAt: plannedEndAt.toISOString(),
+          plannedEndAt: null,
           actualStartAt: null,
           actualEndAt: null,
           createdAt: timestamp,
@@ -251,7 +249,7 @@ export function createAdminProjectService(
           entityType: "project",
           entityId: createdProject.id,
           occurredAt: timestamp,
-          newValues: { status: "planning", assignedEstimatorId: estimator.id, programManagerId: projectManagerDefault.projectManagerId, projectManagerDefaultVersion: projectManagerDefault.version, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
+          newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimator.id, programManagerId: projectManagerDefault.projectManagerId, projectManagerDefaultVersion: projectManagerDefault.version, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
         }, transaction);
         if (existingClient) await audit.append({
           actorId: initiator.id,
