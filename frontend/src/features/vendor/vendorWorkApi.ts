@@ -63,11 +63,12 @@ export const getVendorWork = (offset = 0) => apiClient.get<VendorWorkPageData>(`
 export const getVendorWorkDetail = (assignmentId: string) => apiClient.get<VendorWorkTask>(path(assignmentId));
 export const updateVendorWorkProgress = (task: VendorWorkTask, progress: number, note: string, idempotencyKey: string) =>
   apiClient.patch<VendorWorkTask>(`${path(task.id)}/progress`, { expectedVersion: task.version, idempotencyKey, progress, note });
-export function uploadVendorWorkImage(task: VendorWorkTask, file: File, idempotencyKey: string) {
+export function uploadVendorWorkImage(task: VendorWorkTask, file: File, idempotencyKey: string, report?: { reportId: string; expectedReportRevision: number }) {
   const form = new FormData();
   form.append("image", file);
   form.append("expectedVersion", String(task.version));
   form.append("idempotencyKey", idempotencyKey);
+  if (report) { form.append("reportId", report.reportId); form.append("expectedReportRevision", String(report.expectedReportRevision)); }
   return apiClient.postMultipart<VendorWorkTask>(`${path(task.id)}/images`, form);
 }
 export const submitVendorWork = (task: VendorWorkTask, note: string, idempotencyKey: string) =>

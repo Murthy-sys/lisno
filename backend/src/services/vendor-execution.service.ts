@@ -1,3 +1,7 @@
+import { projectExecutionDeadline, reportDto, reportActions, reportReviewDto } from "./execution-report-reviews.js";
+import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
+import { notifyExecutionReport } from "./execution-report-notifications.js";
+import type { ExecutionReportQuery, ExecutionReportPage } from "../contracts/vendor-execution.js";
 import { scheduleBoundsError } from "../domain/execution-timing.js";
 import { recoverExecutionTiming } from "./execution-timing.service.js";
 import { notifyExecutionSchedule } from "./execution-schedule-notifications.js";
@@ -7,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import type { VendorProjectsQuery, VendorProjectSummary, VendorProjectsPage, VendorProjectDetail, ExecutionCommand, ExecutionPage, ExecutionPolicy, ExecutionQuery, ExecutionHistoryPage, ExecutionPortfolio, ExecutionPortfolioQuery, ExecutionWork } from "../contracts/vendor-execution.js";
 import type { ApprovedPurchaseOrderLine } from "../domain/project-purchase-order.js";
-import { vendorProjectsQuerySchema, vendorProjectWorkQuerySchema, executionDetailQuerySchema, defaultExecutionPolicy, executionCommandSchema, executionDigest, executionLocalDate, executionPortfolioQuerySchema, executionQuerySchema, vendorExecutionQuerySchema, vendorExecutionSummary, sortVendorExecution, nextExecutionDate } from "../domain/vendor-execution.js";
+import { executionReportQuerySchema, vendorProjectsQuerySchema, vendorProjectWorkQuerySchema, executionDetailQuerySchema, defaultExecutionPolicy, executionCommandSchema, executionDigest, executionLocalDate, executionPortfolioQuerySchema, executionQuerySchema, vendorExecutionQuerySchema, vendorExecutionSummary, sortVendorExecution, nextExecutionDate } from "../domain/vendor-execution.js";
 import { vendorWorkAssignmentId } from "../domain/vendor-work.js";
 import { ApiError } from "../middleware/errors.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
@@ -48,6 +52,15 @@ export async function assertExecutionEditable(assignment: Row, session: ClientSe
   if (!payment.ready) throw new ApiError(409, "PMC_ADVANCE_ACKNOWLEDGEMENT_REQUIRED", payment.blockers[0]?.message ?? "The vendor must acknowledge the client advance before execution starts.");
   const state = await VendorExecutionStateModel.findById(assignment._id).session(session).lean() as Row | null;
   if (state && (!editableExecutionStates.includes(state.status) || state.hold)) throw new ApiError(409, "EXECUTION_LOCKED", "This execution round is on hold or already submitted for review.");
+}
+/** Explicit query evidence does not authorize work reporting or change a manager hold. */
+export async function assertExecutionReportEvidenceEditable(assignment: Row, actor: PublicUser, reportId: string, expectedReportRevision: number, session: ClientSession): Promise<void> {
+  await requireExecutionActor(actor, session, true);
+  const state = await VendorExecutionStateModel.findById(assignment._id).session(session).lean() as Row | null;
+  const work = await executionWorkDto(assignment, state, actor, defaultExecutionPolicy(assignment.projectId), new Date(), session, defaultExecutionDaily);
+  if (!work.allowedActions.includes("reply_report")) throw new ApiError(403, "EXECUTION_ACTION_NOT_ALLOWED", "Query evidence is not available for this work.");
+  const fenced = await VendorExecutionReportReviewModel.updateOne({ assignmentId: assignment._id, projectId: assignment.projectId, vendorId: actor.vendorId, reportId, executionRound: state?.executionRound, state: "queried", revision: expectedReportRevision }, { $inc: { evidenceEpoch: 1 } }, { session });
+  if (fenced.matchedCount !== 1) conflict("The query changed. Refresh it before adding evidence.");
 }
 export async function assertExecutionVerified(assignment: Row, session: ClientSession): Promise<void> {
   const state = await VendorExecutionStateModel.exists({ _id: assignment._id }).session(session);
@@ -111,6 +124,7 @@ export interface VendorExecutionService {
   vendorProjects(actor: PublicUser, query?: VendorProjectsQuery): Promise<VendorProjectsPage>;
   vendorProject(actor: PublicUser, projectId: string, query?: ExecutionQuery): Promise<VendorProjectDetail>;
   detail(actor: PublicUser, assignmentId: string, projectId?: string): Promise<ExecutionWork>;
+  reports(actor: PublicUser, assignmentId: string, query?: ExecutionReportQuery): Promise<ExecutionReportPage>;
   history(actor: PublicUser, assignmentId: string, query?: ExecutionQuery): Promise<ExecutionHistoryPage>;
   command(actor: PublicUser, assignmentId: string, command: ExecutionCommand, projectId?: string): Promise<ExecutionWork>;
   /** Composes an authorized execution command into an existing transaction. */
@@ -163,7 +177,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       items.push(item);
     }
     const sortedItems = vendorList ? sortVendorExecution(items, query.sort) : items;
-    return { ...(vendorList ? { vendorSummary: vendorExecutionSummary(projectItems) } : {}), project: project ? { id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, completionAuthority: project.completionAuthority ?? "legacy_staff" } : null,
+    return { ...(vendorList ? { vendorSummary: vendorExecutionSummary(projectItems) } : {}), project: project ? { id: String(project._id), name: project.name, projectNumber: await cache.get(`project-number:${project._id}`) as string | null, status: project.status, completionAuthority: project.completionAuthority ?? "legacy_staff", executionDeadline: projectExecutionDeadline(project, (await readPolicy(String(project._id), session)).timezone) } : null,
       projectCounts: project ? executionCounts(projectItems) : null, items: sortedItems.slice(offset, offset + limit), total: items.length, limit, offset, counts: executionCounts(items), policy: project ? await readPolicy(String(project._id), session) : null,
       ...(project ? { unissuedPriorityDeadlines: await listUnissuedPriorityDeadlines(String(project._id), issuedKeys, now(), session) } : {}),
       canManagePolicy: Boolean(project && ["site_manager", "super_admin"].includes(actor.role)) };
@@ -219,6 +233,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       const policy = await readPolicy(assignment.projectId, session); const localDate = executionLocalDate(at, policy.timezone);
       const initializing = !state;
       if (!state) state = newState(assignment, at, null);
+      const eventId = `execution-event-${randomUUID()}`;
       const next: Row = { ...state, updatedAt: at, version: initializing ? 1 : state.version + 1 };
       if (["acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision"].includes(fields.action)) {
         if (!current.scheduleConstraints || fields.constraintsVersion !== current.scheduleConstraints.version) conflict("Execution timing or issued scope changed. Refresh before submitting dates.");
@@ -233,7 +248,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       const imageIds = fields.imageIds ?? [];
       if (imageIds.length) { const available = await currentExecutionImages(assignment, state, session); if (imageIds.some(id => !available.includes(id))) throw new ApiError(409, "EXECUTION_EVIDENCE_INVALID", "Completion evidence must belong to this assignment and current execution round."); }
       const submitForVerification = async () => {
-        const images = fields.imageIds ?? await currentExecutionImages(assignment, next, session);
+        const images = fields.imageIds ?? (fields.updateType === "completed" ? [] : await currentExecutionImages(assignment, next, session));
         if (!images.length) throw new ApiError(409, "EXECUTION_EVIDENCE_REQUIRED", "Add at least one current-round photo before submitting completion.");
         const id = `execution-review:${assignmentId}:${next.executionRound}`;
         await VendorExecutionReviewModel.create([{ _id: id, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, executionRound: next.executionRound, submissionVersion: next.version, submittedById: actor.id,
@@ -270,6 +285,21 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
           next.reportingStartsOn = state.reportingStartsOn ?? [fields.startDate!, nextExecutionDate(localDate)].sort().at(-1);
           if (["assigned", "awaiting_schedule"].includes(state.status)) next.status = "not_started";
           break;
+        case "approve_report": case "query_report": case "reply_report": {
+          const review = await VendorExecutionReportReviewModel.findOne({ assignmentId, reportId: fields.reportId, projectId: assignment.projectId, vendorId: assignment.vendorId, executionRound: state.executionRound }).session(session).lean() as Row | null;
+          if (!review || review.revision !== fields.expectedReportRevision) conflict("The report review changed. Refresh the report before deciding.");
+          const report = await VendorExecutionEventModel.findOne({ _id: fields.reportId, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, executionRound: state.executionRound, action: "report" }).session(session).lean();
+          if (!report || !reportActions(reportReviewDto(review), actor, true).includes(fields.action)) throw new ApiError(403, "EXECUTION_ACTION_NOT_ALLOWED", "This report action is not available.");
+          const available = await currentExecutionImages(assignment, state, session);
+          if ([...(report.imageIds ?? []), ...review.history.flatMap((entry: Row) => entry.imageIds ?? [])].some(id => !available.includes(id))) throw new ApiError(409, "EXECUTION_EVIDENCE_INVALID", "Report evidence is no longer available for this round.");
+          const revision = review.revision + 1;
+          const updated = await VendorExecutionReportReviewModel.updateOne({ _id: review._id, revision: fields.expectedReportRevision, state: review.state }, {
+            $set: { state: fields.action === "approve_report" ? "approved" : fields.action === "query_report" ? "queried" : "reply_pending", revision },
+            $push: { history: { action: fields.action, actorId: actor.id, occurredAt: at, note: fields.note ?? "Update approved.", imageIds, revision } }
+          }, { session, runValidators: true });
+          if (updated.matchedCount !== 1) conflict();
+          break;
+        }
         case "report":
           if (fields.updateType === "started" && (state.status !== "not_started" || state.progress !== 0)) invalid("Started working is available only before work has begun.");
           if (fields.updateType === "hold" && fields.progress !== state.progress) invalid("An on-hold update must preserve the current progress.");
@@ -279,6 +309,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
           await VendorWorkAssignmentModel.updateOne({ _id: assignmentId, version: assignment.version }, { $inc: { version: 1 }, $set: { progress: fields.progress, note: fields.note, lastUpdatedById: actor.id, updatedAt: at,
             ...(["awaiting_vendor_access", "ready", "in_progress", "changes_requested"].includes(assignment.status) ? { status: "in_progress" } : {}) } }, { session, timestamps: false });
           if (fields.updateType === "completed") await submitForVerification();
+          else await VendorExecutionReportReviewModel.create([{ _id: `report-review:${eventId}`, reportId: eventId, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, executionRound: state.executionRound, state: "pending", revision: 0, history: [] }], { session });
           break;
         case "submit": {
           await submitForVerification(); break;
@@ -306,14 +337,15 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
         const { _id, assignmentId: ignoredAssignment, projectId: ignoredProject, vendorId: ignoredVendor, workflowVersion: ignoredWorkflow, createdAt: ignoredCreated, ...updates } = next;
         const updated = await VendorExecutionStateModel.updateOne({ _id: assignmentId, version: fields.expectedVersion }, { $set: updates }, { session, runValidators: true }); if (updated.matchedCount !== 1) conflict();
       }
-      await VendorExecutionEventModel.create([{ _id: `execution-event-${randomUUID()}`, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, actorId: actor.id, action: fields.action, occurredAt: at,
+      await VendorExecutionEventModel.create([{ _id: eventId, reportId: fields.reportId ?? null, reportRevision: fields.expectedReportRevision === undefined ? null : fields.expectedReportRevision + 1, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, actorId: actor.id, action: fields.action, occurredAt: at,
         localDate, timezone: policy.timezone, executionRound: next.executionRound, version: next.version, idempotencyKey: fields.idempotencyKey, requestDigest, note: fields.note ?? "", reason: fields.reason ?? null,
         ...(fields.updateType ? { updateType: fields.updateType } : {}),
         acknowledgementChecklist: ["acknowledge", "propose_schedule"].includes(fields.action) ? next.acknowledgementChecklist : null,
         proposalRevision: next.proposedSchedule?.revision ?? fields.proposalRevision ?? null, constraintsVersion: fields.constraintsVersion ?? null,
         nextAction: fields.nextAction ?? null, progress: next.progress, status: fields.action === "report" ? fields.status : next.status, imageIds, startDate: fields.startDate ?? null, finishDate: fields.finishDate ?? null, reviewDate: fields.reviewDate ?? null, submissionId: fields.updateType === "completed" ? next.submissionId : fields.submissionId ?? next.submissionId }], { session });
       await input.audit.appendInMongoTransaction({ actorId: actor.id, action: ["verify", "request_changes"].includes(fields.action) ? "vendor_execution_decided" : "vendor_execution_updated", entityType: "vendor_work", entityId: assignmentId,
-        occurredAt: at.toISOString(), newValues: { projectId: assignment.projectId, action: fields.action, ...(fields.updateType ? { updateType: fields.updateType } : {}), executionRound: next.executionRound, version: next.version, status: next.status }, reason: fields.reason ?? null }, session);
+        occurredAt: at.toISOString(), newValues: { projectId: assignment.projectId, action: fields.action, ...(fields.reportId ? { reportId: fields.reportId, reportRevision: fields.expectedReportRevision! + 1 } : {}), ...(fields.updateType ? { updateType: fields.updateType } : {}), executionRound: next.executionRound, version: next.version, status: next.status }, reason: fields.reason ?? null }, session);
+      await notifyExecutionReport(assignment, fields.action, fields.action === "report" ? eventId : fields.reportId, fields.updateType === "completed", next.version, at, policy.timezone, session);
       await notifyExecutionSchedule(assignment, fields.action, next.version, at, current.scheduleConstraints?.timezone ?? policy.timezone, session);
       await change({ projectId: assignment.projectId, vendorId: assignment.vendorId, assignmentId, version: next.version, kind: fields.action, occurredAt: at }, session);
       return dto(actor, await VendorWorkAssignmentModel.findById(assignmentId).session(session).lean() as Row, session);
@@ -360,6 +392,17 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       const assignment = await assignmentFor(actor, assignmentId, session);
       if (context.data.projectId && assignment.projectId !== context.data.projectId) executionNotFound();
       return dto(actor, assignment, session);
+    }); },
+    reports(actor, assignmentId, query = {}) { return transaction(async session => {
+      const assignment = await assignmentFor(actor, assignmentId, session);
+      const parsed = executionReportQuerySchema.safeParse(query); if (!parsed.success) invalid("Report filters are invalid.");
+      const { limit, offset, state: filterState, reportId } = parsed.data;
+      const work = await dto(actor, assignment, session);
+      const match: Row = { assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, action: "report", ...(["open", "pending", "queried", "reply_pending"].includes(filterState ?? "") ? { executionRound: work.executionRound } : {}), ...(reportId ? { _id: reportId } : {}) };
+      const pipeline: any[] = [{ $match: match }, { $lookup: { from: "vendorExecutionReportReviews", localField: "_id", foreignField: "reportId", as: "reviews" } }, { $set: { review: { $arrayElemAt: ["$reviews", 0] } } }];
+      if (filterState) pipeline.push({ $match: filterState === "unreviewed" ? { review: { $exists: false } } : { "review.state": filterState === "open" ? { $in: ["pending", "queried", "reply_pending"] } : filterState } });
+      const [result] = await VendorExecutionEventModel.aggregate([...pipeline, { $facet: { items: [{ $sort: { occurredAt: -1, version: -1, _id: -1 } }, { $skip: offset }, { $limit: limit }], total: [{ $count: "value" }] } }]).session(session);
+      return { items: (result?.items ?? []).map((row: Row) => reportDto(row, row.review ?? null, actor, row.executionRound === work.executionRound && work.allowedActions.some(action => ["approve_report", "query_report", "reply_report"].includes(action)))), total: result?.total[0]?.value ?? 0, limit, offset };
     }); },
     history(actor, assignmentId, query = {}) { return transaction(async session => {
       await assignmentFor(actor, assignmentId, session); const parsed = executionQuerySchema.safeParse(query); if (!parsed.success) invalid("History pagination is invalid.");

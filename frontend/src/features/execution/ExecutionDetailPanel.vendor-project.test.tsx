@@ -41,7 +41,7 @@ it("preserves an actual work draft and blocks saving while project context is un
     return <ExecutionDetailPanel assignmentId="work-one" vendor expectedProjectId="project-one" contextUnavailable={unavailable} onClose={() => {}} />;
   }
   renderWithQuery(<MemoryRouter><Harness /></MemoryRouter>);
-  const note = await screen.findByRole("textbox", { name: "Progress note (optional)" });
+  const note = await screen.findByRole("textbox", { name: /Work performed/ });
   await userEvent.setup().type(note, "Keep my project work draft");
   act(() => markUnavailable(true));
   expect(note).toHaveValue("Keep my project work draft");
@@ -69,7 +69,7 @@ it("offers date changes before work details and returns to the update form on ca
 it("keeps a dirty status draft safe from date-change navigation", async () => {
   server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: executionFixture })));
   renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor onClose={() => {}} /></MemoryRouter>);
-  const note = await screen.findByRole("textbox", { name: "Progress note (optional)" });
+  const note = await screen.findByRole("textbox", { name: /Work performed/ });
   await userEvent.setup().type(note, "Work update in progress");
   expect(screen.getByRole("button", { name: "Request date change" })).toBeDisabled();
   expect(note).toHaveValue("Work update in progress");

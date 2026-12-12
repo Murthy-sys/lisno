@@ -4,7 +4,7 @@ import type { VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { ExecutionPriority } from "../domain/execution-priority-targets.js";
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
-export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
+export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence" | ExecutionReportAction;
 export type ExecutionUpdateType = "started" | "progress" | "hold" | "completed";
 export interface ExecutionAcknowledgementChecklist {
   version: 1;
@@ -28,6 +28,8 @@ export interface ExecutionCommand {
   constraintsVersion?: string;
   proposalRevision?: number;
   updateType?: ExecutionUpdateType;
+  reportId?: string;
+  expectedReportRevision?: number;
   expectedVersion: number;
   idempotencyKey: string;
   note?: string;
@@ -56,7 +58,44 @@ export interface ExecutionDailyStatus {
   state: "not_due" | "due" | "on_time" | "late" | "missing" | "exempt";
   reportedAt: string | null;
 }
+export type ExecutionReportAction = "approve_report" | "query_report" | "reply_report";
+export type ExecutionReportReviewState = "pending" | "approved" | "queried" | "reply_pending" | "unreviewed";
+export interface ExecutionReportReviewEntry {
+  action: ExecutionReportAction;
+  actorId: string;
+  occurredAt: string;
+  note: string;
+  imageIds: string[];
+  revision: number;
+}
+export interface ExecutionReportReview {
+  state: ExecutionReportReviewState;
+  revision: number;
+  history: ExecutionReportReviewEntry[];
+}
+export interface ExecutionReport extends ExecutionVendorReport {
+  imageIds: string[];
+  review: ExecutionReportReview;
+  allowedActions: ExecutionReportAction[];
+}
+export interface ExecutionReportQuery {
+  limit?: number;
+  offset?: number;
+  state?: ExecutionReportReviewState | "open";
+  reportId?: string;
+}
+export interface ExecutionReportPage { items: ExecutionReport[]; total: number; limit: number; offset: number }
+export interface ExecutionProjectDeadline {
+  date: string | null;
+  status: "ready" | "tentative" | "unavailable";
+  timezone: string;
+  workdays: number | null;
+  reason: string | null;
+}
 export interface ExecutionVendorReport {
+  imageIds?: string[];
+  review?: ExecutionReportReview;
+  allowedActions?: ExecutionReportAction[];
   updateType?: ExecutionUpdateType;
   eventId: string;
   executionRound: number;
@@ -68,6 +107,7 @@ export interface ExecutionVendorReport {
   status: "not_started" | "in_progress" | "blocked";
 }
 export interface ExecutionProjectMetadata {
+  executionDeadline?: ExecutionProjectDeadline;
   readonly projectNumber?: string | null;
 
   id: string;
@@ -76,6 +116,8 @@ export interface ExecutionProjectMetadata {
   completionAuthority: "legacy_staff" | "vendor_client";
 }
 export interface ExecutionWork {
+  reportReviewCounts?: { pending: number; queried: number; replyPending: number };
+  executionDeadline?: ExecutionProjectDeadline;
   paymentReadiness?: PmcExecutionPaymentReadiness;
   materialRequirements?: readonly VendorMaterialRequirement[];
   readonly projectNumber?: string | null;
@@ -180,10 +222,11 @@ export interface ExecutionDeliveryHealth {
 }
 export interface ExecutionPortfolio { items: ExecutionProjectSummary[]; total: number; limit: number; offset: number; deliveryHealth?: ExecutionDeliveryHealth | null }
 export interface ExecutionNotificationDto {
+  reportTargets?: Array<{ assignmentId: string; reportId: string }>;
   id: string;
   projectId: string;
   projectName: string;
-  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending" | "schedule_proposed" | "schedule_approved" | "schedule_revision_requested";
+  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending" | "schedule_proposed" | "schedule_approved" | "schedule_revision_requested" | "report_pending" | "report_approved" | "report_queried" | "report_replied";
   title: string;
   assignmentIds: string[];
   createdAt: string;

@@ -77,3 +77,13 @@
 @media (max-width: 767px), (pointer: coarse) {
   .execution .ui-button, .execution__filters .ui-control { min-height: 44px; }
 }
+
+@media (min-width: 768px) {
+  .execution-panel.ui-drawer--contextual.ui-drawer--wide { inline-size: 60vw; }
+}
+@media (max-width: 767px) {
+  .execution-panel.ui-drawer--contextual.ui-drawer--wide { inline-size: 100%; }
+}
+.execution-project-deadline dl { margin: 0; }
+.execution-project-deadline dd { margin: 4px 0 0; font-weight: 600; }
+.execution-project-deadline p { margin-block: 6px 0; }

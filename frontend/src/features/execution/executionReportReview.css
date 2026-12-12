@@ -1,0 +1,15 @@
+.execution-report { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.execution-report h3, .execution-report h4, .execution-report p { margin: 0; }
+.execution-report__heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.execution-report form, .execution-report fieldset { display: grid; gap: 12px; min-width: 0; }
+.execution-report fieldset { border: 0; padding: 0; margin: 0; }
+.execution-report__history { display: grid; gap: 12px; border-block-start: 1px solid var(--color-border); padding-block-start: 12px; }
+.execution-report__history article { display: grid; gap: 6px; }
+.execution-report__list { border-block-start: 1px solid var(--color-border); padding-block-start: 12px; }
+.execution-report__list ul { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 12px; }
+.execution-report__list li { min-width: 0; }
+.execution-report__list li p { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.execution-report__photo-choice, .vendor-progress-form__selection label { display: flex; gap: 8px; align-items: center; min-height: 36px; }
+@media (max-width: 900px) { .execution-report .execution__actions { flex-wrap: wrap; } }
+
+.execution-report .execution-report__actions { justify-content: flex-start; gap: 10px; }

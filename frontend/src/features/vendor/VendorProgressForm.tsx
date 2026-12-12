@@ -16,10 +16,10 @@ const choices: Array<{ value: VendorUpdateType; label: string }> = [
   { value: "hold", label: "On hold" }, { value: "completed", label: "Completed" }
 ];
 const labels = { started: "Start work", progress: "Save update", hold: "Save hold", completed: "Submit completion" };
-type Draft = { updateType: VendorUpdateType; version: number; note: string; reason: string };
+type Draft = { updateType: VendorUpdateType; version: number; note: string; reason: string; nextAction: string; imageIds: string[] };
 type UploadReceipt = { file: File; task: VendorWorkTask; key: string };
 function initialDraft(work: ExecutionWork): Draft {
-  return { updateType: work.status === "not_started" && work.progress === 0 ? "started" : "progress", version: work.version, note: "", reason: "" };
+  return { updateType: work.status === "not_started" && work.progress === 0 ? "started" : "progress", version: work.version, note: "", reason: "", nextAction: "", imageIds: [] };
 }
 
 export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, onDirty, onBusy }: {
@@ -45,7 +45,7 @@ export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, o
   const mutation = useMutation({
     mutationFn: (input: ExecutionCommand) => executionApi.vendorCommand(work.id, input),
     onSuccess: async updated => { setDraft(null); setValidation(""); receipt.current = { signature: "", key: "" }; await onSaved(updated); },
-    onError: error => { if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) void client.invalidateQueries({ queryKey: executionKeys.detail(work.id) }); }
+    onError: error => { if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) void client.invalidateQueries({ queryKey: executionKeys.all }); }
   });
   const upload = useMutation({
     mutationFn: async (file: File) => {
@@ -55,10 +55,10 @@ export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, o
     onSuccess: async () => {
       setPendingFile(null); photoReceipt.current = null; if (fileInput.current) fileInput.current.value = "";
       setPhotoNotice("Photo attached. Save your update to submit it.");
-      await Promise.all([client.invalidateQueries({ queryKey: executionKeys.detail(work.id) }), client.invalidateQueries({ queryKey: vendorWorkKeys.all })]);
+      await Promise.all([client.invalidateQueries({ queryKey: executionKeys.all }), client.invalidateQueries({ queryKey: vendorWorkKeys.all })]);
     },
     onError: error => {
-      if (error instanceof ApiError && error.status === 409) { photoReceipt.current = null; void client.invalidateQueries({ queryKey: executionKeys.detail(work.id) }); }
+      if (error instanceof ApiError && error.status === 409) { photoReceipt.current = null; void client.invalidateQueries({ queryKey: executionKeys.all }); }
     }
   });
   const busy = mutation.isPending || upload.isPending;
@@ -77,12 +77,15 @@ export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, o
     if (current.updateType === "started" && !canStart) return setValidation("This work has already started. Choose In progress to update it.");
     const progress = current.updateType === "started" ? 0 : current.updateType === "completed" ? 100 : work.progress;
     if (current.updateType === "hold" && !current.reason.trim()) return setValidation("Explain why work is on hold.");
-    if (needsPhotos && !work.imageIds.length) return setValidation("Add at least one progress photo before saving.");
-    const note = current.updateType === "hold" ? current.reason.trim() : current.note.trim() || ({ started: "Started working.", progress: "In progress.", completed: "Work completed." }[current.updateType]);
+    if (needsPhotos && !current.imageIds.length) return setValidation("Add at least one progress photo before saving.");
+    const note = current.updateType === "hold" ? current.reason.trim() : current.note.trim();
+    if (!note || ["Started working.", "In progress.", "Work completed."].some(value => value.toLowerCase() === note.toLowerCase())) return setValidation("Describe the actual work performed before saving.");
+    if (["progress", "hold"].includes(current.updateType) && !current.nextAction.trim()) return setValidation("Describe the next step before saving.");
+    if (current.imageIds.some(id => !work.imageIds.includes(id))) return setValidation("A selected photo is no longer available. Review your photo selection.");
     const input: Omit<ExecutionCommand, "idempotencyKey"> = {
       action: "report", updateType: current.updateType, expectedVersion: current.version,
       status: current.updateType === "hold" ? "blocked" : "in_progress", progress, note,
-      ...(current.updateType === "hold" && current.reason.trim() ? { reason: current.reason.trim() } : {}), ...(needsPhotos ? { imageIds: work.imageIds } : {})
+      ...(current.updateType === "hold" && current.reason.trim() ? { reason: current.reason.trim() } : {}), ...{ imageIds: current.imageIds, ...(current.nextAction.trim() ? { nextAction: current.nextAction.trim() } : {}) }
     };
     const signature = JSON.stringify(input);
     if (receipt.current.signature !== signature) receipt.current = { signature, key: crypto.randomUUID() };
@@ -97,7 +100,9 @@ export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, o
         <span>{choice.label}</span>
       </label>)}</div>
       {current.updateType === "hold" ? <Field id="vendor-hold-reason" label="Reason for hold" required>{props => <Textarea {...props} rows={3} maxLength={2000} value={current.reason} onChange={event => edit("reason", event.target.value)} />}</Field> : null}
-      {current.updateType === "progress" || current.updateType === "completed" ? <Field id="vendor-progress-note" label={current.updateType === "completed" ? "Completion note (optional)" : "Progress note (optional)"}>{props => <Textarea {...props} rows={2} maxLength={2000} value={current.note} onChange={event => edit("note", event.target.value)} />}</Field> : null}
+      {current.updateType !== "hold" ? <Field id="vendor-progress-note" required label={current.updateType === "completed" ? "Completion note" : "Work performed"}>{props => <Textarea {...props} rows={2} maxLength={2000} value={current.note} onChange={event => edit("note", event.target.value)} />}</Field> : null}
+      {["progress", "hold"].includes(current.updateType) ? <Field id="vendor-progress-next" label="Next step" required>{props => <Textarea {...props} rows={2} maxLength={2000} value={current.nextAction} onChange={event => edit("nextAction", event.target.value)} />}</Field> : null}
+      {work.imageIds.length ? <fieldset className="vendor-progress-form__selection"><legend>Photos for this update</legend>{work.imageIds.map((id, index) => <label key={id}><input type="checkbox" checked={current.imageIds.includes(id)} onChange={event => edit("imageIds", event.target.checked ? [...current.imageIds, id] : current.imageIds.filter(value => value !== id))} /> Include photo {index + 1}</label>)}</fieldset> : null}
       {!needsPhotos && !pendingFile && !upload.isError && (work.submission?.imageIds ?? work.imageIds).length ? <section className="vendor-progress-form__photos" aria-label="Photos"><h4>Photos</h4>{photos}</section> : null}
       {needsPhotos || pendingFile || upload.isError ? <section className="vendor-progress-form__photos" aria-label="Photos">
         <h4>Photos {needsPhotos ? <span>(required)</span> : null}</h4>

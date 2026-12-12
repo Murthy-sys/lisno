@@ -4,7 +4,7 @@ import { apiClient } from "../../api/client";
 
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
-export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
+export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence" | ExecutionReportAction;
 export type VendorUpdateType = "started" | "progress" | "hold" | "completed";
 export interface ExecutionChecklist {
   version: 1;
@@ -40,6 +40,8 @@ export interface ExecutionCommand {
   proposalRevision?: number;
   updateType?: VendorUpdateType;
   action: ExecutionAction;
+  reportId?: string;
+  expectedReportRevision?: number;
   expectedVersion: number;
   idempotencyKey: string;
   note?: string;
@@ -68,7 +70,44 @@ export interface ExecutionDailyStatus {
   state: "not_due" | "due" | "on_time" | "late" | "missing" | "exempt";
   reportedAt: string | null;
 }
+export type ExecutionReportAction = "approve_report" | "query_report" | "reply_report";
+export type ExecutionReportReviewState = "pending" | "approved" | "queried" | "reply_pending" | "unreviewed";
+export interface ExecutionReportReviewEntry {
+  action: ExecutionReportAction;
+  actorId: string;
+  occurredAt: string;
+  note: string;
+  imageIds: string[];
+  revision: number;
+}
+export interface ExecutionReportReview {
+  state: ExecutionReportReviewState;
+  revision: number;
+  history: ExecutionReportReviewEntry[];
+}
+export interface ExecutionReport extends ExecutionVendorReport {
+  imageIds: string[];
+  review: ExecutionReportReview;
+  allowedActions: ExecutionReportAction[];
+}
+export interface ExecutionReportQuery {
+  limit?: number;
+  offset?: number;
+  state?: ExecutionReportReviewState | "open";
+  reportId?: string;
+}
+export interface ExecutionReportPage { items: ExecutionReport[]; total: number; limit: number; offset: number }
+export interface ExecutionProjectDeadline {
+  date: string | null;
+  status: "ready" | "tentative" | "unavailable";
+  timezone: string;
+  workdays: number | null;
+  reason: string | null;
+}
 export interface ExecutionVendorReport {
+  imageIds?: string[];
+  review?: ExecutionReportReview;
+  allowedActions?: ExecutionReportAction[];
   updateType?: VendorUpdateType | null;
   eventId: string;
   executionRound: number;
@@ -80,6 +119,7 @@ export interface ExecutionVendorReport {
   status: "not_started" | "in_progress" | "blocked";
 }
 export interface ExecutionProjectMetadata {
+  executionDeadline?: ExecutionProjectDeadline;
   readonly projectNumber?: string | null;
 
   id: string;
@@ -106,6 +146,8 @@ export interface UnissuedPriorityDeadline {
 }
 
 export interface ExecutionWork {
+  reportReviewCounts?: { pending: number; queried: number; replyPending: number };
+  executionDeadline?: ExecutionProjectDeadline;
   materialRequirements?: readonly VendorMaterialRequirement[];
   priorityDeadline?: ExecutionPriorityDeadline | null;
   readonly projectNumber?: string | null;
@@ -205,10 +247,11 @@ export interface ExecutionDeliveryHealth {
 }
 export interface ExecutionPortfolio { items: ExecutionProjectSummary[]; total: number; limit: number; offset: number; deliveryHealth?: ExecutionDeliveryHealth | null }
 export interface ExecutionNotificationDto {
+  reportTargets?: Array<{ assignmentId: string; reportId: string }>;
   id: string;
   projectId: string;
   projectName: string;
-  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending" | "schedule_proposed" | "schedule_approved" | "schedule_revision_requested";
+  kind: "daily_reminder" | "daily_escalation" | "access_blocked" | "verification_pending" | "schedule_proposed" | "schedule_approved" | "schedule_revision_requested" | "report_pending" | "report_approved" | "report_queried" | "report_replied";
   title: string;
   assignmentIds: string[];
   createdAt: string;
@@ -233,11 +276,12 @@ export const executionKeys = {
   projects: (query: ExecutionPortfolioQuery = {}, signal?: AbortSignal) => ["execution", "projects", query] as const,
   detail: (id: string, signal?: AbortSignal) => ["execution", "detail", id] as const,
   history: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => ["execution", "history", id, query] as const,
+  reports: (id: string, query: ExecutionReportQuery = {}, identity = "") => ["execution", "reports", id, identity, query] as const,
   policy: (id: string, signal?: AbortSignal) => ["execution", "policy", id] as const,
   notifications: ["execution", "notifications"] as const
 };
 const idPath = (id: string) => encodeURIComponent(id);
-const queryString = (query: ExecutionQuery = {}) => {
+const queryString = (query: ExecutionQuery | ExecutionReportQuery = {}) => {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
   return params.size ? `?${params.toString()}` : "";
@@ -251,6 +295,7 @@ export const executionApi = {
   projects: (query: ExecutionPortfolioQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionPortfolio>(`/execution/projects${queryString(query)}`, { showGlobalLoader: false, signal }),
   detail: (id: string, signal?: AbortSignal, projectId?: string) => apiClient.get<ExecutionWork>(`/execution/work/${idPath(id)}${projectId ? `?projectId=${idPath(projectId)}` : ""}`, { showGlobalLoader: false, signal }),
   history: (id: string, query: ExecutionQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionHistoryPage>(`/execution/work/${idPath(id)}/history${queryString(query)}`, { showGlobalLoader: false, signal }),
+  reports: (id: string, query: ExecutionReportQuery = {}, signal?: AbortSignal) => apiClient.get<ExecutionReportPage>(`/execution/work/${idPath(id)}/reports${queryString(query)}`, { showGlobalLoader: false, signal }),
   vendorCommand: (id: string, input: ExecutionCommand) => apiClient.post<ExecutionWork>(`/vendor/work/${idPath(id)}/execution`, input),
   staffCommand: (projectId: string, id: string, input: ExecutionCommand) => apiClient.post<ExecutionWork>(`/projects/${idPath(projectId)}/execution/${idPath(id)}`, input),
   policy: (id: string, signal?: AbortSignal) => apiClient.get<ExecutionPolicy>(`/projects/${idPath(id)}/execution-policy`, { showGlobalLoader: false, signal }),

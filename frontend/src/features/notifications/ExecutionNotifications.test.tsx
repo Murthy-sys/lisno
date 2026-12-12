@@ -51,6 +51,12 @@ describe("execution notification source", () => {
     await userEvent.click(screen.getByRole("button", { name: /Open work/ }));
     await waitFor(() => expect(screen.getByLabelText("Current path")).toHaveTextContent("/projects/project-one/execution?assignment=work-one"));
   });
+  it("opens the exact report referenced by a query notification", async () => {
+    vi.mocked(executionApi.notifications).mockResolvedValue(page([{ ...item, kind: "report_queried", reportTargets: [{ assignmentId: "work-one", reportId: "report:older" }] }]));
+    setup(); await userEvent.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
+    await userEvent.click(screen.getByRole("button", { name: /Open work/ }));
+    await waitFor(() => expect(screen.getByLabelText("Current path")).toHaveTextContent("/vendor?assignment=work-one&report=report%3Aolder"));
+  });
   it("refreshes on committed execution invalidation and paginates without changing unread count", async () => {
     vi.mocked(executionApi.notifications).mockImplementation(async query => query?.offset ? page([{ ...item, id: "older", title: "Earlier deadline" }], { total: 21, offset: 20, unreadCount: 3 }) : page([item], { total: 21, unreadCount: 3 }));
     const { client } = setup(); await userEvent.click(await screen.findByRole("button", { name: "Notifications, 3 unread" }));

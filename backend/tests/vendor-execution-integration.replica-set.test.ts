@@ -236,3 +236,67 @@ describe("vendor execution across issuance, evidence and completion", () => {
     expect(await UserInvitationModel.countDocuments()).toBe(0); expect(sendInvitation).not.toHaveBeenCalled(); expect(sendNewWork).not.toHaveBeenCalled();
   });
 });
+
+it("allows explicitly scoped query evidence during a manager hold without resuming work", async () => {
+  await issue(); await schedule();
+  const firstImage = await photo();
+  await command(vendor, "report", { updateType: "progress", progress: 20, status: "in_progress", note: "Installed cabinet frame", nextAction: "Fit cabinet doors", imageIds: [firstImage] });
+  const report = (await execution.reports(site, workId)).items[0]!;
+  await command(site, "query_report", { reportId: report.eventId, expectedReportRevision: 0, note: "Show the cabinet fixing detail" });
+  await command(site, "hold", { reason: "Awaiting fixing inspection", reviewDate: "2026-10-12" });
+  const before = await work.getMine(vendor, workId);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9YF5YwAAAABJRU5ErkJggg==", "base64");
+  const file = { data: png, extension: ".png", originalFilename: "fixing.png", mimeType: "image/png", sizeBytes: png.length };
+  await expect(work.uploadImage(vendor, workId, { expectedVersion: before.version, idempotencyKey: "normal-held-photo" }, file)).rejects.toMatchObject({ code: "EXECUTION_LOCKED" });
+  const updated = await work.uploadImage(vendor, workId, { expectedVersion: before.version, idempotencyKey: "query-held-photo", reportId: report.eventId, expectedReportRevision: 1 }, file);
+  const after = await execution.detail(vendor, workId);
+  expect(after.hold?.reason).toBe("Awaiting fixing inspection"); expect(after.progress).toBe(20); expect(after.allowedActions).not.toContain("report");
+  const image = after.imageIds.find(value => value !== firstImage)!;
+  await command(vendor, "reply_report", { reportId: report.eventId, expectedReportRevision: 1, note: "Added a close view of the fixing", imageIds: [image] });
+  await expect(work.uploadImage(vendor, workId, { expectedVersion: updated.version, idempotencyKey: "query-already-replied-photo", reportId: report.eventId, expectedReportRevision: 1 }, file)).rejects.toMatchObject({ status: 403 });
+});
+
+it("cleans stored query evidence when a reply and decision close the query before attachment commits", async () => {
+  await issue(); await schedule();
+  const firstImage = await photo();
+  await command(vendor, "report", { updateType: "progress", progress: 20, status: "in_progress", note: "Installed cabinet frame", nextAction: "Fit cabinet doors", imageIds: [firstImage] });
+  const report = (await execution.reports(site, workId)).items[0]!;
+  await command(site, "query_report", { reportId: report.eventId, expectedReportRevision: 0, note: "Show the cabinet fixing detail" });
+  await command(site, "hold", { reason: "Awaiting fixing inspection", reviewDate: "2026-10-12" });
+  const before = await work.getMine(vendor, workId);
+  const originalReferences = [...files.keys()].sort();
+  const originalImages = await VendorWorkImageModel.find({ assignmentId: workId }).sort({ _id: 1 }).lean();
+  const save = storage.save.bind(storage);
+  let signalSaved!: () => void;
+  let releaseSave!: () => void;
+  const saved = new Promise<void>(resolve => { signalSaved = resolve; });
+  const released = new Promise<void>(resolve => { releaseSave = resolve; });
+  const saveSpy = vi.spyOn(storage, "save").mockImplementationOnce(async input => {
+    const result = await save(input);
+    signalSaved();
+    await released;
+    return result;
+  });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9YF5YwAAAABJRU5ErkJggg==", "base64");
+  const uploading = work.uploadImage(vendor, workId, { expectedVersion: before.version, idempotencyKey: "racing-query-photo", reportId: report.eventId, expectedReportRevision: 1 }, {
+    data: png, extension: ".png", originalFilename: "fixing-race.png", mimeType: "image/png", sizeBytes: png.length
+  }).then(value => ({ value, error: null }), error => ({ value: null, error }));
+  try {
+    await saved;
+    expect(files.size).toBe(originalReferences.length + 1);
+    await command(vendor, "reply_report", { reportId: report.eventId, expectedReportRevision: 1, note: "Existing photo shows the fixing", imageIds: [firstImage] });
+    await command(site, "approve_report", { reportId: report.eventId, expectedReportRevision: 2 });
+    releaseSave();
+    const result = await uploading;
+    expect(result.error).toMatchObject({ status: 403, code: "EXECUTION_ACTION_NOT_ALLOWED" });
+    expect(result.value).toBeNull();
+    expect([...files.keys()].sort()).toEqual(originalReferences);
+    expect(await VendorWorkImageModel.find({ assignmentId: workId }).sort({ _id: 1 }).lean()).toEqual(originalImages);
+    const after = await execution.detail(vendor, workId);
+    expect(after.progress).toBe(20); expect(after.hold?.reason).toBe("Awaiting fixing inspection");
+    expect((await execution.reports(site, workId, { reportId: report.eventId })).items[0]?.review.history.map(entry => entry.action)).toEqual(["query_report", "reply_report", "approve_report"]);
+    expect((await work.getMine(vendor, workId)).version).toBe(before.version);
+  } finally {
+    releaseSave(); await uploading; saveSpy.mockRestore();
+  }
+});

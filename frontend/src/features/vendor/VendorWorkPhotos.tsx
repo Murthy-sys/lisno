@@ -8,11 +8,11 @@ import { procurementError } from "../procurement/procurementPresentation";
 import "./vendorProgressForm.css";
 
 /** The scope key remounts all object URLs when identity, evidence round or access changes. */
-export function VendorWorkPhotos({ work }: { work: ExecutionWork }) {
+export function VendorWorkPhotos({ work, imageIds }: { work: ExecutionWork; imageIds?: string[] }) {
   const auth = useAuth();
   const permitted = auth.status === "authenticated" && hasFrontendPermission(auth.authorization, "procurement.vendor_work.media.read");
   if (!permitted) return <p>Photos unavailable.</p>;
-  const ids = work.submission?.imageIds ?? work.imageIds;
+  const ids = imageIds ?? work.submission?.imageIds ?? work.imageIds;
   return <WorkPhotos key={JSON.stringify([auth.user?.id, auth.reviewSession?.id, work.projectId, work.id, work.executionRound, ids])} work={work} ids={ids} />;
 }
 

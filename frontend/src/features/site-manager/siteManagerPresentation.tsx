@@ -29,6 +29,7 @@ export function siteManagerReturnPath(candidate: unknown) {
 export function siteWorkAction(work: ExecutionWork): { label: string; action?: ExecutionAction } {
   if (work.proposedSchedule && work.allowedActions.includes("confirm_schedule")) return { label: "Confirm schedule", action: "confirm_schedule" };
   if (work.allowedActions.includes("verify")) return { label: "Review completion", action: "verify" };
+  if (work.reportReviewCounts && work.reportReviewCounts.pending + work.reportReviewCounts.queried + work.reportReviewCounts.replyPending > 0) return { label: "Review update" };
   return { label: "View work" };
 }
 export function SitePagination({ offset, count, total, busy, onChange }: { offset: number; count: number; total: number; busy: boolean; onChange: (offset: number) => void }) {

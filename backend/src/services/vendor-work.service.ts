@@ -1,7 +1,7 @@
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import type { ExecutionPolicy } from "../contracts/vendor-execution.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
-import { assertExecutionEditable, assertExecutionVerified, assertNoExecutionActivityForAmendment, currentExecutionVerification, invalidateExecutionVerificationForClientChanges } from "./vendor-execution.service.js";
+import { assertExecutionReportEvidenceEditable, assertExecutionEditable, assertExecutionVerified, assertNoExecutionActivityForAmendment, currentExecutionVerification, invalidateExecutionVerificationForClientChanges } from "./vendor-execution.service.js";
 import { assertCompletionReviewAllowsOrderChanges } from "./site-completion-fence.js";
 import { appendExecutionChange } from "./execution-change-events.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -327,7 +327,7 @@ export function createVendorWorkService(input: { audit: AuditService; storage: F
           if (prior.requestDigest !== requestDigest) conflict("This request key was already used for another image.");
           return taskDtoInSession(assignment, session);
         }
-        if (assignment.version !== fields.expectedVersion || !(await mayEditVendorMedia(assignment, session))) conflict();
+        if (assignment.version !== fields.expectedVersion || !(await mayEditVendorMedia(assignment, session, actor, fields))) conflict();
         if (await VendorWorkImageModel.countDocuments(await mediaRoundFilter(assignment, session)).session(session) >= MAX_IMAGES_PER_ROUND) throw new ApiError(400, "VENDOR_WORK_IMAGE_LIMIT", "This section already has the maximum number of images for this round.");
         return null;
       });
@@ -343,14 +343,14 @@ export function createVendorWorkService(input: { audit: AuditService; storage: F
             if (prior.requestDigest !== requestDigest) conflict("This request key was already used for another image.");
             return { dto: await taskDtoInSession(assignment, session), attached: false };
           }
-          if (assignment.version !== fields.expectedVersion || !(await mayEditVendorMedia(assignment, session))) conflict();
+          if (assignment.version !== fields.expectedVersion || !(await mayEditVendorMedia(assignment, session, actor, fields))) conflict();
           if (await VendorWorkImageModel.countDocuments(await mediaRoundFilter(assignment, session)).session(session) >= MAX_IMAGES_PER_ROUND) throw new ApiError(400, "VENDOR_WORK_IMAGE_LIMIT", "This section already has the maximum number of images for this round.");
           const at = now(); const imageId = `vendor-work-image-${randomUUID()}`;
           await VendorWorkImageModel.create([{ _id: imageId, projectId: assignment.projectId, vendorId: assignment.vendorId, assignmentId,
             round: assignment.currentRound, executionRound: (await VendorExecutionStateModel.findById(assignmentId).select({ executionRound: 1 }).session(session).lean())?.executionRound ?? null, storageReference: saved.reference, originalFilename: file.originalFilename, mimeType: file.mimeType,
             byteSize: file.sizeBytes, sha256, uploadedAt: at, uploadedById: actor.id, idempotencyKey: fields.idempotencyKey, requestDigest }], { session });
           const changed = await VendorWorkAssignmentModel.updateOne({ _id: assignmentId, version: fields.expectedVersion, status: assignment.status }, {
-            $inc: { version: 1 }, $set: { status: assignment.status === "client_approved" ? "client_approved" : "in_progress", updatedAt: at, lastUpdatedById: actor.id }
+            $inc: { version: 1 }, $set: { status: fields.reportId ? assignment.status : assignment.status === "client_approved" ? "client_approved" : "in_progress", updatedAt: at, lastUpdatedById: actor.id }
           }, { session, timestamps: false });
           if (changed.matchedCount !== 1) conflict();
           await appendAudit(input.audit, actor.id, "vendor_work_media_uploaded", imageId, assignment.projectId, session, at, { assignmentId, round: assignment.currentRound, byteSize: file.sizeBytes });
@@ -538,7 +538,8 @@ export function createVendorWorkService(input: { audit: AuditService; storage: F
   };
 }
 
-async function mayEditVendorMedia(assignment: Row, session: ClientSession): Promise<boolean> {
+async function mayEditVendorMedia(assignment: Row, session: ClientSession, actor: PublicUser, fields: VendorWorkUploadInput): Promise<boolean> {
+  if (fields.reportId && fields.expectedReportRevision !== undefined) { await assertExecutionReportEvidenceEditable(assignment, actor, fields.reportId, fields.expectedReportRevision, session); return true; }
   await assertExecutionEditable(assignment, session);
   const tracked = await VendorExecutionStateModel.exists({ _id: assignment._id }).session(session);
   return Boolean(tracked) || mayUpdateVendorWork(assignment.status);

@@ -82,10 +82,11 @@ describe("vendor execution workspace", () => {
     expect(screen.queryByRole("textbox", { name: "Next action to resolve blocker" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume work" })).not.toBeInTheDocument();
     await user.type(reason, "The client has not provided the entry key");
+    await user.type(screen.getByRole("textbox", { name: "Next step" }), "Coordinate access with the project manager");
     await user.click(screen.getByRole("button", { name: "Save hold" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ action: "report", updateType: "hold", expectedVersion: 4, status: "blocked", progress: 40, note: "The client has not provided the entry key", reason: "The client has not provided the entry key" });
-    expect(writes[0]).not.toHaveProperty("nextAction");
+    expect(writes[0]).toHaveProperty("nextAction", "Coordinate access with the project manager");
     expect(writes[0].idempotencyKey.length).toBeGreaterThan(7);
     expect(await screen.findByText("Update saved.")).toBeVisible();
   });
@@ -100,10 +101,11 @@ describe("vendor execution workspace", () => {
     expect(screen.getByRole("radio", { name: "Started working" })).toBeChecked();
     expect(screen.getAllByRole("radio").map(radio => radio.getAttribute("value"))).toEqual(["started", "progress", "hold", "completed"]);
     expect(screen.getByText("Work details & schedule").closest("details")).not.toHaveAttribute("open");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Prepared the wall surface and marked fixing positions");
     await user.click(screen.getByRole("button", { name: "Start work" }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ action: "report", updateType: "started", expectedVersion: 4, status: "in_progress", progress: 0, note: "Started working." });
-    expect(writes[0]).not.toHaveProperty("imageIds");
+    expect(writes[0]).toMatchObject({ action: "report", updateType: "started", expectedVersion: 4, status: "in_progress", progress: 0, note: "Prepared the wall surface and marked fixing positions" });
+    expect(writes[0]).toHaveProperty("imageIds", []);
     expect(await screen.findByRole("button", { name: "Save update" })).toBeVisible();
     expect(screen.getByRole("radio", { name: "Started working" })).toBeDisabled();
   });
@@ -129,15 +131,18 @@ describe("vendor execution workspace", () => {
         work = { ...work, version: work.version + 1, status: "in_progress", latestVendorReport: { ...work.latestVendorReport!, updateType: "progress", note: input.note!, progress: input.progress! } }; return HttpResponse.json({ data: work });
       }));
     const user = await openWork();
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Installed the first section of the frame");
+    await user.type(screen.getByRole("textbox", { name: "Next step" }), "Install the remaining frame sections");
     await user.click(screen.getByRole("button", { name: "Save update" }));
     expect(await screen.findByText("Add at least one progress photo before saving.")).toBeVisible();
     expect(writes).toHaveLength(0);
     await user.upload(screen.getByLabelText("Add photos"), new File(["photo"], "progress.jpg", { type: "image/jpeg" }));
     expect(await screen.findByText("Photo attached. Save your update to submit it.")).toBeVisible();
     expect(uploads).toBe(1); expect(writes).toHaveLength(0);
+    await user.click(await screen.findByRole("checkbox", { name: "Include photo 1" }));
     await user.click(screen.getByRole("button", { name: "Save update" }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ action: "report", updateType: "progress", expectedVersion: 4, status: "in_progress", progress: 0, note: "In progress.", imageIds: ["uploaded-progress-photo-1"] });
+    expect(writes[0]).toMatchObject({ action: "report", updateType: "progress", expectedVersion: 4, status: "in_progress", progress: 0, note: "Installed the first section of the frame", nextAction: "Install the remaining frame sections", imageIds: ["uploaded-progress-photo-1"] });
     expect(writes[0]).not.toHaveProperty("reason");
     await waitFor(() => expect(screen.getByRole("button", { name: "Save update" })).toBeEnabled());
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
@@ -145,7 +150,10 @@ describe("vendor execution workspace", () => {
     await user.upload(screen.getByLabelText("Add photos"), new File(["next photo"], "day-two.jpg", { type: "image/jpeg" }));
     await waitFor(() => expect(uploads).toBe(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save update" })).toBeEnabled());
-    await user.type(screen.getByRole("textbox", { name: "Progress note (optional)" }), "Today's site photos");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Today's site photos");
+    await user.type(screen.getByRole("textbox", { name: "Next step" }), "Fit the finish panels");
+    await user.click(screen.getByRole("checkbox", { name: "Include photo 1" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Include photo 2" }));
     await user.click(screen.getByRole("button", { name: "Save update" }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[1]).toMatchObject({ updateType: "progress", expectedVersion: 5, status: "in_progress", progress: 0, imageIds: ["uploaded-progress-photo-1", "uploaded-progress-photo-2"] });
@@ -164,9 +172,11 @@ describe("vendor execution workspace", () => {
     }), http.post("/api/v1/vendor/work/work-one/submit", () => { oldSubmissions++; return HttpResponse.json({ data: {} }); }));
     const user = await openWork();
     await user.click(screen.getByRole("radio", { name: "Completed" }));
+    await user.type(screen.getByRole("textbox", { name: "Completion note" }), "Finished all panels and checked the fixings");
+    await user.click(screen.getByRole("checkbox", { name: "Include photo 1" }));
     await user.click(screen.getByRole("button", { name: "Submit completion" }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ action: "report", updateType: "completed", expectedVersion: 4, status: "in_progress", progress: 100, note: "Work completed.", imageIds: ["current-completion-photo"] });
+    expect(writes[0]).toMatchObject({ action: "report", updateType: "completed", expectedVersion: 4, status: "in_progress", progress: 100, note: "Finished all panels and checked the fixings", imageIds: ["current-completion-photo"] });
     expect(oldSubmissions).toBe(0);
     await waitFor(() => expect(screen.queryByRole("form", { name: "Update work status" })).not.toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Send to Client" })).not.toBeInTheDocument();
@@ -188,6 +198,7 @@ describe("vendor execution workspace", () => {
     expect(screen.getByText("Photo upload is unavailable for your account. Contact the project team.")).toBeVisible();
     expect(screen.queryByText(/Legacy inspection without photos|approved completion without photos|optional: Project Manager exemption/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Grant.*exemption/i })).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Completion note" }), "Finished the issued panels");
     await user.click(screen.getByRole("button", { name: "Submit completion" }));
     expect(await screen.findByText("Add at least one progress photo before saving.")).toBeVisible();
     expect(writes).toHaveLength(0);
@@ -210,11 +221,11 @@ describe("vendor execution workspace", () => {
     let writes = 0;
     server.use(http.post("/api/v1/vendor/work/work-one/execution", () => { writes++; return HttpResponse.json({ data: work }); }));
     const user = await openWork();
-    await user.type(screen.getByRole("textbox", { name: "Progress note (optional)" }), "Keep this unsaved progress note");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Keep this unsaved progress note");
     work = { ...work, version: 5, allowedActions: [], hold: { reason: "Site safety review", startedAt: "2026-10-08T09:00:00Z", reviewDate: "2026-10-10" } };
     await user.click(screen.getByRole("button", { name: "Refresh assignment" }));
     expect(await screen.findByText("Work updates are no longer available. Your unsaved inputs are retained above for reference.")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Progress note (optional)" })).toHaveValue("Keep this unsaved progress note");
+    expect(screen.getByRole("textbox", { name: "Work performed" })).toHaveValue("Keep this unsaved progress note");
     expect(screen.getByRole("button", { name: "Save update" })).toBeDisabled();
     expect(screen.getByLabelText("Add photos")).toBeDisabled();
     expect(writes).toBe(0);
@@ -233,10 +244,11 @@ describe("vendor execution workspace", () => {
       }),
       http.post("/api/v1/vendor/work/work-one/execution", () => { writes++; return HttpResponse.json({ data: work }); }));
     const user = await openWork();
-    await user.type(screen.getByRole("textbox", { name: "Progress note (optional)" }), "Frame is ready");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Frame is ready");
+    await user.type(screen.getByRole("textbox", { name: "Next step" }), "Fit the finish panels");
     await user.upload(screen.getByLabelText("Add photos"), new File(["photo"], "retry.jpg", { type: "image/jpeg" }));
     expect(await screen.findByText("Photo upload unavailable")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Progress note (optional)" })).toHaveValue("Frame is ready");
+    expect(screen.getByRole("textbox", { name: "Work performed" })).toHaveValue("Frame is ready");
     await user.click(screen.getByRole("button", { name: "Save update" }));
     expect(await screen.findByText("Finish uploading the selected photo before saving.")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "On hold" }));
@@ -248,7 +260,7 @@ describe("vendor execution workspace", () => {
     expect(receiptFrom(uploadBodies[0])).toBeTruthy();
     expect(receiptFrom(uploadBodies[1])).toBe(receiptFrom(uploadBodies[0]));
     await user.click(screen.getByRole("radio", { name: "In progress" }));
-    expect(screen.getByRole("textbox", { name: "Progress note (optional)" })).toHaveValue("Frame is ready");
+    expect(screen.getByRole("textbox", { name: "Work performed" })).toHaveValue("Frame is ready");
     expect(screen.getByText("Photo attached. Save your update to submit it.")).toBeVisible();
   });
 
@@ -261,10 +273,12 @@ describe("vendor execution workspace", () => {
       work = { ...work, version: 6, progress: 40 }; return HttpResponse.json({ data: work });
     }));
     const user = await openWork();
-    await user.type(screen.getByRole("textbox",{name:"Progress note (optional)"}),"Keep my work note");
+    await user.type(screen.getByRole("textbox",{name:"Work performed"}),"Keep my work note");
+    await user.type(screen.getByRole("textbox", { name: "Next step" }), "Fit the finish panels");
+    await user.click(screen.getByRole("checkbox", { name: "Include photo 1" }));
     await user.click(screen.getByRole("button",{name:"Save update"}));
     await screen.findByText("Assignment changed.");
-    expect(screen.getByRole("textbox",{name:"Progress note (optional)"})).toHaveValue("Keep my work note");
+    expect(screen.getByRole("textbox",{name:"Work performed"})).toHaveValue("Keep my work note");
     expect(await screen.findByRole("button",{name:"Use reviewed version 5"})).toBeVisible();
     expect(screen.getByRole("button",{name:"Save update"})).toBeDisabled();
     expect(writes).toHaveLength(1);
@@ -278,12 +292,12 @@ describe("vendor execution workspace", () => {
   });
   it("guards closing a dirty panel and preserves edits when keeping it open", async () => {
     const user = await openWork();
-    await user.type(screen.getByRole("textbox",{name:"Progress note (optional)"}),"Unsaved note");
+    await user.type(screen.getByRole("textbox",{name:"Work performed"}),"Unsaved note");
     const panel = screen.getByRole("dialog",{name:"Oak wall panelling"});
     await user.click(within(panel).getByRole("button",{name:"Close oak wall panelling"}));
     expect(await screen.findByRole("alertdialog",{name:"Discard unsaved changes?"})).toBeVisible();
     await user.click(screen.getByRole("button",{name:"Keep editing"}));
-    expect(screen.getByRole("textbox",{name:"Progress note (optional)"})).toHaveValue("Unsaved note");
+    expect(screen.getByRole("textbox",{name:"Work performed"})).toHaveValue("Unsaved note");
   });
   it("requires current-round photos for legacy completion despite a stale exemption", async () => {
     work = { ...work,progress:100,allowedActions:["submit"], evidenceExemption: { reason: "Legacy inspection without photos", grantedById: "manager-one" } };
@@ -347,22 +361,22 @@ describe("vendor execution workspace", () => {
     let writes = 0;
     server.use(http.post("/api/v1/vendor/work/work-one/execution", () => { writes++; return HttpResponse.json({ data: work }); }));
     const user = await openWork();
-    await user.type(screen.getByRole("textbox", { name: "Progress note (optional)" }), "Keep this draft");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Keep this draft");
     expect(screen.queryByRole("button", { name: "Go to next action" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save update" })).toBeEnabled();
-    expect(screen.getByRole("textbox", { name: "Progress note (optional)" })).toHaveValue("Keep this draft");
+    expect(screen.getByRole("textbox", { name: "Work performed" })).toHaveValue("Keep this draft");
     expect(writes).toBe(0);
   });
   it("blocks saving and upload after an assignment refresh fails", async () => {
     const user = await openWork();
-    await user.type(screen.getByRole("textbox", { name: "Progress note (optional)" }), "Still my draft");
+    await user.type(screen.getByRole("textbox", { name: "Work performed" }), "Still my draft");
     server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ error: { code: "UNAVAILABLE", message: "Refresh unavailable" } }, { status: 503 })));
     await user.click(screen.getByRole("button", { name: "Refresh assignment" }));
     expect(await screen.findByText("Refresh failed. This assignment may be out of date.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Go to next action" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save update" })).toBeDisabled();
     expect(screen.getByLabelText("Add photos")).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Progress note (optional)" })).toHaveValue("Still my draft");
+    expect(screen.getByRole("textbox", { name: "Work performed" })).toHaveValue("Still my draft");
   });
   it("blocks Client submission while execution details are stale and preserves its note", async () => {
     work = { ...work, status: "site_verified", progress: 100, allowedActions: [], canSubmitToClient: true, verification: { id: "verify-one", verifiedAt: "2026-10-08T10:00:00Z", verifiedById: "site-one", executionRound: 1 } };

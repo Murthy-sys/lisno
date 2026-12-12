@@ -36,7 +36,7 @@ export const VENDOR_WORK_SCHEMAS = {
   VendorWorkTask: task,
   VendorWorkTaskPage: object({ items: { type: "array", items: ref("VendorWorkTask") }, total: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0 } }),
   VendorWorkProgress: object({ expectedVersion: version, idempotencyKey: key, progress: { type: "integer", minimum: 0, maximum: 100 }, note: { type: "string", maxLength: 2_000 } }, ["expectedVersion", "idempotencyKey", "progress"]),
-  VendorWorkImageUpload: object({ expectedVersion: version, idempotencyKey: key, image: { type: "string", format: "binary", description: "JPEG, PNG, or WebP image with matching filename, signature, and MIME type." } }),
+  VendorWorkImageUpload: object({ reportId: { type: "string" }, expectedReportRevision: { type: "integer", minimum: 0 }, expectedVersion: version, idempotencyKey: key, image: { type: "string", format: "binary", description: "JPEG, PNG, or WebP image with matching filename, signature, and MIME type. Query evidence supplies both reportId and expectedReportRevision." } }, ["expectedVersion", "idempotencyKey", "image"]),
   VendorWorkSubmit: object({ expectedVersion: version, idempotencyKey: key, note: { type: "string", minLength: 1, maxLength: 2_000 } }),
   ClientVendorWorkReview: review,
   ClientVendorWorkReviewPage: object({

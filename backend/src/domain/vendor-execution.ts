@@ -5,10 +5,11 @@ import type { ExecutionPolicy, ExecutionQuery, ExecutionWork, VendorExecutionSor
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).refine(value => Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value, "Date must be a valid calendar date.");
 const note = z.string().trim().min(1).max(2_000);
 export const executionCommandSchema = z.object({
-  action: z.enum(["setup", "acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision", "report", "submit", "verify", "request_changes", "hold", "resume", "exempt_evidence"]),
+  action: z.enum(["setup", "acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision", "report", "submit", "verify", "request_changes", "hold", "resume", "exempt_evidence", "approve_report", "query_report", "reply_report"]),
   checklist: z.object({ version: z.literal(1), scopeReviewed: z.literal(true), requirementsReviewed: z.literal(true), resourcesPlanned: z.literal(true) }).strict().optional(),
   constraintsVersion: z.string().min(1).max(128).optional(), proposalRevision: z.number().int().min(1).optional(),
   updateType: z.enum(["started", "progress", "hold", "completed"]).optional(),
+  reportId: z.string().min(1).max(500).optional(), expectedReportRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   expectedVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), idempotencyKey: z.string().trim().min(8).max(128),
   note: note.optional(), reason: note.optional(), nextAction: note.optional(), progress: z.number().int().min(0).max(100).optional(),
   status: z.enum(["not_started", "in_progress", "blocked"]).optional(), startDate: date.optional(), finishDate: date.optional(), reviewDate: date.optional(), submissionId: z.string().min(1).max(500).optional(), imageIds: z.array(z.string().min(1).max(500)).max(20).optional()
@@ -19,7 +20,10 @@ export const executionCommandSchema = z.object({
   if (["confirm_schedule", "request_schedule_revision"].includes(value.action)) { require("proposalRevision"); require("constraintsVersion"); }
   if (value.startDate && value.finishDate && value.finishDate < value.startDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["finishDate"], message: "Finish date cannot precede start date." });
   if (value.updateType && value.action !== "report") ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["updateType"], message: "Update type is available only for vendor reports." });
+  if (["approve_report", "query_report", "reply_report"].includes(value.action)) { require("reportId"); require("expectedReportRevision"); if (value.action !== "approve_report") require("note"); }
   if (value.action === "report") {
+    if (value.note && ["started working.", "in progress.", "work completed."].includes(value.note.toLowerCase())) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["note"], message: "Describe the work performed rather than submitting a generic status note." });
+    if (value.updateType === "progress" || value.updateType === "hold" || !value.updateType && value.progress !== 100) require("nextAction");
     require("note"); require("progress"); require("status");
     if (value.status === "blocked") { require("reason"); if (value.updateType !== "hold") require("nextAction"); }
     if (value.updateType) {
@@ -96,3 +100,5 @@ export function sortVendorExecution(items: readonly ExecutionWork[], sort?: Vend
 export const vendorProjectsQuerySchema = z.object({ q: z.string().trim().max(200).optional(), activity: z.enum(["all", "active"]).default("all"), limit: z.coerce.number().int().min(1).max(100).default(20), offset: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
 export const vendorProjectWorkQuerySchema = vendorExecutionQuerySchema.omit({ vendorId: true }).strict();
 export const executionDetailQuerySchema = z.object({ projectId: z.string().trim().min(1).max(500).optional() }).strict();
+
+export const executionReportQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), offset: z.coerce.number().int().min(0).max(100000).default(0), state: z.enum(["pending", "approved", "queried", "reply_pending", "unreviewed", "open"]).optional(), reportId: z.string().min(1).max(500).optional() }).strict();
