@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 386" width="840" height="386" role="img" aria-labelledby="title desc">
+<title id="title">Where a workflow action goes</title><desc id="desc">React sends an API request. Express checks operation access and calls services. Services apply rules, save records and coordinate storage and extraction when needed.</desc>
+<defs><marker id="tip" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3"><path d="M0 0L6 3L0 6Z" fill="#215648"/></marker></defs>
+<rect width="840" height="386" fill="#faf9f4"/>
+<g font-family="Arial,sans-serif" text-anchor="middle">
+<g transform="translate(154 95)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">BROWSER</text><text y="20" font-size="19" font-weight="bold">React workspace</text></g></g>
+<g transform="translate(420 95)"><rect x="-114" y="-47" width="228" height="94" fill="#215648" stroke="#215648"/>
+<g fill="#faf9f4"><text y="-10" font-size="15" letter-spacing="1">EXPRESS</text><text y="20" font-size="19" font-weight="bold">Check access</text></g></g>
+<g transform="translate(686 95)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">SERVICES</text><text y="20" font-size="19" font-weight="bold">Apply domain rules</text></g></g>
+<g transform="translate(154 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">MONGODB</text><text y="20" font-size="19" font-weight="bold">Project records</text></g></g>
+<g transform="translate(420 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">STORAGE</text><text y="20" font-size="19" font-weight="bold">Private files</text></g></g>
+<g transform="translate(686 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">OCR WORKER</text><text y="20" font-size="19" font-weight="bold">Extract from files</text></g></g>
+<path d="M268 95H305" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M534 95H571" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M686 142V176H154V245" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M420 176V245" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M686 176V245" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<text x="553" y="78" fill="#923c26" font-size="16">OK</text>
+<text x="420" y="30" fill="#923c26" font-size="16">Denied requests stop here</text>
+<text x="209" y="222" fill="#923c26" font-size="16">Persist</text>
+<text x="504" y="222" fill="#923c26" font-size="16">File access</text>
+<text x="757" y="222" fill="#923c26" font-size="16">Leased jobs</text></g></svg>

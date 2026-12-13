@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 740" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif"><title id="title">Design stages and the shared weekend pause</title><desc id="desc">After approval and assignment, complete each stage in order. The furniture stage tracks elapsed time. The total clock runs independently. Both clocks exclude Saturday from 13:00 and all Sunday.</desc><rect width="940" height="740" fill="#faf9f4"/><defs>
+<marker id="m215648" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#215648"/></marker>
+<marker id="m9d422d" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#9d422d"/></marker>
+</defs>
+<text x="30" y="41" font-size="25" font-weight="700" fill="#215648">Design delivery</text>
+<text x="405" y="39" font-size="18" font-weight="600" fill="#215648">T = accepted Design workdays</text>
+<text x="30" y="80" font-size="19" font-weight="400" fill="#182e29">Start when the estimate is approved and a Designer is assigned.</text>
+<rect x="30" y="108" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="46" y="137" font-size="15" font-weight="700" fill="#215648">01   SALES + DESIGNER</text>
+<text x="46" y="169" font-size="19" font-weight="600" fill="#182e29">Internal kickoff · 3 days</text>
+<rect x="346" y="108" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="362" y="137" font-size="15" font-weight="700" fill="#215648">02   DESIGNER + CLIENT</text>
+<text x="362" y="169" font-size="19" font-weight="600" fill="#182e29">Client kickoff · 2 days</text>
+<rect x="662" y="108" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="678" y="137" font-size="15" font-weight="700" fill="#215648">03   CLIENT + DESIGNER</text>
+<text x="678" y="169" font-size="19" font-weight="600" fill="#182e29">Collect keys · 2 days</text>
+<rect x="662" y="239" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="678" y="268" font-size="15" font-weight="700" fill="#215648">04   DESIGN TEAM</text>
+<text x="678" y="300" font-size="19" font-weight="600" fill="#182e29">Measure site · 15% of T</text>
+<rect x="346" y="239" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="362" y="268" font-size="15" font-weight="700" fill="#215648">05   CLIENT + DESIGNER</text>
+<text x="362" y="300" font-size="19" font-weight="600" fill="#182e29">Furniture · elapsed</text>
+<rect x="30" y="239" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="46" y="268" font-size="15" font-weight="700" fill="#215648">06   DESIGNER</text>
+<text x="46" y="300" font-size="19" font-weight="600" fill="#182e29">Plans · 85% of T less 7</text>
+<path d="M278 150H342" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M594 150H658" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M786 191V235" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M662 280H598" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M346 280H282" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M154 322V370" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<path d="M278 416H342" fill="none" stroke-width="2" stroke="#215648" marker-end="url(#m215648)"/>
+<rect x="30" y="374" width="248" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="46" y="403" font-size="15" font-weight="700" fill="#215648">CLIENT</text>
+<text x="46" y="435" font-size="19" font-weight="600" fill="#182e29">Review current plans</text>
+<rect x="346" y="374" width="564" height="83" fill="none" stroke="#215648" stroke-width="1.6"/>
+<text x="362" y="403" font-size="15" font-weight="700" fill="#215648">SIGN-OFF   /   AFTER REQUIRED APPROVALS</text>
+<text x="362" y="435" font-size="19" font-weight="600" fill="#182e29">Client signs first, then the responsible Designer</text>
+<path d="M60 374V326" fill="none" stroke-width="2" stroke="#9d422d" marker-end="url(#m9d422d)"/>
+<text x="175" y="354" font-size="16" font-weight="400" fill="#9d422d">Revise plans</text>
+<text x="30" y="514" font-size="21" font-weight="700" fill="#215648">Total and stage clocks  /  Project local time</text>
+<rect x="30" y="570" width="245" height="45" fill="#215648"/>
+<text x="40" y="556" font-size="17" font-weight="400" fill="#182e29">Saturday before 13:00</text>
+<text x="44" y="600" font-size="18" font-weight="700" fill="#faf9f4">Count time</text>
+<rect x="275" y="570" width="395" height="45" fill="#9d422d"/>
+<text x="285" y="556" font-size="17" font-weight="400" fill="#182e29">13:00 Saturday through Sunday</text>
+<text x="289" y="600" font-size="18" font-weight="700" fill="#faf9f4">Pause both clocks</text>
+<rect x="670" y="570" width="240" height="45" fill="#215648"/>
+<text x="680" y="556" font-size="17" font-weight="400" fill="#182e29">Monday from 00:00</text>
+<text x="684" y="600" font-size="18" font-weight="700" fill="#faf9f4">Count time</text>
+<text x="30" y="659" font-size="19" font-weight="400" fill="#182e29">A new tab starts on completion of the previous step. The total clock continues.</text>
+<text x="30" y="697" font-size="18" font-weight="600" fill="#215648">Waiting for a decision does not itself complete a step.</text>
+</svg>

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lisno | Workflow manual</title>
+<link rel="stylesheet" href="manual.css">
+<script defer src="manual.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<aside>
+<a class="brand" href="#overview">Lisno <span>Workflow manual</span></a>
+<details id="menu" open><summary>Browse chapters</summary>
+<div id="finder" hidden><label for="search">Search this manual</label>
+<input type="search" id="search" placeholder="Try “deadline”" autocomplete="off">
+<div role="status" id="count"></div><div id="results"></div></div>
+<nav aria-label="Chapters">
+<a href="#overview"><span>01</span>Getting started</a>
+<a href="#architecture"><span>02</span>System architecture</a>
+<a href="#roles"><span>03</span>Roles and access</a>
+<a href="#estimation"><span>04</span>Estimation and approval</a>
+<a href="#design"><span>05</span>Design delivery</a>
+<a href="#management"><span>06</span>Project management</a>
+<a href="#procurement"><span>07</span>Procurement and vendor work</a>
+<a href="#oversight"><span>08</span>Finance and oversight</a>
+<a href="#troubleshooting"><span>09</span>Troubleshooting</a>
+<a href="#reference"><span>10</span>Glossary and maintenance</a>
+</nav>
+</details>
+</aside>
+<main id="main" tabindex="-1">
+<section id="overview">
+<p class="meta">Field guide &nbsp; / &nbsp; 13 December 2026</p>
+<h1>From lead to handover</h1>
+<p class="intro">Follow a project through Lisno. Find who owns the next decision, what unlocks it and where to look when work stops.</p>
+<h2>Getting started</h2>
+<p>Sign in with your assigned account. Match the project ID across workspaces, then read the current owner and next action. If you know the symptom, start with <a href="#troubleshooting">troubleshooting</a>. To check a rule, open the source notes in each chapter from a local repository checkout.</p>
+<figure><a href="images/lifecycle.svg"><img src="images/lifecycle.svg" alt="Sales submits a quote for client review. After approval, Design hands off to execution. Inspection can return the work for correction before sign-off."></a><figcaption>Project lifecycle · Follow the bottom row from right to left. Select any diagram to open it at full size.</figcaption></figure>
+<h3 id="overview-a-worked-example-cedar-house">A worked example · Cedar House</h3>
+<ol>
+<li><a href="#estimation">Sales</a> prepares a quotation. The client requests a change to a cabinet. Sales revises the quote and sends the new version for review. Check which version the client approved before using its values.</li>
+<li>With approval and assignment recorded, the <a href="#design">Designer</a> starts Internal Kickoff, collects site information and submits a plan. Resolve review comments in a new round. Hand the approved design to the Project Manager.</li>
+<li>The <a href="#management">Project Manager</a> checks the handover, site readiness and execution timing. If the original deadline is missing, use the duration estimate for context and investigate its source before planning.</li>
+<li><a href="#procurement">Procurement</a> coordinates orders and vendors. If the cabinet fails inspection, correct the work and supply evidence for another inspection. Follow the outstanding client and completion decisions through closure.</li>
+</ol>
+<p>Cedar House is fictional. All examples illustrate decisions and calculations. Actual values come from the project's saved records.</p>
+
+<nav class="pager" aria-label="Getting started navigation"><a href="#architecture">Next · System architecture</a></nav>
+</section>
+<section id="architecture"><h2>System architecture</h2>
+<p>When a user submits a decision, the React workspace sends an HTTP request to the Express API. The server checks identity, operation and scope. The service checks the current workflow state before saving an allowed transition. Reopen the project to confirm the saved result after an interrupted request.</p>
+<figure><a href="images/architecture.svg"><img src="images/architecture.svg" alt="Browser to Express authorization to domain services, with separate branches for records, files and OCR."></a><figcaption>Request boundaries · The lower branches are independent capabilities. A normal approval does not need OCR.</figcaption></figure>
+<h3 id="architecture-run-the-application-locally">Run the application locally</h3>
+<p>The manual opens directly from disk. For application development, follow the <a href="../../README.md">setup guide</a>. Vite normally serves the workspace on port 5173 and the API listens on 3000. Check <code>GET /api/v1/health</code> for API availability. Transactional paths require a MongoDB replica set.</p>
+<p>File access goes through storage services. The Python extraction worker leases jobs, sends heartbeats and submits results with the lease token. If extraction requires manual review, inspect the source document before accepting quantities.</p>
+<details><summary>Developer reference · request path</summary>
+<p>API paths in this guide are relative to <code>/api/v1</code> unless already prefixed. Trace the <a href="../../frontend/src/app/router.tsx">UI router</a>, <a href="../../backend/src/app.ts">Express mounts</a>, <a href="../../backend/src/domain/route-operations.ts">operation registry</a> and <a href="../../backend/src/openapi.ts">API inventory</a>. Check runtime validation in the route before building a request. See also the <a href="../../ocr-worker/README.md">worker guide</a>.</p></details>
+
+<nav class="pager" aria-label="System architecture navigation"><a href="#overview">Previous · Getting started</a><a href="#roles">Next · Roles and access</a></nav>
+</section>
+<section id="roles"><h2>Roles and access</h2>
+<p>Use this table to find the next owner. Each action still depends on the signed-in user's permissions, project scope and current state. A visible page alone cannot authorize a decision.</p>
+<table><thead><tr><th>Role</th><th>Starting point and responsibility</th></tr></thead><tbody>
+<tr><td>Sales and Sales Manager</td><td>Review leads and estimate readiness. Sales prepares the client version and coordinates the handoff.</td></tr>
+<tr><td>Client</td><td>Open the linked project or quotation. Review the submitted version and record a decision.</td></tr>
+<tr><td>Designer</td><td>Open assigned Design work. Collect measurements, respond to review and deliver the plan.</td></tr>
+<tr><td>Design Manager and Design Head</td><td>Use <code>/manager</code> or <code>/head</code> for oversight and permitted evaluations.</td></tr>
+<tr><td>Project Manager</td><td>Start in <code>/execution</code>. Follow stage blockers, coordinate site work and inspect results.</td></tr>
+<tr><td>Procurement and Vendor</td><td>Procurement coordinates orders. Vendors use their own project view for assigned work and evidence.</td></tr>
+<tr><td>Finance Manager</td><td>Review the approved baseline and recorded spending in <code>/finance</code>.</td></tr>
+<tr><td>Super Admin</td><td>Manage shared configuration and specific approval queues. Check the required operation for each exception.</td></tr>
+</tbody></table>
+<details><summary>Developer reference · role names</summary><p>In the <a href="../../backend/src/domain/roles.ts">role map</a>, <code>site_manager</code> means Project Manager, <code>admin</code> means Sales Manager and <code>finance_head</code> means Finance Manager. The historical <code>program_manager</code> code is inactive. Check <a href="../../backend/tests/authorization-policy.test.ts">authorization tests</a> before changing permissions.</p></details>
+
+<nav class="pager" aria-label="Roles and access navigation"><a href="#architecture">Previous · System architecture</a><a href="#estimation">Next · Estimation and approval</a></nav>
+</section>
+<section id="estimation"><h2>Estimation and approval</h2>
+<p>In <strong>Leads &amp; estimates</strong> (<code>/estimator-sales</code>), the Estimator or Sales owner opens the lead, checks the client and records the latest activity. Open the estimate from that lead to keep the quotation, decisions and project connected.</p>
+<figure><a href="images/estimate.svg"><img src="images/estimate.svg" alt="Sales prepares the estimate and clears required reviews. The Client can return the published version to Sales or approve it for Designer assignment."></a><figcaption>Estimate review and assignment. A return sends the owner back to the draft. The published PDF stays in history.</figcaption></figure>
+<h3 id="estimation-prepare-a-quotation">Prepare a quotation</h3>
+<ol>
+<li><strong>Build the scope.</strong> At <code>/estimator-sales/leads/:leadId/estimate</code>, check rooms, included items, quantities, units and pricing mode. For a configured Main Line, check its current saved draft revision first, then the active revision if no draft exists. A missing rate or incompatible unit needs correction on the same line. A similarly named item may have a different identity.</li>
+<li><strong>Check project management consultancy (PMC) amounts.</strong> Review the vendor and Lisno portions together. The timeline calculation uses the estimated value in the payment split. Taking only the fee understates the work. For an incomplete draft the calculator can combine the line amount with its saved vendor amount. Without either source it cannot resolve that PMC value.</li>
+<li><strong>Obtain Custom costing.</strong> Request costing for included Custom items. The requested Designer reviews the line at <code>/designer/custom-costing</code>, enters the cost and explicitly approves or requests changes. A saved price alone leaves approval outstanding. Correct returned scope and obtain a fresh decision for changed items. This review can happen before Client approval and grants no project Design assignment.</li>
+<li><strong>Clear internal review.</strong> For an otherwise eligible draft outside workflow version 3, Sales can publish directly up to ₹15,00,000. Above that amount, submit for manager assignment and Designer review. Version 3 follows separate readiness checks. If the Designer requests changes, revise and resubmit. When the estimate reaches <code>ready_for_client</code>, the owner can send it to the Client.</li>
+</ol>
+<h3 id="estimation-follow-the-published-version">Follow the published version</h3>
+<p>Sending creates a fixed quotation PDF and review round. Check the portal before repeating a send. The Client can open <code>/client</code> and review the PDF even if email is disabled or delivery failed. An authorized owner or Super Admin can retry delivery of the stored PDF without creating another round.</p>
+<table><thead><tr><th>Decision</th><th>Next action</th></tr></thead><tbody>
+<tr><td>Client requests changes</td><td>Sales opens the returned estimate, addresses the feedback, clears any renewed reviews and publishes the revised version. The lead stays open.</td></tr>
+<tr><td>Client approves</td><td>Keep the approved version as the baseline. Check the linked project and move to <a href="#design">Designer assignment</a>.</td></tr>
+<tr><td>Authorized staff record an offline response</td><td>Open the assigned round at <code>/admin/client-responses</code>. Attach exactly one PDF, JPEG, PNG or WebP proof for either decision. Reject requests changes. Staff act under their own identity.</td></tr>
+</tbody></table>
+<p>If a response has already been recorded, refresh the round and inspect the decision before proceeding. A later revision must preserve earlier approval evidence.</p>
+<h3 id="estimation-read-the-workday-estimate">Read the workday estimate</h3>
+<p>At <code>/admin/configuration/estimation/workflow-timelines</code>, Design and Execution have separate bases. Select the row by included eligible value in rupees. The bands are below ₹10 lakh, ₹10 to below ₹15 lakh, ₹15 to below ₹20 lakh, and ₹20 through ₹25 lakh. A nonpositive total or one over ₹25 lakh is outside the calculator.</p>
+<p>For priced Custom work, divide <strong>eligible project value by priced Custom value</strong>. Select the first column at least that large from 5, 10, 15, 20, 25 and 30. Assignment and Execution cap the selection at 30. With no Custom work use 0. Pending Custom pricing with a usable total gives a tentative result at 5. A zero priced Custom denominator cannot establish a duration.</p>
+<p><strong>Cedar House.</strong> ₹8,00,000 ÷ ₹40,000 gives column 20, even though the Custom share of value is 5%. The matrix uses <code>ceil(base × (100 + 2 × column) / 100)</code>. With example bases of 15 and 40, this gives <strong>21 Design workdays</strong> and <strong>56 Execution workdays</strong>. These are allowances. See <a href="#management">Project management</a> for the source of a dated deadline.</p>
+<details><summary>Developer reference · Estimate operations and evidence</summary>
+<p>Use the <code>/api/v1</code> prefix. See the <a href="../../frontend/src/app/routeRegistry.ts">screen registry</a> and <a href="../../backend/src/domain/route-operations.ts">operation scopes</a>.</p>
+<ul>
+<li><code>POST /leads</code> requires <code>estimation.lead.create</code>. <code>PUT /leads/:leadId/estimate</code> uses <code>estimation.estimate.save</code>. <code>POST /leads/:leadId/estimate/submit</code> uses <code>estimation.estimate.submit</code>.</li>
+<li><code>POST /estimates/:estimateId/custom-costing/requests</code> uses <code>estimation.custom_costing.manage</code>. <code>POST /estimates/:estimateId/custom-costing/lines/:lineId/decision</code> uses <code>design.custom_costing.decide</code>. See <a href="../../backend/tests/estimate-custom-costing.replica-set.test.ts">costing and publication tests</a>.</li>
+<li><code>POST /estimates/:estimateId/send-client</code> uses <code>estimation.estimate.send_client</code>. <code>POST /client/estimates/:estimateId/decision</code> uses <code>estimation.client_estimate.decision</code>. Staff use <code>POST /admin/estimate-client-response-tasks/:roundId/decision</code> with <code>estimation.client_response_tasks.decide</code>.</li>
+</ul>
+<p>Trace the <a href="../../backend/src/domain/estimation-lifecycle.ts">commercial states</a>, <a href="../../backend/src/services/estimate-publication.service.ts">publication service</a>, <a href="../../backend/tests/estimate-publication.test.ts">publication checks</a> and <a href="../../backend/tests/estimate-client-response-routes.test.ts">response tests</a>. Compare the <a href="../../backend/src/contracts/workflow-timelines.ts">matrix formula</a> with the <a href="../../backend/src/domain/designer-custom-costing-duration.ts">column selector</a> and <a href="../../backend/tests/designer-custom-costing-duration.test.ts">duration tests</a>. Callers without the cap option can return unavailable above column 30.</p>
+</details>
+<nav class="pager" aria-label="Estimation and approval navigation"><a href="#roles">Previous · Roles and access</a><a href="#design">Next · Design delivery</a></nav>
+</section>
+<section id="design"><h2>Design delivery</h2>
+<p>After estimate approval, the Super Admin requests a Designer for the project. The proposed Designer opens <code>/designer</code> and accepts or declines. A pending request gives no new project access. If a replacement declines, the current Designer stays responsible. When several requests are pending, the first successful acceptance settles the assignment.</p>
+<p>Open <strong>Design plans</strong> at <code>/designer/design-plans</code> and select the project. Check the approved quotation, the named owner and the next action. Sales and the assigned Designer must each acknowledge the handoff. The Internal Kick off clock can already be running during that wait.</p>
+<figure><a href="images/designer.svg"><img src="images/designer.svg" alt="Six sequential steps lead from Internal Kick off to plans. Returned plans loop back for revision. Overall and stage clocks pause from Saturday 13:00 until Monday midnight."></a><figcaption>Follow the first row from left to right, then the second from right to left. The furniture step sits inside Client Kick off in the five-tab navigation.</figcaption></figure>
+<h3 id="design-complete-the-six-steps">Complete the six steps</h3>
+<p>Each clock starts from recorded evidence. Visiting a tab, scheduling a meeting or running out of time cannot finish the preceding step. The table uses Cedar House’s 21-day allowance.</p>
+<table><thead><tr><th>Step and start</th><th>What completes it</th><th>Allowance</th></tr></thead><tbody>
+<tr><td>1. Internal Kick off<br>Later of estimate approval and actual assignment</td><td>Sales and Designer acknowledge the handoff. The Designer completes kickoff with required evidence. Check any separate payment or quotation blocker shown for this workflow version.</td><td>3 days</td></tr>
+<tr><td>2. Client Kick off<br>After internal completion</td><td>Coordinate the Client appointment, complete the checklist and record completion.</td><td>2 days</td></tr>
+<tr><td>3. Key Collection<br>After Client kickoff completion</td><td>Schedule the appointment. The Client confirms handover and the Designer confirms receipt. Check the appointment deadline separately.</td><td>2 days</td></tr>
+<tr><td>4. On Site Actual Measurement<br>After key collection</td><td>The assigned team measures the site and uploads photos or video with completion. If access is blocked, record the interruption and restore access before continuing.</td><td>15% of total<br>3.15 days</td></tr>
+<tr><td>5. Existing furniture dimensions<br>After measurement</td><td>Confirm applicability by room. Obtain Client acceptance of scope and approval of required dimensions. Correct returned entries and submit a new revision. Check acceptance even when no furniture applies.</td><td>Elapsed time only</td></tr>
+<tr><td>6. Space planning and tentative look and feel<br>After furniture completion</td><td>Prepare and submit the required plans for review. File preparation may be available after measurement while furniture decisions are outstanding. Resolve the selected rooms’ blockers before submission.</td><td>85% of total less 7 days<br>10.85 days</td></tr>
+</tbody></table>
+<h3 id="design-read-both-clocks">Read both clocks</h3>
+<p><strong>Design time remaining</strong> starts at assignment acceptance and counts against the overall allowance until sign-off. It continues across tab changes. Each timed step has a separate allowance. Finishing kickoff early starts the next step immediately. Exceeding kickoff time leaves less overall time, even though the next step still has its own full allocation. Reassignment preserves the original qualifying kickoff start.</p>
+<p>One day is 24 counted hours. In the project time zone, Saturday counts until <strong>13:00</strong>. Both clocks pause then, skip all Sunday and resume at <strong>00:00 Monday</strong>. From Saturday 12:30 to Monday 00:30 only one hour counts. A qualifying site pause overlapping the weekend is deducted once on the stage clock. The overall countdown uses the weekend calendar independently. An overdue timer can stay marked overdue during the pause.</p>
+<p>If the assignment lacks a usable duration or time zone, check the saved assignment and costing inputs. A duration too short to leave any upload allowance cannot produce that stage timer. A timer is never authorization to bypass a required acknowledgement.</p>
+<h3 id="design-review-drawings-and-sign-off">Review drawings and sign off</h3>
+<ol>
+<li><strong>Designer prepares drawings.</strong> On supported uploads, optical character recognition (OCR) can propose drawing regions. The estimate-design PDF path checks the lower title block first. A recognized title can yield one full-page proposal. Check page boundaries, titles and estimate item mapping manually, especially when extraction returns no usable match.</li>
+<li><strong>Client reviews the submitted revision.</strong> Review requested layouts and renders in the Client portal. Where a staff response task exists, the authorized responder uses <code>/admin/design-approvals</code> with proof. If email fails, retry the existing review round. If changes are requested, the Designer replaces the affected drawing and submits the revised work. Earlier decisions remain attached to their versions.</li>
+<li><strong>Client signs, then Designer signs.</strong> Verify current approvals for every required layout, including both 2D and 3D when required. The linked Client confirms sign-off separately from drawing approval. The responsible Designer then reviews and signs the current source. If scope or assignment changed, refresh and resolve the new blockers. Existing legacy signatures can remain valid without a separate Client signature record.</li>
+</ol>
+<p>Continue to <a href="#management">Project management</a> for handover and <a href="#procurement">Procurement</a> for material and order decisions.</p>
+<details><summary>Developer reference · Design operations and evidence</summary>
+<p>Under <code>/api/v1</code>, check the <a href="../../backend/src/domain/route-operations.ts">operation registry</a> alongside the <a href="../../frontend/src/features/designer/DesignerDesignPlanTasksPage.tsx">Design plans workspace</a>.</p>
+<ul>
+<li><code>POST /admin/projects/:projectId/designer-assignment-requests</code> uses <code>design.plan_assignment.manage</code>. <code>POST /designer/assignment-requests/:requestId/decision</code> uses <code>design.assignment_requests.decide</code>. See the <a href="../../backend/src/services/designer-assignment.service.ts">assignment service</a> and <a href="../../backend/tests/designer-assignment-mongo.replica-set.test.ts">acceptance and replacement tests</a>.</li>
+<li><code>GET /projects/:projectId/design-workflow</code> uses <code>projects.design_workflow.read</code>. <code>POST /projects/:projectId/design-workflow/actions</code> uses <code>projects.design_workflow.act</code>. Inspect <a href="../../backend/src/domain/design-workflow-state.ts">prerequisites</a>, <a href="../../backend/src/domain/design-workflow-timing.ts">step allowances</a>, <a href="../../backend/src/domain/designer-workday-countdown.ts">overall clock</a>, <a href="../../backend/tests/designer-sequential-tab-timers.test.ts">sequence tests</a> and <a href="../../backend/tests/designer-workday-countdown.test.ts">weekend tests</a>.</li>
+<li><code>POST /estimates/:estimateId/design-drawings/submit</code> uses <code>estimation.drawing.submit</code>. <code>POST /client/estimate-design-revisions/:revisionId/decision</code> uses <code>estimation.client_drawing_decision</code>. See <a href="../../ocr-worker/tests/test_title_block.py">title detection tests</a>.</li>
+<li><code>POST /projects/:projectId/design-plan/client-signoff</code> uses <code>projects.design_workflow.act</code>. <code>POST /projects/:projectId/design-plan/signoff</code> uses <code>design.plan.signoff</code>. The <a href="../../backend/tests/design-signoff.replica-set.test.ts">sign-off tests</a> cover actor, source and legacy checks.</li>
+</ul></details>
+<nav class="pager" aria-label="Design delivery navigation"><a href="#estimation">Previous · Estimation and approval</a><a href="#management">Next · Project management</a></nav>
+</section>
+<section id="management"><h2>Project management</h2>
+<p>Open <code>/execution</code> as the assigned Project Manager and select Cedar House. Check the project ID before acting. The project workspace at <code>/projects/:projectId/execution</code> shows the next action, the execution deadline and the four stages. A different role can see a different workspace at the same address.</p>
+<figure><a href="images/management.svg"><img src="images/management.svg" alt="Project Manager acknowledges handover, confirms readiness, clears mandatory work and verifies quality. Failed checks return for repair."></a><figcaption>Four stages of PM work. Open the diagram at full size to follow the repair loop.</figcaption></figure>
+<h3 id="management-read-the-timing-before-saving-a-plan">Read the timing before saving a plan</h3>
+<table><thead><tr><th>Workspace field</th><th>How to use it</th></tr></thead><tbody>
+<tr><td>Project execution deadline</td><td>Read the original timing and any tentative warning. If the record needs review, use recovery only when offered and give a reason. Missing approval or configuration history may prevent recovery.</td></tr>
+<tr><td>Estimated project duration</td><td>For eligible older projects, the PM overview can calculate working days from approved items and current Execution settings, including defaults where supported. A projected finish also needs a verified start. If the inputs are invalid, follow the displayed reason. Leave the deadline unconfirmed.</td></tr>
+<tr><td>Project timeline</td><td>The first stage plan must use the saved execution start and duration. A preview alone cannot create it. Check the effective first working date if the requested date is excluded. Give a reason for a revision. Compare the revised finish with the original deadline and project commitment, which remain separate.</td></tr>
+</tbody></table>
+<p>The plan needs at least six whole working days and must fit the saved Execution 30% column maximum. Mobilization receives 10% rounded to the nearest whole day, with halves rounded up and a minimum of one. Handover and quality each take two days. Execution receives the balance.</p>
+<h3 id="management-move-cedar-house-through-the-four-tabs">Move Cedar House through the four tabs</h3>
+<p>For this example, assume a saved 56-working-day plan within the configured maximum.</p>
+<ol>
+<li><strong>Design Handover &amp; Acknowledgement · 2 days.</strong> Check the current <a href="#design">Designer handover</a>, documents and scope. Ask the source owner to clear any missing items. Acknowledge the current package once the plan is saved and blockers clear. Recheck the acknowledgement if the package changes.</li>
+<li><strong>Site Inspection &amp; Mobilization · 6 days.</strong> Compare measurements and site conditions with the design. Record service checks, constraints, photos and observations. Confirm people, vendors, equipment, access, safety and initial materials. Correct failed checks, save all passes and explicitly acknowledge readiness with comments.</li>
+<li><strong>Execution, Procurement &amp; Queries · 46 days.</strong> Match each required line to its <a href="#procurement">order and work</a>. Ask Procurement to resolve uncovered work or seek a documented scope decision from Super Admin where appropriate. Track assigned work and clear mandatory queries.</li>
+<li><strong>Quality Inspection &amp; Sign-off · 2 days.</strong> Check each applicable line for measurements, materials, installation, finishing, services, design compliance and photographs. Send defects for repair and verify each snag. Sign with comments when execution and all required checks pass. The PM signature records this stage. Client acceptance and final closure have separate owners.</li>
+</ol>
+<h3 id="management-clear-a-dependency">Clear a dependency</h3>
+<p>If a cabinet cannot be fitted until an outlet moves, raise a query against the affected work. Select the assignee, category, priority and mandatory flag. Link the outlet query as a dependency of the fitting query. Record the response and supporting evidence. Resolve or close the outlet issue first, then the dependent issue. An unresolved dependency still blocks a mandatory query even when the parent previously had a resolution.</p>
+<details><summary>Developer reference · PM workflow and scheduling</summary>
+<p>The <a href="../../frontend/src/app/router.tsx">router</a> selects the PM workspace for <code>site_manager</code>. Under <code>/api/v1</code>, <a href="../../backend/src/routes/project-manager-workflow.ts">GET and POST /projects/:projectId/pm/workflow</a> use <code>pm.workspace.read</code> and <code>pm.quality.manage</code> respectively. These are personal operations. The service checks the project assignment. Use the returned allowed actions and refresh after a version, source or calendar conflict.</p>
+<p>Trace the <a href="../../backend/src/domain/project-manager/workflow.ts">command schema and checklists</a>, <a href="../../backend/src/services/project-manager/workflow.ts">signature and dependency checks</a>, <a href="../../backend/src/services/project-execution-timing-read.ts">overview preview</a> and <a href="../../backend/src/domain/project-manager/working-calendar.ts">working-day allocation</a>. See <a href="../../backend/tests/project-manager-workflow.replica-set.test.ts">workflow regression tests</a>.</p>
+</details>
+<nav class="pager" aria-label="Project management navigation"><a href="#design">Previous · Design delivery</a><a href="#procurement">Next · Procurement and vendor work</a></nav>
+</section>
+<section id="procurement"><h2>Procurement and vendor work</h2>
+<p>Open <code>/procurement</code> and select the project at <code>/procurement/projects/:projectId</code>. Trace the room and approved source line through the order, vendor assignment, evidence and decision. Two rooms can contain identically named items. Check the selected occurrence every time.</p>
+<figure><a href="images/procurement.svg"><img src="images/procurement.svg" alt="Procurement submits an order for review. After issue, vendor work and site checks run alongside each other. Returned work goes back for correction before acceptance and closure."></a><figcaption>Project purchase orders and field work. The two parallel tracks show responsibilities that can overlap.</figcaption></figure>
+<h3 id="procurement-prepare-and-issue-an-order">Prepare and issue an order</h3>
+<ol>
+<li><strong>Procurement</strong> reviews approved scope, eligible vendors, pricing, tax and delivery location. Preview the quote. A preview creates no vendor work. If Designer readiness blocks submission, resolve the handoff before sending the request.</li>
+<li><strong>Super Admin</strong> reviews the submitted project request at <code>/admin/purchase-orders</code>. If returned, Procurement corrects the affected lines and resubmits a fresh revision. Requote after source changes. Keep the returned revision for comparison. Basket approvals have a separate queue at <code>/work-order-approvals</code>.</li>
+<li><strong>Procurement</strong> checks the result. Direct approval can issue separate vendor orders and assignments together. An approved preparation can still await reconciliation and explicit issue. Confirm the issued order and assignment before expecting a vendor update.</li>
+</ol>
+<h3 id="procurement-follow-work-and-evidence-in-parallel">Follow work and evidence in parallel</h3>
+<table><thead><tr><th>Owner</th><th>Action and next decision</th></tr></thead><tbody>
+<tr><td>Vendor and PM</td><td>The vendor opens assigned work at <code>/vendor</code> or <code>/vendor/projects/:projectId</code>. The vendor completes the applicable checklist and proposes dates. In the PM workspace, the PM confirms or requests revised dates with a reason. Compare the confirmed schedule with the original issued target.</td></tr>
+<tr><td>Vendor</td><td>Submit progress with current photos. A zero-progress report can document a delay. Uploading images alone leaves the report outstanding. Explain corrections. If work is held, contact the manager responsible for resuming it. Submit completed work explicitly at 100%.</td></tr>
+<tr><td>Assigned material reviewer</td><td>Open the specific order item and verification stage. Record the before-delivery outcome where required. After delivery, attach receipt evidence to that check. Earlier photos or another item's result cannot satisfy it. Preserve failures and submit corrections against the original finding.</td></tr>
+<tr><td>Assigned inspector</td><td>Open <code>/projects/:projectId/inspections</code>. Record the visit, covered items, findings and requested recovery details for delays. Route defects to the responsible owner. When a finding has a linked snag, the PM verifies the repair on that snag.</td></tr>
+<tr><td>Procurement</td><td>Record eligible progress checks in priority order as work proceeds. Review mandatory handover outcomes and evidence. Resolve failed checks and reconcile changed requirements before signing the current round.</td></tr>
+</tbody></table>
+<h3 id="procurement-handle-a-return-and-close-the-project">Handle a return and close the project</h3>
+<p>At Cedar House the vendor submits a finished cabinet. The assigned PM checks the current submission and its photos. If a hinge is damaged, return the work for repair. The vendor supplies fresh evidence in a new round. Verify the exact corrected submission before sending it for Client review.</p>
+<p>The Client reviews the submitted scope at <code>/client/projects/:projectId</code>. A request for rework reopens affected work and requires fresh verification. Earlier decisions and photos remain attached to their original rounds. For site completion the PM submits 100% project progress for a separate Client decision. Check for outstanding individual work reviews as well.</p>
+<p>For vendor-managed projects, Super Admin opens <code>/admin/project-completion</code>. Review pending orders, uncovered positive-value scope, unresolved snags, current verification, Client acceptance and applicable Procurement readiness. Send each blocker back to its owner. Complete the active project once the queue shows it is ready. See <a href="#oversight">oversight</a> for related records.</p>
+<details><summary>Developer reference · approvals, execution and closure</summary>
+<p>Paths below follow <code>/api/v1</code>. Check the <a href="../../backend/src/domain/route-operations.ts">operation registry</a> and the service checks for the actual assignee, project and review round.</p>
+<ul>
+<li><a href="../../backend/src/routes/project-purchase-order-requests.ts">POST /procurement/projects/:projectId/purchase-order-requests</a> uses <code>procurement.purchase_orders.manage</code>. <code>POST /admin/purchase-order-requests/:requestId/decision</code> uses <code>procurement.purchase_orders.approve</code>. See <a href="../../backend/tests/project-purchase-order-request.replica-set.test.ts">issue and revision tests</a>.</li>
+<li><a href="../../backend/src/routes/vendor-execution.ts">POST /vendor/work/:assignmentId/execution</a> uses <code>execution.work.update</code>. See <a href="../../backend/tests/vendor-execution.replica-set.test.ts">reporting and verification tests</a> and <a href="../../backend/tests/material-verification.replica-set.test.ts">material evidence tests</a>.</li>
+<li><a href="../../backend/src/routes/procurement-lifecycle.ts">POST /inspector/projects/:projectId/procurement-lifecycle/inspections</a> uses <code>inspection.tasks.record</code>. See <a href="../../backend/tests/procurement-handover.replica-set.test.ts">handover tests</a>.</li>
+<li><a href="../../backend/src/routes/vendor-work.ts">POST /clients/projects/:projectId/vendor-work-reviews/:reviewId/decision</a> and <a href="../../backend/src/routes/site-completion.ts">POST /clients/projects/:projectId/site-completion/decision</a> use <code>procurement.client_work.decide</code>.</li>
+<li><a href="../../backend/src/routes/project-completion.ts">POST /admin/projects/:projectId/complete</a> uses <code>procurement.project_completion.decide</code>. Consult the <a href="../../backend/src/services/project-completion.service.ts">completion checks</a> and <a href="../../backend/tests/procurement-completion.replica-set.test.ts">closeout tests</a>.</li>
+</ul></details>
+<nav class="pager" aria-label="Procurement and vendor work navigation"><a href="#management">Previous · Project management</a><a href="#oversight">Next · Finance and oversight</a></nav>
+</section>
+<section id="oversight"><h2>Finance and oversight</h2>
+<h3 id="oversight-reconcile-a-project">Reconcile a project</h3>
+<p>In <code>/finance/projects/:projectId</code>, the Finance Manager checks the approved estimate version and the finance state. A project pending Design may still be waiting to open. Check the Design decision before treating missing figures as zero.</p>
+<p>Start with the approved subtotal excluding GST. A 20% target margin leaves 80% for costs. Sum direct spending (procurement, employee payments and other direct costs) and explicit overhead entries once. Subtract that sum from the cost budget for remaining budget, or from the subtotal for current profit.</p>
+<p>For example, if Cedar House has ₹8,00,000 before GST, its cost budget is ₹6,40,000. With ₹4,00,000 direct spend and ₹30,000 recorded overhead, ₹2,10,000 remains in budget. Current profit is ₹3,70,000. Reconcile any difference by project ID, approved version and ledger classification before asking Finance to correct an entry.</p>
+<h3 id="oversight-interpret-task-risk-and-kpis">Interpret task risk and KPIs</h3>
+<p>Review a flagged task's planned start, current deadline, progress and completion timestamp. An unfinished overdue task is red. A completed task stays red if it finished late. Check the risk reason before requesting a deadline change. Preserve the original deadline and record the reason for an authorized revision.</p>
+<p>The Designer KPI starts with on-time completion (35%), quality (25%), revision efficiency (15%), update discipline (15%) and workload completion (10%). Check the effective weights when evidence is missing. A manager or head's evaluation is a separate record. Review the underlying tasks with the owner when a score looks wrong.</p>
+<h3 id="oversight-respond-to-a-notification">Respond to a notification</h3>
+<p>Open the linked project, verify the latest version and act in the owning workspace. Marking a message read changes its read state only. For an old alert, check whether someone already completed the action. If email failed, verify whether publication or review submission succeeded before retrying delivery of the same artifact.</p>
+<details><summary>Developer reference · finance, scores and events</summary>
+<ul><li><code>GET /finance/projects/:projectId</code> uses <code>finance.bucket.read</code>. Check integer paise and basis points in <a href="../../backend/src/domain/project-finance.ts">finance calculations</a> and <a href="../../backend/tests/project-finance.test.ts">examples</a>.</li>
+<li><code>GET /kpis/users/:userId</code> and <code>POST /evaluations</code> have separate permissions. See <a href="../../backend/src/domain/risk.ts">risk</a>, <a href="../../backend/src/domain/kpi.ts">weights</a>, <a href="../../backend/src/services/kpi.service.ts">service</a> and <a href="../../backend/tests/kpi.test.ts">tests</a>.</li>
+<li>General notifications use <code>GET /notifications/events</code> and <code>PUT /notifications/:notificationId/read</code>. PM uses <code>POST /project-manager/notifications/:notificationId/read</code>. See <a href="../../backend/tests/notifications-stream.test.ts">stream tests</a> and <a href="../../backend/tests/notifications-routes.test.ts">route tests</a>.</li></ul></details>
+
+<nav class="pager" aria-label="Finance and oversight navigation"><a href="#procurement">Previous · Procurement and vendor work</a><a href="#troubleshooting">Next · Troubleshooting</a></nav>
+</section>
+<section id="troubleshooting"><h2>Troubleshooting</h2>
+<h3 id="troubleshooting-a-control-is-missing-or-access-was-denied">A control is missing or access was denied</h3>
+<p>Check the <a href="#roles">account role</a>, project ID and assignment. Ask the workspace administrator to verify access to that specific operation. If the version changed, reload and compare the latest decision before resubmitting.</p>
+<h3 id="troubleshooting-a-timer-is-waiting-or-paused">A timer is waiting or paused</h3>
+<p>Check estimate approval and Designer assignment first. Then check the previous step, including furniture collection under Client Kick off. Compare the current time with the <a href="#design">Designer weekend window</a>. Opening a later tab cannot start its clock.</p>
+<h3 id="troubleshooting-project-duration-unavailable">Project duration unavailable</h3>
+<p>Read the reason under <a href="#management">Project execution deadline</a>. Check the approved item breakdown and workday configuration. A net value alone cannot establish the Custom share. If historical evidence is missing, refer the approval and configuration records for review. Never substitute today's projected date for an original commitment.</p>
+<h3 id="troubleshooting-work-looks-finished-but-the-project-is-open">Work looks finished but the project is open</h3>
+<p>Check unresolved <a href="#procurement">order lines and inspection returns</a>, then review the PM blockers, client decision and completion queue. Route each outstanding item to its owner. A vendor upload alone cannot establish project sign-off.</p>
+
+<nav class="pager" aria-label="Troubleshooting navigation"><a href="#oversight">Previous · Finance and oversight</a><a href="#reference">Next · Glossary and maintenance</a></nav>
+</section>
+<section id="reference"><h2>Glossary and maintenance</h2>
+<dl><dt>Baseline</dt><dd>The approved version used for downstream decisions. A draft can differ.</dd>
+<dt>BOQ</dt><dd>Bill of quantities. Check its source lines and revision before ordering.</dd>
+<dt>Custom share</dt><dd>The proportion of eligible value classified as Custom. See <a href="#estimation">estimate inputs</a> and <a href="#design">Design timing</a>.</dd>
+<dt>PM</dt><dd>Project Manager. The execution owner for the four-stage workflow.</dd>
+<dt>Review round</dt><dd>A submission for a decision. Retrying delivery can refer to the same round.</dd>
+<dt>Workday</dt><dd>A unit of allocated time. Check the calendar for the particular workflow before comparing it with a calendar date.</dd></dl>
+<h3 id="reference-maintaining-this-edition">Maintaining this edition</h3>
+<p>Inspected 13 December 2026 against the local working tree based on <code>6a830440</code>. Local edits can differ from the commit. This guide covers project delivery and selected supporting operations. Installed configuration, project history and permissions determine what appears in a live workspace.</p>
+<ol><li>Trace a changed rule from the UI route through authorization, service, domain and tests. Prefer runtime behavior over historical plans. Mark unresolved conflicts explicitly.</li>
+<li>Update the chapter, its SVG, text alternative and worked example together. Use synthetic data. Preserve section IDs and relative links.</li>
+<li>Open this file offline, check search and keyboard navigation, follow both success and return paths, and inspect narrow screens and print preview. Verify source links in a complete checkout. Refresh the date and revision.</li></ol>
+
+<nav class="pager" aria-label="Glossary and maintenance navigation"><a href="#troubleshooting">Previous · Troubleshooting</a><a href="#overview">Back to Getting started</a></nav>
+</section>
+</main></body></html>
