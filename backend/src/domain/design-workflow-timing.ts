@@ -2,7 +2,7 @@ import type { DesignerAssignmentDesignTiming, KeyCollectionAppointmentView } fro
 import { calculateWorkflowWorkdays, WORKFLOW_TIMELINE_MAX_DAYS, WORKFLOW_TIMELINE_PERCENTAGES } from "../contracts/workflow-timelines.js";
 import type { DesignStageType } from "./design-workflow.js";
 import { CALENDAR_DAY_MS as DAY, workflowIsPaused, workflowPausedMs, workflowStageElapsedMs, type DesignWorkflowState } from "./design-workflow-state.js";
-import { designWorkdayCalendar } from "./designer-workday-countdown.js";
+import { designerWeekendCalendar, designWorkdayCalendar } from "./designer-workday-countdown.js";
 
 export const DESIGN_STAGE_ALLOCATION_POLICY = "design_stage_allocation";
 export const INTERNAL_KICKOFF_DAYS = 3;
@@ -104,13 +104,20 @@ function calendarOffsetAt(start: number, offset: number, pauses: readonly PauseW
   return target;
 }
 
-function clientKickoffAttribution(state: DesignWorkflowState, start: string, at: number, elapsed: number, allowance: number) {
+function countedTime(calendar: WorkdayCalendar, from: number, at: number, pauses: readonly PauseWindow[]) {
+  return calendar.elapsed(from, at) - pauses.reduce((total, pause) => total + calendar.elapsed(pause.start, pause.end), 0);
+}
+
+function clientKickoffAttribution(state: DesignWorkflowState, start: string, at: number, elapsed: number, allowance: number, calendar?: WorkdayCalendar) {
   const current = state.stages.client_kickoff;
   let clientElapsedMs = 0;
   let clockOwner = "Designer";
   if (current?.requestedAt) {
     const started = Date.parse(start);
-    const requested = workflowStageElapsedMs(state, start, Date.parse(current.requestedAt));
+    const elapsedAt = (time: number) => calendar
+      ? countedTime(calendar, started, time, pauseWindows(state, started, Math.min(time, at)))
+      : time - started - workflowPausedMs(state, Math.min(time, at), started);
+    const requested = elapsedAt(Date.parse(current.requestedAt));
     const choices: Array<{ at: string; data?: Record<string, unknown> }> = state.history.filter(event =>
       event.action === "client_kickoff_schedule" && Date.parse(event.at) <= at);
     if (!choices.length && current.scheduledAt) choices.push({ at: current.requestedAt, data: { scheduledAt: current.scheduledAt } });
@@ -118,11 +125,11 @@ function clientKickoffAttribution(state: DesignWorkflowState, start: string, at:
       const selected = choice.data?.scheduledAt ?? (index === choices.length - 1 ? current.scheduledAt : undefined);
       if (typeof selected !== "string") return;
       const selectedAt = Date.parse(selected);
-      const selectedElapsed = selectedAt - started - workflowPausedMs(state, Math.min(selectedAt, at), started);
+      const selectedElapsed = elapsedAt(selectedAt);
       if (selectedElapsed <= allowance) return;
-      const segmentStart = Math.max(allowance, requested, workflowStageElapsedMs(state, start, Date.parse(choice.at)));
+      const segmentStart = Math.max(allowance, requested, elapsedAt(Date.parse(choice.at)));
       const next = choices[index + 1];
-      const segmentEnd = next ? workflowStageElapsedMs(state, start, Date.parse(next.at)) : elapsed;
+      const segmentEnd = next ? elapsedAt(Date.parse(next.at)) : elapsed;
       clientElapsedMs += Math.max(0, segmentEnd - segmentStart);
       if (!next && elapsed > segmentStart) clockOwner = "Client";
     });
@@ -145,6 +152,8 @@ interface TimingInputs {
   notApplicable: boolean;
   designTiming?: DesignerAssignmentDesignTiming;
   appointment?: KeyCollectionAppointmentView | null;
+  sequentialDesigner?: boolean;
+  designerTimezone?: string;
   manager: boolean;
 }
 
@@ -153,7 +162,7 @@ export function projectWorkflowStageTiming(input: TimingInputs): {
   reminder: { offset: number; dueAt: string; label: string } | null;
 } {
   const { state, type, now, startsAt, completedAt, legacyCompleted, notApplicable, appointment } = input;
-  const { bands, calendar, tentative, unavailableReason } = stageClock(type, input.designTiming, input.historicalAllowance);
+  const { bands, calendar: legacyCalendar, tentative, unavailableReason } = stageClock(type, input.designTiming, input.historicalAllowance);
   const at = completedAt ? Date.parse(completedAt) : now;
   const timing: WorkflowStageTiming = {
     state: completedAt ? (notApplicable ? "not_applicable" : "completed") : startsAt ? "not_applicable" : "waiting",
@@ -162,13 +171,35 @@ export function projectWorkflowStageTiming(input: TimingInputs): {
     ...(tentative ? { tentative } : {}), ...(unavailableReason ? { unavailableReason } : {})
   };
 
-  if (type === "key_collection" && appointment) {
+  if (input.sequentialDesigner && !completedAt && !startsAt) {
+    // An unavailable future allowance must not replace the waiting state.
+    delete timing.unavailableReason;
+    return { timing, reminder: null };
+  }
+  // Stop at completion using the same counted time. Keep legacy allowances and other roles independent.
+  const useDesignerCalendar = input.sequentialDesigner && !input.historicalAllowance && !legacyCompleted;
+  const calendar = useDesignerCalendar
+    ? designerWeekendCalendar(input.designTiming?.timezone ?? input.designerTimezone ?? "")
+    : legacyCalendar;
+  if (useDesignerCalendar && !calendar) {
+    return { timing: { ...timing, unavailableReason: "The project time zone is unavailable." }, reminder: null };
+  }
+  const activeSitePause = !completedAt && workflowIsPaused(state);
+  if (input.sequentialDesigner && type === "existing_furniture_dimensions" && startsAt) {
+    const start = Date.parse(startsAt);
+    const elapsed = calendar ? countedTime(calendar, start, at, pauseWindows(state, start, at)) : workflowStageElapsedMs(state, startsAt, at);
+    const period = completedAt ? null : calendar?.periodAt(at);
+    return { timing: { ...timing, state: completedAt ? timing.state : activeSitePause || period?.working === false ? "paused" : "running",
+      ...(period && !activeSitePause ? { nextTransitionAt: new Date(period.endsAt).toISOString() } : {}),
+      designerElapsedMs: elapsed, clockOwner: "Designer" }, reminder: null };
+  }
+  if (!input.sequentialDesigner && type === "key_collection" && appointment) {
     return { timing: { ...timing, state: completedAt ? "completed" : "running", startsAt: appointment.confirmedAt,
       originalTargetAt: appointment.originalDeadlineAt, targetAt: appointment.deadlineAt,
       remainingMs: completedAt ? 0 : Math.max(0, Date.parse(appointment.deadlineAt) - now),
       band: at <= Date.parse(appointment.deadlineAt) ? "On track" : "Overdue", clockOwner: "Client · Designer" }, reminder: null };
   }
-  if (type === "key_collection" && state.stages.key_collection?.appointment) {
+  if (!input.sequentialDesigner && type === "key_collection" && state.stages.key_collection?.appointment) {
     return { timing: { ...timing, state: completedAt ? "completed" : "not_applicable", slaAllowanceMs: null,
       unavailableReason: "The saved key collection appointment needs review." }, reminder: null };
   }
@@ -181,17 +212,16 @@ export function projectWorkflowStageTiming(input: TimingInputs): {
   const start = Date.parse(startsAt);
   const pauses = pauseWindows(state, start, at);
   const elapsed = calendar
-    ? calendar.elapsed(start, at) - pauses.reduce((total, pause) => total + calendar.elapsed(pause.start, pause.end), 0)
+    ? countedTime(calendar, start, at, pauses)
     : Math.max(0, at - start - pauses.reduce((total, pause) => total + pause.end - pause.start, 0));
   const wallAt = (offset: number, effective = pauses) => new Date(calendar
     ? workdayOffsetAt(calendar, start, offset, effective)
     : calendarOffsetAt(start, offset, effective)).toISOString();
 
   const allowance = bands[0];
-  const activeSitePause = !completedAt && workflowIsPaused(state);
-  const period = !completedAt && calendar && elapsed < allowance ? calendar.periodAt(at) : null;
+  const period = !completedAt && calendar && (useDesignerCalendar || elapsed < allowance) ? calendar.periodAt(at) : null;
   const legacyOffset = legacyCompleted && type !== "internal_kickoff" ? INTERNAL_KICKOFF_DAYS * DAY : 0;
-  const attribution = type === "client_kickoff" ? clientKickoffAttribution(state, startsAt, at, elapsed, allowance) : {
+  const attribution = type === "client_kickoff" ? clientKickoffAttribution(state, startsAt, at, elapsed, allowance, calendar ?? undefined) : {
     clockOwner: type === "key_collection" ? "Client · Designer" : "Designer", clientElapsedMs: 0
   };
   const activeTiming: WorkflowStageTiming = {

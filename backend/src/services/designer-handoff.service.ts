@@ -19,9 +19,42 @@ const SOURCE_ISSUE = "The approved estimate or Designer assignment needs review 
 const validTime = (value: string | null | undefined) => Boolean(value && Number.isFinite(Date.parse(value)));
 
 interface InitialEstimateApprovalSource {
+  assignment?: { designerId: string; assignedAt: string | null };
   status: "approved" | "awaiting_approval" | "source_issue";
   approval: InitialApproval | null;
   context: Awaited<ReturnType<AppRepository["findProjectEstimationContext"]>>;
+}
+
+/** A proposal alone does not assign a Designer. A direct assignment needs no separate acceptance. */
+export async function readKickoffTiming(repository: AppRepository, project: ProjectRecord,
+  initial: InitialEstimateApprovalSource, handoff: DesignerHandoffSource, now: Date) {
+  const waiting = (waitingReason: string) => ({ startsAt: null, waitingReason });
+  if (initial.status === "source_issue") return waiting("The estimate approval needs review.");
+  if (!initial.approval) return waiting("Waiting for estimate approval.");
+  const approvedAt = Date.parse(initial.approval.approvedAt ?? "");
+  if (!Number.isFinite(approvedAt) || approvedAt > now.getTime()) return waiting("The estimate approval time needs review.");
+  const designerId = handoff.designer?.id;
+  if (!designerId) return waiting(handoff.issue ? "The Designer assignment needs review." : "Waiting for Designer assignment.");
+  if (initial.assignment && initial.assignment.designerId !== designerId) return waiting("The Designer assignment needs review.");
+
+  // The estimate stores only the latest assignment. Earlier assignments in the same
+  // uninterrupted chain keep the original clock running when the Designer changes.
+  let assignedAt = Date.parse(initial.assignment?.assignedAt ?? handoff.evidence.acceptedRequest?.acceptedAt ?? "");
+  if (assignedAt > now.getTime()) return waiting("The Designer assignment time needs review.");
+  if (assignedAt <= approvedAt) return { startsAt: new Date(approvedAt).toISOString() };
+  const events = (await repository.listAuditEvents({ entityType: "estimate", entityId: initial.approval.estimateId, sort: "desc" }))
+    .filter(event => event.action === "design_plan_designer_assigned" && event.newValues.projectId === project.id);
+  let expectedDesigner = designerId;
+  for (const [index, event] of events.entries()) {
+    const time = Date.parse(event.occurredAt);
+    if (event.newValues.designerId !== expectedDesigner || !Number.isFinite(time) ||
+        time > now.getTime() || (index === 0 && Number.isFinite(assignedAt) && time !== assignedAt)) break;
+    assignedAt = time;
+    if (typeof event.oldValues.designerId !== "string") break;
+    expectedDesigner = event.oldValues.designerId;
+  }
+  if (!Number.isFinite(assignedAt) || assignedAt > now.getTime()) return waiting("The Designer assignment time needs review.");
+  return { startsAt: new Date(Math.max(approvedAt, assignedAt)).toISOString() };
 }
 
 /** Uses immutable initial approval evidence, independent of Designer assignment and later quotation approval. */
@@ -69,7 +102,9 @@ export async function readInitialEstimateApproval(repository: AppRepository, pro
     const approval = { estimateId: estimate.id, estimateVersion: reference.estimateVersion,
       reviewRoundId: legacyWithoutRound ? null : rounds[0]!.id,
       approvedAt: legacyWithoutRound ? validTime(estimate.clientDecisionAt) ? estimate.clientDecisionAt : null : rounds[0]!.decidedAt! };
-    return { status: "approved", approval, context };
+    return { status: "approved", approval, context,
+      ...(estimate.projectId === project.id && estimate.designPlanDesignerId
+        ? { assignment: { designerId: estimate.designPlanDesignerId, assignedAt: estimate.designPlanAssignedAt ?? null } } : {}) };
   } catch (error) {
     if (!(error instanceof RepositoryConflictError)) throw error;
     return { status: "source_issue", approval: null, context: null };

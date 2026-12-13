@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useServerAdjustedClock } from "../workflow/keyCollectionClock";
 import type { DesignWorkflowView } from "../workflow/projectWorkflowApi";
 
@@ -12,27 +11,22 @@ function formatRemaining(ms: number) {
   return days ? `${days}d ${clock}` : clock;
 }
 
-export function DesignerAssignmentCountdown({ timing, receivedAt, signedOff, refresh }: {
+export function DesignerAssignmentCountdown({ timing, receivedAt, signedOff }: {
   timing: DesignCountdown;
   receivedAt?: number;
   signedOff: boolean;
-  refresh: () => unknown;
 }) {
   const complete = signedOff || timing?.status === "complete";
   const active = !complete && (timing?.status === "running" || timing?.status === "paused");
   const now = useServerAdjustedClock(active ? timing.serverNow : undefined, receivedAt);
   const transition = Date.parse(active ? timing.nextTransitionAt ?? "" : "");
   const crossed = Number.isFinite(now) && Number.isFinite(transition) && now >= transition;
-  const transitioning = active && crossed;
-  useEffect(() => {
-    if (transitioning) void refresh();
-  }, [transitioning, transition, refresh]);
-
   const elapsed = timing?.status === "running" && Number.isFinite(now)
     ? Math.max(0, (crossed ? transition : now) - Date.parse(timing.serverNow)) : 0;
   const remaining = timing ? Math.max(0, timing.remainingMs - elapsed) : null;
   const overdue = timing?.status === "overdue" || active && remaining === 0;
-  const paused = timing?.status === "paused" || transitioning;
+  const pauseLabel = crossed && timing?.status === "paused" ? "Updating timing"
+    : timing?.status === "paused" || crossed ? "Paused for weekend" : null;
 
   return <dl className="designer-plan-workday-timing" aria-label="Overall design timing">
     <div>
@@ -45,7 +39,7 @@ export function DesignerAssignmentCountdown({ timing, receivedAt, signedOff, ref
       <dt>Design time remaining</dt>
       <dd data-overdue={!complete && overdue || undefined}>
         {complete ? "Design complete" : overdue ? "Overdue" : active && remaining != null && Number.isFinite(remaining)
-          ? <><span role="timer" aria-live="off">{formatRemaining(remaining)}</span>{paused ? <span className="designer-plan-workday-timing__detail"> · Paused for weekend</span> : null}</>
+          ? <><span role="timer" aria-label="Overall Design time remaining" aria-live="off">{formatRemaining(remaining)}</span>{pauseLabel ? <span className="designer-plan-workday-timing__detail"> · {pauseLabel}</span> : null}</>
           : "Unavailable"}
       </dd>
     </div>
