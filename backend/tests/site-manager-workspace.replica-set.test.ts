@@ -199,7 +199,7 @@ describe("Site Manager project summary and report lineage", () => {
     const blocked = await command(vendor, "report", { status: "blocked", progress: 10, note: "Cannot enter room", reason: "Room locked", nextAction: "Site Manager to provide access" });
     expect(blocked.latestVendorReport).toMatchObject({ note: "Cannot enter room", reason: "Room locked", nextAction: "Site Manager to provide access", progress: 10, status: "blocked" });
     await command(site, "hold", { reason: "Client access pause", reviewDate: "2026-10-11" });
-    expect((await service.detail(site, firstId)).latestVendorReport).toEqual(blocked.latestVendorReport);
+    expect((await service.detail(site, firstId)).latestVendorReport).toEqual({ ...blocked.latestVendorReport, allowedActions: ["approve_report", "query_report"] });
     await mongoose.connection.transaction(session => invalidateExecutionVerificationForClientChanges(firstId, admin.id, "Rework required", session, clock));
     const reworked = await service.detail(site, firstId);
     expect(reworked).toMatchObject({ executionRound: 2, status: "changes_requested", latestVendorReport: null });

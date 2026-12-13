@@ -74,5 +74,7 @@ function Session({ children, enabled, token, role }: { children: ReactNode; enab
 }
 export function executionNotificationPath(item: ExecutionNotificationDto, role: string | undefined) {
   const base = role === "vendor" ? "/vendor" : `/projects/${encodeURIComponent(item.projectId)}/execution`;
+  const target = item.reportTargets?.length === 1 ? item.reportTargets[0] : undefined;
+  if (target) return `${base}?assignment=${encodeURIComponent(target.assignmentId)}&report=${encodeURIComponent(target.reportId)}`;
   return item.assignmentIds.length === 1 ? `${base}?assignment=${encodeURIComponent(item.assignmentIds[0])}` : base;
 }

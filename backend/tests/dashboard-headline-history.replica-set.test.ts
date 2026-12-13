@@ -15,6 +15,7 @@ describe("Mongo headline observations", () => {
     const projects = structuredClone(demoSeedData.projects.slice(0, 2));
     projects[0]!.status = "active"; projects[0]!.plannedEndAt = "2026-12-10T00:00:00.000Z";
     projects[1]!.status = "on_hold"; projects[1]!.plannedEndAt = "2026-12-12T00:00:00.000Z";
+    for (const project of projects) project.plannedEndProvenance = { source: "manual", date: project.plannedEndAt!, recordedAt: "2026-11-01T00:00:00.000Z", recordedById: "test-designer" };
     await ProjectModel.insertMany(projects.map(p => ({ ...p, _id: p.id, clientMobile: "9000000000" })));
     await Promise.all(Array.from({ length: 6 }, () => collectMongoHeadlineObservation(at)));
     let rows = await listMongoHeadlineObservations("2026-12-01T00:00:00.000Z", at);
@@ -22,8 +23,9 @@ describe("Mongo headline observations", () => {
     const initialOverview = await mongoSuperAdminDashboardOverview({ observedAt: at, startAt: "2026-12-05T00:00:00.000Z", endAt: at, periodDays: 7 });
     for (const key of ["total", "completed", "active", "onHold", "liveOverdue"] as const) expect(rows[0]!.counts[key]).toBe(initialOverview.projects[key]);
     projects[0]!.status = "completed"; projects[1]!.plannedEndAt = "2026-12-01T00:00:00.000Z";
+    projects[1]!.plannedEndProvenance!.date = projects[1]!.plannedEndAt;
     await ProjectModel.updateOne({ _id: projects[0]!.id }, { $set: { status: "completed" } });
-    await ProjectModel.updateOne({ _id: projects[1]!.id }, { $set: { plannedEndAt: new Date(projects[1]!.plannedEndAt) } });
+    await ProjectModel.updateOne({ _id: projects[1]!.id }, { $set: { plannedEndAt: new Date(projects[1]!.plannedEndAt), plannedEndProvenance: projects[1]!.plannedEndProvenance } });
     const later = "2026-12-11T14:15:00.000Z";
     await collectMongoHeadlineObservation(later);
     rows = await listMongoHeadlineObservations("2026-12-01T00:00:00.000Z", later);

@@ -23,7 +23,7 @@ export function headlineSegments(points: HeadlineHistoryPoint[], metric: Headlin
 }
 
 export function headlineChange(history: DashboardHeadlineHistory | undefined, metric: HeadlineMetric, enabled: boolean): string | null {
-  if (!enabled || !history || history.definitionVersion !== 1 || !history.current.length || history.current.length !== history.previous.length) return null;
+  if (!enabled || !history || history.definitionVersion !== 2 || !history.current.length || history.current.length !== history.previous.length) return null;
   const { current, previous, window } = history;
   if (current.length !== window.current.days || previous.length !== window.previous.days) return null;
   const currentStart = Date.parse(window.current.startAt), previousStart = Date.parse(window.previous.startAt);
@@ -40,7 +40,7 @@ export function headlineChange(history: DashboardHeadlineHistory | undefined, me
 }
 
 export function DashboardHeadlineSparkline({ history, metric, label }: { history?: DashboardHeadlineHistory; metric: HeadlineMetric; label: string }) {
-  const points = history?.definitionVersion === 1 ? history.current : [];
+  const points = history?.definitionVersion === 2 ? history.current : [];
   const segments = headlineSegments(points, metric);
   const unavailable = points.some((point) => point.source === "observation" || point.reason === "source_unavailable");
   const count = segments.reduce((sum, segment) => sum + segment.length, 0);
@@ -55,7 +55,7 @@ export function DashboardHeadlineSparkline({ history, metric, label }: { history
 }
 
 export function DashboardHeadlineHistoryDetails({ history, metric, label }: { history?: DashboardHeadlineHistory; metric: HeadlineMetric; label: string }) {
-  const points = history?.definitionVersion === 1 ? history.current : [];
+  const points = history?.definitionVersion === 2 ? history.current : [];
   return <details className="dashboard-headline-history"><summary tabIndex={0} aria-label={`${label} history`}>History</summary>
     <div className="dashboard-headline-history__content">
       <p>Latest saved observation per UTC day. Gaps are not estimated. Live counts may be newer.</p>

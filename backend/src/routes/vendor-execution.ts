@@ -1,7 +1,7 @@
 import { vendorOrderAccessCommandSchema } from "./procurement-vendor-access.js";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { z } from "zod";
-import { executionDetailQuerySchema, vendorProjectsQuerySchema, vendorProjectWorkQuerySchema, executionCommandSchema, executionPortfolioQuerySchema, executionQuerySchema, vendorExecutionQuerySchema } from "../domain/vendor-execution.js";
+import { executionReportQuerySchema, executionDetailQuerySchema, vendorProjectsQuerySchema, vendorProjectWorkQuerySchema, executionCommandSchema, executionPortfolioQuerySchema, executionQuerySchema, vendorExecutionQuerySchema } from "../domain/vendor-execution.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireOperation } from "../middleware/authorization.js";
 import { validateBody, validateQuery } from "../middleware/validate.js";
@@ -40,6 +40,9 @@ export function createVendorExecutionRouter(auth: AuthService, service: ReturnTy
   });
   router.get("/execution/work/:assignmentId", protect, requireOperation("GET /execution/work/:assignmentId"), validateQuery(executionDetailQuerySchema), async (req,res,next) => {
     try { json(res, await service.detail(req.authenticatedUser!, String(req.params.assignmentId), res.locals.validatedQuery.projectId)); } catch(e) { next(e); }
+  });
+  router.get("/execution/work/:assignmentId/reports", protect, requireOperation("GET /execution/work/:assignmentId/reports"), validateQuery(executionReportQuerySchema), async (req,res,next) => {
+    try { json(res, await service.reports(req.authenticatedUser!, String(req.params.assignmentId), res.locals.validatedQuery)); } catch(e) { next(e); }
   });
   router.get("/execution/work/:assignmentId/history", protect, requireOperation("GET /execution/work/:assignmentId/history"), validateQuery(executionQuerySchema), async (req,res,next) => {
     try { json(res, await service.history(req.authenticatedUser!, String(req.params.assignmentId), res.locals.validatedQuery)); } catch(e) { next(e); }

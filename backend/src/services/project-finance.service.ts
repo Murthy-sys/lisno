@@ -1,3 +1,4 @@
+import { operationalProjectDeadline } from "../domain/project-deadlines.js";
 import { classifyIssuedLines } from "./pmc-client-payments/source.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -124,7 +125,7 @@ export interface ProjectFinanceBucketDto {
   currentProfitPaise: number;
   currentMarginBps: number | null;
   overBudget: boolean;
-  deadlineAt: string;
+  deadlineAt: string | null;
   overdueDays: number;
   deadlineStatus: ProjectDeadlineStatus;
   overdueTaskCount: number;
@@ -322,7 +323,7 @@ export async function readProjectFinancePortfolioReport(
       )
       .sort(compareFinanceSources);
     const projects = await ProjectModel.find({ _id: { $in: approvedProjectIds } })
-      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, actualEndAt: 1 })
+      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
       .session(session)
       .lean();
     const projectsById = new Map(
@@ -374,7 +375,7 @@ export async function readProjectFinanceDashboardProjects(
       ))
       .sort(compareFinanceSources);
     const projects = await ProjectModel.find({ _id: { $in: boundedProjectIds } })
-      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, actualEndAt: 1 })
+      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
       .session(session)
       .lean();
     const projectsById = new Map(
@@ -561,7 +562,7 @@ export function createProjectFinanceService(input: {
             status: 1,
             clientId: 1,
             clientName: 1,
-            plannedEndAt: 1,
+            plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1,
             actualEndAt: 1
           })
           .session(session)
@@ -662,7 +663,7 @@ export function createProjectFinanceService(input: {
         const estimate = canonicalApprovedEstimate(estimates);
         const bucket = financeBucketForRead(estimate, materialized);
         const project = await ProjectModel.findById(projectId)
-          .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, actualEndAt: 1 })
+          .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
           .session(session)
           .lean();
         const enrichments = await loadFinanceEnrichments(
@@ -749,7 +750,7 @@ export function createProjectFinanceService(input: {
                 _id: 1,
                 name: 1,
                 status: 1,
-                plannedEndAt: 1,
+                plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1,
                 actualEndAt: 1
               })
               .session(session)
@@ -1202,7 +1203,7 @@ async function replayCommittedEntry(
       .session(session)
       .lean();
     const project = await ProjectModel.findById(projectId)
-      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, actualEndAt: 1 })
+      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
       .session(session)
       .lean();
     const enrichments = await loadFinanceEnrichments(
@@ -2037,7 +2038,7 @@ export async function projectFinanceBucketDtoForTransaction(
   session: ClientSession
 ): Promise<ProjectFinanceBucketDto> {
   const project = await ProjectModel.findById(projectId)
-    .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, actualEndAt: 1 })
+    .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
     .session(session)
     .lean();
   if (!project || String(bucket.projectId) !== projectId) notFound();
@@ -2173,12 +2174,13 @@ async function loadFinanceEnrichments(
 }
 
 function projectDeadline(project: Row, observedAt: Date): {
-  deadlineAt: string;
+  deadlineAt: string | null;
   overdueDays: number;
   deadlineStatus: ProjectDeadlineStatus;
 } {
-  const deadlineAt = new Date(project.plannedEndAt);
-  if (!isValidDate(deadlineAt)) financeStateCorrupt();
+  const resolvedDeadline = operationalProjectDeadline(project);
+  if (!resolvedDeadline) return { deadlineAt: null, overdueDays: 0, deadlineStatus: "unavailable" };
+  const deadlineAt = new Date(resolvedDeadline);
   const isCompleted = project.status === "completed";
   const actualEndAt = project.actualEndAt == null
     ? null

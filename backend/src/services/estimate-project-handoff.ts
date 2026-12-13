@@ -53,8 +53,6 @@ export async function resolveApprovalProject(
     const transaction = createMongoRepository(session);
     await transaction.coordinateAuthorizationMutation();
     const projectManagerDefault = await resolveProjectManagerDefault(transaction);
-    const plannedEndAt = new Date(occurredAt);
-    plannedEndAt.setUTCDate(plannedEndAt.getUTCDate() + 90);
     const projectId = `project-${randomUUID()}`;
     await ProjectModel.create([{
       _id: projectId,
@@ -76,7 +74,7 @@ export async function resolveApprovalProject(
       cityName: lead.cityName ?? null,
       cityKey: lead.cityKey ?? null,
       plannedStartAt: occurredAt,
-      plannedEndAt
+      plannedEndAt: null
     }], { session });
     await input.audit.appendInMongoTransaction({
       actorId: input.actorId,
@@ -84,7 +82,7 @@ export async function resolveApprovalProject(
       entityType: "project",
       entityId: projectId,
       occurredAt: occurredAt.toISOString(),
-      newValues: { status: "planning", assignedEstimatorId: estimate.ownerId,
+      newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimate.ownerId,
         programManagerId: projectManagerDefault.projectManagerId,
         projectManagerDefaultVersion: projectManagerDefault.version }
     }, session);

@@ -54,6 +54,7 @@ beforeEach(() => {
   bodies = [];
   getCalls = 0;
   server.use(
+    http.get("/api/v1/admin/working-calendar", () => HttpResponse.json({ data: { version: 0, timezone: "Asia/Kolkata", excludedWeekdays: [0, 6], holidays: [], updatedAt: null, updatedById: null } })),
     http.get("/api/v1/admin/workflow-timelines", () => {
       getCalls++;
       return HttpResponse.json({ data: stored });
@@ -70,7 +71,7 @@ beforeEach(() => {
 describe("Workflow timeline configuration", () => {
   it("renders all 56 supplied cells with only eight editable bases and accessible table scrolling", async () => {
     view();
-    expect(screen.getByRole("status")).toHaveTextContent("Loading timelines");
+    expect(screen.getByText("Loading timelines…")).toHaveAttribute("role", "status");
     await screen.findByRole("spinbutton", { name: inputName() });
     expect(tableValues("Design workdays")).toEqual([[15, 17, 18, 20, 21, 23, 24], [20, 22, 24, 26, 28, 30, 32], [25, 28, 30, 33, 35, 38, 40], [30, 33, 36, 39, 42, 45, 48]]);
     expect(tableValues("Execution workdays")).toEqual([[40, 44, 48, 52, 56, 60, 64], [50, 55, 60, 65, 70, 75, 80], [70, 77, 84, 91, 98, 105, 112], [80, 88, 96, 104, 112, 120, 128]]);

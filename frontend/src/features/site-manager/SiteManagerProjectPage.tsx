@@ -1,3 +1,4 @@
+import { ExecutionProjectDeadline } from "../execution/ExecutionProjectDeadline";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { PMCounterpartPanel } from "../project-manager/PMCounterpartPanel";
@@ -22,13 +23,13 @@ import { isSiteAccessError, SiteExecutionSummary, SitePagination, siteManagerRet
 import "../execution/execution.css";
 import "./site-manager.css";
 
-export function SiteManagerProjectPage({ projectId: suppliedProjectId, embedded = false, showProjectIdentity = !embedded, preserveProjectTabs = false }: { projectId?: string; embedded?: boolean; showProjectIdentity?: boolean; preserveProjectTabs?: boolean }) {
+export function SiteManagerProjectPage({ projectId: suppliedProjectId, embedded = false, showProjectIdentity = !embedded, preserveProjectTabs = false, showProjectDeadline = true }: { projectId?: string; embedded?: boolean; showProjectIdentity?: boolean; preserveProjectTabs?: boolean; showProjectDeadline?: boolean }) {
   const { projectId: routeProjectId } = useParams();
   const projectId = suppliedProjectId ?? routeProjectId;
-  return projectId ? <SelectedSiteProject key={projectId} projectId={projectId} embedded={embedded} showProjectIdentity={showProjectIdentity} preserveProjectTabs={preserveProjectTabs} /> : <PageState state="error" message="Choose a project to view its execution." />;
+  return projectId ? <SelectedSiteProject key={projectId} projectId={projectId} embedded={embedded} showProjectIdentity={showProjectIdentity} preserveProjectTabs={preserveProjectTabs} showProjectDeadline={showProjectDeadline} /> : <PageState state="error" message="Choose a project to view its execution." />;
 }
 
-function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserveProjectTabs }: { projectId: string; embedded: boolean; showProjectIdentity: boolean; preserveProjectTabs: boolean }) {
+function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserveProjectTabs, showProjectDeadline }: { projectId: string; embedded: boolean; showProjectIdentity: boolean; preserveProjectTabs: boolean; showProjectDeadline: boolean }) {
   const client = useQueryClient();
   const location = useLocation();
   const connection = useExecutionConnection();
@@ -58,7 +59,7 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
     const workIds = new Set((query.data ?? lastData)?.items.map(work => work.id) ?? []);
     const predicate = (cached: { queryKey: readonly unknown[]; state: { data: unknown } }) => {
       const key = cached.queryKey;
-      return (key[0] === "execution" && ((key[1] === "project" && key[2] === projectId) || (["detail", "history"].includes(String(key[1])) && (workIds.has(String(key[2])) || (cached.state.data as ExecutionWork | undefined)?.projectId === projectId)))) || (key[0] === "site-completion" && key[1] === projectId);
+      return (key[0] === "execution" && ((key[1] === "project" && key[2] === projectId) || (["detail", "history", "reports"].includes(String(key[1])) && (workIds.has(String(key[2])) || (cached.state.data as ExecutionWork | undefined)?.projectId === projectId)))) || (key[0] === "site-completion" && key[1] === projectId);
     };
     void client.cancelQueries({ predicate });
     client.removeQueries({ predicate });
@@ -82,6 +83,7 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
       <details className="ui-expansion-panel site-workspace__team" onToggle={event => setTeamOpen(event.currentTarget.open)}><summary className="ui-expansion-trigger">Project team</summary>{teamOpen ? <PMCounterpartPanel projectId={projectId} /> : null}</details>
       {query.isError && data ? <InlineMessage tone="warning">Refresh failed. Project information may be out of date. Retry before making a decision.</InlineMessage> : null}
       {data?.projectCounts ? <SiteExecutionSummary counts={data.projectCounts} compact /> : query.isPending ? <p role="status">Loading project statistics…</p> : query.isError ? null : <InlineMessage tone="warning">Project statistics are unavailable. Refresh this project.</InlineMessage>}
+      {project && showProjectDeadline ? <ExecutionProjectDeadline deadline={project.executionDeadline} /> : null}
       <ExecutionUnissuedPriorityDeadlines items={data?.unissuedPriorityDeadlines} />
       {query.isError && !data ? <PageState state="error" message={procurementError(query.error, "Project execution could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <section aria-labelledby="site-project-vendor-work" className="site-workspace__work">
         <h2 id="site-project-vendor-work" className="sr-only">Project vendor work</h2>
@@ -95,7 +97,7 @@ function SelectedSiteProject({ projectId, embedded, showProjectIdentity, preserv
           <SitePagination offset={rows.offset} count={rows.items.length} total={rows.total} busy={query.isFetching} onChange={offset => filter("offset", String(offset))} />
         </> : null}
       </section>}
-      {selected && project ? <ExecutionDetailPanel key={selected} assignmentId={selected} vendor={false} compact managerMonitoring onDirty={setDetailDirty} onBusy={setDetailBusy} initialAction={initialAction} expectedProjectId={projectId} onClose={() => { allowedClose.current = true; setDetailDirty(false); filter("assignment", ""); setInitialAction(undefined); }} /> : null}
+      {selected && project ? <ExecutionDetailPanel key={selected} assignmentId={selected} vendor={false} compact managerMonitoring onDirty={setDetailDirty} onBusy={setDetailBusy} initialAction={initialAction} expectedProjectId={projectId} contextUnavailable={query.isError} onClose={() => { allowedClose.current = true; setDetailDirty(false); filter("assignment", ""); setInitialAction(undefined); }} /> : null}
     </>}
   </div>;
 }
@@ -120,6 +122,7 @@ function WorkRow({ work, onOpen, disabled }: { work: ExecutionWork; onOpen: () =
     <div className="site-workspace__report">
       {report ? <><time className="site-workspace__muted" dateTime={report.reportedAt}>Last update {executionTime(report.reportedAt, work.timezone)}</time><p>{holdReason === report.note ? <><strong>Hold reason:</strong> </> : null}{report.note}</p></> : <p className="site-workspace__muted">No vendor update for the current round.</p>}
       {holdReason && holdReason !== report?.note ? <p><strong>Hold reason:</strong> {holdReason}</p> : null}
+      {work.reportReviewCounts && work.reportReviewCounts.queried + work.reportReviewCounts.replyPending + work.reportReviewCounts.pending > 0 ? <small>{work.reportReviewCounts.pending} pending review · {work.reportReviewCounts.queried} queries · {work.reportReviewCounts.replyPending} replies awaiting review</small> : null}
       {missingUpdate ? <small className="site-workspace__attention">Vendor update missing</small> : null}
       <small>{photos} {photos === 1 ? "photo" : "photos"}{work.hold ? ` · Hold review ${executionDate(work.hold.reviewDate)}` : ""}</small>
     </div>

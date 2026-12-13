@@ -67,6 +67,7 @@ function project(id: string, name: string, plannedEndAt: string) {
     location: "Pune",
     plannedStartAt: new Date("2026-08-01T00:00:00.000Z"),
     plannedEndAt: new Date(plannedEndAt),
+    plannedEndProvenance: { source: "manual", date: plannedEndAt, recordedAt: "2026-08-01T00:00:00.000Z", recordedById: "dashboard-test-creator" },
     actualStartAt: new Date("2026-08-01T00:00:00.000Z"),
     actualEndAt: null,
     createdAt: new Date("2026-08-01T00:00:00.000Z"),
@@ -92,6 +93,7 @@ function memoryProject(id: string, name: string, plannedEndAt: string) {
     location: "Pune",
     plannedStartAt: "2026-08-01T00:00:00.000Z",
     plannedEndAt,
+    plannedEndProvenance: { source: "manual" as const, date: plannedEndAt, recordedAt: "2026-08-01T00:00:00.000Z", recordedById: "dashboard-test-creator" },
     actualStartAt: "2026-08-01T00:00:00.000Z",
     actualEndAt: null,
     createdAt: "2026-08-01T00:00:00.000Z",
@@ -1294,7 +1296,7 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
           clientAddress: "Pune", initiatingDesignerId: null, assignedEstimatorId: null,
           assignedDesignerIds: [], managerId: null, status: "active" as const,
           location: "Pune", plannedStartAt: "2026-08-01T00:00:00.000Z",
-          plannedEndAt: "2026-09-30T00:00:00.000Z", actualStartAt: null,
+          plannedEndAt: "2026-09-30T00:00:00.000Z", plannedEndProvenance: { source: "manual" as const, date: "2026-09-30T00:00:00.000Z", recordedAt: "2026-08-01T00:00:00.000Z", recordedById: "dashboard-test-creator" }, actualStartAt: null,
           actualEndAt: null, createdAt: "2026-08-01T00:00:00.000Z",
           updatedAt: "2026-08-01T00:00:00.000Z"
         },
@@ -1305,7 +1307,7 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
           clientAddress: "Pune", initiatingDesignerId: null, assignedEstimatorId: null,
           assignedDesignerIds: [], managerId: null, status: "active" as const,
           location: "Pune", plannedStartAt: "2026-08-01T00:00:00.000Z",
-          plannedEndAt: "2026-08-20T00:00:00.000Z", actualStartAt: null,
+          plannedEndAt: "2026-08-20T00:00:00.000Z", plannedEndProvenance: { source: "manual" as const, date: "2026-08-20T00:00:00.000Z", recordedAt: "2026-08-01T00:00:00.000Z", recordedById: "dashboard-test-creator" }, actualStartAt: null,
           actualEndAt: null, createdAt: "2026-08-01T00:00:00.000Z",
           updatedAt: "2026-08-01T00:00:00.000Z"
         }
@@ -1607,7 +1609,7 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
     });
     await ProjectModel.collection.updateOne(
       { _id: "project-z-risk" },
-      { $set: { name: "Z risk project", plannedEndAt: new Date("2026-08-20T00:00:00.000Z") } }
+      { $set: { name: "Z risk project", plannedEndAt: new Date("2026-08-20T00:00:00.000Z"), plannedEndProvenance: { source: "manual", date: "2026-08-20T00:00:00.000Z", recordedAt: "2026-08-01T00:00:00.000Z", recordedById: "dashboard-test-creator" } } }
     );
     await ProjectWorkflowTaskModel.create([
       {

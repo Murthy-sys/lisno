@@ -1,3 +1,5 @@
+import { readProjectExecutionTiming } from "../project-execution-timing-read.js";
+import { verifiedProjectCommitment } from "../../domain/project-deadlines.js";
 import { readProjectNumbers } from "../project-number-read.service.js";
 import { projectManagerProjectIds } from "../project-manager-assignment.service.js";
 import { requireExecutionActor } from "../vendor-execution-access.js";
@@ -27,9 +29,9 @@ function notificationRecipients(actor: PublicUser) {
 export function createProjectManagerWorkspace(deps: PMDependencies & { panels: Partial<Record<PMTab, Reader>> }) {
   const now = deps.now ?? (() => new Date());
   async function actorAccess(actor: PublicUser) { if (actor.role !== "site_manager" || !await UserModel.exists({ _id: actor.id, active: true, role: "site_manager" })) pmMissing(); }
-  async function snapshot(actor: PublicUser, projectId: string, includeNumber = false) { return pmTransaction(async session => { const project = await requirePMProject(actor, projectId, session); return { project, projectNumber: includeNumber ? (await readProjectNumbers([projectId], session)).get(projectId) ?? null : null, ...await readPMSources(actor, project, session, now()) }; }); }
-  async function projectSummary(actor: PublicUser, projectId: string, includeNumber = false): Promise<{ project: PMProject; alerts: PMAlert[]; source: Awaited<ReturnType<typeof snapshot>> }> {
-    const source = await snapshot(actor, projectId, includeNumber); const project = source.project;
+  async function snapshot(actor: PublicUser, projectId: string, detail = false) { return pmTransaction(async session => { const project = await requirePMProject(actor, projectId, session); const source = await readPMSources(actor, project, session, now()); const timing = await readProjectExecutionTiming(project, source.policy.timezone, session, now(), detail); return { project, timing, projectNumber: detail ? (await readProjectNumbers([projectId], session)).get(projectId) ?? null : null, ...source }; }); }
+  async function projectSummary(actor: PublicUser, projectId: string, detail = false): Promise<{ project: PMProject; alerts: PMAlert[]; source: Awaited<ReturnType<typeof snapshot>> }> {
+    const source = await snapshot(actor, projectId, detail); const project = source.project;
     const alerts: PMAlert[] = [];
     for (const work of source.work) for (const flag of work.flags) {
       if (["setup_required", "schedule_required", "source_unavailable"].includes(flag)) continue;
@@ -63,7 +65,10 @@ export function createProjectManagerWorkspace(deps: PMDependencies & { panels: P
     const health = pmHealth({ status: project.status, critical: alerts.some(a => a.severity === "critical"), warning: alerts.some(a => a.severity === "warning"), progress: healthIssues.length ? { ...progress, actual: null } : progress,
       started: source.work.some(w => w.progress > 0 || ["in_progress", "blocked", "awaiting_verification", "site_verified", "awaiting_client", "client_approved"].includes(w.status)), setup: !source.work.length || source.work.some(w => ["setup_required", "schedule_required"].some(flag => w.flags.includes(flag)) || ["assigned", "awaiting_schedule", "not_started"].includes(w.status)) });
     return { source, project: { id: projectId, name: String(project.name), projectNumber: source.projectNumber, clientName: String(project.clientName ?? ""), location: String(project.location ?? ""), status: project.status, health, progress,
-      plannedEndAt: project.plannedEndAt ? new Date(project.plannedEndAt).toISOString() : null, approvedNetPaise: source.source?.subtotalPaise ?? null, issues: [...new Set([...progress.issues, ...healthIssues])], activeAlerts: alerts.length }, alerts };
+      executionDeadline: source.timing.deadline,
+      ...(source.timing.preview ? { executionPreview: source.timing.preview } : {}),
+      ...(source.timing.durationEstimate ? { executionDurationEstimate: source.timing.durationEstimate } : {}),
+      plannedEndAt: verifiedProjectCommitment(project), approvedNetPaise: source.source?.subtotalPaise ?? null, issues: [...new Set([...progress.issues, ...healthIssues])], activeAlerts: alerts.length }, alerts };
   }
   async function portfolio(actor: PublicUser, query: Query = {}): Promise<PMPortfolio> {
     await actorAccess(actor); const q = pmPortfolioQuerySchema.parse(query);
@@ -139,7 +144,7 @@ export function createProjectManagerWorkspace(deps: PMDependencies & { panels: P
         ProjectManagerEventModel.find(filter).sort({occurredAt:-1,_id:1}).skip(offset).limit(limit).lean(),
         ProjectManagerEventModel.countDocuments(filter), ProjectManagerEventModel.countDocuments({...filter,readBy:{$ne:actor.id}})
       ]);
-      const items = rows.map(row=>({id:String(row._id),projectId:row.projectId,entityId:typeof row.result?.id === "string" ? row.result.id : row.entityId,family:row.family,action:row.action,description:row.family === "key_collection" ? row.reason ?? null : ["design_manager","design_head"].includes(actor.role)?row.reason??null:null,title:row.result?.title??row.action.replaceAll("_"," "),at:new Date(row.occurredAt).toISOString(),read:row.readBy.includes(actor.id)}));
+      const items = rows.map(row=>({id:String(row._id),projectId:row.projectId,entityId:row.notificationEntityId ?? (typeof row.result?.id === "string" ? row.result.id : row.entityId),family:row.family,action:row.action,description:row.family === "key_collection" ? row.reason ?? null : ["design_manager","design_head"].includes(actor.role)?row.reason??null:null,title:row.result?.title??row.action.replaceAll("_"," "),at:new Date(row.occurredAt).toISOString(),read:row.readBy.includes(actor.id)}));
       if (oversight) await requireExecutionActor(actor);
       return { items,total,unreadTotal };
     },

@@ -1,3 +1,6 @@
+import { verifiedProjectCommitment } from "../domain/project-deadlines.js";
+import { projectExecutionDeadline, reportReviewDto, reportActions } from "./execution-report-reviews.js";
+import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
 import { executionScheduleConstraints } from "../domain/execution-timing.js";
 import { executionPaymentReportingStarts } from "./execution-obligations.js";
 import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
@@ -56,7 +59,12 @@ export async function cacheLatestVendorReports(assignments: ExecutionRow[], stat
   const reports = identities.length ? await VendorExecutionEventModel.aggregate<ExecutionRow>([
     { $match: { action: "report", $or: identities } },
     { $sort: { occurredAt: -1, version: -1, _id: -1 } },
-    { $group: { _id: { assignmentId: "$assignmentId", projectId: "$projectId", vendorId: "$vendorId", executionRound: "$executionRound" }, report: { $first: "$$ROOT" } } }
+    { $group: { _id: { assignmentId: "$assignmentId", projectId: "$projectId", vendorId: "$vendorId", executionRound: "$executionRound" }, report: { $first: "$$ROOT" } } },
+    { $lookup: { from: "vendorExecutionReportReviews", localField: "report._id", foreignField: "reportId", pipeline: [{ $project: { state: 1, revision: 1 } }], as: "review" } },
+    { $set: { "report.review": { $arrayElemAt: ["$review", 0] } } }
+  ]).session(session) : [];
+  const reviewCounts = identities.length ? await VendorExecutionReportReviewModel.aggregate<ExecutionRow>([
+    { $match: { $or: identities } }, { $group: { _id: { assignmentId: "$assignmentId", executionRound: "$executionRound", state: "$state" }, count: { $sum: 1 } } }
   ]).session(session) : [];
   const reportByIdentity = new Map(reports.map(({ report }) => [
     JSON.stringify([report.assignmentId, report.projectId, report.vendorId, report.executionRound]), report as ExecutionRow
@@ -64,10 +72,13 @@ export async function cacheLatestVendorReports(assignments: ExecutionRow[], stat
   for (const assignment of pending) {
     const state = states.get(String(assignment._id)) ?? null;
     const event = reportByIdentity.get(JSON.stringify([String(assignment._id), assignment.projectId, assignment.vendorId, state?.executionRound ?? null]));
+    const counts = reviewCounts.filter(row => row._id.assignmentId === String(assignment._id) && row._id.executionRound === state?.executionRound);
+    const count = (status: string) => counts.find(row => row._id.state === status)?.count ?? 0;
+    cache.set(`report-counts:${String(assignment._id)}:${state?.executionRound ?? 0}`, Promise.resolve({ pending: count("pending"), queried: count("queried"), replyPending: count("reply_pending") }));
     const report: ExecutionVendorReport | null = event ? {
       eventId: String(event._id), executionRound: event.executionRound, reportedAt: iso(event.occurredAt)!,
       ...(event.updateType ? { updateType: event.updateType } : {}),
-      note: event.note, reason: event.reason ?? null, nextAction: event.nextAction ?? null, progress: event.progress, status: event.status
+      review: reportReviewDto(event.review ?? null), imageIds: event.imageIds ?? [], note: event.note, reason: event.reason ?? null, nextAction: event.nextAction ?? null, progress: event.progress, status: event.status
     } : null;
     cache.set(reportCacheKey(assignment, state), Promise.resolve(report));
   }
@@ -95,7 +106,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   if (includeProjectNumber) await cacheExecutionProjectNumbers([String(assignment.projectId)], session, cache);
   const projectNumber = includeProjectNumber ? await cache.get(`project-number:${assignment.projectId}`) as string | null : undefined;
   await cacheLatestVendorReports([assignment], new Map(state ? [[String(assignment._id), state]] : []), session, cache);
-  const latestVendorReport = await cache.get(reportCacheKey(assignment, state)) as ExecutionVendorReport | null;
+  let latestVendorReport = await cache.get(reportCacheKey(assignment, state)) as ExecutionVendorReport | null;
   const project = await executionCached(cache, `project:${assignment.projectId}`, async () => ProjectModel.findById(assignment.projectId).session(session).lean()) as ExecutionRow | null;
   const vendor = await executionCached(cache, `vendor:${assignment.vendorId}`, async () => AiEstimatorKnowledgeVendorModel.findById(assignment.vendorId).session(session).lean()) as ExecutionRow | null;
   const order = await executionCached(cache, `order:${assignment.orderId}:${assignment.projectId}:${assignment.vendorId}`, async () => ProjectPurchaseOrderModel.findOne({ _id: assignment.orderId, projectId: assignment.projectId, vendorId: assignment.vendorId }).session(session).lean()) as ExecutionRow | null;
@@ -154,7 +165,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   const priorityDeadline = await executionCached(cache, `priority-deadline:${JSON.stringify([assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey])}`,
     () => readExecutionPriorityDeadline(assignment.projectId, assignment.estimateId, assignment.sourceLineItemKey, at, session));
   const scheduleConstraints = executionScheduleConstraints({ timing: project?.executionTiming ?? null,
-    actualStartAt: iso(project?.actualStartAt), plannedEndAt: iso(project?.plannedEndAt), priority: priorityDeadline,
+    actualStartAt: iso(project?.actualStartAt), plannedEndAt: verifiedProjectCommitment(project), priority: priorityDeadline,
     sourceAvailable, sourceIdentity: { orderId: assignment.orderId, orderRevision: assignment.orderRevision,
       sourceLineItemKey: assignment.sourceLineItemKey, estimateId: assignment.estimateId, estimateVersion: assignment.estimateVersion,
       estimateReviewRoundId: assignment.estimateReviewRoundId, source }, policyVersion: policy.version, timezone: policy.timezone, now: at });
@@ -177,10 +188,19 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     }
     if (actor.role === "site_manager" && state.status === "awaiting_verification") allowedActions.push("verify", "request_changes");
   }
+  const reportReviewCounts = await cache.get(`report-counts:${String(assignment._id)}:${state?.executionRound ?? 0}`) as NonNullable<ExecutionWork["reportReviewCounts"]>;
+  if (editable && state) {
+    if (actor.role === "site_manager" && reportReviewCounts.pending + reportReviewCounts.replyPending > 0) allowedActions.push("approve_report", "query_report");
+    if (actor.role === "vendor" && reportReviewCounts.queried > 0) allowedActions.push("reply_report");
+  }
+  if (latestVendorReport) {
+    const projected = latestVendorReport.review ?? reportReviewDto(null);
+    latestVendorReport = { ...latestVendorReport, review: { ...projected, history: [] }, allowedActions: reportActions(projected, actor, editable) };
+  }
   let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule && state.proposedSchedule.status !== "revision_requested") || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
   if (!siteManager && nextOwner === "site_manager") nextOwner = "super_admin";
   return {
-    paymentReadiness,
+    paymentReadiness, reportReviewCounts, executionDeadline: projectExecutionDeadline(project, policy.timezone),
     ...(materialRequirements?.length ? { materialRequirements } : {}),
     id: String(assignment._id), projectId: assignment.projectId, projectName: project?.name ?? assignment.projectId, ...(includeProjectNumber ? { projectNumber } : {}), vendorId: assignment.vendorId, vendorName: vendor?.name ?? order?.vendorName ?? assignment.vendorId,
     orderId: assignment.orderId, orderNumber: revision?.orderNumber ?? order?.orderNumber ?? assignment.orderId, orderRevision: assignment.orderRevision, lineId: assignment.lineId, sourceLineItemKey: assignment.sourceLineItemKey,

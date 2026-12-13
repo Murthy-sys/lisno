@@ -6,6 +6,7 @@ const schema = new Schema({
   acknowledgementChecklist: { type: Schema.Types.Mixed, default: null, immutable: true },
   proposalRevision: { type: Number, default: null, immutable: true }, constraintsVersion: { type: String, default: null, immutable: true },
   updateType: { type: String, enum: ["started", "progress", "hold", "completed"], default: undefined, immutable: true },
+  reportId: { type: String, default: null, immutable: true }, reportRevision: { type: Number, default: null, immutable: true },
   actorId: { type: String, required: true, immutable: true }, action: { type: String, required: true, immutable: true }, occurredAt: { type: Date, required: true, immutable: true },
   localDate: { type: String, required: true, immutable: true }, timezone: { type: String, required: true, immutable: true }, executionRound: { type: Number, required: true, immutable: true },
   version: { type: Number, required: true, immutable: true }, idempotencyKey: { type: String, required: true, immutable: true }, requestDigest: { type: String, required: true, immutable: true },

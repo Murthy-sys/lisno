@@ -231,38 +231,38 @@ describe("execution commitment and reporting", () => {
   });
   it("journals valid zero progress, late reports, corrections and idempotent retries without impersonation", async () => {
     await schedule(); clock = new Date("2026-10-09T12:29:00Z");
-    await expect(command(vendor, "report", { status: "not_started", progress: 0, note: "No change" })).rejects.toMatchObject({ status: 400 });
+    await expect(command(vendor, "report", { status: "not_started", progress: 0, nextAction: "Install the remaining ceiling sections", note: "No change" })).rejects.toMatchObject({ status: 400 });
     const first = await command(vendor, "report", { status: "blocked", progress: 0, note: "Waiting for access", reason: "Site locked", nextAction: "Site Manager arranges access" });
     expect(first.daily.state).toBe("on_time"); expect(first.flags).toContain("blocked");
     const history = await service.history(site, id);
     expect(history.items.find(event => event.action === "report")).toMatchObject({ nextAction: "Site Manager arranges access", reason: "Site locked" });
     expect(history.items.find(event => event.action === "confirm_schedule")).toMatchObject({ startDate: "2026-10-09", finishDate: "2026-10-15" });
     clock = new Date("2026-10-10T12:31:00Z");
-    const fields: ExecutionCommand = { action: "report", expectedVersion: first.version, idempotencyKey: "report-repeat-key", status: "in_progress", progress: 40, note: "Framing completed" };
+    const fields: ExecutionCommand = { action: "report", expectedVersion: first.version, idempotencyKey: "report-repeat-key", status: "in_progress", progress: 40, nextAction: "Install the remaining ceiling sections", note: "Framing completed" };
     const updated = await service.command(vendor, id, fields);
     expect(updated.daily.state).toBe("late");
     expect((await service.command(vendor, id, fields)).version).toBe(updated.version);
     await expect(service.command(vendor, id, { ...fields, progress: 50 })).rejects.toMatchObject({ code: "EXECUTION_VERSION_CONFLICT" });
-    await expect(command(site, "report", { status: "in_progress", progress: 60, note: "Staff cannot report for vendor" })).rejects.toMatchObject({ status: 403 });
-    await expect(command(vendor, "report", { status: "in_progress", progress: 30, note: "Correction" })).rejects.toMatchObject({ status: 400 });
-    await command(vendor, "report", { status: "in_progress", progress: 30, note: "Corrected measurement", reason: "Frame area was overestimated" });
+    await expect(command(site, "report", { status: "in_progress", progress: 60, nextAction: "Install the remaining ceiling sections", note: "Staff cannot report for vendor" })).rejects.toMatchObject({ status: 403 });
+    await expect(command(vendor, "report", { status: "in_progress", progress: 30, nextAction: "Install the remaining ceiling sections", note: "Correction" })).rejects.toMatchObject({ status: 400 });
+    await command(vendor, "report", { status: "in_progress", progress: 30, nextAction: "Install the remaining ceiling sections", note: "Corrected measurement", reason: "Frame area was overestimated" });
     expect(await VendorExecutionEventModel.countDocuments({ assignmentId: id, action: "report" })).toBe(3);
     expect((await service.history(vendor, id, { limit: 2 })).total).toBe(7);
   });
   it("serializes concurrent reports and enforces project completion fences", async () => {
     const work = await schedule();
-    const results = await Promise.allSettled(["a", "b"].map(key => service.command(vendor, id, { action: "report", expectedVersion: work.version, idempotencyKey: `race-report-${key}`, status: "in_progress", progress: 10, note: "Started" })));
+    const results = await Promise.allSettled(["a", "b"].map(key => service.command(vendor, id, { action: "report", expectedVersion: work.version, idempotencyKey: `race-report-${key}`, status: "in_progress", progress: 10, nextAction: "Install the remaining ceiling sections", note: "Started" })));
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect(await VendorExecutionEventModel.countDocuments({ action: "report" })).toBe(1);
     await SiteCompletionStateModel.collection.insertOne({ _id: "project-a", projectId: "project-a", status: "pending_client", progress: 100, version: 1, currentRound: 1 } as any);
-    await expect(command(vendor, "report", { status: "in_progress", progress: 20, note: "Late update" })).rejects.toMatchObject({ code: "SITE_COMPLETION_IN_REVIEW" });
+    await expect(command(vendor, "report", { status: "in_progress", progress: 20, nextAction: "Install the remaining ceiling sections", note: "Late update" })).rejects.toMatchObject({ code: "SITE_COMPLETION_IN_REVIEW" });
   });
   it("records holds and resumes without accepting vendor reporting while held", async () => {
     await schedule();
     const held = await command(manager, "hold", { reason: "Client requested site pause", reviewDate: "2026-10-11" });
     expect(held.hold?.reason).toBe("Client requested site pause");
     expect((await service.history(site, id)).items.find(event => event.action === "hold")?.reviewDate).toBe("2026-10-11");
-    await expect(command(vendor, "report", { progress: 10, status: "in_progress", note: "Unauthorized reporting" })).rejects.toMatchObject({ status: 403 });
+    await expect(command(vendor, "report", { progress: 10, status: "in_progress", nextAction: "Install the remaining ceiling sections", note: "Unauthorized reporting" })).rejects.toMatchObject({ status: 403 });
     clock = new Date("2026-10-12T09:00:00Z");
     expect((await service.detail(site, id)).flags).toContain("hold_review_due");
     const resumed = await command(site, "resume", { reason: "Access restored" });
@@ -274,15 +274,15 @@ describe("simplified vendor updates", () => {
 
   it("starts at zero without fabricating progress and cannot reset or impersonate work", async () => {
     await schedule();
-    await command(vendor, "report", { status: "not_started", progress: 0, note: "Waiting for site access", reason: "Access opens tomorrow" });
-    const fields = { updateType: "started" as const, status: "in_progress" as const, progress: 0, note: "Started working." };
+    await command(vendor, "report", { status: "not_started", progress: 0, nextAction: "Install the remaining ceiling sections", note: "Waiting for site access", reason: "Access opens tomorrow" });
+    const fields = { updateType: "started" as const, status: "in_progress" as const, progress: 0, note: "Marked the ceiling frame layout" };
     await expect(command(site, "report", fields)).rejects.toMatchObject({ status: 403 });
     await expect(command(otherVendor, "report", fields)).rejects.toMatchObject({ status: 404 });
     const started = await command(vendor, "report", fields);
     expect(started).toMatchObject({ status: "in_progress", progress: 0, latestVendorReport: { updateType: "started", status: "in_progress", progress: 0 } });
     expect((await service.history(site, id)).items[0]).toMatchObject({ action: "report", updateType: "started", progress: 0 });
     await expect(command(vendor, "report", fields)).rejects.toMatchObject({ status: 400 });
-    await command(vendor, "report", { status: "in_progress", progress: 35, note: "Framing installed" });
+    await command(vendor, "report", { status: "in_progress", progress: 35, nextAction: "Install the remaining ceiling sections", note: "Framing installed" });
     const before = await savedWork();
     await expect(command(vendor, "report", { ...fields, reason: "Cannot reset earned progress" })).rejects.toMatchObject({ status: 400 });
     expect(await savedWork()).toEqual(before);
@@ -291,9 +291,9 @@ describe("simplified vendor updates", () => {
   it("accepts photo-backed progress at the same percentage but requires a reason for a correction", async () => {
     await schedule();
     const imageId = await photo();
-    const fields = { updateType: "progress" as const, status: "in_progress" as const, progress: 35, note: "Framing photos", imageIds: [imageId] };
+    const fields = { updateType: "progress" as const, status: "in_progress" as const, progress: 35, nextAction: "Install the remaining ceiling sections", note: "Framing photos", imageIds: [imageId] };
     await command(vendor, "report", fields);
-    const repeated = await command(vendor, "report", { ...fields, note: "Second room framing at the same overall percentage" });
+    const repeated = await command(vendor, "report", { ...fields, nextAction: "Install the remaining ceiling sections", note: "Second room framing at the same overall percentage" });
     expect(repeated).toMatchObject({ status: "in_progress", progress: 35, latestVendorReport: { updateType: "progress", reason: null } });
     const before = await savedWork();
     await expect(command(vendor, "report", { ...fields, progress: 20 })).rejects.toMatchObject({ status: 400 });
@@ -314,14 +314,14 @@ describe("simplified vendor updates", () => {
       expect(projected.evidenceExemption).toBeNull();
       expect(projected.allowedActions).not.toContain("exempt_evidence");
     }
-    const completion = { updateType: "completed" as const, status: "in_progress" as const, progress: 100, note: "Work completed." };
+    const completion = { updateType: "completed" as const, status: "in_progress" as const, progress: 100, note: "Ceiling installation and finishing completed" };
     const before = await savedWork();
     for (const imageIds of [undefined, []]) {
-      await expect(command(vendor, "report", { updateType: "progress", status: "in_progress", progress: 35, note: "Work update", imageIds })).rejects.toMatchObject({ status: 400 });
+      await expect(command(vendor, "report", { updateType: "progress", status: "in_progress", progress: 35, nextAction: "Install the remaining ceiling sections", note: "Work update", imageIds })).rejects.toMatchObject({ status: 400 });
       await expect(command(vendor, "report", { ...completion, imageIds })).rejects.toMatchObject({ code: "EXECUTION_EVIDENCE_REQUIRED" });
     }
     for (const updateType of ["progress", "completed"] as const) {
-      const fields = { updateType, status: "in_progress" as const, progress: updateType === "completed" ? 100 : 35, note: "Work update" };
+      const fields = { updateType, status: "in_progress" as const, progress: updateType === "completed" ? 100 : 35, nextAction: "Install the remaining ceiling sections", note: "Work update" };
       for (const imageId of ["foreign-photo", "wrong-vendor-photo", "previous-round-photo", "old-photo"]) {
         await expect(command(vendor, "report", { ...fields, imageIds: [imageId] })).rejects.toMatchObject({ code: "EXECUTION_EVIDENCE_INVALID" });
       }
@@ -364,13 +364,13 @@ describe("simplified vendor updates", () => {
 
   it("records a vendor hold reason without changing progress or granting manager hold powers", async () => {
     await schedule();
-    await command(vendor, "report", { status: "in_progress", progress: 35, note: "Framing installed" });
-    const fields = { updateType: "hold" as const, status: "blocked" as const, progress: 35, note: "Site access is blocked" };
+    await command(vendor, "report", { status: "in_progress", progress: 35, nextAction: "Install the remaining ceiling sections", note: "Framing installed" });
+    const fields = { updateType: "hold" as const, status: "blocked" as const, progress: 35, nextAction: "Install the remaining ceiling sections", note: "Site access is blocked" };
     await expect(command(vendor, "report", fields)).rejects.toMatchObject({ status: 400 });
     await expect(command(vendor, "report", { ...fields, progress: 40, reason: "Site locked" })).rejects.toMatchObject({ status: 400 });
     await expect(command(vendor, "report", { status: "blocked", progress: 35, note: fields.note, reason: "Site locked" })).rejects.toMatchObject({ status: 400 });
     const held = await command(vendor, "report", { ...fields, reason: "The client has not provided the entry key" });
-    expect(held).toMatchObject({ status: "blocked", progress: 35, hold: null, latestVendorReport: { updateType: "hold", reason: "The client has not provided the entry key", nextAction: null } });
+    expect(held).toMatchObject({ status: "blocked", progress: 35, hold: null, latestVendorReport: { updateType: "hold", reason: "The client has not provided the entry key", nextAction: "Install the remaining ceiling sections" } });
     expect(held.allowedActions).toContain("report");
     expect(held.allowedActions).not.toContain("resume");
     await expect(command(vendor, "hold", { reason: "Cannot pause reporting obligations", reviewDate: "2026-10-11" })).rejects.toMatchObject({ status: 403 });
@@ -380,10 +380,10 @@ describe("simplified vendor updates", () => {
   it("atomically completes and submits current photos with one idempotent report while retaining Client review", async () => {
     await schedule();
     const imageId = await photo();
-    await command(vendor, "report", { updateType: "progress", status: "in_progress", progress: 35, note: "Framing installed", imageIds: [imageId] });
+    await command(vendor, "report", { updateType: "progress", status: "in_progress", progress: 35, nextAction: "Install the remaining ceiling sections", note: "Framing installed", imageIds: [imageId] });
     const before = await service.detail(vendor, id);
     const issuedRevision = await ProjectPurchaseOrderRevisionModel.findById("revision-order-a").lean();
-    const fields: ExecutionCommand = { action: "report", updateType: "completed", expectedVersion: before.version, idempotencyKey: "typed-completion-once", status: "in_progress", progress: 100, note: "Work completed.", imageIds: [imageId], submissionId: "unrelated-review" };
+    const fields: ExecutionCommand = { action: "report", updateType: "completed", expectedVersion: before.version, idempotencyKey: "typed-completion-once", status: "in_progress", progress: 100, note: "Ceiling installation and finishing completed", imageIds: [imageId], submissionId: "unrelated-review" };
     const completed = await service.command(vendor, id, fields);
     expect(completed).toMatchObject({ version: before.version + 1, status: "awaiting_verification", progress: 100, nextOwner: "site_manager", canSubmitToClient: false, latestVendorReport: { updateType: "completed", status: "in_progress", progress: 100 }, submission: { version: before.version + 1, imageIds: [imageId] } });
     expect(completed.allowedActions).not.toContain("report");
@@ -407,7 +407,7 @@ describe("simplified vendor updates", () => {
     const work = await schedule();
     const imageId = await photo();
     const results = await Promise.allSettled(["first", "second"].map(key => service.command(vendor, id, {
-      action: "report", updateType: "completed", expectedVersion: work.version, idempotencyKey: `typed-completion-${key}`, status: "in_progress", progress: 100, note: "Work completed.", imageIds: [imageId]
+      action: "report", updateType: "completed", expectedVersion: work.version, idempotencyKey: `typed-completion-${key}`, status: "in_progress", progress: 100, note: "Ceiling installation and finishing completed", imageIds: [imageId]
     })));
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect(await VendorExecutionReviewModel.countDocuments({ assignmentId: id })).toBe(1);
@@ -421,13 +421,13 @@ describe("simplified vendor updates", () => {
     const before = await savedWork();
     const createReview = vi.spyOn(VendorExecutionReviewModel, "create").mockRejectedValueOnce(new Error("Review storage unavailable"));
     try {
-      await expect(command(vendor, "report", { updateType: "completed", status: "in_progress", progress: 100, note: "Work completed.", imageIds: [imageId] })).rejects.toThrow("Review storage unavailable");
+      await expect(command(vendor, "report", { updateType: "completed", status: "in_progress", progress: 100, note: "Ceiling installation and finishing completed", imageIds: [imageId] })).rejects.toThrow("Review storage unavailable");
     } finally { createReview.mockRestore(); }
     expect(await savedWork()).toEqual(before);
   });
 
   it("rejects contradictory typed updates while retaining the legacy report contract", () => {
-    const report = { action: "report", expectedVersion: 1, idempotencyKey: "typed-update-validation", note: "Work update", status: "in_progress", progress: 35, imageIds: ["photo"] };
+    const report = { action: "report", expectedVersion: 1, idempotencyKey: "typed-update-validation", nextAction: "Install the remaining ceiling sections", note: "Work update", status: "in_progress", progress: 35, imageIds: ["photo"] };
     for (const invalid of [
       { ...report, updateType: "started" },
       { ...report, updateType: "progress", status: "blocked", reason: "Access blocked", nextAction: "Await key" },
@@ -538,7 +538,7 @@ describe("individual Site Manager verification", () => {
 describe("execution input and local dates", () => {
   it("validates real calendar dates, blocks unknown fields and resolves India cutoff", () => {
     expect(executionCommandSchema.safeParse({ action: "propose_schedule", expectedVersion: 1, idempotencyKey: "schedule-key", startDate: "2026-02-30", finishDate: "2026-03-03" }).success).toBe(false);
-    expect(executionCommandSchema.safeParse({ action: "report", expectedVersion: 1, idempotencyKey: "report-key", progress: 1, status: "in_progress", note: "Work", occurredAt: "2026-01-01" }).success).toBe(false);
+    expect(executionCommandSchema.safeParse({ action: "report", expectedVersion: 1, idempotencyKey: "report-key", progress: 1, status: "in_progress", nextAction: "Install the remaining ceiling sections", note: "Work", occurredAt: "2026-01-01" }).success).toBe(false);
     expect(executionCutoff("2026-10-09", "18:00", "Asia/Kolkata").toISOString()).toBe("2026-10-09T12:30:00.000Z");
     expect(executionLocalDate(new Date("2026-10-08T20:00:00Z"))).toBe("2026-10-09");
   });
@@ -649,7 +649,8 @@ it("rejects changed timeline token and unassigned reviewers without changing the
   const pending = await service.detail(site, id);
   await expect(command(otherSite, "confirm_schedule", { startDate: "2026-10-09", finishDate: "2026-10-15" })).rejects.toMatchObject({ status: 404 });
   await expect(command(vendor, "request_schedule_revision", { reason: "Cannot self-review" })).rejects.toMatchObject({ status: 403 });
-  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { plannedEndAt: new Date("2026-10-16T00:00:00Z") } });
+  await ProjectModel.updateOne({ _id: "project-a" }, { $set: { plannedEndAt: new Date("2026-10-16T00:00:00Z"),
+    plannedEndProvenance: { source: "manual", date: "2026-10-16T00:00:00.000Z", recordedAt: clock.toISOString(), recordedById: site.id } } });
   await expect(service.command(site, id, { action: "confirm_schedule", expectedVersion: pending.version, constraintsVersion: pending.scheduleConstraints!.version,
     proposalRevision: pending.proposedSchedule!.revision!, startDate: "2026-10-09", finishDate: "2026-10-15", idempotencyKey: "changed-commitment" })).rejects.toMatchObject({ code: "EXECUTION_VERSION_CONFLICT" });
   expect((await service.detail(site, id)).proposedSchedule).toEqual(pending.proposedSchedule);

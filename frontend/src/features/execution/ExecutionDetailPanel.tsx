@@ -1,3 +1,4 @@
+import { ExecutionReportReview } from "./ExecutionReportReview";
 import { MaterialRequirements } from "../procurement/MaterialRequirements";
 import { ProjectStatusButton } from "../project-status/ProjectStatusButton";
 import { ManagerWorkMonitor } from "../site-manager/ManagerWorkMonitor";
@@ -59,6 +60,8 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
   const [uploadBusy,setUploadBusy] = useState(false);
   const [clientDirty,setClientDirty] = useState(false);
   const [clientBusy,setClientBusy] = useState(false);
+  const [reportDirty,setReportDirty] = useState(false);
+  const [reportBusy,setReportBusy] = useState(false);
   const [managerDirty,setManagerDirty] = useState(false);
   const [managerBusy,setManagerBusy] = useState(false);
   const [vendorDirty,setVendorDirty] = useState(false);
@@ -72,7 +75,7 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
   const timezone = work?.timezone;
   const reportAt = vendor && work ? currentVendorReport(work)?.reportedAt ?? null : work?.latestReportAt ?? null;
   const recommendedAction = vendor && work ? vendorWorkflowPresentation(work).primaryAction : null;
-  const allowedActions: ExecutionAction[] = work?.allowedActions.filter(candidate => candidate !== "exempt_evidence") ?? [];
+  const allowedActions: ExecutionAction[] = work?.allowedActions.filter(candidate => !["exempt_evidence", "approve_report", "query_report", "reply_report"].includes(candidate)) ?? [];
   const action = draft?.action ?? (initialAction && allowedActions.includes(initialAction) ? initialAction : recommendedAction?.kind === "execution" ? recommendedAction.action : !vendor && allowedActions.includes("confirm_schedule") ? "confirm_schedule" : allowedActions.includes("report") ? "report" : allowedActions[0]);
   const current = draft ?? (work && action ? makeDraft(work,action) : null);
   const stale = Boolean(draft && work && (draft.version !== work.version || isScheduleAction(draft.action) && draft.constraintsVersion !== work.scheduleConstraints?.version));
@@ -88,13 +91,13 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
     onSuccess: executionSaved,
     onError: error => { if (error instanceof ApiError && error.status === 409) void query.refetch(); }
   });
-  useEffect(() => { onDirty?.(Boolean(draft || uploadDirty || clientDirty || vendorDirty || managerDirty)); }, [draft, uploadDirty, clientDirty, vendorDirty, managerDirty, onDirty]);
-  useEffect(() => { onBusy?.(mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy); }, [mutation.isPending, uploadBusy, clientBusy, vendorBusy, managerBusy, onBusy]);
+  useEffect(() => { onDirty?.(Boolean(draft || uploadDirty || clientDirty || vendorDirty || managerDirty || reportDirty)); }, [draft, uploadDirty, clientDirty, vendorDirty, managerDirty, reportDirty, onDirty]);
+  useEffect(() => { onBusy?.(mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || reportBusy); }, [mutation.isPending, uploadBusy, clientBusy, vendorBusy, managerBusy, reportBusy, onBusy]);
   useEffect(() => () => { onDirty?.(false); onBusy?.(false); }, [onDirty, onBusy]);
   function edit<K extends keyof Draft>(key: K, value: Draft[K]) { if (current) { setDraft({ ...current, [key]: value }); setNotice(""); setValidation(""); mutation.reset(); } }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (readUnavailable || mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy) return;
+    if (readUnavailable || mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || reportBusy) return;
     if (!current || !work || !allowedActions.includes(current.action)) return setValidation("This action is no longer available. Refresh the assignment.");
     if (stale) return setValidation("The assignment changed. Review its latest version before retrying.");
     const input: Omit<ExecutionCommand,"idempotencyKey"> = { action: current.action, expectedVersion: current.version };
@@ -155,7 +158,7 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
     form?.querySelector<HTMLElement>('input[type="radio"]:checked, select:not(:disabled), textarea:not(:disabled), input:not(:disabled)')?.focus();
   }
   const workflowForm = work ? (!useVendorProgress && allowedActions.length && current && current.action !== "exempt_evidence" && work.tracking !== "legacy_review" ? <form ref={actionForm} className="execution__form" aria-label="Update Main Line workflow" onSubmit={submit}>
-        <h3>{current.action === "acknowledge" ? "Acknowledge work and propose dates" : editingSchedule ? "Request date change" : "Next action"}</h3><fieldset disabled={mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || readUnavailable}>
+        <h3>{current.action === "acknowledge" ? "Acknowledge work and propose dates" : editingSchedule ? "Request date change" : "Next action"}</h3><fieldset disabled={mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || reportBusy || readUnavailable}>
           {!editingSchedule && allowedActions.length > 1 ? <Field id="execution-action" label="Action">{props => <Select {...props} value={current.action} onChange={event => { setDraft(makeDraft(work,event.target.value as ExecutionAction)); mutation.reset(); setValidation(""); }}>{!allowedActions.includes(current.action) ? <option value={current.action}>{executionActionLabels[current.action]} (no longer available)</option> : null}{allowedActions.map(value => <option key={value} value={value}>{executionActionLabels[value]}</option>)}</Select>}</Field> : null}
           {current.action === "setup" ? <p className="execution__muted">{work.tracking === "tracked" ? "Recover the original execution timing from saved approval and configuration history. Unproven deadlines cannot be replaced here." : "Enable tracking for this issued assignment. Earlier reports and approval history remain unchanged."}</p> : null}
           {isScheduleAction(current.action) ? <ExecutionScheduleFields work={work} audience={vendor ? "vendor" : "internal"} action={current.action} checklist={current.checklist} onChecklist={value => edit("checklist", value)} startDate={current.startDate} finishDate={current.finishDate} onStart={value => edit("startDate", value)} onFinish={value => edit("finishDate", value)} /> : null}
@@ -171,21 +174,22 @@ export function ExecutionDetailPanel({ assignmentId, vendor, onClose, renderLega
         {stale ? <InlineMessage tone="warning">This assignment changed while you were editing. Your inputs are preserved. Review the latest report, schedule and evidence before retrying.<Button variant="secondary" size="compact" onClick={() => { setDraft({ ...current, version: work.version, constraintsVersion: work.scheduleConstraints?.version, proposalRevision: work.proposedSchedule?.revision, submissionId: work.submission?.id, ...(["confirm_schedule", "request_schedule_revision"].includes(current.action) ? { startDate: work.proposedSchedule?.startDate ?? "", finishDate: work.proposedSchedule?.finishDate ?? "" } : {}) }); mutation.reset(); setValidation(""); }}>Use reviewed version {work.version}</Button></InlineMessage> : null}
       </form> : !vendor && work.tracking !== "legacy_review" ? <p className="execution__muted">No actions are currently available to your account for this assignment.</p> : null) : null;
   const workflowFeedback = <>{validation ? <InlineMessage tone="error">{validation}</InlineMessage> : null}{mutation.isError ? <InlineMessage tone="error">{scheduleErrorMessage(procurementError(mutation.error,"The update could not be saved. Your entered values are preserved."), vendor ? "vendor" : "internal")}</InlineMessage> : null}{notice ? <p className="execution__notice" role="status">{notice}</p> : null}</>;
-  return <ContextPanel className={["execution-panel", compact && "site-execution-panel", vendor && "vendor-execution-panel"].filter(Boolean).join(" ")} title={work?.itemName ?? "Main Line assignment"} eyebrow={vendor ? undefined : "Execution detail"} headerActions={!scopedProjectId && work?.id === assignmentId ? <ProjectStatusButton projectId={work.projectId} projectName={work.projectName} presentation="chip" /> : undefined} width="wide" dirty={Boolean(draft || uploadDirty || clientDirty || vendorDirty || managerDirty)} busy={mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy} onClose={onClose}>
+  return <ContextPanel className={["execution-panel", compact && "site-execution-panel", vendor && "vendor-execution-panel"].filter(Boolean).join(" ")} title={work?.itemName ?? "Main Line assignment"} eyebrow={vendor ? undefined : "Execution detail"} headerActions={!scopedProjectId && work?.id === assignmentId ? <ProjectStatusButton projectId={work.projectId} projectName={work.projectName} presentation="chip" /> : undefined} width="wide" dirty={Boolean(draft || uploadDirty || clientDirty || vendorDirty || managerDirty || reportDirty)} busy={mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || reportBusy} onClose={onClose}>
     {query.isPending ? <PageState state="loading" message="Loading assignment…" /> : denied ? <PageState state="error" message="You no longer have access to this assignment." /> : !work ? <PageState state="error" message={procurementError(query.error,"Assignment could not be loaded.")} action={{ label: "Try again", onAction: () => void query.refetch() }} /> : <div className="execution__detail">
       {readUnavailable ? <InlineMessage tone="warning">Refresh failed. This assignment may be out of date.</InlineMessage> : null}
       <div>{vendor ? <p className="execution__muted">{[work.projectName, work.roomName].filter(Boolean).join(" · ")}</p> : <><p className="execution__muted">{work.projectName} · {work.vendorName}</p><ProjectId projectNumber={work.projectNumber} /><p>{[work.mainBasketName,work.subBasketName,work.roomName].filter(Boolean).join(" · ")}</p></>}</div>
-      {!vendor && work.priorityDeadline ? <dl className="execution__facts"><PriorityDeadlineFacts deadline={work.priorityDeadline} /></dl> : null}
-      {managerMonitoring && !vendor ? <><div className="execution__actions"><Button size="compact" variant="secondary" busy={query.isFetching} onClick={refreshAssignment}>Refresh assignment</Button></div><ManagerWorkMonitor work={work} disabled={readUnavailable} onSaved={executionSaved} onDirty={setManagerDirty} onBusy={setManagerBusy} photos={<ExecutionEvidence work={work} vendor={false} managerPhotos disabled={managerBusy || readUnavailable} onDirty={setUploadDirty} onBusy={setUploadBusy} />} history={<LazyExecutionDisclosure label="Activity history"><ExecutionHistory assignmentId={assignmentId} timezone={timezone} compact showProgress={false} /></LazyExecutionDisclosure>} /></> : <>
+      {!vendor && !managerMonitoring && work.priorityDeadline ? <dl className="execution__facts"><PriorityDeadlineFacts deadline={work.priorityDeadline} /></dl> : null}
+      {managerMonitoring && !vendor ? <><div className="execution__actions"><Button size="compact" variant="secondary" busy={query.isFetching} onClick={refreshAssignment}>Refresh assignment</Button></div><ManagerWorkMonitor work={work} disabled={readUnavailable} onSaved={executionSaved} onDirty={setManagerDirty} onBusy={setManagerBusy} reports={<ExecutionReportReview work={work} vendor={false} disabled={readUnavailable || managerBusy} onSaved={executionSaved} onDirty={setReportDirty} onBusy={setReportBusy} />} photos={<ExecutionEvidence work={work} vendor={false} managerPhotos disabled={managerBusy || readUnavailable} onDirty={setUploadDirty} onBusy={setUploadBusy} />} history={<LazyExecutionDisclosure label="Activity history"><ExecutionHistory assignmentId={assignmentId} timezone={timezone} compact showProgress={false} /></LazyExecutionDisclosure>} /></> : <>
       <div className="execution__actions">{!vendor ? <span className="execution__status" data-status={work.status}>{work.tracking === "legacy_review" && work.legacyStatus === "submitted_for_client" ? "With Client (existing review)" : executionStatusLabels[work.status]}</span> : null}<Button size="compact" variant="secondary" busy={query.isFetching} onClick={refreshAssignment}>Refresh assignment</Button></div>
-      {vendor ? <><VendorWorkflowSummary section="stage" work={work} updateVisible={useVendorProgress || editingSchedule} disabled={readUnavailable || stale || mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy} onAction={focusNextAction} /><VendorReviewContext work={work} /></> : null}
+      {vendor ? <><VendorWorkflowSummary section="stage" work={work} updateVisible={useVendorProgress || editingSchedule} disabled={readUnavailable || stale || mutation.isPending || uploadBusy || clientBusy || vendorBusy || managerBusy || reportBusy} onAction={focusNextAction} /><VendorReviewContext work={work} /></> : null}
       {useVendorProgress ? <VendorProgressForm work={work} disabled={readUnavailable || mutation.isPending || clientBusy} formRef={actionForm} onSaved={executionSaved} onDirty={setVendorDirty} onBusy={setVendorBusy} photos={!readUnavailable ? <VendorWorkPhotos work={work} /> : null} /> : null}
       {vendor && work.schedule && allowedActions.includes("propose_schedule") && !editingSchedule ? <div className="vendor-panel__requests"><Button size="compact" variant="secondary" disabled={Boolean(draft) || vendorDirty || vendorBusy || uploadBusy || clientDirty || clientBusy || mutation.isPending || readUnavailable} onClick={() => { setEditingSchedule(true); setDraft(makeDraft(work,"propose_schedule")); setNotice(""); }}>Request date change</Button></div> : null}
       {!work.schedule && (!current || !isScheduleAction(current.action)) && !["client_approved", "superseded", "awaiting_client"].includes(work.status) && scheduleBlocker(work) ? <ExecutionTimingSummary work={work} audience={vendor ? "vendor" : "internal"} /> : null}
       {vendor ? workflowForm : null}
       {vendor && work.canSubmitToClient ? <ExecutionClientSubmission work={work} disabled={readUnavailable || stale || mutation.isPending || uploadBusy} formRef={clientForm} onDirty={setClientDirty} onBusy={setClientBusy} /> : null}
       {vendor ? workflowFeedback : null}
-      {vendor ? <VendorWorkflowSummary section="report" work={work} disabled={readUnavailable} onAction={focusNextAction} /> : null}
+      {vendor ? <ExecutionReportReview work={work} vendor disabled={readUnavailable || vendorBusy} onSaved={executionSaved} onDirty={setReportDirty} onBusy={setReportBusy} /> : null}
+      {vendor && !work.latestVendorReport?.review ? <VendorWorkflowSummary section="report" work={work} disabled={readUnavailable} onAction={focusNextAction} /> : null}
       {vendor && !useVendorProgress && !readUnavailable ? <VendorWorkPhotos work={work} /> : null}
       <VendorDetailsDisclosure vendor={vendor}>
       {!compact ? <p>{work.description}</p> : null}

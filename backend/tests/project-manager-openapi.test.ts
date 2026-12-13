@@ -6,6 +6,33 @@ type Row = Record<string, any>;
 const schemas = openApiDocument.components.schemas as Row;
 const paths = openApiDocument.paths as Row;
 describe("Project Manager OpenAPI contract", () => {
+  it("separates current duration estimates from historical scheduling authority", () => {
+    const ref = { $ref: "#/components/schemas/ExecutionDurationEstimate" };
+    expect(schemas.PMProject.properties.executionDurationEstimate).toEqual(ref);
+    expect(schemas.PMWorkflowView.properties.executionDurationEstimate).toEqual(ref);
+    expect(schemas.PMProject.required).not.toContain("executionDurationEstimate");
+    expect(schemas.PMProject.required).not.toContain("executionPreview");
+    expect(schemas.PMProject.properties.executionPreview).toMatchObject({
+      readOnly: true, properties: { startDate: { format: "date", nullable: true }, finishDate: { format: "date", nullable: true } }
+    });
+    expect(schemas.PMWorkflowView.properties).not.toHaveProperty("executionPreview");
+    const estimate = schemas.ExecutionDurationEstimate;
+    expect(estimate.properties.workdays).toMatchObject({ type: "integer", nullable: true });
+    expect(estimate.properties).not.toHaveProperty("date");
+    for (const key of ["startedAt", "state", "provenance"]) expect(estimate.properties.calculation.properties).not.toHaveProperty(key);
+    expect(estimate.properties.calculation.properties.column.maximum).toBe(30);
+  });
+
+  it("documents the retained project deadline using the established execution contract", () => {
+    expect(schemas.PMProject.properties.executionDeadline).toEqual(schemas.ExecutionProjectMetadata.properties.executionDeadline);
+    expect(schemas.PMProject.required).not.toContain("executionDeadline");
+    expect(schemas.PMProject.properties.executionDeadline.properties).toMatchObject({
+      date: { type: "string", format: "date", nullable: true },
+      status: { enum: ["ready", "tentative", "unavailable"] },
+      timezone: { type: "string" }, workdays: { type: "integer", nullable: true }, reason: { nullable: true }
+    });
+  });
+
   it("documents every PM write body explicitly and preserves bodyless notification read", () => {
     for (const operation of HUMAN_JWT_OPERATION_LIST.filter(row => row.key.includes("/pm/") || row.key.includes("/project-manager/"))) {
       const { method, path } = splitHumanOperationKey(operation.key);

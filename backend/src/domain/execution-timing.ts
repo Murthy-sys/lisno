@@ -1,3 +1,5 @@
+import type { ExecutionProjectCalculation } from "../contracts/vendor-execution.js";
+import { WORKFLOW_TIMELINE_PERCENTAGES, calculateWorkflowTimelines } from "../contracts/workflow-timelines.js";
 import type { ExecutionTimingSnapshot, ExecutionScheduleConstraints } from "../contracts/execution-timing.js";
 import type { WorkflowTimelineConfiguration } from "../contracts/workflow-timelines.js";
 import { calculateWorkflowCostingDuration, type DurationLine } from "./designer-custom-costing-duration.js";
@@ -51,7 +53,7 @@ export function executionScheduleConstraints(input: {
   else if (timing.duration.status === "unavailable" || !calculatedProjectDueDate || !start || Date.parse(timing.startedAt) !== Date.parse(input.actualStartAt ?? ""))
     blockers.push("The approved execution duration is unavailable. Project timing requires review.");
   if (!priorityDueDate) blockers.push("The Main Line priority deadline is unavailable. Ask the Project Manager to review it.");
-  if (!today || !start || !plannedProjectDueDate) blockers.push("Project start or commitment is unavailable. Project timing requires review.");
+  if (!today || !start) blockers.push("Project start is unavailable. Project timing requires review.");
   if (earliestStartDate && latestFinishDate && earliestStartDate > latestFinishDate) blockers.push("The permitted execution window has expired. The original deadline requires an authorized review.");
   return { version: executionDigest({ timing, actualStartAt: input.actualStartAt, plannedEndAt: input.plannedEndAt,
       priority: priority ? { priority: priority.priority, startedAt: priority.startedAt, originalDueAt: priority.originalDueAt, timezone: priority.timezone } : null, source: input.sourceIdentity, policyVersion: input.policyVersion, timezone: input.timezone }),
@@ -67,4 +69,24 @@ export function scheduleBoundsError(constraints: ExecutionScheduleConstraints, s
   if (finishDate < startDate) return "Tentative completion must be on or after the start date.";
   if (finishDate > constraints.latestFinishDate) return `Completion must be on or before ${constraints.latestFinishDate}.`;
   return null;
+}
+
+/** Snapshot metadata is disclosed only when its saved row reproduces its duration. */
+export function executionCalculation(timing: Record<string, any> | null | undefined): ExecutionProjectCalculation | null {
+  if (!timing || !Array.isArray(timing.configurationBases) || !Number.isSafeInteger(timing.configurationVersion) || timing.configurationVersion < 0 ||
+    typeof timing.estimateId !== "string" || !timing.estimateId || !Number.isSafeInteger(timing.estimateVersion) ||
+    !WORKFLOW_TIMELINE_PERCENTAGES.includes(timing.column)) return null;
+  try {
+    const matrices = calculateWorkflowTimelines(timing.configurationBases);
+    const row = timing.configurationBases.find((base: Record<string, any>) => base.bandId === timing.band);
+    const index = WORKFLOW_TIMELINE_PERCENTAGES.indexOf(timing.column);
+    const days = matrices.execution.find(base => base.bandId === timing.band)?.workdays[index];
+    const maximum = matrices.execution.find(base => base.bandId === timing.band)?.workdays.at(-1);
+    if (!row || !maximum || days !== timing.duration?.workdays || !["calculated", "tentative"].includes(timing.duration?.status)) return null;
+    return { state: "scheduled", provenance: timing.provenance === "historical_recovery" ? "historical_recovery" : "activation",
+      estimateId: timing.estimateId, estimateVersion: timing.estimateVersion, estimateReviewRoundId: timing.estimateReviewRoundId ?? null,
+      configurationVersion: timing.configurationVersion, band: timing.band, column: timing.column,
+      executionBaseWorkdays: row.executionWorkdays, maximumExecutionWorkdays: maximum,
+      designWorkdays: matrices.design.find(base => base.bandId === timing.band)?.workdays[index] ?? null, startedAt: timing.startedAt };
+  } catch { return null; }
 }

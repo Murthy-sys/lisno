@@ -1,3 +1,4 @@
+import { ExecutionProjectDeadline } from "../execution/ExecutionProjectDeadline";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
@@ -27,9 +28,9 @@ function makeDraft(work: ExecutionWork, action: ManagerAction): Draft {
   return { action, constraintsVersion: work.scheduleConstraints?.version, proposalRevision: work.proposedSchedule?.revision, version: work.version, note: "", reason: "", startDate: work.proposedSchedule?.startDate ?? "", finishDate: work.proposedSchedule?.finishDate ?? "", submissionId: work.submission?.id };
 }
 
-export function ManagerWorkMonitor({ work, disabled, onSaved, onDirty, onBusy, photos, history }: {
+export function ManagerWorkMonitor({ work, disabled, onSaved, onDirty, onBusy, photos, history, reports }: {
   work: ExecutionWork; disabled: boolean; onSaved: (work: ExecutionWork) => Promise<void>;
-  onDirty: (dirty: boolean) => void; onBusy: (busy: boolean) => void; photos: ReactNode; history: ReactNode;
+  onDirty: (dirty: boolean) => void; onBusy: (busy: boolean) => void; photos: ReactNode; history: ReactNode; reports?: ReactNode;
 }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -110,17 +111,18 @@ export function ManagerWorkMonitor({ work, disabled, onSaved, onDirty, onBusy, p
   </form> : null;
   return <div className="manager-monitor">
     <div className="manager-monitor__status"><strong>{siteWorkStatus(work)}</strong>{work.status === "awaiting_verification" ? <span>Awaiting your verification</span> : work.status === "awaiting_client" ? <span>Waiting for Client acceptance</span> : null}</div>
+    <ExecutionProjectDeadline deadline={work.executionDeadline} />
     <dl className="manager-monitor__dates"><div><dt>Finish date</dt><dd>{work.schedule ? executionDate(work.schedule.finishDate) : "Awaiting schedule confirmation"}</dd></div><div><dt>Latest vendor update</dt><dd>{report ? executionTime(report.reportedAt, work.timezone) : "No update this round"}</dd></div></dl>
     {work.flags.includes("overdue") ? <p className="manager-monitor__attention">Work is overdue.</p> : null}
     {work.daily.state === "missing" || work.flags.includes("missing_update") ? <p className="manager-monitor__attention">The vendor's latest required update is missing.</p> : null}
     {work.hold ? <InlineMessage tone="warning">On hold: {work.hold.reason}. Review {executionDate(work.hold.reviewDate)}.</InlineMessage> : null}
     {reviewingSchedule ? form : null}
-    {!reviewingSchedule || report ? <section className="manager-monitor__update" aria-label="Latest vendor update"><h3>Vendor update</h3>{report ? <><p>{report.note}</p>{report.reason && report.reason !== report.note ? <p><strong>{work.status === "blocked" && report.status === "blocked" ? "Hold reason" : "Reported reason"}:</strong> {report.reason}</p> : null}{report.nextAction ? <p>Next action: {report.nextAction}</p> : null}</> : <p>No vendor update for the current round.</p>}</section> : null}
+    {!work.latestVendorReport?.review && (!reviewingSchedule || report) ? <section className="manager-monitor__update" aria-label="Latest vendor update"><h3>Vendor update</h3>{report ? <><p>{report.note}</p>{report.reason && report.reason !== report.note ? <p><strong>{work.status === "blocked" && report.status === "blocked" ? "Hold reason" : "Reported reason"}:</strong> {report.reason}</p> : null}{report.nextAction ? <p>Next action: {report.nextAction}</p> : null}</> : <p>No vendor update for the current round.</p>}</section> : null}
     {work.submission ? <section aria-label="Completion submitted"><h3>Completion submitted</h3><p>{executionTime(work.submission.submittedAt, work.timezone)}</p>{work.submission.note !== report?.note ? <p>{work.submission.note}</p> : null}</section> : null}
-    {photos}
-    {!work.schedule && (!current || !["confirm_schedule", "request_schedule_revision"].includes(current.action)) && !["client_approved", "superseded", "awaiting_client"].includes(work.status) && scheduleBlocker(work) ? <ExecutionTimingSummary work={work} audience="internal" /> : null}
+    {reports}
+    {!work.latestVendorReport?.review || work.submission ? photos : null}
+    {!reviewingSchedule ? <details className="execution__disclosure"><summary>Timing details</summary><ExecutionTimingSummary work={work} audience="internal" /></details> : null}
     {!reviewingSchedule ? form : null}
-    {!current && ["not_started", "in_progress", "blocked"].includes(work.status) ? <p className="execution__muted">The vendor can keep adding work photos. Completion will appear here for verification when submitted.</p> : null}
     {!work.sourceAvailable ? <InlineMessage tone="warning">The issued source is unavailable. Review actions are unavailable until it is resolved.</InlineMessage> : null}
     {validation ? <InlineMessage tone="error">{validation}</InlineMessage> : null}{mutation.isError ? <InlineMessage tone="error">{procurementError(mutation.error, "The action could not be saved. Your inputs are preserved.")}</InlineMessage> : null}{notice ? <p role="status" className="execution__notice">{notice}</p> : null}
     {history}

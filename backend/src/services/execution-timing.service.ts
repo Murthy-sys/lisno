@@ -85,21 +85,42 @@ export async function buildActivationExecutionTiming(input: {
     evidenceIds: historical?.evidenceIds ?? [], provenance: historical ? "historical_recovery" : "activation" });
 }
 
+/** Evidence-only recovery inspection. No source or timing is written by this read. */
+export async function readExecutionTimingRecovery(projectId: string, at: Date, session: ClientSession): Promise<
+  { available: true; snapshot: ExecutionTimingSnapshot; fingerprint: string; reason: null } |
+  { available: false; fingerprint: string; reason: string }
+> {
+  const project = await ProjectModel.findById(projectId).session(session).lean() as Row | null;
+  try {
+    if (!project || project.executionTiming || project.status === "completed") return { available: false,
+      fingerprint: executionDigest({ timing: project?.executionTiming ?? null, status: project?.status ?? null }), reason: "The recorded execution timeline cannot be recovered in this state." };
+    const startedAt = new Date(project.actualStartAt);
+    if (!project.actualStartAt || !Number.isFinite(startedAt.getTime()) || startedAt > at) return conflict();
+    const saved = await configurationAt(startedAt, session);
+    const round = await historicalApprovedRound(projectId, startedAt, session);
+    const policy = await ExecutionReportingPolicyModel.findOne({ projectId, effectiveAt: { $lte: startedAt } }).sort({ version: -1 }).session(session).lean() as Row | null;
+    const snapshot = createExecutionTimingSnapshot({ estimateId: round.estimateId, estimateVersion: round.estimateVersion,
+      estimateReviewRoundId: String(round._id), lineItems: round.estimateSnapshot.lineItems, configuration: saved.value,
+      timezone: policy?.timezone ?? "Asia/Kolkata", policyVersion: policy?.version ?? 0, startedAt: startedAt.toISOString(),
+      createdAt: at.toISOString(), createdById: "", provenance: "historical_recovery", evidenceIds: [...saved.evidenceIds, ...round.timingEvidenceIds] });
+    if (snapshot.duration.status === "unavailable" || !snapshot.calculatedDueAt) return conflict();
+    const { createdAt: _createdAt, createdById: _createdById, ...evidence } = snapshot;
+    return { available: true, snapshot, fingerprint: executionDigest(evidence), reason: null };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "EXECUTION_TIMING_REVIEW_REQUIRED") throw error;
+    return { available: false, fingerprint: executionDigest({ projectId, start: project?.actualStartAt ?? null, review: true }), reason: error.message };
+  }
+}
+
 /** Explicit, authorized setup only. GET paths never create or revise a baseline. */
 export async function recoverExecutionTiming(projectId: string, actorId: string, at: Date, session: ClientSession): Promise<void> {
   await fenceExecutionTiming(session, at);
   const project = await ProjectModel.findById(projectId).session(session).lean() as Row | null;
   if (!project) return conflict();
   if (project.executionTiming) return;
-  const startedAt = new Date(project.actualStartAt);
-  if (!project.actualStartAt || !Number.isFinite(startedAt.getTime()) || startedAt > at) return conflict();
-  const saved = await configurationAt(startedAt, session);
-  const round = await historicalApprovedRound(projectId, startedAt, session);
-  const policy = await ExecutionReportingPolicyModel.findOne({ projectId, effectiveAt: { $lte: startedAt } }).sort({ version: -1 }).session(session).lean() as Row | null;
-  const snapshot = createExecutionTimingSnapshot({ estimateId: round.estimateId, estimateVersion: round.estimateVersion,
-    estimateReviewRoundId: String(round._id), lineItems: round.estimateSnapshot.lineItems, configuration: saved.value,
-    timezone: policy?.timezone ?? "Asia/Kolkata", policyVersion: policy?.version ?? 0, startedAt: startedAt.toISOString(),
-    createdAt: at.toISOString(), createdById: actorId, provenance: "historical_recovery", evidenceIds: [...saved.evidenceIds, ...round.timingEvidenceIds] });
+  const recovered = await readExecutionTimingRecovery(projectId, at, session);
+  if (!recovered.available) return conflict();
+  const snapshot = { ...recovered.snapshot, createdById: actorId };
   const result = await ProjectModel.updateOne({ _id: projectId, actualStartAt: project.actualStartAt, executionTiming: { $exists: false } },
     { $set: { executionTiming: snapshot }, $inc: { estimationFenceEpoch: 1 } }, { session });
   if (result.matchedCount !== 1) return conflict();

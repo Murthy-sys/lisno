@@ -1,3 +1,4 @@
+import type { ExecutionProjectDeadline, ExecutionDurationEstimate } from "../execution/executionApi";
 /** Operational PM views. Financial values are integer paise; missing values stay null. */
 export const PM_TABS = ["site", "procurement", "selections", "supply", "vendors", "client", "snagging", "quality"] as const;
 export type PMTab = typeof PM_TABS[number];
@@ -36,6 +37,15 @@ export interface PMProject {
   readonly projectNumber?: string | null;
 
   id: string; name: string; clientName: string; location: string; status: string; health: PMHealth;
+  executionDeadline?: ExecutionProjectDeadline;
+  executionDurationEstimate?: ExecutionDurationEstimate;
+  /** Detail only. Local dates for display, never scheduling authority. */
+  executionPreview?: {
+    estimate: ExecutionDurationEstimate | null;
+    startDate: string | null;
+    finishDate: string | null;
+    reason: string | null;
+  };
   progress: PMProgress; plannedEndAt: string | null; approvedNetPaise: number | null;
   issues: string[]; activeAlerts: number;
 }

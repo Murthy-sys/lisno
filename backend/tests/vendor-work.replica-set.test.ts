@@ -111,7 +111,7 @@ async function prepareTracked(assignmentId: string) {
   await executionCommand(site, assignmentId, "confirm_schedule", dates);
 }
 async function report(assignmentId: string, progress: number, note: string) {
-  await executionCommand(vendorA, assignmentId, "report", { status: "in_progress", progress, note, reason: "Current execution update" });
+  await executionCommand(vendorA, assignmentId, "report", { status: "in_progress", progress, note, nextAction: progress < 100 ? "Continue installation of the remaining approved scope" : undefined, reason: "Current execution update" });
   return service.getMine(vendorA, assignmentId);
 }
 async function verify(assignmentId: string) {
@@ -170,7 +170,7 @@ describe("vendor work and Client review", () => {
     expect(tasks.items.every(task => task.orderRevision === 1 && task.progress === 0)).toBe(true);
     const cabinet = vendorWorkAssignmentId("order-a", 1, "cabinet");
     await prepareTracked(cabinet);
-    await report(cabinet, 10, "Started");
+    await report(cabinet, 10, "Installed the first cabinet frame");
     await expect(mongoose.connection.transaction(session => onPurchaseOrderApproved({ orderId: "order-a", projectId: "project-a", vendorId: "vendor-a", revision: 2, lines: [line("cabinet")] }, session)))
       .rejects.toMatchObject({ code: "VENDOR_WORK_AMENDMENT_RECONCILIATION_REQUIRED" });
     expect(await VendorWorkAssignmentModel.countDocuments({ status: "superseded" })).toBe(0);

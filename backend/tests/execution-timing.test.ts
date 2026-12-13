@@ -20,6 +20,11 @@ describe("Execution calculation matches finalized Design selection", () => {
     expect(calculateWorkflowCostingDuration(input, configuration, { phase: "execution", capCustomPercentage: true }).workdays).toBe(days);
     expect(calculateDesignerCostingDuration(input, configuration).workdays).not.toBe(days);
   });
+  it.each([[80_000_000, 40], [120_000_000, 50], [175_000_000, 70], [225_000_000, 80]])("caps %i paise at its own Execution row's 30 column", (total, base) => {
+    const lineItems = [{ included: true, amountPaise: total - 1_000 }, { included: true, amountPaise: 1_000, source: "configuration", itemType: "main_line", customizationType: "custom" }];
+    const result = calculateWorkflowCostingDuration({ lineItems }, configuration, { phase: "execution", capCustomPercentage: true });
+    expect(result).toMatchObject({ column: 30, workdays: Math.ceil(base * 1.6) });
+  });
   it("uses the same quotient, pending column, capped selection and unavailable totals", () => {
     for (const lineItems of [
       [{ included: true, amountPaise: 9_500_000 }, { included: true, amountPaise: 500_000, source: "configuration", itemType: "main_line", customizationType: "custom" }],
@@ -70,6 +75,12 @@ describe("authoritative schedule bounds", () => {
     expect(later.version).toBe(original.version);
     expect(later.status).toBe("unavailable");
     expect(later.blockers.join(" ")).toMatch(/expired/);
+  });
+  it("does not require a separate manual commitment when immutable execution and priority bounds are available", () => {
+    const result = constraints({ plannedEndAt: null });
+    expect(result.status).toBe("ready");
+    expect(result.plannedProjectDueDate).toBeNull();
+    expect(result.latestFinishDate).toBe("2026-10-19");
   });
   it("fails closed for missing evidence and same-day altered start timestamp", () => {
     expect(constraints({ timing: null }).status).toBe("unavailable");

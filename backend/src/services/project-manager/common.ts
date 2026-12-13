@@ -58,11 +58,11 @@ export async function pmReplay(projectId: string, actor: PublicUser, key: string
   if (old.digest !== pmDigest(payload)) pmConflict("This command key was already used for a different action.");
   return old.result;
 }
-export async function pmRecord(deps: PMDependencies, input: { projectId: string; entityId: string; family: string; actor: PublicUser; key: string; payload: unknown; action: string; version: number; reason?: string | null; result: unknown; recipientIds?: string[] }, session: ClientSession): Promise<void> {
+export async function pmRecord(deps: PMDependencies, input: { projectId: string; entityId: string; notificationEntityId?: string; family: string; actor: PublicUser; key: string; payload: unknown; action: string; version: number; reason?: string | null; result: unknown; recipientIds?: string[] }, session: ClientSession): Promise<void> {
   const at = (deps.now ?? (() => new Date()))();
   await ProjectManagerEventModel.create([{ _id: pmNewId("event"), projectId: input.projectId, entityId: input.entityId, family: input.family, actorId: input.actor.id, actorName: input.actor.name,
     idempotencyKey: input.key, digest: pmDigest(input.payload), action: input.action, reason: input.reason ?? null, version: input.version, occurredAt: at, result: input.result,
-    recipientIds: [...new Set(input.recipientIds ?? [])].filter(id => id !== input.actor.id) }], { session });
+    notificationEntityId: input.notificationEntityId ?? null, recipientIds: [...new Set(input.recipientIds ?? [])].filter(id => id !== input.actor.id) }], { session });
   await deps.audit.appendInMongoTransaction({ actorId: input.actor.id, action: "project_manager_action_recorded", entityType: input.family, entityId: input.entityId,
     occurredAt: at.toISOString(), newValues: { projectId: input.projectId, action: input.action, version: input.version }, reason: input.reason ?? null }, session);
   await appendExecutionChange({ projectId: input.projectId, version: input.version, kind: `pm.${input.family}.${input.action}`, occurredAt: at }, session);

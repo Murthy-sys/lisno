@@ -2,6 +2,7 @@ import { model, models, Schema } from "./mongoose.js";
 const schema = new Schema({
   _id: { type: String, required: true }, projectId: { type: String, required: true, index: true },
   entityId: { type: String, required: true }, family: { type: String, required: true },
+  notificationEntityId: { type: String, default: null },
   actorId: { type: String, required: true }, actorName: { type: String, required: true },
   idempotencyKey: { type: String, required: true }, digest: { type: String, required: true },
   action: { type: String, required: true }, reason: { type: String, default: null },

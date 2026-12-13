@@ -1,3 +1,4 @@
+import type { ProjectCommitmentProvenance } from "../contracts/project-deadlines.js";
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import type { ExecutionTimingSnapshot } from "../contracts/execution-timing.js";
 import type { HandoffEstimate, SalesDesignHandoff, SalesDesignHandoffTask } from "../domain/sales-design-handoff.js";
@@ -356,7 +357,8 @@ export interface ProjectRecord {
   cityName?: string | null;
   cityKey?: string | null;
   plannedStartAt: string;
-  plannedEndAt: string;
+  plannedEndAt: string | null;
+  plannedEndProvenance?: ProjectCommitmentProvenance;
   actualStartAt: string | null;
   actualEndAt: string | null;
   createdAt: string;

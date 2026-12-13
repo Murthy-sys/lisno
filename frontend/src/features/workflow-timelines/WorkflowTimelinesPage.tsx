@@ -19,6 +19,8 @@ import { Input } from "../../components/ui/Field";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { updateWorkflowTimelines, workflowTimelinesQuery } from "./workflowTimelinesApi";
 import "./workflowTimelines.css";
+import { WorkingCalendarPanel } from "./WorkingCalendarPanel";
+import { LifecycleDraftGuard } from "../procurement/ProcurementMainLineContext";
 
 type Phase = "designWorkdays" | "executionWorkdays";
 type Draft = Record<WorkflowTimelineBandId, Record<Phase, string>>;
@@ -39,6 +41,9 @@ function validValue(value: string) {
 }
 
 export function WorkflowTimelinesPage() {
+  return <LifecycleDraftGuard><WorkflowTimelinesContent /></LifecycleDraftGuard>;
+}
+function WorkflowTimelinesContent() {
   const auth = useAuth();
   const canRead = auth.status === "authenticated" && auth.user?.role === "super_admin" && hasFrontendPermission(auth.authorization, "workflow_timelines.read");
   const sessionId = auth.reviewSession?.id ?? "";
@@ -50,10 +55,10 @@ export function WorkflowTimelinesPage() {
       eyebrow="Configuration"
       title="Design & execution timelines"
       breadcrumb={<Link to="/admin/configuration/estimation">Back to Configuration</Link>}
-      description="Set base workdays and compare timelines by Custom-item value share."
+      description="Set base workdays and compare Design and Execution calculation columns."
     />
     {!canRead ? <p role="status">{auth.status === "restoring" ? "Loading your access…" : "You do not have access to timeline configuration."}</p> :
-      <TimelineConfiguration key={`${auth.user!.id}:${sessionId}:${auth.authorization!.policyVersion}:${canUpdate}`} userId={auth.user!.id} sessionId={sessionId} policyVersion={auth.authorization!.policyVersion} canUpdate={canUpdate} />}
+      <><TimelineConfiguration key={`${auth.user!.id}:${sessionId}:${auth.authorization!.policyVersion}:${canUpdate}`} userId={auth.user!.id} sessionId={sessionId} policyVersion={auth.authorization!.policyVersion} canUpdate={canUpdate} /><WorkingCalendarPanel canUpdate={canUpdate} /></>}
   </section>;
 }
 
@@ -134,8 +139,8 @@ function TimelineConfiguration({ userId, sessionId, policyVersion, canUpdate }: 
 
   return <form onSubmit={save} noValidate>
     <div className="workflow-timelines__explanation" id="workflow-timelines-help">
-      <p>Edit the 0% base workdays. Each additional 5% of Custom-item value adds 10% of the base duration, rounded up to a whole workday.</p>
-      <p>Custom share is the value of Custom items divided by the total estimated value. These charts compare durations; saving them does not reschedule projects.</p>
+      <p>Edit the 0% base workdays. Each additional 5-column step adds 10% of the base duration, rounded up to a whole workday.</p>
+      <p>Project calculations use the established Designer rule: total eligible value divided by Custom value selects the next column, capped at 30. No Custom scope uses 0; pending Custom costing uses a tentative 5. Execution uses its own base and cannot exceed its value band’s 30% cell. Saving configuration does not reschedule recorded project baselines.</p>
     </div>
     <p className="workflow-timelines__state" role="status">
       {dirty ? "Unsaved changes. Calculated columns show your preview." : source.version === 0 ? "Default timelines. No changes have been saved yet." : "Saved timelines."}

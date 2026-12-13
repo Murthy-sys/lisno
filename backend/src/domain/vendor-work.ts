@@ -18,9 +18,11 @@ export const vendorWorkProgressSchema = z.object({
 }).strict();
 
 export const vendorWorkUploadSchema = z.object({
+  reportId: z.string().min(1).max(500).optional(),
+  expectedReportRevision: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   expectedVersion: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1),
   idempotencyKey
-}).strict();
+}).strict().refine(value => (value.reportId === undefined) === (value.expectedReportRevision === undefined), "Report evidence requires both report ID and review revision.");
 
 export const vendorWorkSubmitSchema = z.object({
   expectedVersion: version,

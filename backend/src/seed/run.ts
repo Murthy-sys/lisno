@@ -231,7 +231,7 @@ function projectDocument(record: ProjectRecord): MongoRecord {
     ...withoutId(record),
     _id: record.id,
     plannedStartAt: date(record.plannedStartAt),
-    plannedEndAt: date(record.plannedEndAt),
+    plannedEndAt: nullableDate(record.plannedEndAt),
     actualStartAt: nullableDate(record.actualStartAt),
     actualEndAt: nullableDate(record.actualEndAt),
     createdAt: date(record.createdAt),

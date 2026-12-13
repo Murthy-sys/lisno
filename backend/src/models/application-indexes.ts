@@ -1,3 +1,4 @@
+import { VendorExecutionReportReviewModel } from "./VendorExecutionReportReview.js";
 import { MaterialVendorPriceModel } from "./MaterialVendorPrice.js";
 import { ProjectClientInvitationModel, ProjectInitiationReceiptModel } from "./ProjectClientInvitation.js";
 import { EstimateRequirementModel } from "./EstimateRequirement.js";
@@ -88,6 +89,7 @@ export async function initializeApplicationIndexes(): Promise<void> {
   await VendorExecutionStateModel.init();
   await VendorExecutionEventModel.init();
   await VendorExecutionReviewModel.init();
+  await VendorExecutionReportReviewModel.init();
   await ExecutionChangeEventModel.init();
   for (const model of [ExecutionDailyObligationModel, ExecutionReportingCursorModel, ExecutionNotificationModel, ExecutionNotificationAssignmentModel,
     ExecutionSchedulerLeaseModel, ExecutionReportingPolicyHeadModel, ExecutionReportingPolicyModel]) await model.init();

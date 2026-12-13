@@ -1,3 +1,4 @@
+import { executionDate } from "../execution/executionPresentation";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -56,7 +57,7 @@ export function PMDashboardProjects({ projects, offset, view, projectHref }: PMD
             <div><dt>Location</dt><dd>{project.location || "Unavailable"}</dd></div>
             <div><dt>Status</dt><dd><PMBadge value={project.status} /></dd></div>
             <div><dt>Health</dt><dd><PMBadge value={project.health} severity={healthSeverity(project.health)} /></dd></div>
-            <div><dt>Target handover</dt><dd>{pmDate(project.plannedEndAt)}</dd></div>
+            <div><dt>Execution deadline</dt><dd>{project.executionDeadline?.date ? executionDate(project.executionDeadline.date) : project.executionDeadline?.calculation?.state === "awaiting_start" ? "Awaiting execution start" : "Needs timeline review"}</dd></div>
           </dl>
           <OpenProject project={project} href={href} />
         </article></li>;
@@ -70,7 +71,7 @@ export function PMDashboardProjects({ projects, offset, view, projectHref }: PMD
           <th role="columnheader" scope="col" className="pm-dashboard__cell--location">Location</th>
           <th role="columnheader" scope="col" className="pm-dashboard__cell--status">Status</th>
           <th role="columnheader" scope="col" className="pm-dashboard__cell--health">Health</th>
-          <th role="columnheader" scope="col" className="pm-dashboard__cell--handover">Target handover</th>
+          <th role="columnheader" scope="col" className="pm-dashboard__cell--handover">Execution deadline</th>
           <th role="columnheader" scope="col" className="pm-dashboard__cell--open"><span className="sr-only">Open project</span></th>
         </tr></thead>
         <tbody role="rowgroup">{projects.map((project, index) => {
@@ -82,7 +83,7 @@ export function PMDashboardProjects({ projects, offset, view, projectHref }: PMD
             <td role="cell" className="pm-dashboard__cell--location" data-label="Location"><FieldLabel>Location</FieldLabel><span className="pm-dashboard__location"><PMDashboardIcon name="location" />{project.location || "Unavailable"}</span></td>
             <td role="cell" className="pm-dashboard__cell--status" data-label="Status"><FieldLabel>Status</FieldLabel><PMBadge value={project.status} /></td>
             <td role="cell" className="pm-dashboard__cell--health" data-label="Health"><FieldLabel>Health</FieldLabel><PMBadge value={project.health} severity={healthSeverity(project.health)} /></td>
-            <td role="cell" className="pm-dashboard__cell--handover" data-label="Target handover"><FieldLabel>Target handover</FieldLabel><span>{pmDate(project.plannedEndAt)}</span></td>
+            <td role="cell" className="pm-dashboard__cell--handover" data-label="Execution deadline"><FieldLabel>Execution deadline</FieldLabel><span>{project.executionDeadline?.date ? executionDate(project.executionDeadline.date) : project.executionDeadline?.calculation?.state === "awaiting_start" ? "Awaiting execution start" : "Needs timeline review"}</span></td>
             <td role="cell" className="pm-dashboard__cell--open"><OpenProject project={project} href={href} /></td>
           </tr>;
         })}</tbody>

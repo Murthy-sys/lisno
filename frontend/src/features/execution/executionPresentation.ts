@@ -24,6 +24,7 @@ export const executionStatusLabels: Record<ExecutionStatus, string> = {
   site_verified: "Site verified", awaiting_client: "With Client", changes_requested: "Changes requested", client_approved: "Client accepted", superseded: "Superseded"
 };
 export const executionActionLabels: Record<ExecutionAction, string> = {
+  approve_report: "Approve update", query_report: "Raise query", reply_report: "Reply to query",
   setup: "Enable tracking", acknowledge: "Acknowledge and submit dates", propose_schedule: "Propose schedule",
   confirm_schedule: "Approve schedule", request_schedule_revision: "Request revised dates", report: "Daily update", submit: "Submit for site verification",
   verify: "Verify completion", request_changes: "Request changes", hold: "Place on hold", resume: "Resume work", exempt_evidence: "Photo exemption (historical)"

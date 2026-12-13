@@ -385,7 +385,7 @@ export interface DashboardTrendBucket {
 
 export type DashboardHeadlineCounts = Record<"total" | "completed" | "active" | "onHold" | "liveOverdue", number | null>;
 export interface DashboardHeadlineObservation {
-  definitionVersion: 1;
+  definitionVersion: 1 | 2;
   observedAt: string;
   slot: string;
   counts: DashboardHeadlineCounts;
@@ -400,7 +400,7 @@ export interface DashboardHeadlineHistoryPoint {
   reason: "not_observed" | "source_unavailable" | null;
 }
 export interface DashboardHeadlineHistory {
-  definitionVersion: 1;
+  definitionVersion: 2;
   cadence: "hourly";
   window: DashboardComparisonWindow;
   current: DashboardHeadlineHistoryPoint[];
@@ -446,7 +446,7 @@ export interface DashboardProjectRow {
   projectStatus: ProjectStatus;
   location: string;
   plannedStartAt: string;
-  plannedEndAt: string;
+  plannedEndAt: string | null;
   actualEndAt: string | null;
   manager: { id: string; name: string } | null;
   estimate: {

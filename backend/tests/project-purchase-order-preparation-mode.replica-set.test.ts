@@ -164,12 +164,23 @@ beforeEach(async () => {
 afterAll(async () => { await replica?.stop(); });
 
 describe("mode-aware purchase order preparation", () => {
+  it("does not invent a Procurement target date from missing or unverified project commitments", async () => {
+    const prepare = () => mongoose.connection.transaction(session => buildProjectPurchaseOrderPreparation(projectId, session));
+    expect((await prepare()).orderDefaults.targetDate).toBeNull();
+    const date = "2026-12-10T00:00:00.000Z";
+    await ProjectModel.collection.updateOne({ _id: projectId }, { $set: { plannedEndProvenance: { source: "manual", date, recordedAt: "2026-11-01T00:00:00.000Z", recordedById: "test-designer" } } });
+    expect((await prepare()).orderDefaults.targetDate).toBe("2026-12-10");
+    await ProjectModel.collection.updateOne({ _id: projectId }, { $set: { plannedEndAt: null } });
+    expect((await prepare()).orderDefaults.targetDate).toBeNull();
+  });
+
   it("preserves the immutable legacy digest while current policy fingerprints are deterministic", async () => {
     const current = await prepare();
     const repeated = await prepare();
     const legacy = await mongoose.connection.transaction(session =>
       buildProjectPurchaseOrderPreparation(projectId, session, { digestVersion: "legacy" }));
     expect(legacy.digest).toBe("bc06618b743bf4fe3c177c953c2c5e122fdfce5ef2891b14eb81cf543f7247ff");
+    expect(legacy.orderDefaults.targetDate).toBeNull();
     expect(current.digest).toBe(repeated.digest);
     expect(current.digest).not.toBe("1bdfa14baf69dffa4ac03bc7818bafa9456cbe470f6f482260379cbb83b666ce");
     expect(projectProcurementBaskets(current).map(basket => basket.preparationDigest))
