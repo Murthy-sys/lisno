@@ -5,6 +5,7 @@ import { Button } from "../../../components/ui/Button";
 import { Surface } from "../../../components/ui/Surface";
 import {
   dashboardMetricUnavailableReason,
+  formatBps,
   formatDashboardDate,
   formatDashboardTimestamp,
   humanize,
@@ -24,7 +25,8 @@ export function priorityProjectPresentation(row: DashboardProjectRow, quality: D
   };
 }
 
-export function DashboardPriorityProjects({ query, canReadProjects, viewAllHref }: {
+export function DashboardPriorityProjects({ query, canReadProjects, viewAllHref, overview = false }: {
+  overview?: boolean;
   query: DashboardPriorityQuery;
   canReadProjects: boolean;
   viewAllHref: string;
@@ -47,17 +49,26 @@ export function DashboardPriorityProjects({ query, canReadProjects, viewAllHref 
       {unavailable ? <p className="dashboard-unavailable">{dashboardMetricUnavailableReason(page.dataQuality, "projects.rows")}</p> : page.items.length === 0 ? <p className="dashboard-empty-copy">No projects are available in the current portfolio.</p> : <div className="dashboard-table-wrap dashboard-priority-table" role="region" aria-label="Priority project records" tabIndex={0}>
         <table>
           <caption className="sr-only">Priority projects ordered by risk</caption>
-          <thead><tr><th scope="col">Project</th><th scope="col">Manager</th><th scope="col">Due date</th></tr></thead>
+          <thead><tr><th scope="col">Project</th><th scope="col">Manager</th><th scope="col">Due date</th>{overview && <><th scope="col">Risk</th><th scope="col">Execution</th></>}</tr></thead>
           <tbody>{page.items.slice(0, 5).map((row) => {
             const presentation = priorityProjectPresentation(row, page.dataQuality);
+            const risk = <span className={`dashboard-status dashboard-status--${presentation.risk.tone}`} title={presentation.riskReason}>{presentation.risk.label}</span>;
+            const progress = row.execution?.progress;
+            const bps = progress?.rateBps;
+            const verified = !isDashboardMetricUnavailable(page.dataQuality, "execution.weightedProgress")
+              && progress?.denominator > 0 && typeof bps === "number" && bps >= 0 && bps <= 10000;
             return <tr key={row.projectId}>
               <th scope="row">
                 {canReadProjects ? <Link to={`/admin/projects/${encodeURIComponent(row.projectId)}`}>{row.projectName}</Link> : <span>{row.projectName}</span>}
                 <small><ProjectId projectNumber={row.projectNumber} /></small>
                 <small className="dashboard-priority-project-state">{humanize(row.projectStatus)}</small>
-                <span className={`dashboard-status dashboard-status--${presentation.risk.tone}`} title={presentation.riskReason}>{presentation.risk.label}</span>
+                {!overview && risk}
               </th>
               <td>{presentation.manager}</td><td>{presentation.dueDate}</td>
+              {overview && <><td>{risk}</td><td>{verified ? <span className="dashboard-execution-share">
+                <progress max={10000} value={bps} aria-label={`${row.projectName} execution`} />
+                {formatBps(bps)}
+              </span> : "Not available"}</td></>}
             </tr>;
           })}</tbody>
         </table>

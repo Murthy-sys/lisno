@@ -74,7 +74,7 @@ export function recordedExpenseDataset(data: SuperAdminDashboardOverview): Dashb
   return trend(data, "dashboard-recorded-cost-activity", "Recorded expenses over time", [["recorded-cost-activity", "Recorded expenses", "ledgerExpensesPostedPaise"]], "paise");
 }
 
-function calendarRows(data: SuperAdminDashboardOverview, source: DashboardChartDataset): DashboardChartRow[] {
+export function calendarRows(data: SuperAdminDashboardOverview, source: DashboardChartDataset): DashboardChartRow[] {
   const byDate = new Map(source.rows.map((row) => [row.id, row]));
   const start = new Date(`${data.period.startAt.slice(0, 10)}T00:00:00.000Z`);
   const end = new Date(`${data.period.endAt.slice(0, 10)}T00:00:00.000Z`);

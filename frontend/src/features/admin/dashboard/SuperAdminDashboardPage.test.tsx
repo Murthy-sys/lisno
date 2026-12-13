@@ -278,7 +278,7 @@ describe("Super Admin dashboard page", () => {
     expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
     expect(screen.queryByText("More portfolio context")).not.toBeInTheDocument();
     const headline = screen.getByRole("region", { name: "Organization headline metrics" });
-    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) {
+    for (const label of ["Total projects", "In planning", "Projects active", "Projects completed", "Cost budget"]) {
       expect(within(headline).getByText(label)).toBeVisible();
     }
     expect(screen.queryByText(/Pipeline value|Revenue trend|Recent activity|Top vendors/i)).not.toBeInTheDocument();
@@ -372,12 +372,12 @@ describe("Super Admin dashboard page", () => {
     renderDashboard();
 
     const band = await screen.findByRole("region", { name: "Organization headline metrics" });
-    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) {
+    for (const label of ["Total projects", "In planning", "Projects active", "Projects completed", "Cost budget"]) {
       expect(within(band).getByText(label)).toBeVisible();
     }
     expect(within(band).getAllByRole("article")).toHaveLength(5);
     expect(within(band).getAllByText("Current portfolio")).toHaveLength(4);
-    for (const [label, count] of [["Projects completed", 1], ["Projects active", 1], ["Projects on hold", 0]] as const) {
+    for (const [label, count] of [["Projects completed", 1], ["Projects active", 1], ["In planning", 0]] as const) {
       expect(within(band).getByText(label).closest("article")).toHaveTextContent(String(count));
     }
     expect(within(band).getAllByRole("link")).toHaveLength(5);
@@ -744,7 +744,10 @@ describe("Super Admin dashboard page", () => {
       return {
         ...superAdminDashboardOverviewFixture,
         observedAt: `2026-09-${String(days === 7 ? 7 : days === 30 ? 8 : 9).padStart(2, "0")}T12:00:00.000Z`,
-        period: { ...superAdminDashboardOverviewFixture.period, days },
+        period: {
+          ...superAdminDashboardOverviewFixture.period, days,
+          startAt: new Date(Date.UTC(2026, 7, 31 - days)).toISOString()
+        },
         projects: { ...superAdminDashboardOverviewFixture.projects, total: projectTotal },
         comparison: { ...comparison, window: { ...comparison.window, current: { ...comparison.window.current, days }, previous: { ...comparison.window.previous, days } } }
       };

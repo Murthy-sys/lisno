@@ -1,3 +1,4 @@
+import type { DashboardDetailTarget } from "./dashboardViewModel";
 import { ChartFigure } from "../../../components/charts";
 import { DashboardDataChart } from "./DashboardDataChart";
 import { DashboardChartHeadingIcon } from "./DashboardChartHeadingIcon";
@@ -20,7 +21,7 @@ export function cumulativeCompletionDataset(data: SuperAdminDashboardOverview): 
   const unavailableReason = suppressed ? dashboardMetricUnavailableReason(data.dataQuality, "trends.projectsCompleted") : rows.length > 0 && rows.every((row) => row.values[0] === null) ? "Daily completion history is incomplete; cumulative totals cannot be verified." : undefined;
   return {
     id: "dashboard-cumulative-completions", title: "Cumulative projects completed in selected period",
-    subtitle: "Running total of recorded project completions, starting at zero for this period.",
+    subtitle: "Running total of recorded project completions.",
     kind: "line", unit: "count", column: "Date (UTC)", area: true,
     series: [{ id: "cumulative-completed", label: "Projects completed" }], rows,
     unavailableReason,
@@ -32,7 +33,7 @@ export function cumulativeCompletionDataset(data: SuperAdminDashboardOverview): 
 export function CumulativeCompletionChart({ data }: { data: SuperAdminDashboardOverview }) {
   const dataset = cumulativeCompletionDataset(data);
   if (dataset.unavailableReason) return <ChartFigure title={dataset.title} subtitle={dataset.subtitle} table={{ caption: "Cumulative completion history", columns: ["Date", "Completed"], rows: [] }} unavailableReason={dataset.unavailableReason}>{null}</ChartFigure>;
-  return <DashboardDataChart dataset={dataset} presentation="overview" />;
+  return <DashboardDataChart dataset={dataset} presentation="overview" plotHeight={130} />;
 }
 
 export function StageDistributionChart({ data }: { data: SuperAdminDashboardOverview }) {
@@ -68,14 +69,38 @@ export function dashboardReferenceInsights(data: SuperAdminDashboardOverview, sh
     const delta = comparisonAvailable ? current - previous : null;
     const value = !available ? "Not available" : !showComparison ? String(current) : !comparisonAvailable ? String(current) : previous === 0 ? current === 0 ? "No change" : "New activity" : `${delta! > 0 ? "+" : ""}${Math.round(delta! / previous * 100)}%`;
     const detail = !available ? "Current-period count unavailable." : !showComparison ? `${current} in the selected period` : !comparisonAvailable ? "Previous-period count unavailable." : `${current} vs ${previous} in previous period`;
-    return { id, label: row.label, value, detail, tone: delta !== null && delta > 0 ? "positive" : "neutral" };
+    return { id, label: row.label, value, detail, available, tone: delta !== null && delta > 0 ? "positive" : "neutral" };
   });
   const overdue = data.projects.liveOverdue;
   const available = !isDashboardMetricUnavailable(data.dataQuality, "projects.liveOverdue") && Number.isSafeInteger(overdue) && overdue >= 0;
-  result.push({ id: "live_overdue", label: "Live overdue projects", value: available ? String(overdue) : "Not available", detail: available ? overdue === 0 ? "No current overdue deadlines" : "Current overdue deadlines" : "Current overdue count unavailable.", tone: available && overdue > 0 ? "danger" : "neutral" });
+  result.push({ id: "live_overdue", label: "Live overdue projects", available, value: available ? String(overdue) : "Not available", detail: available ? overdue === 0 ? "No current overdue deadlines" : "Current overdue deadlines" : "Current overdue count unavailable.", tone: available && overdue > 0 ? "danger" : "neutral" });
   return result;
 }
 
-export function DashboardKeyInsights({ data, showComparison }: { data: SuperAdminDashboardOverview; showComparison: boolean }) {
-  return <section className="dashboard-key-insights" aria-label="Key insights"><h3><DashboardChartHeadingIcon kind="insights" />Key insights</h3><ul>{dashboardReferenceInsights(data, showComparison).map((item) => <li key={item.id} className="dashboard-insight" data-tone={item.tone}><strong>{item.value}</strong><span>{item.label}</span><small>{item.detail}</small></li>)}</ul></section>;
+const insightTargets: Record<string, DashboardDetailTarget> = {
+  projects_created: { tab: "projects" },
+  estimates_approved: { tab: "estimation", moduleStatus: "client_approved" },
+  live_overdue: { tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }
+};
+
+export function DashboardKeyInsights({ data, showComparison, onActivate }: {
+  data: SuperAdminDashboardOverview;
+  showComparison: boolean;
+  onActivate?: (target: DashboardDetailTarget, origin: string) => void;
+}) {
+  return <section className="dashboard-key-insights" aria-label="Key insights">
+    <h3><DashboardChartHeadingIcon kind="insights" />Key insights</h3>
+    <ul>{dashboardReferenceInsights(data, showComparison).map((item) => {
+      const origin = `dashboard-insight-${item.id}`;
+      const content = <><strong>{item.value}</strong><span>{item.label}</span><small>{item.detail}</small></>;
+      return <li key={item.id}>
+        {item.available && onActivate
+          ? <button id={origin} type="button" className="dashboard-insight" data-tone={item.tone} onClick={() => onActivate(insightTargets[item.id], origin)}>
+              {content}
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 3 5 5-5 5" /></svg>
+            </button>
+          : <div className="dashboard-insight" data-tone={item.tone}>{content}</div>}
+      </li>;
+    })}</ul>
+  </section>;
 }

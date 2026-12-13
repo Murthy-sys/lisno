@@ -33,18 +33,42 @@ function renderOverview({ data = structuredClone(superAdminDashboardOverviewFixt
 }
 
 describe("Visual dashboard overview", () => {
+  it("links planning and budget snapshots without inventing daily observations", () => {
+    const data = structuredClone(superAdminDashboardOverviewFixture);
+    data.finance.costBudgetPaise = 128_000_000;
+    renderOverview({ data });
+    const band = within(screen.getByRole("region", { name: "Organization headline metrics" }));
+    const budget = band.getByRole("link", { name: "Cost budget: ₹12,80,000.00. View finance" });
+    expect(budget).toHaveTextContent("₹12.8L");
+    expect(budget.getAttribute("href")).toContain("tab=finance");
+    expect(band.getByRole("link", { name: /In planning/ }).getAttribute("href")).toContain("projectStatus=planning");
+    expect(band.getAllByText("History")).toHaveLength(3);
+    expect(screen.getByLabelText("Live overdue projects history")).toBeVisible();
+    expect(screen.getByLabelText("Projects on hold history")).toBeVisible();
+  });
+
+  it("withholds execution bars when the priority page flags unreliable progress", () => {
+    const page = structuredClone(superAdminDashboardProjectsPageFixture);
+    page.dataQuality = { status: "partial", totalIssueCount: 1, issues: [], unavailableMetricKeys: ["execution.weightedProgress"] };
+    renderOverview({ priorityProjects: { data: page } });
+    const table = within(screen.getByRole("table", { name: "Priority projects ordered by risk" }));
+    expect(table.queryByRole("progressbar")).toBeNull();
+    expect(table.getAllByText("Not available")).toHaveLength(2);
+  });
+
   it("shows five authoritative headlines and all main panels without a hidden portfolio disclosure", () => {
     renderOverview();
     const metrics = screen.getByRole("region", { name: "Organization headline metrics" });
     expect(within(metrics).getAllByRole("article")).toHaveLength(5);
-    for (const label of ["Total projects", "Projects completed", "Projects active", "Projects on hold", "Live overdue projects"]) expect(within(metrics).getByText(label)).toBeVisible();
+    for (const label of ["Total projects", "In planning", "Projects active", "Projects completed", "Cost budget"]) expect(within(metrics).getByText(label)).toBeVisible();
     expect(within(metrics).getByRole("link", { name: "Total projects: 2. View projects" })).toBeVisible();
     expect(within(metrics).getByRole("link", { name: "Projects active: 1. View projects" })).toHaveAttribute("href", "/admin/dashboard?tab=projects&periodDays=30&comparison=off&projectStatus=active");
-    expect(within(metrics).getAllByText("History building")).toHaveLength(5);
+    expect(within(metrics).getAllByText("History building")).toHaveLength(3);
     for (const name of ["Project activity trend", "Projects by current stage", "Period activity comparison", "Financial overview", "Module approvals", "Workforce summary", "Project activity heatmap", "Priority projects", "Operational actions"]) expect(screen.getByRole("heading", { name })).toBeVisible();
     expect(screen.queryByText("More portfolio context")).not.toBeInTheDocument();
     expect(screen.queryByText(/Procurement progress|Execution progress/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "North Residence execution" })).toHaveAttribute("value", "5000");
+    expect(screen.getByRole("progressbar", { name: "Lake Apartment execution" })).toHaveAttribute("value", "10000");
     expect(screen.getByRole("table", { name: "Priority projects ordered by risk" })).toBeVisible();
   });
 
