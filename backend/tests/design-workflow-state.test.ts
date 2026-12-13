@@ -40,7 +40,7 @@ function setup(_withRooms = false, configure?: (seed: SeedData) => void) {
   project.assignedEstimatorId = users.estimator_sales!.id;
   seed.projectAccessGrants.push({ id: "workflow-admin-scope", projectId: project.id, userId: users.admin!.id, module: "projects", source: "admin_initiator", active: true, grantedById: users.admin!.id, grantedAt: new Date(BASE).toISOString(), revokedAt: null, revokedById: null, revocationReason: null, version: 1, createdAt: new Date(BASE).toISOString(), updatedAt: new Date(BASE).toISOString(), accessRequestId: null });
   seed.estimateSummaries = (seed.estimateSummaries ?? []).filter((row) => row.projectId !== project.id);
-  seed.estimateSummaries.push({ id: "workflow-approved-estimate", leadId: "workflow-lead", projectId: project.id, version: 4, status: "client_approved", subtotal: 1000, gst: 0, total: 1000, clientDecisionAt: new Date(BASE).toISOString(), clientDecisionSource: "client_portal", approvedBaseline: null, clientReview: null, assignedAdminId: users.admin!.id, createdAt: new Date(BASE).toISOString(), updatedAt: new Date(BASE).toISOString(), rooms: [{ id: "room-living", label: "Living room" }, { id: "room-bedroom", label: "Bedroom" }] });
+  seed.estimateSummaries.push({ id: "workflow-approved-estimate", leadId: "workflow-lead", projectId: project.id, designPlanDesignerId: users.designer!.id, designPlanAssignedAt: new Date(BASE).toISOString(), version: 4, status: "client_approved", subtotal: 1000, gst: 0, total: 1000, clientDecisionAt: new Date(BASE).toISOString(), clientDecisionSource: "client_portal", approvedBaseline: null, clientReview: null, assignedAdminId: users.admin!.id, createdAt: new Date(BASE).toISOString(), updatedAt: new Date(BASE).toISOString(), rooms: [{ id: "room-living", label: "Living room" }, { id: "room-bedroom", label: "Bedroom" }] });
   seed.estimateSummaries.at(-1)!.lineItems = ["room-living", "room-bedroom"].map((id, index) => ({ id: `${id}-item`, catalogueId: "CUSTOM", roomName: index === 0 ? "Living room" : "Bedroom", specification: "Existing item", unit: "nos", quantity: index + 1, included: true }));
   const baseClient = seed.users.find((user) => user.role === "client")!;
   const outsider = { ...baseClient, id: "workflow-outsider-client", email: "outsider@example.test", emailNormalized: "outsider@example.test" };
@@ -204,7 +204,7 @@ describe("operational design workflow", () => {
     expect(await repository.listAuditEvents({})).toContainEqual(expect.objectContaining({ actorId: designer.id, newValues: expect.objectContaining({ action: "internal_kickoff_complete", ...receipt, designHandoverAcknowledged: true }) }));
     advance(8);
     const stage = (await createProjectService(repository, createAuditService(repository), now).designWorkflow(users.designer!, project.id)).projectStages![0]!;
-    expect(stage.operational!.timing).toMatchObject({ state: "completed", endsAt: new Date(BASE + 2 * DAY).toISOString(), remainingMs: DAY });
+    expect(stage.operational!.timing).toMatchObject({ state: "completed", endsAt: new Date(BASE + 2 * DAY).toISOString(), remainingMs: 50.5 * 3_600_000 });
     expect(stage.operational!.facts).toContainEqual({ label: "Design handover acknowledged by", value: designer.name });
     expect(stage.operational!.facts).toContainEqual({ label: "Design handover acknowledged at", value: receipt.handoverAcknowledgedAt });
     expect(stage.operational!.facts).not.toContainEqual(expect.objectContaining({ label: expect.stringContaining("manager") }));
@@ -256,7 +256,7 @@ describe("operational design workflow", () => {
     expect(await state()).toEqual(before);
   });
 
-  it("opens kickoff immediately and counts its three-calendar-day allowance from payment", async () => {
+  it("preserves the legacy payment-based clock when no Designer time projection is requested", async () => {
     const { project, users, act, state, advance, now } = setup();
     const capabilities = { designer: true, client: false, sales: false, finance: false, representative: false, manager: false };
     const kickoff = project.designWorkflowStages![0]!;
@@ -1057,7 +1057,7 @@ describe("operational design workflow", () => {
     for (const [role, action] of [["client", "client_kickoff_complete"], ["client", "keys_handed_over"], ["designer", "keys_received"], ["designer", "measurement_assign"], ["client", "measurement_access_block"], ["designer", "furniture_scope"]] as const) await expect(act(role, action)).rejects.toMatchObject({ code: "DESIGN_WORKFLOW_BLOCKED" });
     await prepareClientKickoff();
     expect(await runningTypes()).toEqual(["client_kickoff"]);
-    expect((await view()).projectStages![1]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), originalTargetAt: new Date(BASE + 22 * DAY).toISOString(), remainingMs: 2 * DAY });
+    expect((await view()).projectStages![1]!.operational!.timing).toMatchObject({ startsAt: now().toISOString(), originalTargetAt: "2026-10-04T21:00:00.000Z", remainingMs: 2 * DAY });
     await act("estimator_sales", "sales_calendar_accept");
     advance(25); await act("client", "client_kickoff_complete", { reviewedDocumentEventId: (await state())!.history.find(event => event.action === "internal_kickoff_complete")!.id });
     expect(await runningTypes()).toEqual(["key_collection"]);
@@ -1075,8 +1075,8 @@ describe("operational design workflow", () => {
       startsAt: now().toISOString(), remainingMs: null, originalTargetAt: null, unavailableReason: expect.stringContaining("unavailable") });
     await act("designer", "measurement_assign", { designerId: users.designer!.id });
     advance(41); await act("designer", "measurement_complete", {}, null);
-    expect(await runningTypes()).toEqual([]);
-    expect((await view()).projectStages![4]!.operational).toMatchObject({ status: "in_progress", timing: { state: "not_applicable", startsAt: now().toISOString(), remainingMs: null } });
+    expect(await runningTypes()).toEqual(["existing_furniture_dimensions"]);
+    expect((await view()).projectStages![4]!.operational).toMatchObject({ status: "in_progress", timing: { state: "running", startsAt: now().toISOString(), remainingMs: null, designerElapsedMs: 0 } });
     expect((await view()).projectStages![3]!.operational!.timing).toMatchObject({ state: "completed",
       startsAt: new Date(BASE + 40 * DAY).toISOString(), originalTargetAt: null, remainingMs: null, endsAt: now().toISOString() });
     expect((await state())!.stages.site_measurement).toMatchObject({ timingBasis: "sequential", completedAt: now().toISOString() });

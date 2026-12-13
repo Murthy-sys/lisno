@@ -86,6 +86,8 @@ export interface ProjectStatusEstimateEvidence {
   estimates: Array<{
     id: string; leadId: string; projectId: string | null; status: string; version: number;
     clientDecisionAt: string | null;
+    designPlanDesignerId?: string | null;
+    designPlanAssignedAt?: string | null;
     estimation?: EstimationLifecycle | null;
     quotationApproval?: QuotationApprovalResolution;
   }>;
@@ -122,7 +124,7 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
   if (session) leadQuery.session(session);
   const leads = await leadQuery.lean();
   const estimateQuery = EstimateModel.find({ $or: [{ projectId }, { leadId: { $in: leads.map(row => row._id) } }] })
-    .select("leadId projectId ownerId designPlanDesignerId status version clientDecisionAt estimation propertyType bedroomCount rooms scopes selectedMainBasketIds selectedMainBasketClassifications lineItems subtotal gst total subtotalPaise gstPaise totalPaise roundOffPaise pmcPaymentSummary");
+    .select("leadId projectId ownerId designPlanDesignerId designPlanAssignedAt status version clientDecisionAt estimation propertyType bedroomCount rooms scopes selectedMainBasketIds selectedMainBasketClassifications lineItems subtotal gst total subtotalPaise gstPaise totalPaise roundOffPaise pmcPaymentSummary");
   if (session) estimateQuery.session(session);
   const estimates = await estimateQuery.lean();
   const roundQuery = EstimateClientReviewRoundModel.find({ $or: [{ projectId }, { estimateId: { $in: estimates.map(row => row._id) } }] })
@@ -159,6 +161,7 @@ export async function readMongoProjectStatusEstimateEvidence(projectId: string, 
     projectId,
     estimates: estimates.map(row => ({ id: String(row._id), leadId: String(row.leadId), projectId: row.projectId ?? null,
       status: String(row.status), version: Number(row.version), clientDecisionAt: timestamp(row.clientDecisionAt),
+      designPlanDesignerId: row.designPlanDesignerId ?? null, designPlanAssignedAt: timestamp(row.designPlanAssignedAt),
       ...(row.estimation ? { estimation: row.estimation as EstimationLifecycle } : {}),
       ...(row.estimation?.workflowVersion === 3 ? { quotationApproval: resolveQuotationApprovalFromRounds(row,
         roundEvidence.filter(round => round.estimateId === String(row._id)), {

@@ -34,11 +34,17 @@ export function useDesignWorkflowQuery(projectId: string) {
       if (!workflow?.receivedAt) return 60_000;
       const serverAt = Date.parse(workflow.serverNow);
       let interval = 60_000;
-      for (const stage of workflow.projectStages ?? []) {
-        const transitionAt = Date.parse(stage.operational?.timing.nextTransitionAt ?? "");
+      // A single workflow response synchronizes the overall and active stage clocks.
+      const transitions = (workflow.projectStages ?? []).map(stage => stage.operational?.timing.nextTransitionAt);
+      if (user?.role === "designer") transitions.push(workflow.designerHandoff?.designCountdown?.nextTransitionAt);
+      for (const transition of transitions) {
+        const transitionAt = Date.parse(transition ?? "");
         if (!(transitionAt > serverAt)) continue;
         const refreshAt = workflow.receivedAt + transitionAt - serverAt;
-        if (state.errorUpdatedAt >= refreshAt) continue;
+        if (state.errorUpdatedAt >= refreshAt) {
+          if (user?.role === "designer") interval = Math.min(interval, 5_000);
+          continue;
+        }
         interval = Math.min(interval, Math.max(1_000, refreshAt - Date.now()));
       }
       return interval;

@@ -180,9 +180,16 @@ export function workflowStageStartAt(state: DesignWorkflowState, type: DesignSta
   return rawStageStartAt(state, type, at);
 }
 
-function rawStageStartAt(state: DesignWorkflowState, type: DesignStageType, at: number): string | null {
+/** Read-only Designer timers are independent of payment and the overall Design start. */
+export function designerStageClockStart(state: DesignWorkflowState, type: DesignStageType, at: number, kickoffStart: string | null): string | null {
+  if (type === "internal_kickoff") return rawStageStartAt(state, type, at, kickoffStart);
+  if (precedingStages[type]?.includes("client_kickoff") && !workflowClientKickoffCompleted(state)) return null;
+  // A recorded completion remains evidence even on projects missing their original kickoff start.
+  return rawStageStartAt(state, type, at, state.stages.internal_kickoff?.completedAt ?? null);
+}
+
+function rawStageStartAt(state: DesignWorkflowState, type: DesignStageType, at: number, startedAt = workflowDesignStartAt(state)): string | null {
   const predecessors = precedingStages[type];
-  const startedAt = workflowDesignStartAt(state);
   if (!startedAt || !predecessors) return null;
   const times = [Date.parse(startedAt)];
   for (const predecessor of predecessors) {

@@ -285,9 +285,14 @@ export function createProjectService(
       }
       const designerHandoffSource = await readDesignerHandoffSource(repository, project, false, initialApproval);
       const designerHandoff = projectDesignerHandoff(designerHandoffSource, project, operationalState ?? emptyDesignWorkflowState(projectId), actor, now);
+      const kickoffTiming = actor.role === "designer" && savedStages
+        ? await readKickoffTiming(repository, project, initialApproval, designerHandoffSource, now) : undefined;
       const acceptedAssignment = designerHandoffSource.evidence.acceptedRequest;
       const stageDesignTiming = acceptedAssignment && Number.isFinite(Date.parse(acceptedAssignment.acceptedAt)) &&
         designerHandoffSource.designer?.id === acceptedAssignment.designerId ? designerHandoffSource.evidence.designTiming : undefined;
+      const designerTimezone = kickoffTiming
+        ? stageDesignTiming?.timezone ?? await repository.findDesignTimezoneAt(projectId, kickoffTiming.startsAt ? new Date(kickoffTiming.startsAt) : now)
+        : undefined;
       if (actor.role === "designer" && project.primaryDesignerId === actor.id && project.assignedDesignerIds.includes(actor.id) && acceptedAssignment?.designerId === actor.id) {
         const designComplete = (await repository.findProjectDesignSignoff(projectId)).state === "signed_off";
         designerHandoff.designCountdown = projectDesignWorkdayCountdown(
@@ -404,7 +409,7 @@ export function createProjectService(
               : undefined;
             const operational = projectOperationalStage(stage, operationalState!, capabilities, now, actor.id, measurementAssigneeName, {
               salesDesignHandoffRequired, clientKickoffDesigner, designerHandoffSource, spacePlanning, spacePlanningIssue,
-              designTiming: stageDesignTiming, keyCollectionAppointment: designerHandoff.appointment,
+              kickoffTiming, designerTimezone, designTiming: stageDesignTiming, keyCollectionAppointment: designerHandoff.appointment,
               legacySpacePlanningCompletedAt: isUploadStage && historicalCompletion ? taskCompletedAt : undefined,
               projectClientId: project.clientId ?? undefined, paymentStatus: initialPayment!.status, projectId: hierarchy.id,
               internalKickoffStageId: savedStages.find(configured => configured.type === "internal_kickoff")?.id,
@@ -977,4 +982,4 @@ function currentProjectModule() {
   return operation.scope.module;
 }
 import type { DesignerHandoffView } from "../contracts/designer-assignment.js";
-import { projectDesignerHandoff, readDesignerHandoffSource, readInitialEstimateApproval } from "./designer-handoff.service.js";
+import { projectDesignerHandoff, readDesignerHandoffSource, readInitialEstimateApproval, readKickoffTiming } from "./designer-handoff.service.js";

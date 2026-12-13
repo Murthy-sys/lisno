@@ -49,9 +49,14 @@ function useWorkflowClock(serverNow: string, receivedAt: number | undefined, ena
   const [clientNow, setClientNow] = useState(Date.now);
   useEffect(() => {
     if (!enabled) return;
-    setClientNow(Date.now());
-    const interval = window.setInterval(() => setClientNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
+    const update = () => setClientNow(Date.now());
+    update();
+    const interval = window.setInterval(update, 1000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", update);
+    };
   }, [serverNow, receivedAt, enabled]);
   return anchor.serverTime + Math.max(0, clientNow - anchor.receivedAt);
 }
@@ -87,7 +92,8 @@ function OperationalStageDeadline({ stage, now, serverNow, id }: { stage: Workfl
   const ticking = timing.state === "running";
   const elapsed = ticking && Number.isFinite(serverTime) && Number.isFinite(timeAt) ? Math.max(0, timeAt - serverTime) : 0;
   const adjusted = timing.remainingMs! - elapsed;
-  const overdue = ticking && (adjusted < 0 || Boolean(timing.targetAt && Date.parse(timing.targetAt) < timeAt));
+  const overdue = timing.band === "Overdue" || adjusted < 0 ||
+    Boolean((ticking || adjusted === 0) && timing.targetAt && Date.parse(timing.targetAt) < timeAt);
   const label = overdue ? "Overdue" : passedTransition ? "Updating timing" :
     timing.state === "paused" ? hasTransition ? "Paused for weekend" : "Paused" : adjusted === 0 ? "Due now" : "Time remaining";
   const urgency = countdownUrgency(adjusted, timing.slaAllowanceMs);
@@ -100,14 +106,19 @@ function OperationalStageDeadline({ stage, now, serverNow, id }: { stage: Workfl
   );
 }
 
-function DesignStageTiming({ stage, now, serverNow, id }: { stage: WorkflowStage; now: number; serverNow: string; id: string }) {
-  if (hasActiveStageTimer(stage)) return <StageDeadline stage={stage} now={now} serverNow={serverNow} id={id} />;
+function DesignStageTiming({ stage, now, serverNow, id, waitingFor }: {
+  stage: WorkflowStage; now: number; serverNow: string; id: string; waitingFor?: string;
+}) {
+  if (!waitingFor && hasActiveStageTimer(stage)) return <StageDeadline stage={stage} now={now} serverNow={serverNow} id={id} />;
 
   const timing = stage.operational?.timing;
   if (savedStageStatus(stage) === "completed" || timing?.state === "completed") {
     return <span id={id} className="workflow-progress__timing-status">Completed</span>;
   }
   const allowance = timing?.slaAllowanceMs;
+  if (waitingFor && !allowance) {
+    return <span id={id} className="workflow-progress__timing-status">{waitingFor}</span>;
+  }
   if (allowance == null || !Number.isFinite(allowance) || allowance <= 0) {
     return <span id={id} className="workflow-progress__timing-status">Timing unavailable
       {timing?.unavailableReason ? <span className="sr-only">{timing.unavailableReason}</span> : null}
@@ -117,7 +128,7 @@ function DesignStageTiming({ stage, now, serverNow, id }: { stage: WorkflowStage
   const workdays = stage.type === "site_measurement" || stage.type === "space_planning_tentative_look_feel";
   const unit = workdays ? "workday" : "day";
   return <span id={id} className="workflow-progress__timing-status">
-    <span>Waiting to start</span>
+    <span>{waitingFor ?? "Waiting to start"}</span>
     <strong>{days.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {unit}{days === 1 ? "" : "s"} planned</strong>
     {timing?.tentative ? <small>Tentative</small> : null}
   </span>;
@@ -329,9 +340,13 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
   const hasSelectedStage = selected?.projectId === workflow.projectId && groups.some((group) => group.key === selected.groupKey && group.stages.some((stage) => stage.id === selected.stageId));
   const emptyExternalActions = timelineContainer !== undefined && groups.length > 0 && !hasSelectedStage;
   const hasStageTiming = (stage: WorkflowStage) => Boolean(projectStages?.includes(stage) && timedDesignStages.has(stage.type));
+  const furnitureTiming = presentation === "designer" && currentStage?.type === "existing_furniture_dimensions"
+    ? currentStage.operational?.timing : undefined;
+  const elapsedFurniture = furnitureTiming && (furnitureTiming.state === "running" || furnitureTiming.state === "paused")
+    && furnitureTiming.remainingMs === null && Number.isFinite(furnitureTiming.designerElapsedMs) ? furnitureTiming : undefined;
   const timerStage = currentStage && !hasStageTiming(currentStage) && hasActiveStageTimer(currentStage) ? currentStage : undefined;
   const deadlineId = `${id}-current-stage-deadline`;
-  const needsClock = Boolean(timerStage || projectStages?.some((stage) => hasStageTiming(stage) && hasActiveStageTimer(stage)));
+  const needsClock = Boolean(timerStage || elapsedFurniture || projectStages?.some((stage) => hasStageTiming(stage) && hasActiveStageTimer(stage)));
   const now = useWorkflowClock(workflow.serverNow, workflow.receivedAt, needsClock);
   const closeDetails = () => {
     if (presentation === "designer") {
@@ -349,7 +364,23 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
     event.preventDefault();
     closeDetails();
   };
-  const currentTimer = timerStage ? <div className={presentation === "designer" ? "workflow-progress__current-timer workflow-progress__current-timer--inline" : "workflow-progress__current-timer"} role="group" aria-label="Current stage timer"><strong>{timerStage.name}</strong><StageDeadline stage={timerStage} now={now} serverNow={workflow.serverNow} id={deadlineId} /></div> : null;
+  const furnitureTransition = Date.parse(elapsedFurniture?.nextTransitionAt ?? "");
+  const furnitureCrossed = Number.isFinite(furnitureTransition) && now >= furnitureTransition;
+  const furnitureDelta = elapsedFurniture?.state === "running" && Number.isFinite(now)
+    ? Math.max(0, (furnitureCrossed ? furnitureTransition : now) - Date.parse(workflow.serverNow)) : 0;
+  const furnitureLabel = furnitureCrossed ? "Updating timing" : elapsedFurniture?.state !== "paused" ? "Elapsed time"
+    : Number.isFinite(furnitureTransition) ? "Paused for weekend" : "Elapsed time (paused)";
+  const currentTimer = elapsedFurniture && currentStage ? (
+    <div className="workflow-progress__current-timer workflow-progress__current-timer--inline" role="group" aria-label="Current stage timer">
+      <strong>{currentStage.name}</strong>
+      <span className="workflow-progress__deadline">
+        <span>{furnitureLabel}</span>
+        <time role="timer" aria-live="off" aria-label={`${currentStage.name} elapsed time`}>
+          {countdown(elapsedFurniture.designerElapsedMs + furnitureDelta, 0)}
+        </time>
+      </span>
+    </div>
+  ) : timerStage ? <div className={presentation === "designer" ? "workflow-progress__current-timer workflow-progress__current-timer--inline" : "workflow-progress__current-timer"} role="group" aria-label="Current stage timer"><strong>{timerStage.name}</strong><StageDeadline stage={timerStage} now={now} serverNow={workflow.serverNow} id={deadlineId} /></div> : null;
 
   function stageDetails(stage: WorkflowStage) {
     if (presentation === "designer") return <>
@@ -401,6 +432,11 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
               <ol className="workflow-progress__timeline" aria-label={`${group.name} stages`}>
                 {group.stages.map((stage, stageIndex) => {
                   const showStageTiming = hasStageTiming(stage);
+                  const previous = stage.type === "space_planning_tentative_look_feel" && nestedFurniture
+                    ? nestedFurniture : group.stages[stageIndex - 1];
+                  const waitingFor = presentation !== "designer" || !showStageTiming ? undefined
+                    : stage !== currentStage && previous ? `Waiting for ${previous.name}`
+                    : stage.operational?.timing.state === "waiting" ? stage.operational.timing.unavailableReason : undefined;
                   const stageTimingId = `${id}-group-${groupIndex}-stage-${stageIndex}-timing`;
                   const appearance = stageAppearance(stage, stage.id === currentStage?.id);
                   const status = savedStageStatus(stage);
@@ -418,7 +454,7 @@ export function ProjectWorkflowProgress({ workflow, onOpenTask, actionLabel = "O
                         <span className="workflow-progress__stage-name">{stage.name}</span>
                       </button>
                       {showStageTiming ? <div className="workflow-progress__stage-timing">
-                        <DesignStageTiming stage={stage} now={now} serverNow={workflow.serverNow} id={stageTimingId} />
+                        <DesignStageTiming stage={stage} waitingFor={waitingFor} now={now} serverNow={workflow.serverNow} id={stageTimingId} />
                       </div> : null}
                     </li>
                   );

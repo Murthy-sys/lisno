@@ -1,3 +1,4 @@
+import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import { HEADLINE_DEFINITION_VERSION, headlineObservationSlot } from "../domain/dashboard-headline-history.js";
 import { memoryHeadlineCounts } from "./dashboard-headline-history.js";
@@ -382,7 +383,8 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const evidence = clone(state.projectStatusEstimateEvidence?.find(row => row.projectId === projectId) ?? {
         projectId,
         estimates: (state.estimateSummaries ?? []).filter(row => row.projectId === projectId || state.leads.some(lead => lead.id === row.leadId && lead.projectId === projectId))
-          .map(row => ({ id: row.id, leadId: row.leadId, projectId: row.projectId, version: row.version, status: row.status, clientDecisionAt: row.clientDecisionAt, estimation: row.estimation })),
+          .map(row => ({ id: row.id, leadId: row.leadId, projectId: row.projectId, version: row.version, status: row.status, clientDecisionAt: row.clientDecisionAt, estimation: row.estimation,
+            designPlanDesignerId: row.designPlanDesignerId ?? null, designPlanAssignedAt: row.designPlanAssignedAt ?? null })),
         rounds: [],
         financeSource: null
       });
@@ -517,6 +519,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
     async findDesignWorkflowState(projectId) {
       return clone(state.designWorkflowStates?.find((row) => row.projectId === projectId) ?? null);
     },
+    async findDesignTimezoneAt(projectId, at) { return defaultExecutionPolicy(projectId, at).timezone; },
     async findProjectEstimationContext(projectId, lock = false) {
       const project = state.projects.find(row => row.id === projectId);
       if (![2, 3].includes(project?.estimationWorkflowVersion ?? 0)) return null;

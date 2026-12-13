@@ -265,6 +265,78 @@ describe("ProjectWorkflowProgress", () => {
     expect(screen.getAllByRole("timer")).toHaveLength(1);
   });
 
+  it("keeps only the active Designer clock while inspecting a future appointment and advances on completion", async () => {
+    const client = stage({ id: "client", name: "Client Kickoff", type: "client_kickoff", order: 2,
+      operational: operational({ remainingMs: 60_000 }) });
+    const keys = stage({ id: "key", name: "Key Collection", type: "key_collection", order: 3,
+      operational: operational({ remainingMs: 86_400_000, slaAllowanceMs: 172_800_000 }, { status: "not_started" }) });
+    const data = { ...workflow([]), projectStages: [client, keys] };
+    const view = render(<ProjectWorkflowProgress workflow={data} presentation="designer" />);
+    const keyButton = screen.getByRole("button", { name: "Key Collection — Not started" });
+    expect(keyButton).toHaveAccessibleDescription("Waiting for Client Kickoff 2 days planned");
+    await user().click(keyButton);
+    act(() => vi.advanceTimersByTime(61_000));
+    expect(screen.getByRole("timer", { name: "Client Kickoff timer" })).toHaveTextContent("00:00:00");
+    expect(screen.getAllByRole("timer")).toHaveLength(1);
+    expect(screen.getByText("Overdue")).toBeVisible();
+    const completedAt = new Date(Date.parse(serverNow) + 61_000).toISOString();
+    view.rerender(<ProjectWorkflowProgress presentation="designer" workflow={{ ...data, serverNow: completedAt, receivedAt: Date.now(), projectStages: [
+      { ...client, operational: operational({ state: "completed", endsAt: completedAt }, { status: "completed" }) },
+      { ...keys, operational: operational({ startsAt: completedAt, remainingMs: 172_800_000 }) }
+    ] }} />);
+    expect(screen.getByRole("timer")).toHaveAccessibleName("Key Collection timer");
+    expect(screen.getByRole("timer")).toHaveTextContent("2d 00:00:00");
+  });
+
+  it("keeps a previously overdue kickoff visible while the weekend clock is frozen", () => {
+    const kickoff = stage({ id: "kickoff", name: "Internal Kickoff", type: "internal_kickoff",
+      operational: operational({ state: "paused", remainingMs: 0, nextTransitionAt: "2026-12-06T18:30:00Z",
+        targetAt: "2026-12-05T07:00:00Z", band: "Late" }) });
+    render(<ProjectWorkflowProgress presentation="designer" workflow={{
+      ...workflow([]), serverNow: "2026-12-05T07:30:00Z", projectStages: [kickoff]
+    }} />);
+    act(() => vi.advanceTimersByTime(4000));
+    expect(screen.getByText("Overdue")).toBeVisible();
+    expect(screen.getByRole("timer")).toHaveTextContent("00:00:00");
+  });
+
+  it("freezes furniture elapsed time on tab return until fresh weekend timing arrives", () => {
+    const data = (state: "running" | "paused", at: string, nextTransitionAt: string, designerElapsedMs: number) => ({
+      ...workflow([]), serverNow: at, receivedAt: Date.now(), projectStages: [
+        stage({ id: "furniture", type: "existing_furniture_dimensions", name: "Furniture", order: 5,
+          operational: operational({ state, designerElapsedMs, remainingMs: null, targetAt: null, nextTransitionAt }) })
+      ]
+    });
+    const view = render(<ProjectWorkflowProgress presentation="designer" workflow={
+      data("running", "2026-12-05T07:29:59Z", "2026-12-05T07:30:00Z", 60_000)} />);
+    act(() => { vi.setSystemTime(Date.now() + 60_000); document.dispatchEvent(new Event("visibilitychange")); });
+    expect(screen.getByRole("timer")).toHaveTextContent("00:01:01");
+    view.rerender(<ProjectWorkflowProgress presentation="designer" workflow={
+      data("paused", "2026-12-06T06:00:00Z", "2026-12-06T18:30:00Z", 61_000)} />);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByText("Paused for weekend")).toBeVisible();
+    expect(screen.getByRole("timer")).toHaveTextContent("00:01:01");
+    view.rerender(<ProjectWorkflowProgress presentation="designer" workflow={
+      data("running", "2026-12-06T18:30:00Z", "2026-12-12T07:30:00Z", 61_000)} />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("timer")).toHaveTextContent("00:01:02");
+  });
+
+  it("counts elapsed furniture time from the server and freezes on pause without giving it a deadline", () => {
+    const data = (state: "running" | "paused", designerElapsedMs: number) => ({ ...workflow([]), projectStages: [
+      stage({ id: "furniture", type: "existing_furniture_dimensions", name: "Furniture", order: 5,
+        operational: operational({ state, designerElapsedMs, remainingMs: null, targetAt: null }) })
+    ] });
+    const view = render(<ProjectWorkflowProgress presentation="designer" workflow={data("running", 3_600_000)} />);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByRole("timer", { name: "Furniture elapsed time" })).toHaveTextContent("01:00:02");
+    view.rerender(<ProjectWorkflowProgress presentation="designer" workflow={data("paused", 3_602_000)} />);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByText("Elapsed time (paused)")).toBeVisible();
+    expect(screen.getByRole("timer")).toHaveTextContent("01:00:02");
+    expect(screen.getByRole("timer")).not.toHaveAttribute("datetime");
+  });
+
   it("shows each Design tab’s timing and uses a saved Key Collection deadline before the stage starts", async () => {
     const day = 86_400_000;
     const keyDeadline = "2026-09-12T09:00:00.000Z";

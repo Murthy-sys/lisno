@@ -516,6 +516,56 @@ describe("DesignerDesignPlanTasksPage", () => {
     expect(within(screen.getByRole("region", { name: "Selected project workspace" })).getByRole("heading", { name: "Coastal Apartment" })).toBeVisible();
   });
 
+  it("refreshes the overall and kickoff clocks together at both weekend boundaries", async () => {
+    const snapshots = [
+      ["2026-12-05T07:29:59Z", "2026-12-05T07:30:00Z", "running"],
+      ["2026-12-06T18:29:59Z", "2026-12-06T18:30:00Z", "paused"],
+      ["2026-12-06T18:30:00Z", "2026-12-12T07:30:00Z", "running"]
+    ] as const;
+    let reads = 0;
+    serveKickoffWorkspace(() => {
+      const [serverNow, nextTransitionAt, state] = snapshots[Math.min(reads++, 2)]!;
+      const workflow = kickoffWorkflow();
+      workflow.serverNow = serverNow;
+      const extra = reads === 1 ? 1_000 : 0;
+      workflow.designerHandoff = {
+        initialEstimateApproved: true, executionAvailable: true, state: "awaiting_client_schedule", designer: null,
+        assignmentRevision: null, appointment: null, canSchedule: false, blockers: [],
+        designCountdown: { workdays: 15, tentative: false, status: state, remainingMs: 864_000_000 + extra, serverNow, nextTransitionAt }
+      };
+      Object.assign(workflow.projectStages![0]!.operational!.timing, {
+        state, nextTransitionAt, remainingMs: 86_400_000 + extra, targetAt: "2026-12-07T18:30:00Z"
+      });
+      return workflow;
+    });
+    renderPage();
+    const total = await screen.findByRole("timer", { name: "Overall Design time remaining" });
+    const kickoff = screen.getByRole("timer", { name: "Internal Kick off timer" });
+    await waitFor(() => expect(screen.getAllByText(/Paused for weekend/)).toHaveLength(2), { timeout: 2500 });
+    expect(total).toHaveTextContent("10d 00:00:00");
+    expect(kickoff).toHaveTextContent("1d 00:00:00");
+    await waitFor(() => expect(screen.queryByText(/Paused for weekend/)).not.toBeInTheDocument(), { timeout: 2500 });
+    await waitFor(() => expect(kickoff).toHaveTextContent("23:59:59"), { timeout: 2500 });
+    expect(total).toHaveTextContent("9d 23:59:59");
+    expect(reads).toBe(3);
+  }, 9000);
+
+  it("shows a server-started kickoff before payment while keeping completion locked and overall expiry visible", async () => {
+    const workflow = kickoffWorkflow();
+    workflow.initialPayment = { confirmedAt: null, canConfirm: false, version: 0, status: "awaiting_payment" };
+    workflow.designerHandoff = {
+      initialEstimateApproved: true, executionAvailable: true, state: "awaiting_client_schedule", designer: null,
+      assignmentRevision: null, appointment: null, canSchedule: false, blockers: [],
+      designCountdown: { workdays: 17, tentative: false, status: "overdue", remainingMs: 0, serverNow: workflow.serverNow, nextTransitionAt: null }
+    };
+    workflow.projectStages![0]!.operational!.availableActions[0]!.disabledReason = "Initial payment is pending.";
+    serveKickoffWorkspace(() => workflow);
+    renderPage();
+    expect(await screen.findByRole("timer", { name: "Internal Kick off timer" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Complete Internal Kick off" })).toBeDisabled();
+    expect(within(screen.getByLabelText("Overall design timing")).getByText("Overdue")).toBeVisible();
+  });
+
   it("keeps the kickoff completion action visible with the payment requirement before confirmation", async () => {
     const workflow = kickoffWorkflow();
     const reason = "Super Admin must mark the initial payment received before Internal Kick off can be completed.";
@@ -696,7 +746,8 @@ describe("DesignerDesignPlanTasksPage", () => {
     const upload = workflow.projectStages!.find((stage) => stage.type === "space_planning_tentative_look_feel")!.operational!;
     furniture.status = "in_progress";
     furniture.operational!.status = "in_progress";
-    furniture.operational!.timing.state = "not_applicable";
+    furniture.operational!.timing = { ...furniture.operational!.timing, state: "running", designerElapsedMs: 300_000, remainingMs: null };
+    upload.timing = { ...upload.timing, state: "waiting", startsAt: null, remainingMs: null };
     const submissionBlocker = "Obtain Client approval of furniture dimensions before submission.";
     upload.spacePlanning!.completionBlockingReasons = [submissionBlocker];
     if (blocked) upload.blockingReasons = ["Restore site access before preparing the upload."];
@@ -708,6 +759,8 @@ describe("DesignerDesignPlanTasksPage", () => {
     renderPage();
 
     expect(await screen.findByRole("button", { name: "Client Kick off — Completed" })).toBeVisible();
+    expect(screen.getByRole("timer", { name: /furniture dimensions elapsed time/i })).toBeVisible();
+    expect(screen.getByText("Waiting for Collection of existing furniture dimensions")).toBeVisible();
     if (blocked) {
       expect(screen.queryByLabelText("3D layout file")).not.toBeInTheDocument();
     } else {

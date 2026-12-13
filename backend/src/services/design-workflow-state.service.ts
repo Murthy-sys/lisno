@@ -15,7 +15,7 @@ import { normalizeKnowledgeIdentity } from "../domain/ai-estimator-knowledge.js"
 import type { WorkflowEstimateRoomContext } from "../domain/workflow-estimate-items.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CALENDAR_DAY_MS as DAY, DESIGN_WORKFLOW_ACTIONS, emptyDesignWorkflowState, workflowStageStartAt, workflowStageTimingStartAt, workflowUploadTimingStartAt, workflowKeyCollectionConfirmedAt, workflowClientKickoffCompleted, workflowDesignStartAt, workflowStagePrerequisiteBlockers, workflowIsPaused, workflowSubmissionBlockers, workflowFurnitureRoomReady, type DesignWorkflowAction, type DesignWorkflowState, type WorkflowStageState, type StoredWorkflowMedia, type WorkflowRoom, type DesignWorkflowHistoryEvent } from "../domain/design-workflow-state.js";
+import { CALENDAR_DAY_MS as DAY, DESIGN_WORKFLOW_ACTIONS, emptyDesignWorkflowState, designerStageClockStart, workflowStageStartAt, workflowStageTimingStartAt, workflowUploadTimingStartAt, workflowKeyCollectionConfirmedAt, workflowClientKickoffCompleted, workflowDesignStartAt, workflowStagePrerequisiteBlockers, workflowIsPaused, workflowSubmissionBlockers, workflowFurnitureRoomReady, type DesignWorkflowAction, type DesignWorkflowState, type WorkflowStageState, type StoredWorkflowMedia, type WorkflowRoom, type DesignWorkflowHistoryEvent } from "../domain/design-workflow-state.js";
 import type { DesignStageType, ProjectDesignWorkflowStage } from "../domain/design-workflow.js";
 import { sha256Hex, type StoredEstimateClientResponseProof } from "../domain/estimate-client-review.js";
 import { ApiError } from "../middleware/errors.js";
@@ -79,7 +79,7 @@ const ACTIONS: Record<Exclude<DesignWorkflowAction, "confirm_initial_payment" | 
 function missing(): never { throw new ApiError(404, "NOT_FOUND", "The requested resource was not found."); }
 function blocked(reasons: string[]): never { throw new ApiError(409, "DESIGN_WORKFLOW_BLOCKED", reasons.join(" ")); }
 export type WorkflowPaymentStatus = "awaiting_estimate_approval" | "awaiting_payment" | "received";
-type WorkflowStageContext = { designTiming?: DesignerAssignmentDesignTiming; keyCollectionAppointment?: KeyCollectionAppointmentView | null; legacySpacePlanningCompletedAt?: string; clientKickoffDesigner?: { id: string; name: string; clientName: string; handoffSignedAt: string | null }; salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; projectClientId?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; furnitureRoomSource?: WorkflowEstimateRoomContext | null; furnitureRoomSourceIssue?: boolean; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
+type WorkflowStageContext = { designerTimezone?: string; kickoffTiming?: { startsAt: string | null; waitingReason?: string }; designTiming?: DesignerAssignmentDesignTiming; keyCollectionAppointment?: KeyCollectionAppointmentView | null; legacySpacePlanningCompletedAt?: string; clientKickoffDesigner?: { id: string; name: string; clientName: string; handoffSignedAt: string | null }; salesDesignHandoffRequired?: boolean; designerHandoffSource?: DesignerHandoffSource; spacePlanning?: WorkflowSpacePlanningSource | null; spacePlanningIssue?: string; projectClientId?: string; paymentStatus: WorkflowPaymentStatus; projectId?: string; internalKickoffStageId?: string; furnitureStageId?: string; kickoffFurnitureSourceIssue?: string; furnitureRoomSource?: WorkflowEstimateRoomContext | null; furnitureRoomSourceIssue?: boolean; measurementStageId?: string; measurementOwners?: readonly SecondaryMeasurementDesigner[]; measurementAssignmentReason?: string };
 const PAYMENT_APPROVAL_REQUIRED = "The project needs a confirmed approved estimate before Initial payment received can be recorded.";
 const PAYMENT_SOURCE_ISSUE = "Reconcile the project's approved estimate source before confirming Initial payment received.";
 const KICKOFF_DOCUMENT_UNAVAILABLE = "The submitted Internal Kick off document is unavailable. Contact your Designer to resolve the missing document.";
@@ -1254,14 +1254,23 @@ export function projectOperationalStage(stage: ProjectDesignWorkflowStage, state
   const paused = Boolean(statusStartsAt) && workflowIsPaused(state) && !current.completedAt && !usesCalendarAppointment;
   const uploadSourceReady = (state.estimationWorkflowVersion !== 3 || state.quotationLocked) &&
     !context?.spacePlanningIssue && !spacePlanning?.entryBlockingReasons.length;
-  const timingStart = isUploadStage ? uploadSourceReady ? uploadStartsAt : null : startsAt;
+  // The Designer timer has its own start. Upload preparation and action gates stay unchanged.
+  const kickoff = capabilities.designer ? context?.kickoffTiming : undefined;
+  const endsAt = (isUploadStage ? uploadCompletedAt : current.completedAt) ?? null;
+  const sequentialDesigner = Boolean(kickoff && !legacyCompleted);
+  const timingStart = kickoff && sequentialDesigner
+    ? designerStageClockStart(state, stage.type, endsAt ? Date.parse(endsAt) : now.getTime(), kickoff.startsAt)
+    : isUploadStage ? uploadSourceReady ? uploadStartsAt : null : startsAt;
   const { timing, reminder } = projectWorkflowStageTiming({
     state, type: stage.type, now: now.getTime(), startsAt: timingStart,
-    completedAt: (isUploadStage ? uploadCompletedAt : current.completedAt) ?? null,
+    completedAt: endsAt, sequentialDesigner, designerTimezone: context?.designerTimezone,
     legacyCompleted, historicalAllowance, notApplicable: Boolean(current.noExistingFurniture), designTiming: context?.designTiming,
     appointment: stage.type === "key_collection" ? context?.keyCollectionAppointment : undefined,
     manager: capabilities.manager
   });
+  if (stage.type === "internal_kickoff" && timing.state === "waiting" && kickoff?.waitingReason) {
+    timing.unavailableReason = kickoff.waitingReason;
+  }
   const furnitureSubmission = stage.type === "existing_furniture_dimensions" ? furnitureRequirementsSubmission(state, stage.id) : undefined;
   const actions = workflowAvailableActions(state, stage.type, capabilities, now.getTime(), actorId, context).map(action => {
     if (furnitureSubmission?.kind !== "combined") return action;

@@ -1121,6 +1121,7 @@ export interface AppRepository {
   findProjectDesignSignoff(projectId: string): Promise<DesignSignoffView>;
   findDesignerAssignmentEvidence(projectId: string, lock?: boolean): Promise<DesignerAssignmentEvidence>;
   findDesignWorkflowSpacePlanningSource(projectId: string, lock?: boolean): Promise<WorkflowSpacePlanningSource | null>;
+  findDesignTimezoneAt(projectId: string, at: Date): Promise<string>;
   findProjectEstimationContext(projectId: string, lock?: boolean): Promise<{
     estimateId: string;
     workflowVersion: 2 | 3;

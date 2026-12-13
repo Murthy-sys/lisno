@@ -10,12 +10,11 @@ import { compareDesignerSuggestions, designerAssignmentRevision, designerLanguag
   designerLocationMatch, normalizeDesignerMatchText } from "../domain/designer-assignment.js";
 import { calculateDesignerCostingDuration } from "../domain/designer-custom-costing-duration.js";
 import { confirmedCity } from "../domain/procurement-city.js";
-import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
+import { designTimezoneAt } from "../repositories/design-timezone.js";
 import { ApiError } from "../middleware/errors.js";
 import { DesignerAssignmentRequestModel } from "../models/DesignerAssignmentRequest.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../models/Estimate.js";
-import { ExecutionReportingPolicyModel } from "../models/ExecutionReportingPolicy.js";
 import { LeadModel } from "../models/Lead.js";
 import { ProjectModel } from "../models/Project.js";
 import { UserModel } from "../models/User.js";
@@ -43,12 +42,6 @@ function page(query: AssignmentPageQuery = {}) { return { limit: Math.max(1, Mat
 function pagination(query: AssignmentPageQuery, total: number): AssignmentPagination { const range = page(query); return { ...range, total, hasMore: range.offset + range.limit < total }; }
 function iso(value: unknown): string { return new Date(value as string | Date).toISOString(); }
 function textOrNull(value: unknown): string | null { return typeof value === "string" && value.trim() ? value.trim() : null; }
-
-async function designTimezoneAt(projectId: string, at: Date, session?: mongoose.ClientSession): Promise<string> {
-  const policy = await ExecutionReportingPolicyModel.findOne({ projectId, effectiveAt: { $lte: at } })
-    .sort({ version: -1 }).select({ timezone: 1 }).session(session ?? null).lean();
-  return policy?.timezone ?? defaultExecutionPolicy(projectId, at).timezone;
-}
 
 async function requireRole(actor: PublicUser, role: "super_admin" | "designer", session?: mongoose.ClientSession) {
   if (actor.role !== role || !await UserModel.exists({ _id: actor.id, role, active: true, deletedAt: null }).session(session ?? null))

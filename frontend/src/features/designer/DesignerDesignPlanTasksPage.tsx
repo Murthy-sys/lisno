@@ -170,7 +170,8 @@ export function DesignerDesignPlanTasksPage() {
     ([2, 3].includes(savedWorkflow?.initialPayment?.workflowVersion ?? 0) ? savedWorkflow?.initialPayment?.designStartedAt : savedWorkflow?.initialPayment?.confirmedAt) &&
     currentQuotationApproved && uploadOperational &&
     ["in_progress", "in_review"].includes(uploadOperational.status) && uploadOperational.blockingReasons.length === 0 &&
-    uploadOperational.timing.state !== "waiting" && !workflowTimingIsAccessPaused(uploadOperational.timing));
+    (uploadOperational.timing.state !== "waiting" || currentStage?.type === "existing_furniture_dimensions") &&
+    !workflowTimingIsAccessPaused(uploadOperational.timing));
   // Furniture review can continue while the Designer prepares the upload.
   const canPrepareDuringFurnitureReview = currentStage?.type === "existing_furniture_dimensions" && uploadStageReady;
   const atUploadStage = Boolean(uploadStage && (currentStage?.id === uploadStage.id || canPrepareDuringFurnitureReview));
@@ -240,7 +241,6 @@ export function DesignerDesignPlanTasksPage() {
               timing={savedWorkflow.designerHandoff?.designCountdown}
               receivedAt={savedWorkflow.receivedAt}
               signedOff={task.designSignoff?.state === "signed_off"}
-              refresh={workflow.refetch}
             />
           ) : null}
           <div className="designer-plan-progress" ref={setTimelineContainer} />

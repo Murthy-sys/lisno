@@ -3,8 +3,11 @@ import { executionCutoff, nextExecutionDate } from "./vendor-execution.js";
 
 const DAY_MS = 86_400_000;
 const calendarDay = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY_MS;
+function dayOfWeek(day: number): number {
+  return ((day + 4) % 7 + 7) % 7;
+}
 function isWeekday(day: number): boolean {
-  const weekday = ((day + 4) % 7 + 7) % 7;
+  const weekday = dayOfWeek(day);
   return weekday >= 1 && weekday <= 5;
 }
 
@@ -20,6 +23,15 @@ interface WorkPeriod { working: boolean; endsAt: number }
 
 /** Local weekday periods use elapsed hours, including offset changes at their boundaries. */
 export function designWorkdayCalendar(timezone: string) {
+  return workdayCalendar(timezone, "00:00");
+}
+
+/** Designer clocks include Saturday morning. Execution still uses weekday-only periods. */
+export function designerWeekendCalendar(timezone: string) {
+  return workdayCalendar(timezone, "13:00");
+}
+
+function workdayCalendar(timezone: string, saturdayCutoff: "00:00" | "13:00") {
   if (typeof timezone !== "string" || !timezone.trim()) return null;
   let localDate: Intl.DateTimeFormat;
   try {
@@ -29,16 +41,25 @@ export function designWorkdayCalendar(timezone: string) {
     throw error;
   }
 
-  const midnights = new Map<string, number>();
+  const cutoffs = new Map<string, number>();
+  function boundary(date: string) {
+    let endsAt = cutoffs.get(date);
+    if (endsAt === undefined) {
+      const time = dayOfWeek(calendarDay(date)) === 6 ? saturdayCutoff : "00:00";
+      endsAt = executionCutoff(date, time, timezone).getTime();
+      cutoffs.set(date, endsAt);
+    }
+    return endsAt;
+  }
   function periodAt(at: number): WorkPeriod {
     const date = localDate.format(at);
-    const nextDate = nextWorkPeriodDate(date);
-    let endsAt = midnights.get(nextDate);
-    if (endsAt === undefined) {
-      endsAt = executionCutoff(nextDate, "00:00", timezone).getTime();
-      midnights.set(nextDate, endsAt);
+    const day = calendarDay(date);
+    if (isWeekday(day)) return { working: true, endsAt: boundary(nextWorkPeriodDate(date)) };
+    if (saturdayCutoff !== "00:00" && dayOfWeek(day) === 6) {
+      const endsAt = boundary(date);
+      if (at < endsAt) return { working: true, endsAt };
     }
-    return { working: isWeekday(calendarDay(date)), endsAt };
+    return { working: false, endsAt: boundary(nextWorkPeriodDate(date)) };
   }
 
   function elapsed(from: number, to: number, limit = Number.POSITIVE_INFINITY): number {
@@ -68,7 +89,7 @@ export function designWorkdayCalendar(timezone: string) {
   return { periodAt, elapsed, advance };
 }
 
-/** Weekday allowance uses elapsed hours inside local Monday-to-Friday intervals. */
+/** Each allocated Design day consumes 24 hours of counted time. */
 export function projectDesignWorkdayCountdown(
   acceptedAt: string,
   timing: DesignerAssignmentDesignTiming | undefined,
@@ -83,7 +104,7 @@ export function projectDesignWorkdayCountdown(
   const start = Date.parse(acceptedAt);
   if (!timing || timing.duration.status === "unavailable" || typeof workdays !== "number" ||
       !Number.isSafeInteger(workdays) || workdays < 1 || !Number.isSafeInteger(workdays * DAY_MS) || !Number.isFinite(start)) return result;
-  const calendar = designWorkdayCalendar(timing.timezone);
+  const calendar = designerWeekendCalendar(timing.timezone);
   if (!calendar) return result;
   result.workdays = workdays;
   result.tentative = timing.duration.status === "tentative";

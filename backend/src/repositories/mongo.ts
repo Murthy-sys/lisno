@@ -1,3 +1,4 @@
+import { designTimezoneAt } from "./design-timezone.js";
 import { collectMongoHeadlineObservation, listMongoHeadlineObservations } from "./dashboard-headline-history.js";
 import { handoffTaskState, type SalesDesignHandoff } from "../domain/sales-design-handoff.js";
 import { hasSubmittedFinalRenders, originalRenderPdfAttachment, submittedRenderScope } from "../contracts/design-layout-requirements.js";
@@ -838,6 +839,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       const { _id, ...state } = row;
       return state as unknown as DesignWorkflowState;
     },
+    async findDesignTimezoneAt(projectId, at) { return designTimezoneAt(projectId, at, session); },
     async findProjectEstimationContext(projectId, lock = false) {
       if (lock && !session) throw new Error("Estimation coordination requires a transaction.");
       const projectQuery = ProjectModel.findById(projectId).select({ estimationWorkflowVersion: 1 });
