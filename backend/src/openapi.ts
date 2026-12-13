@@ -1899,6 +1899,8 @@ function dashboardPageSchema(itemSchema: string): OpenApiSchema {
 function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   const id = { type: "string", minLength: 1 } as const;
   const dateTime = { type: "string", format: "date-time" } as const;
+  const dashboardCount = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
+  const dashboardCoverage = { verifiedProjectCount: dashboardCount, excludedProjectCount: dashboardCount };
   const commitmentBudgetRequired = ["status", "reasonCodes", "approvedVendorNetPaise", "outstandingVendorCommitmentPaise", "budgetUsedPaise", "availableBudgetPaise"];
   const commitmentBudgetProperties: Record<string, OpenApiSchema> = {
     status: { type: "string", enum: ["ready", "needs_reconciliation"], description: "Ready projections have complete combined amounts. Unresolved projections retain recorded finance separately and never substitute zero for unavailable combined amounts." },
@@ -2183,10 +2185,50 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         plannedAmountPaise: { type: "integer", minimum: 0, nullable: true }, postedSpendPaise: { type: "integer", minimum: 0 }, variancePaise: { type: "integer", nullable: true }, averageProgress: { $ref: "#/components/schemas/DashboardRatio" }
       }
     },
+    DashboardBudgetPoint: {
+      type: "object", additionalProperties: false,
+      required: ["date", "budgetUsedPaise", "vendorPaymentsPaise"],
+      description: "Cumulative amounts at UTC day close or observation time. Null indicates missing history.",
+      properties: {
+        date: { type: "string", format: "date" },
+        budgetUsedPaise: { ...dashboardCount, nullable: true },
+        vendorPaymentsPaise: { ...dashboardCount, nullable: true }
+      }
+    },
+    DashboardBudgetHistory: {
+      type: "object", additionalProperties: false,
+      required: ["opening", "days", "verifiedProjectCount", "excludedProjectCount"],
+      properties: {
+        ...dashboardCoverage,
+        opening: { $ref: "#/components/schemas/DashboardBudgetPoint" },
+        days: { type: "array", maxItems: 90, items: { $ref: "#/components/schemas/DashboardBudgetPoint" } }
+      }
+    },
+    DashboardOverruns: {
+      type: "object", additionalProperties: false,
+      description: "Current deficits summed per verified project. The two thresholds overlap. Projects are ordered by usable excess descending, then ID.",
+      required: ["verifiedProjectCount", "excludedProjectCount", "overBudgetCount", "overApprovedCount", "usableExcessPaise", "approvedExcessPaise", "projects"],
+      properties: {
+        ...dashboardCoverage, overBudgetCount: dashboardCount, overApprovedCount: dashboardCount,
+        usableExcessPaise: dashboardCount, approvedExcessPaise: dashboardCount,
+        projects: { type: "array", maxItems: 50, items: {
+          type: "object", additionalProperties: false,
+          required: ["projectId", "projectName", "approvedSubtotalPaise", "costBudgetPaise", "budgetUsedPaise", "recordedCostPaise", "overheadPaise", "usableExcessPaise", "approvedExcessPaise"],
+          properties: {
+            projectId: id, projectName: { type: "string" }, approvedSubtotalPaise: dashboardCount,
+            costBudgetPaise: dashboardCount, budgetUsedPaise: dashboardCount, recordedCostPaise: dashboardCount,
+            overheadPaise: dashboardCount, usableExcessPaise: dashboardCount, approvedExcessPaise: dashboardCount
+          }
+        } }
+      }
+    },
     DashboardFinanceMetrics: {
       type: "object", additionalProperties: false,
       required: ["projectCount", "approvedContractTotalPaise", "approvedGstPaise", "approvedSubtotalPaise", "targetProfitPaise", "costBudgetPaise", "procurementCostPaise", "employeePaymentPaise", "otherExpensePaise", "directSpendPaise", "overheadPaise", "recordedCostPaise", "remainingBudgetPaise", "currentProfitPaise", "currentMarginBps", "overBudgetProjectCount", "overdueProjectCount", "lateCompletedProjectCount", "overdueTaskCount"],
       properties: {
+        budgetHistory: { $ref: "#/components/schemas/DashboardBudgetHistory" },
+        overruns: { $ref: "#/components/schemas/DashboardOverruns" },
+        commitmentBudget: { $ref: "#/components/schemas/ProjectFinanceCommitmentPortfolioSummary" },
         approvedRoundOffPaise: { type: "integer", minimum: -Number.MAX_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER, description: "Sum of approved project final-total rounding adjustments; absent for historical unrounded baselines." },
         projectCount: { type: "integer", minimum: 0 }, approvedContractTotalPaise: { type: "integer", minimum: 0 }, approvedGstPaise: { type: "integer", minimum: 0 }, approvedSubtotalPaise: { type: "integer", minimum: 0 }, targetProfitPaise: { type: "integer", minimum: 0 }, costBudgetPaise: { type: "integer", minimum: 0 }, procurementCostPaise: { type: "integer", minimum: 0 }, employeePaymentPaise: { type: "integer", minimum: 0 }, otherExpensePaise: { type: "integer", minimum: 0 }, directSpendPaise: { type: "integer", minimum: 0 }, overheadPaise: { type: "integer", minimum: 0 }, recordedCostPaise: { type: "integer", minimum: 0 }, remainingBudgetPaise: { type: "integer" }, currentProfitPaise: { type: "integer" }, currentMarginBps: { type: "integer", nullable: true }, overBudgetProjectCount: { type: "integer", minimum: 0 }, overdueProjectCount: { type: "integer", minimum: 0 }, lateCompletedProjectCount: { type: "integer", minimum: 0 }, overdueTaskCount: { type: "integer", minimum: 0 }
       }
@@ -4512,6 +4554,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       required: [...commitmentBudgetRequired, "utilizationBps", "budgetStatus", "overBudget"],
       properties: {
         ...commitmentBudgetProperties,
+        clientDirectAssignmentNetPaise: { type: "integer", minimum: 1, description: "Net assigned PMC work payable directly by the client, excluded from budget usage." },
         utilizationBps: { type: "integer", minimum: 0, nullable: true, description: "Combined budget usage divided by usable cost budget, rounded to basis points. May exceed 10000; null when the denominator is zero or reconciliation is required." },
         budgetStatus: { type: "string", nullable: true, enum: ["over_budget", "at_risk", "within_budget", "no_budget"], description: "Existing backend budget-risk policy applied to combined usage, including completed-project behavior; null when unresolved." },
         overBudget: { type: "boolean", nullable: true, description: "Whether the commitment-aware available balance is negative; null when unresolved." }
@@ -4519,7 +4562,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     },
     ProjectFinanceCommitmentPortfolioSummary: {
       type: "object", readOnly: true, additionalProperties: false,
-      description: "Commitment-aware totals for the same full authorized and filtered project set as the finance portfolio, independent of pagination. If any project is unresolved, combined outstanding commitments, usage, available balance and over-budget count are null rather than partial totals. The approved net commitment is null only when any project's corresponding source amount is unknown.",
+      description: "Commitment-aware totals for the same full authorized and filtered project set as the finance portfolio, independent of pagination. With unresolved projects, all four amounts cover only verified projects and are null if none are verified. Over-budget count remains null until fully reconciled.",
       required: [...commitmentBudgetRequired, "unresolvedProjectCount", "overBudgetProjectCount"],
       properties: {
         ...commitmentBudgetProperties,
@@ -4529,7 +4572,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     },
     ProjectFinanceBucket: {
       type: "object",
-      description: "Project-wise finance view sourced from the Client-approved Estimate. Before a durable bucket is opened, approved value remains visible while spending stays locked. Amounts are integer paise. Current profit is a live ledger position, not finalized actual profit until the project is closed and all costs are posted.",
+      description: "Project-wise finance view sourced from the Client-approved Estimate. Before a durable bucket is opened, approved value remains visible while spending stays locked. Amounts are integer paise. Current profit reflects posted costs and eligible non-PMC vendor payments and is not finalized actual profit until the project is closed and all costs are posted.",
       required: [
         "id", "projectId", "projectName", "projectStatus", "estimateId",
         "estimateVersion", "estimateReviewRoundId", "designPlanVersion", "currency",
@@ -4542,6 +4585,25 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         "createdAt", "updatedAt", "commitmentBudget"
       ],
       properties: {
+        vendorExpenses: {
+          type: "object",
+          description: "Non-PMC disbursements included in procurement costs beyond the ledger. When unresolved is true, expense-dependent figures are incomplete and must not be presented as confirmed.",
+          required: ["amountPaise", "unresolved"],
+          properties: {
+            amountPaise: { type: "integer", minimum: 0 },
+            unresolved: { type: "boolean" },
+            payments: {
+              type: "array", description: "Incremental payment sources for the authorized project detail only.",
+              items: {
+                type: "object", required: ["transactionId", "orderId", "paidAt", "amountPaise"],
+                properties: {
+                  transactionId: id, orderId: id, paidAt: { type: "string", format: "date-time" },
+                  amountPaise: { type: "integer", minimum: 1 }
+                }
+              }
+            }
+          }
+        },
         commitmentBudget: { $ref: "#/components/schemas/ProjectFinanceCommitmentBudget" },
         projectNumber,
         id,
@@ -4601,7 +4663,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
           type: "integer",
           minimum: 0,
           title: "Procurement costs",
-          description: "Sum of posted direct-spend entries classified as procurement."
+          description: "Posted procurement expenses plus eligible non-PMC payments not already covered by those entries."
         },
         employeePaymentPaise: {
           type: "integer",
@@ -4719,6 +4781,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         "lateCompletedProjectCount", "overdueTaskCount", "commitmentBudget"
       ],
       properties: {
+        vendorExpensesUnresolved: { type: "boolean", description: "At least one project requires vendor expense reconciliation. Expense-dependent totals are incomplete." },
         commitmentBudget: { $ref: "#/components/schemas/ProjectFinanceCommitmentPortfolioSummary" },
         projectCount: {
           type: "integer",

@@ -9,6 +9,7 @@ export function overviewStageColor(id: string): string {
 }
 
 export function overviewSeriesColor(datasetId: string, seriesId: string): string {
+  if (datasetId === "dashboard-budget-history") return seriesId === "payments" ? "#E9AF00" : "#50751B";
   if (datasetId === "dashboard-cumulative-completions") return OVERVIEW_COLORS.teal;
   if (datasetId === "dashboard-period-activity") return seriesId === "previous-period" ? OVERVIEW_COLORS.sage : OVERVIEW_COLORS.olive;
   return seriesId === "completed" ? OVERVIEW_COLORS.gold : OVERVIEW_COLORS.olive;

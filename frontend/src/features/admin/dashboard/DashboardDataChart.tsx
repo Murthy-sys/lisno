@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { budgetChartOption } from "./budgetChartOption";
 import { ChartFigure, type ChartLegendEntry } from "../../../components/charts";
 import { chartDatasetTable, chartDatasetTotal, formatChartValue, getVisibleDashboardChartDataset, type DashboardChartDataset } from "./dashboardChartData";
 import { DashboardChartHeadingIcon } from "./DashboardChartHeadingIcon";
@@ -73,11 +74,12 @@ export function createDashboardDataChartOption(dataset: DashboardChartDataset, t
         const item = entry as { dataIndex?: number; seriesIndex?: number };
         const row = dataset.rows[item.dataIndex ?? 0];
         const series = dataset.series[item.seriesIndex ?? 0];
-        return row ? `${row.label}\n${kind === "line" || verticalBars || dataset.series.length > 1 ? `${series.label}: ` : ""}${formatChartValue(row.values[item.seriesIndex ?? 0] ?? null, dataset.unit)}${row.context ? `\n${row.context}` : ""}` : "Not available";
+        return row && series ? `${row.label}\n${kind === "line" || verticalBars || dataset.series.length > 1 ? `${series.label}: ` : ""}${formatChartValue(row.values[item.seriesIndex ?? 0] ?? null, dataset.unit)}${row.context ? `\n${row.context}` : ""}` : "Not available";
       }).join("\n");
     }
   };
   const base = { animation: false, tooltip };
+  if (overview && dataset.id === "dashboard-budget-history") return { ...base, ...budgetChartOption(dataset) } as DashboardEChartOption;
   if (kind === "donut") return {
     ...base,
     series: [{

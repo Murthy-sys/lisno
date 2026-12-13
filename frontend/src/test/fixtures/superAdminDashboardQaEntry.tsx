@@ -356,6 +356,28 @@ window.fetch = async (input) => {
       });
       if (resolved.comparison) resolved.comparison.currentBuckets = resolved.comparison.currentBuckets.map((bucket, index) => ({ ...bucket, recordedExpensesPaise: resolved.trends[index].ledgerExpensesPostedPaise }));
     }
+    if (qaState === "budget-usage") {
+      const opening = new Date(resolved.period.startAt);
+      opening.setUTCDate(opening.getUTCDate() - 1);
+      const coverage = { verifiedProjectCount: 2, excludedProjectCount: 0 };
+      resolved.finance = {
+        ...resolved.finance,
+        commitmentBudget: { status: "ready", reasonCodes: [], unresolvedProjectCount: 0, overBudgetProjectCount: 1,
+          approvedVendorNetPaise: 4_000_000, outstandingVendorCommitmentPaise: 2_800_000,
+          budgetUsedPaise: 5_600_000, availableBudgetPaise: 2_400_000 },
+        budgetHistory: { ...coverage,
+          opening: { date: opening.toISOString().slice(0, 10), budgetUsedPaise: 600_000, vendorPaymentsPaise: 0 },
+          days: resolved.trends.map(({ date }, index) => ({
+            date, budgetUsedPaise: 600_000 + 500_000 * Math.floor(10 * (index + 1) / days),
+            vendorPaymentsPaise: 300_000 * Math.floor(4 * (index + 1) / days)
+          }))
+        },
+        overruns: { ...coverage, overBudgetCount: 1, overApprovedCount: 1, usableExcessPaise: 1_100_000,
+          approvedExcessPaise: 500_000, projects: [{ projectId: "qa-budget", projectName: "Sample renovation",
+            approvedSubtotalPaise: 3_000_000, costBudgetPaise: 2_400_000, recordedCostPaise: 1_800_000,
+            overheadPaise: 200_000, budgetUsedPaise: 3_500_000, usableExcessPaise: 1_100_000, approvedExcessPaise: 500_000 }] }
+      };
+    }
     return Response.json({ data: resolved });
   }
   if (path.includes("/admin/dashboard/projects")) {

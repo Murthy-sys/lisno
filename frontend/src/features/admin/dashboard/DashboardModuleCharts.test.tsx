@@ -55,7 +55,7 @@ describe("dashboard conventional analytical charts", () => {
     render(<DashboardModuleCharts tab="finance" data={fixture()} />);
     const expense = screen.getByRole("heading", { name: "Recorded expenses over time" }).closest("figure")!;
     await user.click(within(expense).getByRole("button", { name: "Show values" }));
-    expect(within(expense).getByRole("columnheader", { name: "Incurred date (UTC)" })).toBeVisible();
+    expect(within(expense).getByRole("columnheader", { name: "Expense date (UTC)" })).toBeVisible();
     expect(within(expense).getByRole("rowheader", { name: "2026-08-30" })).toBeVisible();
     expect(expense).toHaveTextContent("₹2,500.00");
     await user.click(screen.getByText("More analysis"));

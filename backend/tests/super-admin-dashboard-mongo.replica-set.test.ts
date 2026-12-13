@@ -1,5 +1,9 @@
+import { quotationSnapshotDigest } from "../src/services/quotation-digest.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as history from "../src/services/dashboard-budget-history.js";
+import * as vendorExpenses from "../src/services/project-vendor-expenses.js";
+import { ProcurementPaymentTransactionModel } from "../src/models/ProcurementPaymentTransaction.js";
 import { FinanceLedgerEntryModel } from "../src/models/FinanceLedgerEntry.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
@@ -484,10 +488,23 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
       await ProjectModel.collection.updateOne({ _id: id }, { $set: { estimationWorkflowVersion: 3, clientId: "dashboard-client" } });
       await EstimateModel.collection.updateOne({ _id: `${id}:estimate` }, { $set: { estimation: lifecycle, version: 12,
         lineItems: [], subtotal: 99999, gst: 18000, total: 117999, designPlanVersion: 2, designPlanStatus: "changes_requested" } });
-      await EstimateClientReviewRoundModel.collection.insertOne({
-        ...reviewRound({ id: roundId, projectId: id, estimateVersion: 7, sendGeneration: 1, status: "approved", decision: "approve" }),
-        estimateSnapshot: { clientName: "Dashboard Client", projectName: id, location: "Pune", propertyType: "apartment", lineItems: [line], subtotal: amount, gst: amount * .18, total: amount * 1.18 }
-      });
+      // Both immutable approvals and their actor evidence are required for
+      // Finance to retain a previous baseline while the replacement is open.
+      await ProjectModel.updateOne({ _id: id }, { $set: { clientId: "dashboard-client" } });
+      const estimateSnapshot = { clientName: "Dashboard Client", projectName: id, location: "Pune",
+        propertyType: "apartment", lineItems: [line], subtotal: amount, gst: amount * .18, total: amount * 1.18 };
+      const sourceDigest = quotationSnapshotDigest(estimateSnapshot);
+      await EstimateClientReviewRoundModel.collection.insertMany([{
+        ...reviewRound({ id: lifecycle.preApproval.reviewRoundId, projectId: id, estimateVersion: 1, sendGeneration: 1, status: "approved", decision: "approve" }),
+        workflowVersion: 3, phase: "pre", pricedRevision: 1, submittedById: "dashboard-sales",
+        decidedAt: new Date(lifecycle.preApproval.approvedAt), sourceDigest, estimateSnapshot,
+        salesApproval: { actorId: "dashboard-sales", estimateVersion: 1, pricedRevision: 1, sourceDigest,
+          approvedAt: "2026-08-21T00:00:00.000Z" }
+      }, {
+        ...reviewRound({ id: roundId, projectId: id, estimateVersion: 7, sendGeneration: 2, status: "approved", decision: "approve" }),
+        workflowVersion: 3, phase: "post", pricedRevision: 3, submittedById: "dashboard-designer",
+        requirementsVersion: 0, designScopeRevision: 1, sourceDigest, estimateSnapshot
+      }]);
       await DesignPlanReviewRoundModel.collection.insertOne({ _id: `${id}:design-round`, estimateId: `${id}:estimate`, projectId: id, leadId: `${id}:lead`,
         designPlanVersion: 1, estimateReviewRoundId: roundId, status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: "dashboard-client", decidedByRole: "client", decidedByName: "Dashboard Client", decidedAt: new Date("2026-08-26T00:00:00.000Z") });
       await ProjectFinanceBucketModel.collection.updateOne({ projectId: id }, { $set: { estimateVersion: 7, estimateReviewRoundId: roundId } });
@@ -497,6 +514,7 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
     const overview = await mongoSuperAdminDashboardOverview({ observedAt: OBSERVED_AT, startAt: PERIOD_START_AT, endAt: PERIOD_END_AT, periodDays: 7 });
     expect(overview.estimation).toMatchObject({ draftInternal: 2, clientApproved: 0 });
     expect(overview.finance).toMatchObject({ projectCount: 2, approvedSubtotalPaise: 400000, approvedGstPaise: 72000, approvedContractTotalPaise: 472000 });
+    expect(overview.finance.overruns).toMatchObject({ verifiedProjectCount: 2, overBudgetCount: 0 });
     expect(overview.execution.total).toBe(2);
     expect(overview.comparison.metrics.execution_tasks_completed.current).toBe(2);
     expect(overview.dataQuality.unavailableMetricKeys).not.toContain("execution.total");
@@ -1655,6 +1673,121 @@ describe("Super Admin dashboard Mongo pre-pagination filters", () => {
     expect(overview.execution.total).toBe(1);
     expect(overview.workforce.averageKpi.denominator).toBe(10_000);
     expect(overview.workforce.averageKpi.rateBps).not.toBeNull();
+  });
+
+  it("retains independently verified balances when the budget history read fails", async () => {
+    await approvedFinanceProject({ id: "history-error", subtotalRupees: 10_000, directSpendPaise: 0 });
+    const read = vi.spyOn(history, "dashboardBudgetHistory").mockRejectedValueOnce(new Error("Missing historical source"));
+    try {
+      const result = await mongoSuperAdminDashboardOverview({
+        observedAt: OBSERVED_AT, startAt: PERIOD_START_AT, endAt: PERIOD_END_AT, periodDays: 7
+      });
+      expect(result.finance.budgetHistory).toBeUndefined();
+      expect(result.finance.overruns).toMatchObject({ verifiedProjectCount: 1, overBudgetCount: 0 });
+      expect(result.dataQuality.unavailableMetricKeys).toContain("finance.budgetHistory");
+      expect(result.dataQuality.unavailableMetricKeys).not.toContain("finance.overruns");
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("keeps project deficits visible alongside a surplus and reconciles dated overheads to usage", async () => {
+    await approvedFinanceProject({ id: "deficit", subtotalRupees: 100_000, directSpendPaise: 10_000_000 });
+    await approvedFinanceProject({ id: "surplus", subtotalRupees: 250_000, directSpendPaise: 0 });
+    await ProjectFinanceBucketModel.updateOne({ projectId: "deficit" }, { $set: { overheadPaise: 500_000 } });
+    for (const [type, amountPaise, day] of [["direct_spend", 10_000_000, 26], ["overhead", 500_000, 28]] as const) {
+      await FinanceLedgerEntryModel.create({
+        _id: type, projectId: "deficit", bucketId: "deficit:bucket", amountPaise, type,
+        ...(type === "direct_spend" ? { expenseClass: "other" } : {}),
+        category: "Project costs", description: "Posted cost", incurredAt: new Date(Date.UTC(2026, 7, day)),
+        idempotencyKey: "dashboard-cost-" + type, createdById: "dashboard-owner", status: "posted", version: 1
+      });
+    }
+    const result = await mongoSuperAdminDashboardOverview({
+      observedAt: OBSERVED_AT, startAt: PERIOD_START_AT, endAt: PERIOD_END_AT, periodDays: 7
+    });
+    expect(result.finance.overruns).toMatchObject({
+      verifiedProjectCount: 2, excludedProjectCount: 0, overBudgetCount: 1, overApprovedCount: 1,
+      usableExcessPaise: 2_500_000, approvedExcessPaise: 500_000,
+      projects: [{ projectId: "deficit", overheadPaise: 500_000, budgetUsedPaise: 10_500_000 }]
+    });
+    expect(result.finance.budgetHistory?.days.map(point => point.budgetUsedPaise))
+      .toEqual([0, 0, 10_000_000, 10_000_000, 10_500_000, 10_500_000, 10_500_000]);
+    expect(result.finance.budgetHistory?.days.at(-1)).toMatchObject({
+      vendorPaymentsPaise: 0, budgetUsedPaise: result.finance.commitmentBudget?.budgetUsedPaise
+    });
+  });
+
+  it("applies paid vendor expenses before budget pagination and separates cumulative and period totals", async () => {
+    await approvedFinanceProject({ id: "paid-a", subtotalRupees: 10_000, directSpendPaise: 100_000 });
+    await approvedFinanceProject({ id: "paid-b", subtotalRupees: 30_000, directSpendPaise: 500_000 });
+    const paidAt = new Date("2026-08-27T02:00:00Z");
+    // Discover the payment through the real UTC date and project queries. Stub
+    // only the shared reconciliation result, tested at the Finance boundary.
+    await ProcurementPaymentTransactionModel.collection.insertOne({
+      _id: "paid-transaction", projectId: "paid-a", paidAt
+    } as any);
+    const projection = vi.spyOn(vendorExpenses, "readVendorExpenses");
+    try {
+      projection.mockImplementation(async ids => new Map(ids.includes("paid-a") ? [["paid-a", {
+        amountPaise: 750_000, unresolved: false, unresolvedPaidDates: [],
+        payments: [{ transactionId: "paid-transaction", orderId: "issued-order", orderRevisionId: "revision",
+          paidAt, amountPaise: 750_000, commitmentReliefPaise: 750_000 }]
+      }]] : []));
+      const overview = () => mongoSuperAdminDashboardOverview({
+        observedAt: OBSERVED_AT, startAt: PERIOD_START_AT, endAt: PERIOD_END_AT, periodDays: 7
+      });
+      const overBudget = () => mongoSuperAdminDashboardProjects(OBSERVED_AT, {
+        module: "finance", moduleStatus: "over_budget", sort: "risk_desc", limit: 1, offset: 0
+      });
+      const paid = await overview();
+      expect(paid.finance).toMatchObject({
+        projectCount: 2, recordedCostPaise: 1_350_000, remainingBudgetPaise: 1_850_000,
+        procurementCostPaise: 750_000, overBudgetProjectCount: 1,
+        // The first project's payment has no matching order. Keep the second project's verified amounts.
+        commitmentBudget: { status: "needs_reconciliation", unresolvedProjectCount: 1,
+          budgetUsedPaise: 500_000, availableBudgetPaise: 1_900_000 }
+      });
+      expect(paid.comparison.metrics.recorded_expenses_paise.current).toBe(750_000);
+      expect(paid.trends.find(row => row.date.startsWith("2026-08-27"))?.ledgerExpensesPostedPaise).toBe(750_000);
+      expect(paid.risk.factorDistribution).toContainEqual(expect.objectContaining({
+        reasonCode: "cost_budget_exceeded", projectCount: 1
+      }));
+      const page = await overBudget();
+      expect(page.total).toBe(1);
+      expect(page.items[0]).toMatchObject({ projectId: "paid-a", finance: { recordedCostPaise: 850_000 } });
+      expect(JSON.stringify(paid)).not.toContain("paid-transaction");
+
+      projection.mockResolvedValue(new Map([["paid-a", {
+        amountPaise: 0, payments: [], unresolved: true, unresolvedPaidDates: [paidAt]
+      }]]));
+      const disputed = await overview();
+      expect(disputed.dataQuality.unavailableMetricKeys).toEqual(expect.arrayContaining([
+        "finance.recordedCostPaise", "finance.remainingBudgetPaise", "trends.ledgerExpensesPostedPaise"
+      ]));
+      expect(disputed.dataQuality.unavailableMetricKeys).not.toContain("finance.approvedSubtotalPaise");
+      expect(disputed.comparison.metrics.recorded_expenses_paise.current).toBeNull();
+      const mixed = await mongoSuperAdminDashboardProjects(OBSERVED_AT, {
+        module: "finance", sort: "name_asc", limit: 10, offset: 0
+      });
+      expect(mixed.items.find(row => row.projectId === "paid-a")?.finance).toBeNull();
+      expect(mixed.items.find(row => row.projectId === "paid-b")?.finance?.recordedCostPaise).toBe(500_000);
+      expect(mixed.dataQuality.unavailableMetricKeys).not.toContain("finance.recordedCostPaise");
+      expect(mixed.dataQuality.issues).toContainEqual(expect.objectContaining({
+        metricKey: "finance.vendorExpenses", entityType: "project", entityId: "paid-a"
+      }));
+
+      projection.mockResolvedValue(new Map());
+      const reversed = await overview();
+      expect(reversed.finance.recordedCostPaise).toBe(600_000);
+      expect(reversed.finance).toMatchObject({ commitmentBudget: {
+        status: "ready", unresolvedProjectCount: 0, budgetUsedPaise: 600_000, availableBudgetPaise: 2_600_000
+      } });
+      expect(reversed.comparison.metrics.recorded_expenses_paise.current).toBe(0);
+      expect((await overBudget()).total).toBe(0);
+    } finally {
+      projection.mockRestore();
+    }
   });
 
   it("reconciles two unequal approved finance baselines and preserves immutable v1 bucket identity", async () => {

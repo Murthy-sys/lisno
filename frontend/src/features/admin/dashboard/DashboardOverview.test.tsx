@@ -134,6 +134,78 @@ describe("Visual dashboard overview", () => {
     expect(getDashboardPendingActions(data, { canReadClientResponses: false, showComparison: false }).find((row) => row.label === "Failed Client deliveries")).toMatchObject({ value: "Not available", status: "Unavailable", href: null });
   });
 
+  it("shows budget history and current overruns independently of legacy ledger availability", () => {
+    const data = structuredClone(superAdminDashboardOverviewFixture);
+    const point = { date: "2026-08-01", budgetUsedPaise: 80_000, vendorPaymentsPaise: 0 };
+    data.finance.budgetHistory = { verifiedProjectCount: 1, excludedProjectCount: 0, opening: point, days: [point] };
+    data.finance.overruns = { verifiedProjectCount: 1, excludedProjectCount: 0, overBudgetCount: 0, overApprovedCount: 0,
+      usableExcessPaise: 0, approvedExcessPaise: 0, projects: [] };
+    data.dataQuality.unavailableMetricKeys.push("finance.recordedCostPaise", "finance.costBudgetPaise");
+    const view = renderOverview({ data });
+    expect(screen.getByText("Budget usage over time")).toBeVisible();
+    expect(screen.queryByText("Recorded expenses over time")).toBeNull();
+    expect(screen.getByRole("region", { name: "Current project overruns" })).toBeVisible();
+    view.unmount();
+    data.dataQuality.unavailableMetricKeys.push("finance.budgetHistory", "finance.overruns");
+    renderOverview({ data });
+    expect(screen.getByText("Budget history unavailable.")).toBeVisible();
+    expect(screen.getByText("Project overruns unavailable.")).toBeVisible();
+    expect(screen.queryByText("Budget usage over time")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Current project overruns" })).toBeNull();
+  });
+
+  it("keeps explicit budget read failures visible without displaying stale totals", () => {
+    const data = structuredClone(superAdminDashboardOverviewFixture);
+    data.dataQuality.unavailableMetricKeys.push("finance", "finance.budgetHistory", "finance.overruns", "trends", "comparison");
+    renderOverview({ data });
+    const panel = within(screen.getByRole("region", { name: "Financial overview" }));
+    expect(panel.getByText("Budget history unavailable.")).toBeVisible();
+    expect(panel.getByText("Project overruns unavailable.")).toBeVisible();
+    expect(panel.queryByText(/Totals cover all projects/)).toBeNull();
+  });
+
+  it("keeps cumulative assignment usage separate from the selected-period expense chart", () => {
+    const data = structuredClone(superAdminDashboardOverviewFixture);
+    data.finance.commitmentBudget = { status: "ready", reasonCodes: [], unresolvedProjectCount: 0, overBudgetProjectCount: 1,
+      approvedVendorNetPaise: 2_200_000, outstandingVendorCommitmentPaise: 1_000_000,
+      budgetUsedPaise: 3_800_000, availableBudgetPaise: 4_200_000 };
+    const view = renderOverview({ data });
+    const panel = within(screen.getByRole("region", { name: "Financial overview" }));
+    expect(panel.getByText("Budget used").closest("div")).toHaveTextContent("₹38,000.00");
+    expect(panel.getByText("Remaining usable budget").closest("div")).toHaveTextContent("₹42,000.00");
+    expect(panel.getByText("Recorded expenses").closest("div")).toHaveTextContent("₹28,000.00");
+    view.unmount();
+
+    data.dataQuality.unavailableMetricKeys.push("finance.costBudgetPaise", "finance.recordedCostPaise");
+    data.finance.commitmentBudget = { status: "needs_reconciliation", reasonCodes: ["invalid_order_source"],
+      unresolvedProjectCount: 1, overBudgetProjectCount: null, approvedVendorNetPaise: 500_000,
+      outstandingVendorCommitmentPaise: 400_000, budgetUsedPaise: 700_000, availableBudgetPaise: 1_500_000 };
+    renderOverview({ data });
+    expect(screen.getByText("Budget used (verified subtotal)").closest("div")).toHaveTextContent("₹7,000.00");
+    expect(screen.getByText("Remaining usable budget (verified subtotal)").closest("div")).toHaveTextContent("₹15,000.00");
+    expect(screen.getByText(/1 project excluded pending reconciliation/)).toBeVisible();
+  });
+
+  it("separates cumulative project expenses from period activity and flags disputed vendor coverage", () => {
+    const data = structuredClone(superAdminDashboardOverviewFixture);
+    const view = renderOverview({ data });
+    const panel = within(screen.getByRole("region", { name: "Financial overview" }));
+    expect(panel.getByText("Recorded expenses").closest("div")).toHaveTextContent("₹28,000.00");
+    expect(panel.getByText(/Totals cover all projects to date/)).toBeVisible();
+    view.unmount();
+
+    data.dataQuality = { status: "partial", totalIssueCount: 1, issues: [], unavailableMetricKeys: [
+      "finance.vendorExpenses", "finance.procurementCostPaise", "finance.recordedCostPaise", "finance.remainingBudgetPaise"
+    ] };
+    renderOverview({ data });
+    const partial = within(screen.getByRole("region", { name: "Financial overview" }));
+    expect(partial.getByText(/Vendor payments need reconciliation/)).toBeVisible();
+    expect(partial.queryByText("₹28,000.00")).toBeNull();
+    expect(partial.queryByText("₹52,000.00")).toBeNull();
+    expect(partial.getByText("₹80,000.00")).toBeVisible();
+    expect(partial.getByText("₹3,000.00")).toBeVisible();
+  });
+
   it("keeps signed finance values while omitting project progress, null ratios and unavailable relationships", () => {
     const data = structuredClone(superAdminDashboardOverviewFixture);
     data.finance.currentMarginBps = null;

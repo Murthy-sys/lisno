@@ -1,3 +1,4 @@
+import { readVendorExpenses } from "../src/services/project-vendor-expenses.js";
 import { readOrderPayments } from "../src/services/procurement-payments/projection.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
@@ -109,6 +110,10 @@ describe("procurement external payment integrity", () => {
     expect((await service.list(a.finance, a.projectId, { status: "overdue", limit: 1 })).total).toBe(1);
     expect((await service.list(a.finance, a.projectId, { status: "paid" })).total).toBe(0); expect(aReady.milestones[2]?.timing).toBe("no_payment_required");
     const partial = await command(a, await recordInput(a, "partial-a", 17000), a.buyer);
+    const expenses = await readVendorExpenses([a.projectId, b.projectId]);
+    expect(expenses.get(a.projectId)).toMatchObject({ amountPaise: 17000, unresolved: false,
+      payments: [{ transactionId: "partial-a", amountPaise: 17000 }] });
+    expect(expenses.get(b.projectId)).toMatchObject({ amountPaise: 0, payments: [] });
     expect(await FinanceLedgerEntryModel.collection.find({}).sort({ _id: 1 }).toArray()).toEqual(ledgerBefore);
     expect(await ProjectFinanceBucketModel.collection.find({}).sort({ _id: 1 }).toArray()).toEqual(bucketsBefore);
     expect(partial.remainingPaise).toBe(37000); expect((await order(b)).paidPaise).toBe(0);
@@ -128,6 +133,10 @@ describe("procurement external payment integrity", () => {
     const attempts = await Promise.allSettled(["race-one", "race-two"].map(async id => service.command(f.buyer, f.projectId, { ...common, ...await recordInput(f, id, 10000), idempotencyKey: `concurrent-${id}` })));
     expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect((await order(f)).milestones[0]?.remainingPaise).toBe(0);
+    const expenses = (await readVendorExpenses([f.projectId])).get(f.projectId)!;
+    expect(expenses.amountPaise).toBe(27000);
+    expect(expenses.payments).toHaveLength(2);
+    expect(expenses.payments.map(payment => payment.transactionId)).not.toContain("payment-one");
     const history = await service.history(f.finance, f.projectId, { limit: 2, offset: 1 });
     expect(history.total).toBe(4); expect(history.items).toHaveLength(2);
     expect(await ProcurementPaymentTransactionModel.findById("payment-one").lean()).toMatchObject({ amountPaise: 27000 });

@@ -1,0 +1,124 @@
+.dashboard-budget-history, .dashboard-budget-overruns {
+  container-type: inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin-block: 10px;
+}
+.dashboard-budget-balances {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.dashboard-budget-balances :is(td, th) {
+  text-align: right;
+  padding: 4px 0 4px 6px;
+  border-bottom: 1px solid var(--dashboard-border);
+}
+.dashboard-budget-balances th { font-weight: 500; color: var(--dashboard-muted); }
+.dashboard-budget-balances th:first-child { text-align: left; padding-left: 0; width: 29%; }
+.dashboard-budget-balances td:last-child { font-weight: 650; }
+.dashboard-budget-overruns { border-block: 1px solid var(--dashboard-border); padding-block: 12px; }
+.dashboard-budget-overruns h4 { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: 15px; }
+.dashboard-budget-overruns h4 strong { font-size: 19px; }
+.dashboard-budget-overruns dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); gap: 8px; margin: 8px 0 0; }
+.dashboard-budget-overruns dt, .dashboard-budget-overruns p { color: var(--dashboard-muted); font-size: 12px; line-height: 1.5; }
+.dashboard-budget-overruns dd { font-size: 14px; font-weight: 600; margin: 2px 0 0; }
+.dashboard-budget-overruns summary { padding-top: 10px; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--dashboard-green); }
+.dashboard-budget-overruns ol { list-style: none; padding: 0; margin: 10px 0 0; max-height: 28rem; overflow: auto; }
+.dashboard-budget-overruns li { padding: 12px 4px; border-top: 1px solid var(--dashboard-border); font-size: 14px; }
+.dashboard-budget-overruns li p { margin: 5px 0; }
+@container (max-width: 350px) {
+  .dashboard-budget-balances { font-size: 11px; }
+  .dashboard-budget-balances th:first-child { width: 24%; }
+}
+
+/* Match the chart to its Finance panel, independently of viewport and sidebar. */
+.super-admin-dashboard .dashboard-budget-history .chart-figure.dashboard-reference-chart {
+  gap: 0;
+  background: var(--dashboard-surface);
+  --budget-inset: clamp(0px, 4cqi - 16px, 12px);
+  --budget-title-size: clamp(16px, 3.5cqi, 24px);
+  --budget-icon-size: clamp(23px, 4.6cqi, 32px);
+  --budget-legend-size: clamp(12px, 2.2cqi, 16px);
+  --budget-plot-height: clamp(222px, 39cqi, 390px);
+
+  & .chart-figure__head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 4px var(--budget-inset) 0;
+    align-items: center;
+    gap: clamp(5px, 1.6cqi, 11px);
+  }
+  & .chart-figure__heading-icon,
+  & .dashboard-chart-heading-icon {
+    display: block;
+    width: var(--budget-icon-size);
+    height: var(--budget-icon-size);
+    color: #50751b;
+  }
+  & .chart-figure__title { min-width: 0; }
+  & .chart-figure__title h3 {
+    font-size: var(--budget-title-size);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -.014em;
+    color: var(--dashboard-ink);
+  }
+  & .chart-figure__table-toggle {
+    padding: 4px clamp(27px, 5.5cqi, 38px) 4px 0;
+    padding-inline-start: clamp(10px, 2.5cqi, 18px) !important;
+    border: 1px solid var(--dashboard-border);
+    border-radius: clamp(4px, 1.1cqi, 8px);
+    background: #fffefa;
+    color: var(--dashboard-ink);
+    font-size: clamp(12px, 2.16cqi, 15px);
+    font-weight: 500;
+    min-height: clamp(32px, 5cqi, 36px);
+  }
+  & .chart-figure__table-toggle::before {
+    inset-inline-start: auto;
+    inset-inline-end: clamp(10px, 2.25cqi, 16px);
+    width: .65em;
+    height: .65em;
+  }
+  & .chart-legend {
+    align-items: center;
+    gap: 6px clamp(12px, 4cqi, 28px);
+    margin: clamp(10px, 2cqi, 14px) 0 2px;
+    padding-inline-start: calc(var(--budget-inset) + 1cqi);
+  }
+  & .chart-legend li {
+    font-size: var(--budget-legend-size);
+    line-height: 1.4;
+    gap: .46em;
+  }
+  & .chart-legend__label { font-weight: 600; color: var(--dashboard-ink); }
+  & .chart-legend__mark--line {
+    height: max(2.5px, .2em);
+    width: 1.65em;
+    border-radius: 1em;
+  }
+  & .chart-legend li:nth-child(2) .chart-legend__mark--line {
+    width: 1.85em;
+    mask-image: repeating-linear-gradient(90deg, #000 0 24%, transparent 24% 38%);
+  }
+  /* The shared chart measures its host with ResizeObserver. Constrain the
+     default inline height before it measures, without a React resize loop. */
+  & .dashboard-echart > [role="img"] {
+    min-height: var(--budget-plot-height);
+    max-height: var(--budget-plot-height);
+  }
+  /* On wide panels the closing labels have room beside the legend. */
+  @container (min-width: 580px) {
+    & .dashboard-echart { margin-block-start: -14px; }
+  }
+  & .chart-figure__footnote { margin: 6px var(--budget-inset) 8px; }
+
+  @container (max-width: 332px) {
+    & .chart-figure__head { grid-template-columns: auto minmax(0, 1fr); }
+    & .chart-figure__actions { grid-column: 1 / -1; justify-self: end; }
+    & .chart-legend { padding-inline-start: 0; gap: 6px 10px; }
+  }
+}

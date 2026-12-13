@@ -51,7 +51,8 @@ export function projectBudgetFiltersFromSearch(search: URLSearchParams): Project
 export function projectBudgetPageCsv(page: ProjectBudgetPage, filters: ProjectBudgetFilters): string {
   const rupees = (paise: number | null | undefined) => paise == null ? "Unavailable" : (paise / 100).toFixed(2);
   const portfolio = readPortfolioCommitmentBudget(page.summary);
-  const budget = portfolio.ready ? portfolio.budget : null;
+  const budget = portfolio.budget;
+  const scope = !portfolio.ready && budget?.budgetUsedPaise != null ? " (verified subtotal)" : "";
   const rows: Array<Array<string | number>> = [
     ["Project budgets: current-page export"],
     ["Amounts", "INR, exact rupees; project budgets exclude GST; budget usage includes recorded costs and outstanding vendor commitments"],
@@ -71,15 +72,15 @@ export function projectBudgetPageCsv(page: ProjectBudgetPage, filters: ProjectBu
     [],
     ["Matching portfolio summary", "INR"],
     ["Total project budget excluding GST", rupees(page.summary.approvedSubtotalPaise)],
-    ["Budget used including outstanding vendor commitments", rupees(budget?.budgetUsedPaise)],
-    ["Recorded expenses including overheads", rupees(page.summary.recordedCostPaise)],
-    ["Outstanding vendor commitments", rupees(budget?.outstandingVendorCommitmentPaise)],
-    ["Approved vendor commitments", rupees(portfolio.budget?.approvedVendorNetPaise)],
+    ["Budget used including outstanding vendor commitments" + scope, rupees(budget?.budgetUsedPaise)],
+    ["Recorded expenses including overheads", rupees(page.summary.vendorExpensesUnresolved ? null : page.summary.recordedCostPaise)],
+    ["Outstanding vendor commitments" + scope, rupees(budget?.outstandingVendorCommitmentPaise)],
+    ["Approved vendor commitments" + scope, rupees(portfolio.budget?.approvedVendorNetPaise)],
     ["Commitment reconciliation", portfolio.message ?? "Ready"],
     ["Total overheads (included in recorded expenses)", rupees(page.summary.overheadPaise)],
     ["Reserved margin (20%)", rupees(page.summary.targetProfitPaise)],
     ["Total usable budget", rupees(page.summary.costBudgetPaise)],
-    ["Remaining usable budget", rupees(budget?.availableBudgetPaise)],
+    ["Remaining usable budget" + scope, rupees(budget?.availableBudgetPaise)],
     [],
     ["Current-page project rows only"],
     ["Project ID", "Project", "Client ID", "Client", "Total budget excluding GST (INR)", "Budget used including outstanding commitments (INR)", "Overheads (INR)", "Reserved margin (20%) (INR)", "Usable budget (INR)", "Remaining usable budget (INR)", "Usable budget utilization (%)", "Budget status", "Finance stage", "Budget approved at", "Recorded expenses (INR)", "Outstanding vendor commitments (INR)", "Commitment reconciliation", "Approved vendor commitments (INR)"]
@@ -92,7 +93,7 @@ export function projectBudgetPageCsv(page: ProjectBudgetPage, filters: ProjectBu
     rupees(bucket.approvedSubtotalPaise), rupees(projection?.budgetUsedPaise), rupees(bucket.overheadPaise), rupees(bucket.targetProfitPaise),
     rupees(bucket.costBudgetPaise), rupees(projection?.availableBudgetPaise), projection?.utilizationBps == null ? "Unavailable" : (projection.utilizationBps / 100).toFixed(2),
     projection?.budgetStatus ? budgetStatusLabels[projection.budgetStatus] : "Not available", financeStageLabels[bucket.status], bucket.budgetApprovedAt ?? "",
-    rupees(bucket.recordedCostPaise), rupees(projection?.outstandingVendorCommitmentPaise), commitment.message ?? "Ready", rupees(commitment.budget?.approvedVendorNetPaise)
+    rupees(bucket.vendorExpenses?.unresolved ? null : bucket.recordedCostPaise), rupees(projection?.outstandingVendorCommitmentPaise), commitment.message ?? "Ready", rupees(commitment.budget?.approvedVendorNetPaise)
     ]);
   }
   return rows.map((row) => row.map(csvCell).join(",")).join("\r\n");

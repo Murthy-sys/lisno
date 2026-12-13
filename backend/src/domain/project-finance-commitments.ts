@@ -11,6 +11,7 @@ interface CommitmentAmounts {
   availableBudgetPaise: number | null;
 }
 export interface ProjectFinanceCommitmentBudget extends CommitmentAmounts {
+  clientDirectAssignmentNetPaise?: number;
   utilizationBps: number | null;
   budgetStatus: FinanceCommitmentStatus | null;
   overBudget: boolean | null;
@@ -24,6 +25,13 @@ export interface FinanceCommitmentSources {
   orders: readonly CommitmentSourceRow[];
   revisions: readonly CommitmentSourceRow[];
   entries: readonly CommitmentSourceRow[];
+  assignments?: readonly CommitmentSourceRow[];
+  unresolvedVendorExpenses?: boolean;
+  coveredEntryRelief?: ReadonlyMap<string, number>;
+  vendorPayments?: readonly {
+    transactionId: string; orderId: string; orderRevisionId: string;
+    amountPaise: number; commitmentReliefPaise: number;
+  }[];
 }
 const REASONS: readonly FinanceCommitmentReason[] = ["unlinked_procurement_expense", "invalid_order_source", "invalid_expense_linkage"];
 const isId = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -66,6 +74,39 @@ function approvedNet(order: CommitmentSourceRow, revision: CommitmentSourceRow |
     total === BigInt(revision.totalPaise as number) ? financeNet : null;
 }
 
+const assignedStatuses = new Set(["awaiting_vendor_access", "ready", "in_progress", "submitted_for_client", "changes_requested", "client_approved"]);
+
+/** An issued line reserves its net value once, even if assignment evidence repeats. */
+function assignedNet(order: CommitmentSourceRow, revision: CommitmentSourceRow, financeNet: number,
+  assignments: readonly CommitmentSourceRow[]): { reserved: number; clientDirect: number } | null {
+  const lines = new Map((revision.lines as CommitmentSourceRow[]).map(line => [line.id, line]));
+  const assigned = new Set<string>();
+  for (const row of assignments) {
+    if (row.status === "superseded") continue;
+    const line = lines.get(row.lineId);
+    if (!line || !isId(row.lineId) || row.vendorId !== order.vendorId || row.orderRevision !== revision.revision ||
+      !isId(row.procurementItemId) || row.procurementItemId !== line.procurementItemId ||
+      typeof row.status !== "string" || !assignedStatuses.has(row.status)) return null;
+    assigned.add(row.lineId);
+  }
+  // For mixed orders an aggregate alone cannot identify the assigned internal lines.
+  const routed = revision.financeLineIds;
+  if (!Array.isArray(routed) || !routed.every(isId)) return null;
+  const eligible = new Set(routed);
+  let allocated = 0, reserved = 0;
+  for (const id of eligible) {
+    const line = lines.get(id);
+    if (!line) return null;
+    allocated += line.netPaise as number;
+    if (assigned.has(id)) reserved += line.netPaise as number;
+  }
+  let clientDirect = 0;
+  for (const id of assigned) {
+    if (!eligible.has(id)) clientDirect += lines.get(id)!.netPaise as number;
+  }
+  return allocated === financeNet ? { reserved, clientDirect } : null;
+}
+
 /** Read-only budget usage. No bid, payment, invoice or ledger record is manufactured. */
 export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources & {
   projectId: string;
@@ -82,7 +123,16 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
     if (revisions.has(revision._id) && JSON.stringify(revisions.get(revision._id)) !== JSON.stringify(revision)) reasons.add("invalid_order_source");
     revisions.set(revision._id, revision);
   }
+  const assignments = new Map<string, CommitmentSourceRow[]>();
+  for (const row of input.assignments ?? []) {
+    if (!isId(row.orderId) || row.projectId !== input.projectId) { reasons.add("invalid_order_source"); continue; }
+    const group = assignments.get(row.orderId) ?? [];
+    group.push(row);
+    assignments.set(row.orderId, group);
+  }
   const commitments = new Map<string, number>();
+  let clientDirect = 0n;
+  const paymentLimits = new Map<string, number>();
   const awards = new Set<string>();
   for (const order of input.orders) {
     if (!isId(order._id) || order.projectId !== input.projectId) { reasons.add("invalid_order_source"); continue; }
@@ -92,14 +142,28 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
       continue;
     }
     orders.set(order._id, order);
-    if (cancelled(order) || !hasApproval(order)) continue;
-    const net = approvedNet(order, revisions.get(String(order.approvedRevisionId)));
-    if (net === null) { reasons.add("invalid_order_source"); continue; }
+    if (cancelled(order)) continue;
+    const group = assignments.get(order._id)?.filter(row => row.status !== "superseded" || row.orderRevision === order.approvedRevision);
+    if (!hasApproval(order)) {
+      if (group?.some(row => row.status !== "superseded")) reasons.add("invalid_order_source");
+      continue;
+    }
+    const revision = revisions.get(String(order.approvedRevisionId));
+    const net = approvedNet(order, revision);
+    if (!revision || net === null) { reasons.add("invalid_order_source"); continue; }
     if (isId(order.tenderAwardId)) {
       if (awards.has(order.tenderAwardId)) reasons.add("invalid_order_source");
       awards.add(order.tenderAwardId);
     }
-    commitments.set(order._id, net);
+    // Preserve independent commitments for orders outside the assignment workflow.
+    const allocation = group?.length ? assignedNet(order, revision, net, group) : { reserved: net, clientDirect: 0 };
+    if (allocation === null) { reasons.add("invalid_order_source"); continue; }
+    paymentLimits.set(order._id, net);
+    clientDirect += BigInt(allocation.clientDirect);
+    commitments.set(order._id, allocation.reserved);
+  }
+  for (const [id, group] of assignments) {
+    if (!orders.has(id) && group.some(row => row.status !== "superseded")) reasons.add("invalid_order_source");
   }
   const linked = new Map<string, bigint>();
   const entryIds = new Set<string>();
@@ -122,7 +186,31 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
       reasons.add("invalid_expense_linkage"); continue;
     }
     const id = entry.purchaseOrderId as string;
-    linked.set(id, (linked.get(id) ?? 0n) + BigInt(entry.amountPaise));
+    const relief = input.coveredEntryRelief?.get(entry._id) ?? entry.amountPaise;
+    if (!isPaise(relief) || relief > entry.amountPaise) {
+      reasons.add("invalid_expense_linkage");
+      continue;
+    }
+    linked.set(id, (linked.get(id) ?? 0n) + BigInt(relief));
+  }
+  // Cash reduces the recorded balance. Only the covered net portion retires
+  // a reservation, because approved commitments exclude vendor GST.
+  if (input.unresolvedVendorExpenses) reasons.add("invalid_expense_linkage");
+  const paymentIds = new Set<string>();
+  for (const payment of input.vendorPayments ?? []) {
+    const order = orders.get(payment.orderId);
+    if (!order || !isId(payment.transactionId) || paymentIds.has(payment.transactionId) ||
+        !isPaise(payment.amountPaise) || !payment.amountPaise || !isPaise(payment.commitmentReliefPaise) ||
+        payment.commitmentReliefPaise > payment.amountPaise ||
+        (!cancelled(order) && order.approvedRevisionId !== payment.orderRevisionId)) {
+      reasons.add("invalid_expense_linkage");
+      continue;
+    }
+    paymentIds.add(payment.transactionId);
+    procurementSpend += BigInt(payment.amountPaise);
+    const covered = (linked.get(payment.orderId) ?? 0n) + BigInt(payment.commitmentReliefPaise);
+    if (!cancelled(order) && covered > BigInt(paymentLimits.get(payment.orderId) ?? 0)) reasons.add("invalid_expense_linkage");
+    linked.set(payment.orderId, covered);
   }
   if (procurementSpend > BigInt(input.recordedCostPaise)) reasons.add("invalid_expense_linkage");
   let committed = 0n, outstanding = 0n;
@@ -131,7 +219,7 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
     const remainder = BigInt(amount) - (linked.get(id) ?? 0n);
     if (remainder > 0n) outstanding += remainder;
   }
-  if (safeNumber(committed) === null) reasons.add("invalid_order_source");
+  if (safeNumber(committed) === null || safeNumber(clientDirect) === null) reasons.add("invalid_order_source");
   const used = safeNumber(BigInt(input.recordedCostPaise) + outstanding);
   if (used === null) reasons.add("invalid_expense_linkage");
   const approvedVendorNetPaise = reasons.has("invalid_order_source") ? null : Number(committed);
@@ -142,7 +230,8 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
   const risk = financeRiskFactors({ projectId: input.projectId, projectCompleted: input.projectCompleted,
     costBudgetPaise: input.costBudgetPaise, recordedCostPaise: budgetUsedPaise });
   const availableBudgetPaise = input.costBudgetPaise - budgetUsedPaise;
-  return { status: "ready", reasonCodes: [], approvedVendorNetPaise, outstandingVendorCommitmentPaise: Number(outstanding),
+  return { status: "ready", reasonCodes: [], approvedVendorNetPaise,
+    ...(clientDirect > 0n ? { clientDirectAssignmentNetPaise: Number(clientDirect) } : {}), outstandingVendorCommitmentPaise: Number(outstanding),
     budgetUsedPaise, availableBudgetPaise,
     utilizationBps: input.costBudgetPaise === 0 ? null : safeNumber((BigInt(budgetUsedPaise) * 10_000n + BigInt(input.costBudgetPaise) / 2n) / BigInt(input.costBudgetPaise)),
     budgetStatus: risk.some(item => item.level === "red") ? "over_budget" : input.costBudgetPaise === 0 ? "no_budget" :
@@ -151,11 +240,13 @@ export function projectFinanceCommitmentBudget(input: FinanceCommitmentSources &
 }
 
 export function portfolioFinanceCommitmentBudget(projects: readonly ProjectFinanceCommitmentBudget[]): PortfolioFinanceCommitmentBudget {
-  const unresolvedProjectCount = projects.filter(project => project.status !== "ready").length;
+  const verified = projects.filter(project => project.status === "ready");
+  const unresolvedProjectCount = projects.length - verified.length;
   const reasons = new Set(projects.flatMap(project => project.reasonCodes));
   const sum = (key: "approvedVendorNetPaise" | "outstandingVendorCommitmentPaise" | "budgetUsedPaise" | "availableBudgetPaise") => {
+    if (unresolvedProjectCount && !verified.length) return null;
     let total = 0n;
-    for (const project of projects) {
+    for (const project of verified) {
       const value = project[key];
       if (value === null) return null;
       total += BigInt(value);
@@ -165,8 +256,8 @@ export function portfolioFinanceCommitmentBudget(projects: readonly ProjectFinan
   };
   return { status: unresolvedProjectCount ? "needs_reconciliation" : "ready", reasonCodes: REASONS.filter(reason => reasons.has(reason)),
     approvedVendorNetPaise: sum("approvedVendorNetPaise"),
-    outstandingVendorCommitmentPaise: unresolvedProjectCount ? null : sum("outstandingVendorCommitmentPaise"),
-    budgetUsedPaise: unresolvedProjectCount ? null : sum("budgetUsedPaise"),
-    availableBudgetPaise: unresolvedProjectCount ? null : sum("availableBudgetPaise"),
+    outstandingVendorCommitmentPaise: sum("outstandingVendorCommitmentPaise"),
+    budgetUsedPaise: sum("budgetUsedPaise"),
+    availableBudgetPaise: sum("availableBudgetPaise"),
     unresolvedProjectCount, overBudgetProjectCount: unresolvedProjectCount ? null : projects.filter(project => project.overBudget).length };
 }

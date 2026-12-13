@@ -280,7 +280,42 @@ export interface DashboardProcurementMetrics extends DashboardModuleCoverage {
   averageProgress: DashboardRatio;
 }
 
+export interface DashboardBudgetPoint {
+  date: string;
+  budgetUsedPaise: number | null;
+  vendorPaymentsPaise: number | null;
+}
+export interface DashboardBudgetHistory {
+  opening: DashboardBudgetPoint;
+  days: DashboardBudgetPoint[];
+  verifiedProjectCount: number;
+  excludedProjectCount: number;
+}
+export interface DashboardOverrunRow {
+  projectId: string;
+  projectName: string;
+  approvedSubtotalPaise: number;
+  costBudgetPaise: number;
+  budgetUsedPaise: number;
+  recordedCostPaise: number;
+  overheadPaise: number;
+  usableExcessPaise: number;
+  approvedExcessPaise: number;
+}
+export interface DashboardOverruns {
+  verifiedProjectCount: number;
+  excludedProjectCount: number;
+  overBudgetCount: number;
+  overApprovedCount: number;
+  usableExcessPaise: number;
+  approvedExcessPaise: number;
+  projects: DashboardOverrunRow[];
+}
+
 export interface DashboardFinanceMetrics {
+  budgetHistory?: DashboardBudgetHistory;
+  overruns?: DashboardOverruns;
+  commitmentBudget?: import("../domain/project-finance-commitments.js").PortfolioFinanceCommitmentBudget;
   projectCount: number;
   approvedContractTotalPaise: number;
   approvedRoundOffPaise?: number;

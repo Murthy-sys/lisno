@@ -111,10 +111,12 @@ function FinanceProjectCard({ bucket }: { bucket: ProjectFinanceBucket }) {
     : bucket.status === "open"
       ? { label: "Finance active", tone: "success" as const }
       : { label: "Finance closed", tone: "neutral" as const };
+  const remaining = bucket.vendorExpenses?.unresolved ? null : bucket.remainingBudgetPaise;
+  const overBudget = remaining !== null && bucket.overBudget;
   const showScheduleRisk = schedule.tone === "danger" || schedule.tone === "warning";
   return (
     <li className="finance-projects__item">
-      <article className={`finance-project-card${bucket.overBudget ? " finance-project-card--risk" : ""}`}>
+      <article className={`finance-project-card${overBudget ? " finance-project-card--risk" : ""}`}>
         <Link
           className="finance-project-card__link"
           to={`/finance/projects/${encodeURIComponent(bucket.projectId)}`}
@@ -124,7 +126,7 @@ function FinanceProjectCard({ bucket }: { bucket: ProjectFinanceBucket }) {
             <h3>{bucket.projectName}</h3><ProjectId projectNumber={bucket.projectNumber} />
             <div className="finance-project-card__badges">
               <StatusBadge tone={workflowStatus.tone} label={workflowStatus.label} />
-              {bucket.overBudget ? <StatusBadge tone="danger" label="Over budget" /> : null}
+              {overBudget ? <StatusBadge tone="danger" label="Over budget" /> : null}
               {showScheduleRisk ? <StatusBadge tone={schedule.tone} label={schedule.label} /> : null}
             </div>
           </div>
@@ -133,9 +135,9 @@ function FinanceProjectCard({ bucket }: { bucket: ProjectFinanceBucket }) {
               <dt>Client-approved value</dt>
               <dd>{formatPaise(bucket.approvedContractTotalPaise)}</dd>
             </div>
-            <div className={bucket.remainingBudgetPaise < 0 ? "finance-project-card__budget finance-project-card__budget--risk" : "finance-project-card__budget"}>
-              <dt>{bucket.remainingBudgetPaise < 0 ? "Budget overrun" : "Remaining budget"}</dt>
-              <dd>{formatPaise(Math.abs(bucket.remainingBudgetPaise))}</dd>
+            <div className={overBudget ? "finance-project-card__budget finance-project-card__budget--risk" : "finance-project-card__budget"}>
+              <dt>{overBudget ? "Budget overrun" : "Remaining budget"}</dt>
+              <dd>{remaining === null ? "Vendor payments need reconciliation" : formatPaise(Math.abs(remaining))}</dd>
             </div>
           </dl>
           <div className="finance-project-card__deadline">

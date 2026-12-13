@@ -1,6 +1,6 @@
 import { apiClient } from "../../../api/client";
 import type { WorkerRole } from "../../../api/authorization-contract";
-import type { ProjectStatus } from "../../../api/types";
+import type { PortfolioFinanceCommitmentBudget, ProjectStatus } from "../../../api/types";
 
 export const DASHBOARD_PERIOD_DAYS = [7, 30, 90] as const;
 export type DashboardPeriodDays = (typeof DASHBOARD_PERIOD_DAYS)[number];
@@ -185,7 +185,42 @@ export interface DashboardProcurementMetrics extends DashboardModuleCoverage {
   plannedAmountPaise: number | null; postedSpendPaise: number; variancePaise: number | null;
   averageProgress: DashboardRatio;
 }
+export interface DashboardBudgetPoint {
+  date: string;
+  budgetUsedPaise: number | null;
+  vendorPaymentsPaise: number | null;
+}
+export interface DashboardBudgetHistory {
+  opening: DashboardBudgetPoint;
+  days: DashboardBudgetPoint[];
+  verifiedProjectCount: number;
+  excludedProjectCount: number;
+}
+export interface DashboardOverrunRow {
+  projectId: string;
+  projectName: string;
+  approvedSubtotalPaise: number;
+  costBudgetPaise: number;
+  budgetUsedPaise: number;
+  recordedCostPaise: number;
+  overheadPaise: number;
+  usableExcessPaise: number;
+  approvedExcessPaise: number;
+}
+export interface DashboardOverruns {
+  verifiedProjectCount: number;
+  excludedProjectCount: number;
+  overBudgetCount: number;
+  overApprovedCount: number;
+  usableExcessPaise: number;
+  approvedExcessPaise: number;
+  projects: DashboardOverrunRow[];
+}
+
 export interface DashboardFinanceMetrics {
+  budgetHistory?: DashboardBudgetHistory;
+  overruns?: DashboardOverruns;
+  commitmentBudget?: PortfolioFinanceCommitmentBudget;
   projectCount: number; approvedContractTotalPaise: number; approvedGstPaise: number;
   approvedSubtotalPaise: number; targetProfitPaise: number; costBudgetPaise: number;
   procurementCostPaise: number; employeePaymentPaise: number; otherExpensePaise: number;

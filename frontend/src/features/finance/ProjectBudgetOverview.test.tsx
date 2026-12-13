@@ -240,6 +240,40 @@ describe("Project budget overview", () => {
 });
 
 describe("Project budget sections", () => {
+  it.each(["standard", "project-budget"] as const)("shows both scheduled payments and preserves commitment relief in %s", async presentation => {
+    const user = userEvent.setup();
+    renderPanel({ ...committedBucket, procurementCostPaise: 3_000, directSpendPaise: 3_000,
+      recordedCostPaise: 3_000, remainingBudgetPaise: 4_200, currentProfitPaise: 6_000,
+      vendorExpenses: { amountPaise: 3_000, unresolved: false, payments: [
+        { transactionId: "advance-1", orderId: "order-a", amountPaise: 2_000, paidAt: "2026-09-02T11:00:00Z" },
+        { transactionId: "installment-2", orderId: "order-a", amountPaise: 1_000, paidAt: "2026-10-03T00:00:00Z" }
+      ] },
+      currentMarginBps: 6_667, commitmentBudget: { ...committedBucket.commitmentBudget!, outstandingVendorCommitmentPaise: 2_000 } }, [], false, { presentation });
+    const disclosure = await screen.findByText(/Non-PMC vendor payments/);
+    expect(disclosure).toHaveTextContent("₹30.00");
+    await user.click(disclosure);
+    expect(screen.getByText(/Payment advance-1/)).toHaveTextContent("2 Sept 2026 UTC · ₹20.00");
+    expect(screen.getByText(/Payment installment-2/)).toHaveTextContent("3 Oct 2026 UTC · ₹10.00");
+    if (presentation === "standard") {
+      expect(await screen.findByText("No separate ledger entries have been recorded.")).toBeVisible();
+      expect(screen.getByText("after recorded expenses").closest("figcaption")).toHaveTextContent("₹42.00");
+      expect(screen.getByText(/Remaining usable budget ₹22.00/)).toBeVisible();
+    } else {
+      expect(summaryRow("Balance after recorded expenses")).toHaveTextContent("₹42.00");
+      expect(summaryRow("Remaining usable budget")).toHaveTextContent("₹22.00");
+    }
+  });
+
+  it.each(["standard", "project-budget"] as const)("withholds incomplete vendor spending in %s", async presentation => {
+    renderPanel({ ...bucket, vendorExpenses: { amountPaise: 0, unresolved: true } }, [], false, { presentation });
+    expect(await screen.findByText(/Vendor payments need reconciliation/)).toBeVisible();
+    expect(screen.queryByRole("img", { name: /Cost budget consumed/ })).not.toBeInTheDocument();
+    if (presentation === "project-budget") {
+      expect(summaryRow("Recorded expenses")).toHaveTextContent("Unavailable");
+      expect(summaryRow("Remaining usable budget")).toHaveTextContent("Unavailable");
+    }
+  });
+
   it("deducts the approved vendor commitment from the usable budget before an expense is recorded", async () => {
     renderPanel(committedBucket, []);
     await screen.findByRole("heading", { name: "Budget Allocation" });
@@ -472,4 +506,11 @@ describe("Approved finance total rounding", () => {
     renderPanel({ ...roundedBucket, ...override }, []);
     await expectBlockedFinance();
   });
+});
+
+it("explains client-direct assignments excluded from project spending", () => {
+  render(<ProjectBudgetOverview bucket={{ ...bucket, commitmentBudget: {
+    ...bucket.commitmentBudget!, clientDirectAssignmentNetPaise: 16_000_000
+  } }} />);
+  expect(screen.getByText(/assigned PMC work payable directly by the client/)).toHaveTextContent(formatPaise(16_000_000));
 });

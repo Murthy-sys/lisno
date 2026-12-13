@@ -37,6 +37,12 @@ export function isDashboardMetricUnavailable(
   );
 }
 
+export function vendorExpenseIssue(dataQuality: DashboardDataQuality, projectId: string) {
+  return dataQuality.issues.find(issue =>
+    issue.metricKey === "finance.vendorExpenses" && issue.entityType === "project" && issue.entityId === projectId
+  )?.message;
+}
+
 export function dashboardMetricUnavailableReason(
   dataQuality: DashboardDataQuality,
   metricKey: string

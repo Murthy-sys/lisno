@@ -55,6 +55,8 @@ import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRo
 import { EstimateClientResponseProofModel } from "../models/EstimateClientResponseProof.js";
 import { DesignPlanReviewRoundModel } from "../models/DesignPlanReviewRound.js";
 import { DesignPlanResponseProofModel } from "../models/DesignPlanResponseProof.js";
+import { ProcurementPaymentTransactionModel } from "../models/ProcurementPaymentTransaction.js";
+import { readVendorExpenses } from "../services/project-vendor-expenses.js";
 import { FinanceLedgerEntryModel } from "../models/FinanceLedgerEntry.js";
 import { LeadModel } from "../models/Lead.js";
 import { ProjectModel } from "../models/Project.js";
@@ -343,6 +345,7 @@ export function memorySuperAdminDashboardOverview(
       "procurement.completed", "procurement.approvedAmountPaise",
       "procurement.postedSpendPaise", "procurement.variancePaise",
       "procurement.averageProgress",
+      "finance.budgetHistory", "finance.overruns",
       "finance.procurementCostPaise", "finance.employeePaymentPaise",
       "finance.otherExpensePaise", "finance.directSpendPaise", "finance.overheadPaise",
       "finance.recordedCostPaise", "finance.remainingBudgetPaise",
@@ -1711,10 +1714,19 @@ export async function mongoSuperAdminDashboardOverview(input: {
   const pendingAccessRequests = moduleValue<number>(5, "governanceAccess", DASHBOARD_SOURCE_DEPENDENCIES.governanceAccess, 0);
   const clientDeliveryRows = moduleValue<MongoRow[]>(6, "governanceClientResponses", DASHBOARD_SOURCE_DEPENDENCIES.governanceClientResponses, []);
   const designDeliveryRows = moduleValue<MongoRow[]>(7, "governanceDesignResponses", DASHBOARD_SOURCE_DEPENDENCIES.governanceDesignResponses, []);
+  // Share the same reconciled increments with the cost thresholds. Neither the
+  // payment rows nor this internal map are included in the response.
+  const adjustments = new Map<string, number | null>();
+  // A failed history read can abort its Mongo snapshot. Retry the current
+  // portfolio independently so a chart failure cannot erase verified totals.
+  const portfolio = readProjectFinancePortfolioReport(observedAt, adjustments, {
+    startAt, endAt: shiftUtcDays(startAt, input.periodDays)
+  }).catch(() => readProjectFinancePortfolioReport(observedAt, adjustments));
   const derivedResults = await Promise.allSettled([
-    readProjectFinancePortfolioReport(observedAt),
+    portfolio,
     mongoWorkforceOverview(input),
-    mongoProjectRiskOverview(input.observedAt),
+    portfolio.then(() => mongoProjectRiskOverview(input.observedAt, adjustments),
+      () => mongoProjectRiskOverview(input.observedAt, new Map())),
     mongoCanonicalModuleMetrics(),
     readProcurementDashboardPortfolioReport(),
     mongoDashboardLineageDataQuality(),
@@ -1733,7 +1745,15 @@ export async function mongoSuperAdminDashboardOverview(input: {
     moduleFailureQualities.push(sourceFailureDataQuality(source, metricKeys));
     return fallback;
   };
-  const finance = derivedValue<DashboardFinanceMetrics>(0, "finance", DASHBOARD_SOURCE_DEPENDENCIES.finance, emptyFinance());
+  const { vendorExpensesUnresolved, ...finance } = derivedValue<DashboardFinanceMetrics & { vendorExpensesUnresolved?: boolean }>(
+    // The Finance snapshot independently validates commitments for live projects.
+    // Unrelated orphan history can invalidate dashboard-wide ledger metrics.
+    0, "finance", [...DASHBOARD_SOURCE_DEPENDENCIES.finance, "finance.commitmentBudget", "finance.overruns", "finance.budgetHistory"], emptyFinance()
+  );
+  if (finance.overruns && !finance.budgetHistory) {
+    moduleFailureQualities.push(sourceFailureDataQuality("finance", ["finance.budgetHistory"]));
+  }
+  if (vendorExpensesUnresolved) moduleFailureQualities.push(vendorExpenseQuality());
   const workforce = derivedValue<DashboardWorkforceMetrics>(1, "workforce", DASHBOARD_SOURCE_DEPENDENCIES.workforce, emptyWorkforceMetrics());
   const riskOverview = derivedValue(2, "risk", DASHBOARD_SOURCE_DEPENDENCIES.risk, emptyRiskOverview());
   const canonicalModules = derivedValue<MongoRow>(3, "canonicalModules", DASHBOARD_SOURCE_DEPENDENCIES.canonicalModules, {});
@@ -1877,7 +1897,17 @@ export async function mongoSuperAdminDashboardProjects(
   observedAt: string,
   filters: DashboardProjectFilters
 ): Promise<DashboardPageResult<DashboardProjectRow>> {
-  const pipeline = mongoSuperAdminDashboardProjectPipeline(observedAt, filters);
+  // Risk order and budget filters are applied before pagination. Plain project
+  // pages only need the Finance reader for their selected rows.
+  const adjustments = new Map<string, number | null>();
+  if (filters.sort === "risk_desc" || filters.riskLevel || filters.riskFactor === "finance" ||
+      filters.moduleStatus === "over_budget" || filters.moduleStatus === "within_budget") {
+    const ids = await ProcurementPaymentTransactionModel.distinct("projectId").exec();
+    for (const [id, value] of await readVendorExpenses(ids)) {
+      if (value.unresolved || value.amountPaise) adjustments.set(id, value.unresolved ? null : value.amountPaise);
+    }
+  }
+  const pipeline = mongoSuperAdminDashboardProjectPipeline(observedAt, filters, adjustments);
   const [facet] = await ProjectModel.aggregate<MongoRow>(pipeline).exec();
   const projectDocuments = facet?.items ?? [];
   const [rowResult, lineageQuality] = await Promise.all([
@@ -1896,7 +1926,8 @@ export async function mongoSuperAdminDashboardProjects(
 
 export function mongoSuperAdminDashboardProjectPipeline(
   observedAt: string,
-  filters: DashboardProjectFilters
+  filters: DashboardProjectFilters,
+  adjustments: ReadonlyMap<string, number | null> = new Map()
 ): PipelineStage[] {
   const match: MongoRow = {};
   if (filters.projectStatus) match.status = filters.projectStatus;
@@ -1910,7 +1941,7 @@ export function mongoSuperAdminDashboardProjectPipeline(
         : { _dashboardRiskRank: -1, _dashboardOverdueMagnitudeMs: -1, _dashboardFactorOccurrenceCount: -1, name: 1, _id: 1 };
   const pipeline: PipelineStage[] = [
     { $match: match },
-    ...mongoProjectDerivedFilterStages(filters, new Date(observedAt)),
+    ...mongoProjectDerivedFilterStages(filters, new Date(observedAt), adjustments),
     { $set: { _dashboardDeadline: mongoOperationalProjectDeadlineExpression(), _dashboardDeadlineMissing: { $eq: [mongoOperationalProjectDeadlineExpression(), null] } } },
     { $facet: {
       items: [{ $sort: sort }, { $skip: filters.offset }, { $limit: filters.limit }],
@@ -2033,7 +2064,12 @@ async function mongoProjectRows(
     new Date(observedAt),
     projectIds
   ).then(
-    (items) => ({ items, dataQuality: completeDataQuality() }),
+    (items) => ({
+      items,
+      dataQuality: mergeDataQuality(...items
+        .filter(item => item.vendorExpenses?.unresolved)
+        .map(item => vendorExpenseQuality(item.projectId)))
+    }),
     () => ({
       items: [] as ProjectFinanceBucketDto[],
       dataQuality: sourceFailureDataQuality("finance", DASHBOARD_PROJECT_FINANCE_KEYS)
@@ -2136,7 +2172,7 @@ async function mongoProjectRows(
   };
 }
 
-async function mongoProjectRiskOverview(observedAtValue: string): Promise<{
+async function mongoProjectRiskOverview(observedAtValue: string, adjustments: ReadonlyMap<string, number | null>): Promise<{
   distribution: Record<"gray" | "green" | "yellow" | "red", number>;
   factorDistribution: DashboardFactorDistributionItem[];
   topProjects: DashboardTopRiskProject[];
@@ -2148,9 +2184,13 @@ async function mongoProjectRiskOverview(observedAtValue: string): Promise<{
       sort: "risk_desc",
       limit: 10,
       offset: 0
-    }, observedAt),
+    }, observedAt, adjustments),
     {
       $facet: {
+        financeFactors: [
+          { $match: { _dashboardFactor_finance: true } },
+          { $group: { _id: "$_dashboardFinanceRed", count: { $sum: 1 } } }
+        ],
         distribution: [
           { $group: { _id: "$_dashboardRiskLevel", count: { $sum: 1 } } }
         ],
@@ -2172,7 +2212,7 @@ async function mongoProjectRiskOverview(observedAtValue: string): Promise<{
   const rowResult = await mongoProjectRows(facet?.top ?? [], observedAtValue);
   return {
     distribution,
-    factorDistribution: await mongoRiskFactorDistribution(observedAt),
+    factorDistribution: await mongoRiskFactorDistribution(observedAt, facet?.financeFactors ?? []),
     topProjects: rowResult.rows.map((row) => ({
       projectId: row.projectId,
       projectName: row.projectName,
@@ -2848,7 +2888,7 @@ function mongoProjectRow(input: {
       drillDownTarget: `/admin/projects/${encodeURIComponent(projectId)}`
     }));
   }
-  const finance: DashboardProjectRow["finance"] = input.finance ? {
+  const finance: DashboardProjectRow["finance"] = input.finance && !input.finance.vendorExpenses?.unresolved ? {
     bucketId: input.finance.id,
     version: input.finance.version,
     estimateId: input.finance.estimateId,
@@ -2860,7 +2900,7 @@ function mongoProjectRow(input: {
     currentProfitPaise: input.finance.currentProfitPaise,
     currentMarginBps: input.finance.currentMarginBps
   } : null;
-  if (input.finance) {
+  if (input.finance && !input.finance.vendorExpenses?.unresolved) {
     factors.push(...financeRiskFactors({
       projectId,
       projectCompleted: input.project.status === "completed",
@@ -3419,6 +3459,26 @@ const DASHBOARD_PROJECT_LINEAGE_DEPENDENCIES = [
 
 function completeDataQuality(): DashboardDataQuality {
   return { status: "complete", totalIssueCount: 0, issues: [], unavailableMetricKeys: [] };
+}
+
+// A disputed payment affects spending and derived balances, never the approved baseline.
+function vendorExpenseQuality(projectId?: string): DashboardDataQuality {
+  const unavailableMetricKeys = projectId ? [] : [
+    "finance.vendorExpenses", "finance.procurementCostPaise", "finance.directSpendPaise",
+    "finance.recordedCostPaise", "finance.remainingBudgetPaise", "finance.currentProfitPaise",
+    "finance.currentMarginBps", "finance.overBudgetProjectCount"
+  ];
+  return {
+    status: "partial",
+    totalIssueCount: 1,
+    unavailableMetricKeys,
+    issues: [{
+      code: "finance_project_lineage_mismatch",
+      metricKey: "finance.vendorExpenses",
+      message: "Vendor payments need reconciliation before recorded expenses and balances can be confirmed.",
+      entityType: projectId ? "project" : "finance_bucket", entityId: projectId ?? null
+    }]
+  };
 }
 
 function sourceFailureDataQuality(
@@ -4560,7 +4620,8 @@ function mongoTaskRiskReasonExpression(input: {
 }
 
 async function mongoRiskFactorDistribution(
-  observedAt: Date
+  observedAt: Date,
+  financeFactors: MongoRow[]
 ): Promise<DashboardFactorDistributionItem[]> {
   const workflowDueAt = mongoWorkflowDueExpression("$task");
   const workflowRiskReason = mongoTaskRiskReasonExpression({
@@ -4755,90 +4816,6 @@ async function mongoRiskFactorDistribution(
     },
     {
       $unionWith: {
-        coll: ProjectFinanceBucketModel.collection.name,
-        pipeline: [
-          effectiveFinanceBaselineStage,
-          {
-            $lookup: {
-              from: ProjectModel.collection.name,
-              localField: "projectId",
-              foreignField: "_id",
-              as: "project"
-            }
-          },
-          {
-            $lookup: {
-              from: EstimateModel.collection.name,
-              localField: "estimateId",
-              foreignField: "_id",
-              as: "estimate"
-            }
-          },
-          { $set: { project: { $arrayElemAt: ["$project", 0] }, estimate: { $arrayElemAt: ["$estimate", 0] } } },
-          {
-            $lookup: {
-              from: LeadModel.collection.name,
-              localField: "estimate.leadId",
-              foreignField: "_id",
-              as: "lead"
-            }
-          },
-          { $set: { lead: { $arrayElemAt: ["$lead", 0] } } },
-          {
-            $match: {
-              "project._id": { $exists: true },
-              "estimate.status": "client_approved",
-              $expr: {
-                $and: [
-                  { $or: [{ $not: [{ $in: ["$estimate.estimation.workflowVersion", [2, 3]] }] }, { $eq: ["$estimateReviewRoundId", approvedEstimateRoundExpression("$estimate")] }] },
-                  { $eq: [{ $ifNull: ["$estimate.projectId", "$lead.projectId"] }, "$projectId"] },
-                  {
-                    $eq: [
-                      "$estimateVersion",
-                      approvedEstimateVersionExpression("$estimate")
-                    ]
-                  }
-                ]
-              }
-            }
-          },
-          { $set: { recordedCost: { $add: ["$directSpendPaise", "$overheadPaise"] } } },
-          {
-            $set: {
-              reasonCode: {
-                $switch: {
-                  branches: [
-                    { case: { $gt: ["$recordedCost", "$costBudgetPaise"] }, then: "cost_budget_exceeded" },
-                    {
-                      case: {
-                        $and: [
-                          { $ne: ["$project.status", "completed"] },
-                          { $gt: ["$costBudgetPaise", 0] },
-                          { $gte: [{ $multiply: ["$recordedCost", 10] }, { $multiply: ["$costBudgetPaise", 9] }] }
-                        ]
-                      },
-                      then: "cost_budget_headroom_low"
-                    }
-                  ],
-                  default: null
-                }
-              }
-            }
-          },
-          { $match: { reasonCode: { $ne: null } } },
-          {
-            $project: {
-              projectId: 1,
-              kind: { $literal: "finance" },
-              level: { $cond: [{ $eq: ["$reasonCode", "cost_budget_exceeded"] }, "red", "yellow"] },
-              reasonCode: 1
-            }
-          }
-        ]
-      }
-    },
-    {
-      $unionWith: {
         coll: LeadModel.collection.name,
         pipeline: [
           {
@@ -5004,6 +4981,17 @@ async function mongoRiskFactorDistribution(
     { $sort: { "_id.kind": 1, "_id.level": 1, "_id.reasonCode": 1 } }
   ];
   const rows = await ProjectModel.aggregate<MongoRow>(pipeline).exec();
+  // There is at most one cost factor per project. Reuse the adjusted Finance
+  // facet so even a payment preceding bucket materialization is represented.
+  for (const { _id: overBudget, count } of financeFactors) {
+    rows.push({
+      _id: { kind: "finance", level: overBudget ? "red" : "yellow",
+        reasonCode: overBudget ? "cost_budget_exceeded" : "cost_budget_headroom_low" },
+      occurrenceCount: count, projectCount: count
+    });
+  }
+  rows.sort((a, b) => a._id.kind.localeCompare(b._id.kind) || a._id.level.localeCompare(b._id.level) ||
+    a._id.reasonCode.localeCompare(b._id.reasonCode));
   return rows.map((row) => ({
     kind: row._id.kind,
     level: row._id.level,
@@ -5015,7 +5003,8 @@ async function mongoRiskFactorDistribution(
 
 function mongoProjectDerivedFilterStages(
   filters: DashboardProjectFilters,
-  observedAt: Date
+  observedAt: Date,
+  adjustments: ReadonlyMap<string, number | null>
 ): PipelineStage[] {
   const needsDerived = filters.sort === "risk_desc" || filters.module !== undefined ||
     filters.moduleStatus !== undefined || filters.riskLevel !== undefined ||
@@ -5506,6 +5495,15 @@ function mongoProjectDerivedFilterStages(
     },
     {
       $set: {
+        _dashboardVendorExpense: adjustments.size ? {
+          $let: {
+            vars: { index: { $indexOfArray: [{ $literal: [...adjustments.keys()] }, "$_id"] } },
+            in: { $cond: [
+              { $gte: ["$$index", 0] },
+              { $arrayElemAt: [{ $literal: [...adjustments.values()] }, "$$index"] }, 0
+            ] }
+          }
+        } : { $literal: 0 },
         _dashboardFinanceLineageValid: {
           $and: [
             "$_dashboardFinanceApprovalSourceValid",
@@ -5563,6 +5561,19 @@ function mongoProjectDerivedFilterStages(
     },
     {
       $set: {
+        _dashboardRecordedCost: { $add: [
+          { $ifNull: ["$_dashboardFinanceBucket.directSpendPaise", 0] },
+          { $ifNull: ["$_dashboardFinanceBucket.overheadPaise", 0] },
+          "$_dashboardVendorExpense"
+        ] },
+        _dashboardCostBudget: { $ifNull: [
+          "$_dashboardFinanceBucket.costBudgetPaise",
+          { $subtract: ["$_dashboardApprovedSubtotalPaise", "$_dashboardFinanceTargetProfitPaise"] }
+        ] }
+      }
+    },
+    {
+      $set: {
         _dashboardScheduleRed: {
           $or: [
             { $and: [{ $ne: ["$status", "completed"] }, { $ne: [mongoOperationalProjectDeadlineExpression(), null] }, { $lt: [mongoOperationalProjectDeadlineExpression(), observedAt] }] },
@@ -5574,17 +5585,18 @@ function mongoProjectDerivedFilterStages(
         _dashboardFinanceRed: {
           $and: [
             "$_dashboardFinanceLineageValid",
-            { $ne: [{ $ifNull: ["$_dashboardFinanceBucket.costBudgetPaise", null] }, null] },
-            { $gt: [{ $add: [{ $ifNull: ["$_dashboardFinanceBucket.directSpendPaise", 0] }, { $ifNull: ["$_dashboardFinanceBucket.overheadPaise", 0] }] }, "$_dashboardFinanceBucket.costBudgetPaise"] }
+            { $ne: ["$_dashboardVendorExpense", null] },
+            { $gt: ["$_dashboardRecordedCost", "$_dashboardCostBudget"] }
           ]
         },
         _dashboardFinanceYellow: {
           $and: [
             "$_dashboardFinanceLineageValid",
+            { $ne: ["$_dashboardVendorExpense", null] },
             { $ne: ["$status", "completed"] },
-            { $gt: ["$_dashboardFinanceBucket.costBudgetPaise", 0] },
-            { $gte: [{ $multiply: [{ $add: [{ $ifNull: ["$_dashboardFinanceBucket.directSpendPaise", 0] }, { $ifNull: ["$_dashboardFinanceBucket.overheadPaise", 0] }] }, 10] }, { $multiply: ["$_dashboardFinanceBucket.costBudgetPaise", 9] }] },
-            { $lte: [{ $add: [{ $ifNull: ["$_dashboardFinanceBucket.directSpendPaise", 0] }, { $ifNull: ["$_dashboardFinanceBucket.overheadPaise", 0] }] }, "$_dashboardFinanceBucket.costBudgetPaise"] }
+            { $gt: ["$_dashboardCostBudget", 0] },
+            { $gte: [{ $multiply: ["$_dashboardRecordedCost", 10] }, { $multiply: ["$_dashboardCostBudget", 9] }] },
+            { $lte: ["$_dashboardRecordedCost", "$_dashboardCostBudget"] }
           ]
         },
         _dashboardStaffingRed: { $eq: ["$_dashboardWorkflowFact.staffingRed", 1] },
@@ -5826,7 +5838,7 @@ function dashboardModuleStatusExpressions(
   };
   const financeStatuses = {
     $cond: [
-      "$_dashboardFinanceLineageValid",
+      { $and: ["$_dashboardFinanceLineageValid", { $ne: ["$_dashboardVendorExpense", null] }] },
       [{ $cond: ["$_dashboardFinanceRed", "over_budget", "within_budget"] }],
       []
     ]

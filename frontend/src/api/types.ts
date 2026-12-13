@@ -677,6 +677,7 @@ export interface FinanceCommitmentAmounts {
   availableBudgetPaise: number | null;
 }
 export interface ProjectFinanceCommitmentBudget extends FinanceCommitmentAmounts {
+  clientDirectAssignmentNetPaise?: number;
   utilizationBps: number | null;
   budgetStatus: "over_budget" | "at_risk" | "within_budget" | "no_budget" | null;
   overBudget: boolean | null;
@@ -687,6 +688,12 @@ export interface PortfolioFinanceCommitmentBudget extends FinanceCommitmentAmoun
 }
 
 export interface ProjectFinanceBucket {
+  /** Scheduled payments already included in procurement cost, excluding ledger duplicates. */
+  vendorExpenses?: {
+    amountPaise: number;
+    unresolved: boolean;
+    payments?: Array<{ transactionId: string; orderId: string; paidAt: string; amountPaise: number }>;
+  };
   commitmentBudget?: ProjectFinanceCommitmentBudget;
   quotationReplacementPending?: boolean;
   readonly projectNumber?: string | null;
@@ -743,6 +750,7 @@ export interface ProjectFinanceBucket {
 }
 
 export interface ProjectFinancePortfolioSummary {
+  vendorExpensesUnresolved?: boolean;
   commitmentBudget?: PortfolioFinanceCommitmentBudget;
   projectCount: number;
   approvedContractTotalPaise: number;

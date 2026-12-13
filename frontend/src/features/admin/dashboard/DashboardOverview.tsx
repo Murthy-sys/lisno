@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { readPortfolioCommitmentBudget } from "../../finance/projectCommitmentBudget";
 import { useAuth } from "../../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../../auth/authorization";
 import { Surface } from "../../../components/ui/Surface";
 import { DashboardHeadlineSparkline, DashboardHeadlineHistoryDetails, headlineChange } from "./DashboardHeadlineSparkline";
+import { DashboardBudgetHistoryChart, DashboardOverrunList } from "./DashboardBudgetUsage";
 import { DashboardDataChart } from "./DashboardDataChart";
 import { CumulativeCompletionChart, StageDistributionChart, DashboardKeyInsights } from "./DashboardReferenceCharts";
 import { DashboardPriorityProjects } from "./DashboardPriorityProjects";
@@ -13,7 +15,7 @@ import { RecordedCostActivityChart } from "./ExecutiveDashboardCharts";
 import { DashboardActivityHeatmap } from "./DashboardActivityHeatmap";
 import { dashboardMetricPresentation, formatBps, formatPaise, isDashboardMetricUnavailable, workerRoleLabel } from "./dashboardPresentation";
 import { dashboardDetailHref, type DashboardDetailTarget, type DashboardPriorityQuery, type DashboardVendorQuery } from "./dashboardViewModel";
-import { getVisibleDashboardChartDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, projectCreationHeatmapDataset, recordedExpenseDataset } from "./dashboardChartData";
+import { calendarRows, getVisibleDashboardChartDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, projectCreationHeatmapDataset, recordedExpenseDataset } from "./dashboardChartData";
 import type { DashboardDataQuality, DashboardTab, SuperAdminDashboardOverview } from "./superAdminDashboardApi";
 
 const dashboardHref = (tab: DashboardTab, days: number, showComparison: boolean) =>
@@ -115,12 +117,25 @@ function WorkforcePanel({ data, periodDays, showComparison }: { data: SuperAdmin
   </Surface>;
 }
 
-function FinancePanel({ data, periodDays, showComparison }: { data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean }) {
-  const expenseChart = getVisibleDashboardChartDataset(recordedExpenseDataset(data));
+function FinancePanel({ data, periodDays, showComparison, canReadProjects }: { canReadProjects: boolean; data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean }) {
+  const expenses = recordedExpenseDataset(data);
+  const expenseChart = getVisibleDashboardChartDataset(expenses);
+  const periodComplete = expenses.rows.length === data.period.days &&
+    calendarRows(data, expenses).every(row => row.values[0] !== null);
+  const historyUnavailable = isDashboardMetricUnavailable(data.dataQuality, "finance.budgetHistory");
+  const overrunsUnavailable = isDashboardMetricUnavailable(data.dataQuality, "finance.overruns");
+  const { budgetHistory, overruns } = data.finance;
+  const usage = data.finance.commitmentBudget !== undefined &&
+    !isDashboardMetricUnavailable(data.dataQuality, "finance.commitmentBudget")
+    ? readPortfolioCommitmentBudget({ ...data.finance, vendorExpensesUnresolved: data.dataQuality.unavailableMetricKeys.includes("finance.vendorExpenses") })
+    : null;
+  const budget = usage?.budget;
+  const partial = !usage?.ready && budget?.budgetUsedPaise != null;
+  const scope = partial ? " (verified subtotal)" : "";
   const facts = [
     ["Cost budget", "finance.costBudgetPaise", data.finance.costBudgetPaise],
     ["Recorded expenses", "finance.recordedCostPaise", data.finance.recordedCostPaise],
-    [data.finance.remainingBudgetPaise < 0 ? "Overspent" : "Remaining budget", "finance.remainingBudgetPaise", data.finance.remainingBudgetPaise]
+    [usage ? "Balance after recorded expenses" : data.finance.remainingBudgetPaise < 0 ? "Overspent" : "Remaining budget", "finance.remainingBudgetPaise", data.finance.remainingBudgetPaise]
   ] as const;
   const costs = [
     ["Procurement", "finance.procurementCostPaise", data.finance.procurementCostPaise],
@@ -130,13 +145,33 @@ function FinancePanel({ data, periodDays, showComparison }: { data: SuperAdminDa
   ] as const;
   const availableFacts = facts.filter(([, key, value]) => hasValue(data, key, value));
   const availableCosts = costs.filter(([, key, value]) => hasValue(data, key, value));
-  if (!expenseChart && !availableFacts.length && !availableCosts.length) return null;
+  const explicitFailure = data.dataQuality.unavailableMetricKeys.some(key =>
+    key === "finance.budgetHistory" || key === "finance.overruns");
+  if (!explicitFailure && !budgetHistory && !overruns && !usage && !expenseChart && !availableFacts.length && !availableCosts.length) return null;
   return <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--finance" aria-labelledby="dashboard-financial-heading">
     <div className="dashboard-section-heading"><h3 id="dashboard-financial-heading">Financial overview</h3><DetailLink target={{ tab: "finance" }} origin="dashboard-finance-details" data={data} periodDays={periodDays} showComparison={showComparison}>Finance details</DetailLink></div>
-    {expenseChart ? <RecordedCostActivityChart data={data} compact /> : null}
+    {usage ? <dl className="dashboard-finance-stats" aria-label="Cumulative budget usage">
+      <div><dt>Budget used{scope}</dt><dd>{budget?.budgetUsedPaise == null ? "Unavailable" : formatPaise(budget.budgetUsedPaise)}</dd></div>
+      <div><dt>Remaining usable budget{scope}</dt><dd>{budget?.availableBudgetPaise == null ? "Unavailable" : formatPaise(budget.availableBudgetPaise)}</dd></div>
+      <div><dt>Outstanding commitments{scope}</dt><dd>{budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : formatPaise(budget.outstandingVendorCommitmentPaise)}</dd></div>
+    </dl> : null}
+    {usage?.message ? <p className="dashboard-support-note" role="status">{usage.message}</p> : null}
+    {historyUnavailable ? <>
+      <p className="dashboard-support-note" role="status">Budget history unavailable.</p>
+      {periodComplete && expenses.total != null ? <p className="dashboard-support-note">Recorded expenses during this period <strong>{formatPaise(expenses.total)}</strong></p> : null}
+    </>
+      : budgetHistory ? <DashboardBudgetHistoryChart data={data} history={budgetHistory} periodExpenses={periodComplete ? expenses.total ?? null : null} />
+      : expenseChart ? <RecordedCostActivityChart data={data} compact /> : null}
+    {overrunsUnavailable ? <p className="dashboard-support-note" role="status">Project overruns unavailable.</p>
+      : overruns ? <DashboardOverrunList report={overruns} canReadProjects={canReadProjects} /> : null}
     {availableFacts.length ? <dl className="dashboard-finance-stats">{availableFacts.map(([label, key, value]) => <div key={key}><dt>{label}</dt><dd>{formatPaise(value)}</dd></div>)}</dl> : null}
     {availableCosts.length ? <dl className="dashboard-finance-costs" aria-label="Recorded cost composition">{availableCosts.map(([label, key, value]) => <div key={key}><dt>{label}</dt><dd>{formatPaise(value)}</dd></div>)}</dl> : null}
-    <p className="dashboard-support-note">Current finance snapshot. Expense chart uses the selected reporting period.</p>
+    <p className="dashboard-support-note">{historyUnavailable || overrunsUnavailable
+      ? "Some financial records could not be verified. Only available figures are shown."
+      : partial ? "Budget usage covers verified projects to date. The chart covers the selected period."
+      : data.dataQuality.unavailableMetricKeys.includes("finance.vendorExpenses")
+      ? "Vendor payments need reconciliation before cumulative expenses and balances can be confirmed."
+      : "Totals cover all projects to date, including non-PMC vendor payments. The chart covers the selected period."}</p>
   </Surface>;
 }
 
@@ -260,7 +295,7 @@ export function DashboardOverview({ data, navigationPeriodDays = data.period.day
       <Surface as="section" className="dashboard-reference-panel"><DashboardKeyInsights onActivate={openDetail} data={data} showComparison={showComparison} /></Surface>
     </div>
     <div className="dashboard-visual-grid dashboard-reference-supporting">
-      <FinancePanel data={data} periodDays={periodDays} showComparison={showComparison} />
+      <FinancePanel canReadProjects={canReadProjects} data={data} periodDays={periodDays} showComparison={showComparison} />
       <WorkforcePanel data={data} periodDays={periodDays} showComparison={showComparison} />
       {heatmap ? <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--heatmap"><DashboardActivityHeatmap data={data} /></Surface> : null}
     </div>

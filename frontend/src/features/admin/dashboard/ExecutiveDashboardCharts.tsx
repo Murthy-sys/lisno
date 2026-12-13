@@ -11,7 +11,7 @@ export function createRecordedCostActivityOption({ trends, recordedCostsAvailabl
   theme: Readonly<DashboardChartTheme>;
 }): DashboardEChartOption {
   return createDashboardDataChartOption({
-    id: "dashboard-recorded-cost-activity", title: "Recorded expenses over time", subtitle: "Daily expenses by incurred date.", kind: "line", unit: "paise", column: "Incurred date (UTC)",
+    id: "dashboard-recorded-cost-activity", title: "Recorded expenses over time", subtitle: "Vendor payments by payment date and ledger expenses by incurred date.", kind: "line", unit: "paise", column: "Expense date (UTC)",
     series: [{ id: "recorded-cost-activity", label: "Recorded expenses" }],
     rows: trends.map((bucket) => ({ id: bucket.date.slice(0, 10), label: bucket.date.slice(0, 10), values: [recordedCostsAvailable && Number.isFinite(bucket.ledgerExpensesPostedPaise) ? bucket.ledgerExpensesPostedPaise : null] }))
   }, theme);

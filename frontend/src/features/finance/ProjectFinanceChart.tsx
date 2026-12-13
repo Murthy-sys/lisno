@@ -4,6 +4,7 @@ import type {
   ProjectFinanceBucket,
   ProjectFinancePortfolioSummary
 } from "../../api/types";
+import { readProjectCommitmentBudget, vendorExpenseWarning } from "./projectCommitmentBudget";
 import { formatBps, formatPaise, formatShare } from "./financeFormat";
 
 /*
@@ -41,9 +42,15 @@ export interface FinanceRingPosition {
 }
 
 export function ProjectFinanceChart({ bucket }: { bucket: ProjectFinanceBucket }) {
+  const commitment = bucket.vendorExpenses ? readProjectCommitmentBudget(bucket) : null;
   return (
     <FinanceRingChart
       position={bucket}
+      balanceLabel={bucket.vendorExpenses ? "after recorded expenses" : undefined}
+      footer={commitment?.ready ? <p className="finance-chart__caption">
+        Outstanding commitments {formatPaise(commitment.budget!.outstandingVendorCommitmentPaise!)} · Remaining usable budget {formatPaise(commitment.budget!.availableBudgetPaise!)}
+      </p> : commitment?.message && !bucket.vendorExpenses?.unresolved ? <p role="status">{commitment.message}</p> : null}
+      unresolved={bucket.vendorExpenses?.unresolved}
       caption={
         <>
           Client-approved value including GST. {formatBps(bucket.targetMarginBps)}
@@ -64,6 +71,7 @@ export function PortfolioFinanceChart({
     <FinanceRingChart
       eyebrow="Live portfolio position"
       position={summary}
+      unresolved={summary.vendorExpensesUnresolved}
       caption={
         <>
           Client-approved value including GST across {summary.projectCount}
@@ -74,9 +82,9 @@ export function PortfolioFinanceChart({
       }
       footer={
         <ul className="finance-chart__alerts" aria-label="Portfolio attention items">
-          <li data-empty={summary.overBudgetProjectCount === 0 ? "true" : undefined}>
+          {!summary.vendorExpensesUnresolved && <li data-empty={summary.overBudgetProjectCount === 0 ? "true" : undefined}>
             <strong>{summary.overBudgetProjectCount}</strong> over budget
-          </li>
+          </li>}
           <li data-empty={summary.overdueProjectCount === 0 ? "true" : undefined}>
             <strong>{summary.overdueProjectCount}</strong> live overdue
           </li>
@@ -94,11 +102,15 @@ export function PortfolioFinanceChart({
 
 function FinanceRingChart({
   position: bucket,
+  unresolved,
+  balanceLabel,
   caption,
   eyebrow = "Approved commercial baseline",
   footer
 }: {
   position: FinanceRingPosition;
+  unresolved?: boolean;
+  balanceLabel?: string;
   caption: ReactNode;
   eyebrow?: string;
   footer?: ReactNode;
@@ -140,7 +152,14 @@ function FinanceRingChart({
         <p className="finance-chart__caption">{caption}</p>
       </header>
 
-      <div className="finance-chart__body">
+      {unresolved ? <>
+        <p role="status">{vendorExpenseWarning}</p>
+        <ul className="finance-chart__breakdown" aria-label="Verified costs">
+          {segments.filter(segment => segment.key !== "procurement").map(segment =>
+            <li key={segment.key}><span aria-hidden="true" /><span>{segment.label}</span><strong>{formatPaise(segment.valuePaise)}</strong></li>)}
+          <li><span aria-hidden="true" /><span>Approved cost budget</span><strong>{formatPaise(bucket.costBudgetPaise)}</strong></li>
+        </ul>
+      </> : <div className="finance-chart__body">
         <figure className="finance-chart__gauge">
           <div className="finance-chart__ring">
             <svg
@@ -198,7 +217,7 @@ function FinanceRingChart({
             className={`finance-chart__gauge-caption finance-chart__gauge-caption--${budgetHealthy ? "healthy" : "risk"}`}
           >
             <strong>{formatPaise(Math.abs(bucket.remainingBudgetPaise))}</strong>
-            <span>{budgetHealthy ? "left to spend" : "over the cost budget"}</span>
+            <span>{budgetHealthy ? balanceLabel ?? "left to spend" : "over the cost budget"}</span>
           </figcaption>
         </figure>
 
@@ -224,7 +243,7 @@ function FinanceRingChart({
             <strong>{formatPaise(bucket.costBudgetPaise)}</strong>
           </li>
         </ul>
-      </div>
+      </div>}
 
       {footer}
     </section>
