@@ -1,5 +1,5 @@
 import { DashboardDataChart, createDashboardDataChartOption } from "./DashboardDataChart";
-import { budgetDataset, clientBreakdownDataset, costCompositionDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, recordedExpenseDataset } from "./dashboardChartData";
+import { budgetDataset, calendarRows, clientBreakdownDataset, costCompositionDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, recordedExpenseDataset } from "./dashboardChartData";
 import type { DashboardChartTheme, DashboardEChartOption } from "./echarts/types";
 import type { DashboardProjectModuleStatus, DashboardTrendBucket, SuperAdminDashboardOverview } from "./superAdminDashboardApi";
 
@@ -11,7 +11,7 @@ export function createRecordedCostActivityOption({ trends, recordedCostsAvailabl
   theme: Readonly<DashboardChartTheme>;
 }): DashboardEChartOption {
   return createDashboardDataChartOption({
-    id: "dashboard-recorded-cost-activity", title: "Recorded expenses over time", subtitle: "Daily expenses by incurred date.", kind: "line", unit: "paise", column: "Incurred date (UTC)",
+    id: "dashboard-recorded-cost-activity", title: "Recorded expenses over time", subtitle: "Vendor payments by payment date and ledger expenses by incurred date.", kind: "line", unit: "paise", column: "Expense date (UTC)",
     series: [{ id: "recorded-cost-activity", label: "Recorded expenses" }],
     rows: trends.map((bucket) => ({ id: bucket.date.slice(0, 10), label: bucket.date.slice(0, 10), values: [recordedCostsAvailable && Number.isFinite(bucket.ledgerExpensesPostedPaise) ? bucket.ledgerExpensesPostedPaise : null] }))
   }, theme);
@@ -22,7 +22,18 @@ export const createCostCompositionOption = ({ data, theme }: { data: SuperAdminD
 export const createBudgetPositionOption = ({ data, theme }: { data: SuperAdminDashboardOverview; theme: Readonly<DashboardChartTheme> }) => createDashboardDataChartOption(budgetDataset(data), theme);
 
 export function RecordedCostActivityChart({ data, compact = false }: { data: SuperAdminDashboardOverview; compact?: boolean }) {
-  return <DashboardDataChart dataset={recordedExpenseDataset(data)} plotHeight={compact ? 180 : undefined} />;
+  const source = recordedExpenseDataset(data);
+  if (!compact) return <DashboardDataChart dataset={source} />;
+
+  // Preserve unobserved UTC dates as gaps instead of connecting expenses across them.
+  const rows = source.rows.length ? calendarRows(data, source) : [];
+  const incomplete = rows.length !== source.rows.length || rows.some((row) => row.values[0] === null);
+  const dataset = {
+    ...source, rows, area: true,
+    total: incomplete ? null : source.total,
+    partialReason: source.partialReason ?? (incomplete ? "Some daily expense records are unavailable." : undefined)
+  };
+  return <DashboardDataChart dataset={dataset} presentation="overview" plotHeight={130} />;
 }
 export function ClientBreakdownChart({ data }: { data: SuperAdminDashboardOverview }) {
   return <DashboardDataChart dataset={clientBreakdownDataset(data)} />;

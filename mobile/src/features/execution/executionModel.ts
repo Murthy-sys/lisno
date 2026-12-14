@@ -1,8 +1,17 @@
 import type { ExecutionAction, ExecutionCommand, ExecutionPolicy, ExecutionPolicyInput, ExecutionWork } from "./executionTypes";
 export const actionLabels: Record<ExecutionAction, string> = { setup: "Enable tracking", acknowledge: "Acknowledge issued work", propose_schedule: "Propose schedule", confirm_schedule: "Confirm schedule", report: "Save daily report", submit: "Submit for site verification", verify: "Verify completion", request_changes: "Request work changes", hold: "Put work on hold", resume: "Resume work", exempt_evidence: "Grant photo exemption" };
-export interface ExecutionDraft { action: ExecutionAction; version: number; note: string; reason: string; nextAction: string; progress: string; status: "not_started" | "in_progress" | "blocked"; startDate: string; finishDate: string; reviewDate: string; submissionId: string | null }
+export const referenceDeclarations = [
+  ["scopeReviewed", "I have reviewed the awarded scope, quantities and specifications."],
+  ["requirementsReviewed", "I have reviewed the applicable drawings, material requirements and site dependencies."],
+  ["resourcesPlanned", "I can arrange the resources needed for the awarded work."]
+] as const;
+export function actionLabel(action: ExecutionAction, work: ExecutionWork) {
+  return work.dateMode === "reference" && action === "acknowledge" ? "Acknowledge work" : work.dateMode === "reference" && action === "propose_schedule" ? "Save reference dates" : actionLabels[action];
+}
+export interface ExecutionDraft { checklist: Record<typeof referenceDeclarations[number][0], boolean>; action: ExecutionAction; version: number; note: string; reason: string; nextAction: string; progress: string; status: "not_started" | "in_progress" | "blocked"; startDate: string; finishDate: string; reviewDate: string; submissionId: string | null }
 export function makeDraft(work: ExecutionWork, action: ExecutionAction): ExecutionDraft {
-  return { action, version: work.version, note: "", reason: "", nextAction: "", progress: String(work.progress), status: work.status === "blocked" ? "blocked" : work.progress === 0 ? "not_started" : "in_progress", startDate: work.proposedSchedule?.startDate ?? work.schedule?.startDate ?? "", finishDate: work.proposedSchedule?.finishDate ?? work.schedule?.finishDate ?? "", reviewDate: "", submissionId: work.submission?.id ?? null };
+  const dates = work.dateMode === "reference" ? work.referenceDates : work.proposedSchedule ?? work.schedule;
+  return { action, checklist: { scopeReviewed: false, requirementsReviewed: false, resourcesPlanned: false }, version: work.version, note: "", reason: "", nextAction: "", progress: String(work.progress), status: work.status === "blocked" ? "blocked" : work.progress === 0 ? "not_started" : "in_progress", startDate: dates?.startDate ?? "", finishDate: dates?.finishDate ?? "", reviewDate: "", submissionId: work.submission?.id ?? null };
 }
 export function validDate(value: string) { const parsed = Date.parse(`${value}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/u.test(value) && Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value; }
 export function percentage(value: string) { if (!/^\d{1,3}$/u.test(value.trim()) || Number(value) > 100) throw new Error("Enter a whole progress percentage from 0 to 100."); return Number(value); }
@@ -13,7 +22,17 @@ export function buildExecutionCommand(work: ExecutionWork, draft: ExecutionDraft
   const note = draft.note.trim(); const reason = draft.reason.trim();
   if ([note, reason, draft.nextAction.trim()].some(text => text.length > 2000)) throw new Error("Notes must be 2,000 characters or fewer.");
   if (note) body.note = note; if (reason) body.reason = reason;
-  if (["propose_schedule", "confirm_schedule"].includes(draft.action)) {
+  const datesAction = ["acknowledge", "propose_schedule", "confirm_schedule"].includes(draft.action);
+  if (datesAction && work.dateMode !== "reference" && work.dateMode !== "schedule") throw new Error("Execution date settings are unavailable. Refresh the assignment.");
+  if (work.dateMode === "reference" && ["acknowledge", "propose_schedule"].includes(draft.action)) {
+    if (draft.startDate && !validDate(draft.startDate) || draft.finishDate && !validDate(draft.finishDate)) throw new Error("Enter valid reference dates or leave them blank.");
+    if (draft.startDate && draft.finishDate && draft.finishDate < draft.startDate) throw new Error("Tentative completion cannot be before the start date.");
+    body.startDate = draft.startDate || null; body.finishDate = draft.finishDate || null;
+    if (draft.action === "acknowledge" || !work.acknowledgementChecklist) {
+      if (!referenceDeclarations.every(([key]) => draft.checklist[key])) throw new Error("Confirm all three acknowledgement declarations.");
+      body.checklist = { version: 1, scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true };
+    }
+  } else if (["propose_schedule", "confirm_schedule"].includes(draft.action)) {
     if (!validDate(draft.startDate) || !validDate(draft.finishDate) || draft.finishDate < draft.startDate) throw new Error("Enter valid start and finish dates in YYYY-MM-DD order. Finish cannot precede start.");
     if (work.schedule && !reason) throw new Error("Give a reason for changing the committed schedule.");
     body.startDate = draft.startDate; body.finishDate = draft.finishDate;

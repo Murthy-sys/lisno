@@ -39,7 +39,7 @@ export function PMVendorPanel({ projectId }: { projectId: string }) {
   const certificationBlocked = (item: PMItem, action: string) => signoff.blocked && (item.kind === "certification" || action === "request_certification");
   const disabled = query.isError || query.isFetching;
   function actions(item: PMItem) { return item.actions.map(action => <Button key={action.id} size="compact" variant="secondary" disabled={disabled || certificationBlocked(item, action.id)} onClick={() => setSelected({ item, action: action.id, label: action.label })}>{action.label}</Button>); }
-  return <section aria-label="Vendor control"><PMPanelHeader title="Vendor control" description="Notices, issued payment milestones and certification evidence." />
+  return <section aria-label="Vendor control"><PMPanelHeader title="Vendor control" description="Notices and issued payment milestones." />
     {hasCertificationActions ? <DesignSignoffNotice projectId={projectId} view={signoff.view} /> : null}
     <PMQueryState query={query}>{panel => <><PMPanelRecords panel={panel} render={vendor => <PMItemCard key={vendor.id} item={vendor} actions={actions(vendor)}>
       {vendor.amountPaise != null ? <p className="pm-milestone-value">Milestone amount <strong>{pmMoney(vendor.amountPaise)}</strong></p> : null}<PMEvidenceLinks projectId={projectId} ids={vendor.evidenceIds} />

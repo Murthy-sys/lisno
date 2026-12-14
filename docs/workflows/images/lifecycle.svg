@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 386" width="840" height="386" role="img" aria-labelledby="title desc">
+<title id="title">Cedar House delivery</title><desc id="desc">Follow the top row to the right and the bottom row to the left. The client can return a quotation to Sales. Inspection can send work back for correction.</desc>
+<defs><marker id="tip" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3"><path d="M0 0L6 3L0 6Z" fill="#215648"/></marker></defs>
+<rect width="840" height="386" fill="#faf9f4"/>
+<g font-family="Arial,sans-serif" text-anchor="middle">
+<g transform="translate(154 95)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">SALES</text><text y="20" font-size="19" font-weight="bold">Prepare quotation</text></g></g>
+<g transform="translate(420 95)"><rect x="-114" y="-47" width="228" height="94" fill="#215648" stroke="#215648"/>
+<g fill="#faf9f4"><text y="-10" font-size="15" letter-spacing="1">CLIENT</text><text y="20" font-size="19" font-weight="bold">Review estimate</text></g></g>
+<g transform="translate(686 95)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">DESIGNER</text><text y="20" font-size="19" font-weight="bold">Get plan approval</text></g></g>
+<g transform="translate(154 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">PM AND CLIENT</text><text y="20" font-size="19" font-weight="bold">Sign off</text></g></g>
+<g transform="translate(420 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">PROJECT MANAGER</text><text y="20" font-size="19" font-weight="bold">Inspect work</text></g></g>
+<g transform="translate(686 293)"><rect x="-114" y="-47" width="228" height="94" fill="#efefe6" stroke="#215648"/>
+<g fill="#183932"><text y="-10" font-size="15" letter-spacing="1">PM AND PROCUREMENT</text><text y="20" font-size="19" font-weight="bold">Coordinate work</text></g></g>
+<path d="M268 95H305" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M534 95H571" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M686 142V245" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M572 293H535" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M306 293H269" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M420 48V29H154V47" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<path d="M420 340V362H686V341" stroke="#215648" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+<text x="287" y="21" fill="#923c26" font-size="16">Changes requested</text>
+<text x="553" y="78" fill="#923c26" font-size="16">Yes</text>
+<text x="550" y="189" fill="#923c26" font-size="16">Design handed over</text>
+<text x="287" y="276" font-weight="normal" style="font-size:14px" fill="#923c26" font-size="16">Pass</text>
+<text x="553" y="380" fill="#923c26" font-size="16">Correct and inspect again</text></g></svg>

@@ -26,7 +26,7 @@ import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 // Readiness is independent of email dispatch. These saved vendors have already
 // completed induction and physical-address verification in this fixture.
 vi.mock("../src/services/vendor-readiness.service.js", () => ({
-  vendorActivation: vi.fn(async () => ({ effectiveStatus: "active", gates: { physicalAddressVerified: true } }))
+  vendorActivation: vi.fn(async () => ({ lifecycleStatus: "active", effectiveStatus: "active", gates: { physicalAddressVerified: true, vendorSelfKpiComplete: true, procurementKpiComplete: true } }))
 }));
 
 const secret = "local-vendor-startup-test-secret-at-least-32-characters";

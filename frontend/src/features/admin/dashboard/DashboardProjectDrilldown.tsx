@@ -13,6 +13,7 @@ import {
   humanize,
   dashboardMetricPresentation,
   dashboardMetricUnavailableReason,
+  vendorExpenseIssue,
   isDashboardMetricUnavailable,
   riskPresentation
 } from "./dashboardPresentation";
@@ -49,7 +50,7 @@ function ModuleSummary({ tab, row, dataQuality }: { tab: DashboardTab; row: Dash
     return <span>{humanize(row.procurement.status)} · {metrics[0].value} posted of {metrics[1].value} approved{unavailable ? <small>{unavailable.detail}</small> : null}</span>;
   }
   if (tab === "finance") {
-    if (!row.finance) return <span>Not available · no approved finance baseline</span>;
+    if (!row.finance) return <span>{vendorExpenseIssue(dataQuality, row.projectId) ?? "Not available · no approved finance baseline"}</span>;
     const metrics = [
       dashboardMetricPresentation(dataQuality, "finance.approvedSubtotalPaise", formatPaise(row.finance.approvedSubtotalPaise)),
       dashboardMetricPresentation(dataQuality, "finance.recordedCostPaise", formatPaise(row.finance.recordedCostPaise)),

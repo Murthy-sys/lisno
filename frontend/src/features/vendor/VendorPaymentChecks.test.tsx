@@ -250,3 +250,11 @@ it("keeps cumulative awarded totals separate from receipt summaries when filteri
   expect(await screen.findByText("No payments match your search.")).toBeVisible();
   assertSummaries(); expect(awardReads).toBe(1);
 });
+
+it("shows every issued Main Line in Lisno payment review without assigning fictional line amounts", async () => {
+  rows[0].mainLineScope = [{ orderLineId: "line-paint", mainLineId: "main-paint", mainLineName: "Painting", itemName: "Interior walls" }, { orderLineId: "line-wood", mainLineId: "main-wood", mainLineName: "Joinery", itemName: "Wardrobes" }];
+  renderWithQuery(<VendorPaymentChecks />);
+  expect(await screen.findByText("Painting · Interior walls")).toBeVisible(); expect(screen.getByText("Joinery · Wardrobes")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Check payment BANK-001" })); const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Painting · Interior walls")).toBeVisible(); expect(dialog.getByText("Joinery · Wardrobes")).toBeVisible(); expect(dialog.getByText("₹1,234.56")).toBeVisible();
+});

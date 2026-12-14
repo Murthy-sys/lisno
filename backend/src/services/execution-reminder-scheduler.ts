@@ -35,7 +35,7 @@ export async function executionEscalationReasons(assignment: ReportingRow, state
   const paymentStarts = executionPaymentReportingStarts(context.payment, policy);
   if (context.payment.ready && (!paymentStarts || paymentStarts <= date) && (state.schedule?.finishDate < date || assignment.targetDate && assignment.targetDate < date)) reasons.push("Work deadline overdue");
   if (!state.acknowledgedAt && state.accessAvailableAt && at >= executionCutoff(nextExecutionDate(executionLocalDate(new Date(state.accessAvailableAt), policy.timezone)), policy.deadlineTime, policy.timezone)) reasons.push("Acknowledgement overdue");
-  if (state.acknowledgedAt && !state.schedule) reasons.push("Schedule confirmation required");
+  if (context.dateMode !== "reference" && state.acknowledgedAt && !state.schedule) reasons.push("Schedule confirmation required");
   if (state.status === "awaiting_verification") {
     const review = await VendorExecutionReviewModel.findById(state.submissionId).session(session ?? null).lean();
     if (review && at >= executionCutoff(nextExecutionDate(executionLocalDate(new Date(review.submittedAt), policy.timezone)), policy.escalationTime, policy.timezone)) reasons.push("Site verification overdue");
@@ -82,6 +82,17 @@ export function createExecutionReminderScheduler(options: SchedulerDependencies)
         if (!changed.matchedCount) throw new Error("Execution access observation changed concurrently.");
         state.accessAvailableAt = at; state.version++;
         await appendExecutionChange({ projectId: assignment.projectId, vendorId: assignment.vendorId, assignmentId, version: state.version, kind: "access_available", occurredAt: at }, session);
+      }
+      if (context.dateMode === "reference" && context.reportingReady && !state.reportingStartsOn) {
+        // Existing acknowledged work gains reporting prospectively. Reference dates
+        // and old acknowledgement timestamps must not backfill missed obligations.
+        const reportingStartsOn = nextExecutionDate(date);
+        const changed = await VendorExecutionStateModel.updateOne({ _id: assignmentId, version: state.version, reportingStartsOn: null },
+          { $set: { reportingStartsOn }, $inc: { version: 1 } }, { session, timestamps: false });
+        if (!changed.matchedCount) throw new Error("Execution reporting start changed concurrently.");
+        state.reportingStartsOn = reportingStartsOn; state.version++;
+        context.eligible = true;
+        await appendExecutionChange({ projectId: assignment.projectId, vendorId: assignment.vendorId, assignmentId, version: state.version, kind: "reporting_started", occurredAt: at }, session);
       }
       const cursor = await ExecutionReportingCursorModel.findById(assignmentId).session(session).lean() as ReportingRow | null;
       const resumesOn = cursor && !cursor.eligible && context.eligible ? nextExecutionDate(date) : cursor?.resumesOn ?? null;

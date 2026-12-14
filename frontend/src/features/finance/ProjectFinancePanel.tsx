@@ -95,7 +95,7 @@ export function ProjectFinancePanel({
     ? bucket.data
     : null;
   const commitment = isBudgetPresentation && trustedBucket ? readProjectCommitmentBudget(trustedBucket) : null;
-  const overBudget = isBudgetPresentation ? commitment?.ready && commitment.budget?.overBudget === true : trustedBucket?.overBudget;
+  const overBudget = isBudgetPresentation ? commitment?.ready && commitment.budget?.overBudget === true : !trustedBucket?.vendorExpenses?.unresolved && trustedBucket?.overBudget;
   const projectCompleted = Boolean(trustedBucket && (trustedBucket.projectStatus === "completed" || completedProjectId === projectId));
   const ledgerIntegrityError = trustedBucket && entries.data
     ? projectFinanceLedgerIntegrityError(
@@ -177,6 +177,8 @@ export function ProjectFinancePanel({
             {commitment?.message && !showLedger ? <Button variant="secondary" disabled={bucket.isFetching} onClick={() => void Promise.all([bucket.refetch(), entries.refetch()])}>Refresh financial details</Button> : null}
             {overheadsOnly ? <p className="project-budget-overheads-note">Total overheads: <strong>{formatPaise(trustedBucket.overheadPaise)}</strong>, included in recorded expenses. Entries below are filtered from the loaded ledger; summary totals include the full project history.</p> : null}
           </> : <ProjectFinanceChart bucket={trustedBucket} />}
+          {!isBudgetPresentation || ["Overview", "Cost Breakdown", "Transactions"].includes(budgetSection)
+            ? <VendorExpenseDetails bucket={trustedBucket} /> : null}
           {isBudgetPresentation && !showLedger && ledgerIntegrityError ? <PageState state="error" message={ledgerIntegrityError} action={{ label: "Refresh ledger", onAction: () => void entries.refetch() }} /> : null}
           {isBudgetPresentation && !showLedger && entries.isError && !entries.data ? <PageState state="error" message="The spending and overhead ledger could not be loaded. The approved financial baseline remains available above." action={{ label: "Retry ledger", onAction: () => void entries.refetch() }} /> : null}
           {isBudgetPresentation && bucket.isFetching ? <p role="status">Refreshing project budget…</p> : null}
@@ -211,6 +213,7 @@ export function ProjectFinancePanel({
               projectId={projectId}
               entries={overheadsOnly ? entryItems.filter((entry) => entry.type === "overhead") : entryItems}
               overheadsOnly={overheadsOnly}
+              hasVendorExpenses={Boolean(trustedBucket.vendorExpenses)}
               loadedCount={entryItems.length}
               total={entryTotal}
               canReadDocuments={canReadDocuments}
@@ -226,6 +229,25 @@ export function ProjectFinancePanel({
   );
 }
 
+function VendorExpenseDetails({ bucket }: { bucket: ProjectFinanceBucket }) {
+  const expenses = bucket.vendorExpenses;
+  if (!expenses || expenses.unresolved || !expenses.amountPaise) return null;
+  return <details className="ui-expansion-panel finance-vendor-expenses">
+    <summary className="ui-expansion-trigger">
+      Non-PMC vendor payments · {formatPaise(expenses.amountPaise)}
+      <small>Included in procurement expenses</small>
+    </summary>
+    <p>These payments are counted once. Payments already covered by ledger entries stay in the ledger.</p>
+    <ul>
+      {expenses.payments?.map(payment => <li key={payment.transactionId}>
+        <time dateTime={payment.paidAt}>{date.format(new Date(payment.paidAt))} UTC</time>
+        {" · "}<strong>{formatPaise(payment.amountPaise)}</strong>
+        {" · "}Order {payment.orderId} · Payment {payment.transactionId}
+      </li>)}
+    </ul>
+  </details>;
+}
+
 function FinanceBaselineDetails({ bucket, showUndefinedRatio = false }: { bucket: ProjectFinanceBucket; showUndefinedRatio?: boolean }) {
   return <div className="project-finance-panel__details">
             <dl>
@@ -234,7 +256,7 @@ function FinanceBaselineDetails({ bucket, showUndefinedRatio = false }: { bucket
               <div><dt>GST included (18%)</dt><dd>{formatPaise(bucket.approvedGstPaise)}</dd></div>
               <div><dt>Net approved revenue (excl. GST)</dt><dd>{formatPaise(bucket.approvedSubtotalPaise)}</dd></div>
               <div><dt>Profit margin policy</dt><dd>{formatBps(bucket.targetMarginBps)}</dd></div>
-              <div><dt>Recorded cost budget consumed</dt><dd>{showUndefinedRatio && bucket.costBudgetPaise <= 0 ? "Not defined (no usable budget)" : formatPercentage(bucket.recordedCostPaise, bucket.costBudgetPaise)}</dd></div>
+              <div><dt>Recorded cost budget consumed</dt><dd>{bucket.vendorExpenses?.unresolved ? "Unavailable" : showUndefinedRatio && bucket.costBudgetPaise <= 0 ? "Not defined (no usable budget)" : formatPercentage(bucket.recordedCostPaise, bucket.costBudgetPaise)}</dd></div>
               <div><dt>Approved estimate baseline</dt><dd>{bucket.baselinePhase === "post" ? "Final estimate · " : bucket.baselinePhase === "pre" ? "Pre-estimate · " : ""}Version {bucket.estimateVersion}</dd></div>
               <div><dt>Design plan baseline</dt><dd>Version {bucket.designPlanVersion}</dd></div>
               <div><dt>Project deadline</dt><dd>{bucket.deadlineAt ? date.format(new Date(bucket.deadlineAt)) : "Not scheduled"}</dd></div>
@@ -585,6 +607,7 @@ function FinanceEntries({
   loadMoreError,
   onLoadMore,
   overheadsOnly = false,
+  hasVendorExpenses,
   loadedCount = entries.length
 }: {
   projectId: string;
@@ -596,6 +619,7 @@ function FinanceEntries({
   loadMoreError: boolean;
   onLoadMore: () => void;
   overheadsOnly?: boolean;
+  hasVendorExpenses: boolean;
   loadedCount?: number;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -609,7 +633,7 @@ function FinanceEntries({
     <section className="finance-entries" aria-labelledby="finance-entries-title">
       <div className="section-heading"><div><h3 id="finance-entries-title">{ledgerTitle}</h3></div><span>{overheadsOnly ? `${entries.length} overhead entries in ${loadedCount} loaded ledger entries` : hasMore ? `${entries.length} of ${total} entries` : `${entries.length} entries`}</span></div>
       {overheadsOnly && hasMore ? <p role="status">Partial history: {loadedCount} of {total} ledger entries loaded. Load more to find additional overheads.</p> : null}
-      {entries.length === 0 ? <p className="inline-empty">{overheadsOnly ? hasMore ? "No overheads in the loaded entries." : "No overhead entries have been recorded." : "No project costs have been recorded."}</p> : (
+      {entries.length === 0 ? <p className="inline-empty">{overheadsOnly ? hasMore ? "No overheads in the loaded entries." : "No overhead entries have been recorded." : hasVendorExpenses ? "No separate ledger entries have been recorded." : "No project costs have been recorded."}</p> : (
         <>
           <div className="finance-entries__list">
             {entries.map((entry) => (

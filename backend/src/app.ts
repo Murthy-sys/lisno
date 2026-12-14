@@ -1,3 +1,4 @@
+import { createProcurementMilestonePaymentRequestsRouter } from "./routes/procurement-milestone-payment-requests.js";
 import { createVendorPaymentRequestsRouter } from "./routes/vendor-payment-requests.js";
 import { createVendorPaymentChecksRouter } from "./routes/vendor-payment-checks.js";
 import { createPmcClientPaymentsRouter } from "./routes/pmc-client-payments.js";
@@ -834,6 +835,7 @@ export function createApp(dependencies: AppDependencies) {
   app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
   app.use("/api/v1", createSignoffAgreementRouter(authService, estimateClientReviewStorage, auditService, maxUploadBytes, dependencies.signoffAgreementTemplatePath));
   app.use("/api/v1", createVendorPaymentRequestsRouter(authService, auditService));
+  app.use("/api/v1", createProcurementMilestonePaymentRequestsRouter(authService, auditService));
   app.use("/api/v1", createVendorPaymentChecksRouter(authService, storage, auditService));
   app.use("/api/v1", createPmcClientPaymentsRouter(authService, storage, auditService, maxUploadBytes));
   app.use("/api/v1", createSignoffPaymentsRouter(authService, storage, auditService, maxUploadBytes, dependencies.signoffPaymentMethods));

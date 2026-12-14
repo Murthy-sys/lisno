@@ -3,7 +3,9 @@ export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" |
 
 export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence";
 
+export interface ExecutionChecklist { version: 1; scopeReviewed: true; requirementsReviewed: true; resourcesPlanned: true }
 export interface ExecutionCommand {
+  checklist?: ExecutionChecklist;
   action: ExecutionAction;
   expectedVersion: number;
   idempotencyKey: string;
@@ -12,8 +14,8 @@ export interface ExecutionCommand {
   nextAction?: string;
   progress?: number;
   status?: "not_started" | "in_progress" | "blocked";
-  startDate?: string;
-  finishDate?: string;
+  startDate?: string | null;
+  finishDate?: string | null;
   reviewDate?: string;
   submissionId?: string;
   imageIds?: string[];
@@ -54,7 +56,12 @@ export interface ExecutionProjectMetadata {
   completionAuthority: "legacy_staff" | "vendor_client";
 }
 
+export interface ExecutionReferenceDates {
+  startDate: string | null; finishDate: string | null; updatedAt: string; updatedById: string;
+}
 export interface ExecutionWork {
+  dateMode: "reference" | "schedule" | "unavailable";
+  referenceDates: ExecutionReferenceDates | null;
   id: string;
   projectId: string;
   projectName: string;
@@ -89,6 +96,7 @@ export interface ExecutionWork {
   latestReportAt: string | null;
   latestVendorReport: ExecutionVendorReport | null;
   acknowledgedAt: string | null;
+  acknowledgementChecklist?: ExecutionChecklist | null;
   proposedSchedule: { startDate: string; finishDate: string; reason: string | null } | null;
   schedule: { startDate: string; finishDate: string; revision: number; confirmedAt: string; confirmedById: string } | null;
   reportingStartsOn: string | null;
@@ -105,6 +113,8 @@ export interface ExecutionWork {
 }
 
 export interface ExecutionHistoryEvent {
+  dateMode?: "reference" | "schedule" | "unavailable";
+  referenceDates?: ExecutionReferenceDates | null;
   id: string;
   assignmentId: string;
   action: string;

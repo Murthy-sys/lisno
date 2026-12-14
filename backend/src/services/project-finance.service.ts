@@ -1,3 +1,8 @@
+import type { DashboardBudgetHistory, DashboardOverruns } from "../contracts/super-admin-dashboard.js";
+import { dashboardOverruns } from "../domain/dashboard-overruns.js";
+import { dashboardBudgetHistory } from "./dashboard-budget-history.js";
+import { VendorWorkAssignmentModel } from "../models/VendorWorkAssignment.js";
+import { readVendorExpenses, vendorExpenseProjectIds, type VendorExpenses } from "./project-vendor-expenses.js";
 import { operationalProjectDeadline } from "../domain/project-deadlines.js";
 import { classifyIssuedLines } from "./pmc-client-payments/source.js";
 import { readProjectNumbers } from "./project-number-read.service.js";
@@ -89,6 +94,11 @@ export interface ProjectFinanceFilterOptions {
 }
 
 export interface ProjectFinanceBucketDto {
+  vendorExpenses?: {
+    amountPaise: number;
+    unresolved: boolean;
+    payments?: Array<{ transactionId: string; orderId: string; paidAt: string; amountPaise: number }>;
+  };
   quotationReplacementPending?: true;
   commitmentBudget: ProjectFinanceCommitmentBudget;
   readonly projectNumber: string | null;
@@ -179,7 +189,7 @@ function matchesFinanceListQuery(bucket: ProjectFinanceBucketDto, query: Project
   if (query.unlinkedClient && bucket.clientId !== null) return false;
   const budgetStatus = query.budgetBasis === "including_commitments"
     ? bucket.commitmentBudget.budgetStatus : bucket.budgetStatus;
-  if (query.budgetStatus && budgetStatus !== query.budgetStatus) return false;
+  if (query.budgetStatus && (bucket.vendorExpenses?.unresolved || budgetStatus !== query.budgetStatus)) return false;
   if (query.financeStage && bucket.status !== query.financeStage) return false;
   if (query.projectStatus && bucket.projectStatus !== query.projectStatus) return false;
   const approvedDay = bucket.budgetApprovedAt?.slice(0, 10);
@@ -239,6 +249,7 @@ export interface PostFinanceEntryResult {
 }
 
 export interface ProjectFinancePortfolioSummary {
+  vendorExpensesUnresolved?: boolean;
   commitmentBudget: PortfolioFinanceCommitmentBudget;
   projectCount: number;
   approvedContractTotalPaise: number;
@@ -300,14 +311,23 @@ export interface ProjectFinanceService {
  * per-project rounding, and reducer used by the Finance endpoint.
  */
 export async function readProjectFinancePortfolioReport(
-  observedAt: Date
-): Promise<Omit<ProjectFinancePortfolioSummary, "commitmentBudget">> {
-  return financeSnapshotRead(async (session) => {
-    const approvedEstimates = await approvedFinanceEstimates(null, session, "approved_money");
+  observedAt: Date,
+  vendorAdjustments?: Map<string, number | null>,
+  historyWindow?: { startAt: Date; endAt: Date }
+): Promise<ProjectFinancePortfolioSummary & { budgetHistory?: DashboardBudgetHistory; overruns: DashboardOverruns }> {
+  const adjustments = new Map<string, number | null>();
+  const summary = await financeSnapshotRead(async (session) => {
+    adjustments.clear();
+    // Match Finance's live project population before reading approval history.
+    const projects = await ProjectModel.find({})
+      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
+      .session(session)
+      .lean();
+    const approvedEstimates = await approvedFinanceEstimates(projects.map(project => String(project._id)), session, "approved_money");
     const approvedProjectIds = [
       ...new Set(approvedEstimates.map((estimate) => String(estimate.projectId)))
     ];
-    if (approvedProjectIds.length === 0) return recordedPortfolioSummary(emptyPortfolioSummary());
+
     const materializedBuckets = await ProjectFinanceBucketModel.find({
       projectId: { $in: approvedProjectIds }
     }).session(session).lean();
@@ -322,26 +342,37 @@ export async function readProjectFinancePortfolioReport(
         )
       )
       .sort(compareFinanceSources);
-    const projects = await ProjectModel.find({ _id: { $in: approvedProjectIds } })
-      .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
-      .session(session)
-      .lean();
     const projectsById = new Map(
       projects.map((project) => [String(project._id), project])
     );
     requireCompletePortfolio(financeSources, projectsById);
-    const enrichments = await loadFinanceEnrichments(
+    const enrichments = await loadExpenseReportEnrichments(
       approvedProjectIds,
       observedAt,
-      session
+      session,
+      Boolean(historyWindow)
     );
-    return recordedPortfolioSummary(portfolioSummary(
-      financeSources,
-      projectsById,
-      enrichments,
-      observedAt
-    ));
+    if (vendorAdjustments) {
+      for (const [id, { vendorExpenses }] of enrichments) {
+        if (vendorExpenses?.unresolved || vendorExpenses?.amountPaise) {
+          adjustments.set(id, vendorExpenses.unresolved ? null : vendorExpenses.amountPaise);
+        }
+      }
+    }
+    const items: ProjectFinanceBucketDto[] = [];
+    const totals = portfolioSummary(financeSources, projectsById, enrichments, observedAt, items);
+    const overruns = dashboardOverruns(items);
+    if (!historyWindow) return { ...totals, overruns };
+    const budgetHistory = await dashboardBudgetHistory(items, enrichments, historyWindow.startAt,
+      historyWindow.endAt, observedAt, session);
+    return { ...totals, overruns, budgetHistory };
   });
+  // Share only committed snapshot values with dashboard expense-derived filters.
+  if (vendorAdjustments) {
+    vendorAdjustments.clear();
+    for (const [id, amount] of adjustments) vendorAdjustments.set(id, amount);
+  }
+  return summary;
 }
 
 /**
@@ -382,7 +413,7 @@ export async function readProjectFinanceDashboardProjects(
       projects.map((project) => [String(project._id), project])
     );
     requireCompletePortfolio(financeSources, projectsById);
-    const enrichments = await loadFinanceEnrichments(
+    const enrichments = await loadExpenseReportEnrichments(
       [...approvedByProject.keys()],
       observedAt,
       session
@@ -453,14 +484,15 @@ export async function readProjectFinanceExpenseActivity(
       },
       { $sort: { "_id.date": 1, "_id.projectId": 1, "_id.bucketId": 1 } }
     ]).session(session).exec();
-    if (entries.length === 0) return [];
-
-    const projectIds = [...new Set(entries.map((entry) => String(entry._id.projectId)))];
-    const bucketIds = [...new Set(entries.map((entry) => String(entry._id.bucketId)))];
+    // An advance can precede the first ledger posting or even bucket materialization.
+    const paidIds = await vendorExpenseProjectIds(startAt, endAt, session);
+    const projectIds = [...new Set([...entries.map(entry => String(entry._id.projectId)), ...paidIds])];
+    if (projectIds.length === 0) return [];
+    const vendorExpenses = await readVendorExpenses(projectIds, session);
     /* MongoDB transactions do not support parallel operations on one session. */
     const approvedEstimates = await approvedFinanceEstimates(projectIds, session, "approved_money");
     const materializedBuckets = await ProjectFinanceBucketModel.find({
-      _id: { $in: bucketIds }
+      projectId: { $in: projectIds }
     }).session(session).lean();
     const projects = await ProjectModel.find({ _id: { $in: projectIds } })
       .select({ _id: 1 })
@@ -495,6 +527,22 @@ export async function readProjectFinanceExpenseActivity(
       );
     }
 
+    const bucketsByProject = new Map(materializedBuckets.map(bucket => [String(bucket.projectId), bucket]));
+    const inPeriod = (date: Date) => date >= startAt && date < endAt;
+    for (const [projectId, expenses] of vendorExpenses) {
+      if (expenses.unresolved && (!expenses.unresolvedPaidDates?.length || expenses.unresolvedPaidDates.some(inPeriod))) {
+        financeStateCorrupt();
+      }
+      const payments = expenses.payments.filter(payment => inPeriod(payment.paidAt));
+      if (!payments.length) continue;
+      const approved = approvedByProject.get(projectId);
+      if (!storedProjectIds.has(projectId) || !approved) financeStateCorrupt();
+      financeBucketForRead(approved, bucketsByProject.get(projectId));
+      for (const payment of payments) {
+        const day = payment.paidAt.toISOString().slice(0, 10);
+        totalsByDay.set(day, safeAddFinanceAmounts(totalsByDay.get(day) ?? 0, payment.amountPaise, "Recorded expenses"));
+      }
+    }
     return [...totalsByDay.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([date, amountPaise]) => ({ date, amountPaise }));
@@ -607,7 +655,7 @@ export function createProjectFinanceService(input: {
           }
         ).sort(compareFinanceSources);
         const allProjectIds = financeSources.map((bucket) => String(bucket.projectId));
-        const enrichments = await loadFinanceEnrichments(
+        const enrichments = await loadExpenseReportEnrichments(
           allProjectIds,
           observedAt,
           session
@@ -666,13 +714,13 @@ export function createProjectFinanceService(input: {
           .select({ _id: 1, name: 1, status: 1, clientId: 1, clientName: 1, plannedEndAt: 1, plannedEndProvenance: 1, executionTiming: 1, actualStartAt: 1, actualEndAt: 1 })
           .session(session)
           .lean();
-        const enrichments = await loadFinanceEnrichments(
+        const enrichments = await loadExpenseReportEnrichments(
           [projectId],
           observedAt,
           session
         );
         if (!bucket || !project) notFound();
-        return bucketDto(bucket, project, enrichments.get(projectId), observedAt);
+        return bucketDto(bucket, project, enrichments.get(projectId), observedAt, true);
       });
     },
 
@@ -1276,7 +1324,7 @@ async function financeWorkflowProjectIds(session?: ClientSession): Promise<strin
   return [...new Set(tasks.map((task) => String(task.projectId)))];
 }
 
-async function approvedFinanceEstimates(
+export async function approvedFinanceEstimates(
   projectIds: readonly string[] | null,
   session: ClientSession,
   purpose: "current" | "approved_money" = "current"
@@ -1933,8 +1981,9 @@ function normalizeEntryInput(input: PostFinanceEntryInput): NormalizedEntryInput
   };
 }
 
-interface FinanceEnrichment {
-  commitmentSources: { orders: Row[]; revisions: Row[]; entries: Row[] };
+export interface FinanceEnrichment {
+  vendorExpenses?: VendorExpenses;
+  commitmentSources: { assignments: Row[]; orders: Row[]; revisions: Row[]; entries: Row[] };
   projectNumber: string | null;
   procurementCostPaise: number;
   employeePaymentPaise: number;
@@ -1946,7 +1995,8 @@ function bucketDto(
   bucket: Row,
   project: Row,
   enrichment: FinanceEnrichment | undefined,
-  observedAt: Date
+  observedAt: Date,
+  includePaymentDetail = false
 ): ProjectFinanceBucketDto {
   bucket = effectiveProjectFinanceBucket(bucket);
   const resolvedEnrichment = enrichment ?? emptyEnrichment();
@@ -1963,10 +2013,12 @@ function bucketDto(
    * data is never silently omitted from the project expense total.
    */
   const otherExpensePaise = directSpendPaise - classifiedSpendPaise;
+  const vendor = resolvedEnrichment.vendorExpenses;
+  const incremental = vendor?.amountPaise ?? 0;
   const position = projectFinancePosition({
     approvedSubtotalPaise: Number(bucket.approvedSubtotalPaise),
     costBudgetPaise: Number(bucket.costBudgetPaise),
-    directSpendPaise,
+    directSpendPaise: safeAddFinanceAmounts(directSpendPaise, incremental, "Project direct spending"),
     overheadPaise: Number(bucket.overheadPaise ?? 0)
   });
   const deadline = projectDeadline(project, observedAt);
@@ -2009,12 +2061,21 @@ function bucketDto(
     targetMarginBps: PROJECT_FINANCE_TARGET_MARGIN_BPS,
     targetProfitPaise: Number(bucket.targetProfitPaise),
     costBudgetPaise: Number(bucket.costBudgetPaise),
-    procurementCostPaise: resolvedEnrichment.procurementCostPaise,
+    procurementCostPaise: safeAddFinanceAmounts(resolvedEnrichment.procurementCostPaise, incremental, "Procurement expenses"),
+    ...(vendor && (vendor.unresolved || incremental > 0) ? { vendorExpenses: {
+      amountPaise: incremental,
+      unresolved: vendor.unresolved,
+      ...(includePaymentDetail ? { payments: vendor.payments.map(({ transactionId, orderId, paidAt, amountPaise }) =>
+        ({ transactionId, orderId, paidAt: paidAt.toISOString(), amountPaise })) } : {})
+    } } : {}),
     employeePaymentPaise: resolvedEnrichment.employeePaymentPaise,
     otherExpensePaise,
     ...position,
     commitmentBudget: projectFinanceCommitmentBudget({
       ...resolvedEnrichment.commitmentSources,
+      vendorPayments: vendor?.payments,
+      coveredEntryRelief: vendor?.coveredEntryRelief,
+      unresolvedVendorExpenses: vendor?.unresolved,
       projectId: String(bucket.projectId),
       projectCompleted: project.status === "completed",
       costBudgetPaise,
@@ -2050,10 +2111,20 @@ export async function projectFinanceBucketDtoForTransaction(
   return bucketDto(bucket, project, enrichments.get(projectId), observedAt);
 }
 
+// Keep the original write transactions independent of payment-history reads.
+async function loadExpenseReportEnrichments(projectIds: string[], observedAt: Date, session: ClientSession, history = false) {
+  const result = await loadFinanceEnrichments(projectIds, observedAt, session, history);
+  if (!result.size) return result;
+  const expenses = await readVendorExpenses([...result.keys()], session);
+  for (const [id, enrichment] of result) enrichment.vendorExpenses = expenses.get(id);
+  return result;
+}
+
 async function loadFinanceEnrichments(
   projectIds: readonly string[],
   observedAt: Date,
-  session?: ClientSession
+  session?: ClientSession,
+  history = false
 ): Promise<Map<string, FinanceEnrichment>> {
   const uniqueIds = [...new Set(projectIds)];
   const result = new Map(
@@ -2119,10 +2190,21 @@ async function loadFinanceEnrichments(
   // Keep these reads in this snapshot, and batch across only authorized projects.
   const orderQuery = ProjectPurchaseOrderModel.find({ projectId: { $in: uniqueIds } }).select({
     _id: 1, projectId: 1, vendorId: 1, status: 1, cancelledAt: 1, tenderAwardId: 1,
+    ...(history ? { approvedAt: 1, "decisions.revisionId": 1, "decisions.revision": 1,
+      "decisions.decision": 1, "decisions.decidedAt": 1, "receipts.kind": 1,
+      "receipts.revisionId": 1, "receipts.recordedAt": 1 } : {}),
     approvedRevisionId: 1, approvedRevision: 1, approvedNetPaise: 1, approvedGstPaise: 1, approvedTotalPaise: 1
   }).lean();
   if (session) orderQuery.session(session);
   const orders = await orderQuery.exec();
+  const assignmentQuery = VendorWorkAssignmentModel.find({ projectId: { $in: uniqueIds } }).select({
+    ...(history ? { createdAt: 1 } : {}),
+    projectId: 1, vendorId: 1, orderId: 1, orderRevision: 1, lineId: 1, status: 1, procurementItemId: 1
+  }).lean();
+  if (session) assignmentQuery.session(session);
+  for (const assignment of await assignmentQuery.exec()) {
+    result.get(String(assignment.projectId))!.commitmentSources.assignments.push(assignment);
+  }
   const approvedRevisionIds = [...new Set(orders.flatMap(order => typeof order.approvedRevisionId === "string" ? [order.approvedRevisionId] : []))];
   const revisionQuery = ProjectPurchaseOrderRevisionModel.find({ projectId: { $in: uniqueIds }, _id: { $in: approvedRevisionIds } }).select({
     _id: 1, projectId: 1, orderId: 1, vendorId: 1, tenderAwardId: 1, revision: 1, estimateId: 1, estimateVersion: 1,
@@ -2138,15 +2220,18 @@ async function loadFinanceEnrichments(
   for (const order of orders) result.get(String(order.projectId))!.commitmentSources.orders.push(order);
   for (const revision of revisions) {
     let financeRoutingResolved = false, financeNetPaise = 0;
+    const financeLineIds: string[] = [];
     try {
       const lines = await classifyIssuedLines(String(revision.projectId), revision.lines, session);
-      financeNetPaise = lines.filter(line => line.route === "lisno_finance").reduce((sum, line) => sum + line.netPaise, 0);
+      const financeLines = lines.filter(line => line.route === "lisno_finance");
+      for (const line of financeLines) financeLineIds.push(line.orderLineId);
+      financeNetPaise = financeLines.reduce((sum, line) => sum + line.netPaise, 0);
       financeRoutingResolved = Number.isSafeInteger(financeNetPaise);
     } catch (error) {
       // Preserve storage failures; only unavailable immutable scope becomes reconciliation.
       if (!(error instanceof Error) || error.name !== "Error") throw error;
     }
-    result.get(String(revision.projectId))!.commitmentSources.revisions.push({ ...revision, financeRoutingResolved, financeNetPaise });
+    result.get(String(revision.projectId))!.commitmentSources.revisions.push({ ...revision, financeRoutingResolved, financeNetPaise, financeLineIds });
   }
   for (const entry of commitmentEntries) result.get(String(entry.projectId))!.commitmentSources.entries.push(entry);
   for (const row of spendingRows) {
@@ -2213,7 +2298,8 @@ function portfolioSummary(
   buckets: readonly Row[],
   projectsById: ReadonlyMap<string, Row>,
   enrichments: ReadonlyMap<string, FinanceEnrichment>,
-  observedAt: Date
+  observedAt: Date,
+  dashboardItems?: ProjectFinanceBucketDto[]
 ): ProjectFinancePortfolioSummary {
   const summary = emptyPortfolioSummary();
   const commitmentBudgets: ProjectFinanceCommitmentBudget[] = [];
@@ -2227,6 +2313,8 @@ function portfolioSummary(
       enrichments.get(projectId),
       observedAt
     );
+    if (item.vendorExpenses?.unresolved) summary.vendorExpensesUnresolved = true;
+    dashboardItems?.push(item);
     commitmentBudgets.push(item.commitmentBudget);
     summary.projectCount += 1;
     for (const key of [
@@ -2273,11 +2361,6 @@ function portfolioSummary(
 }
 
 // The organization dashboard remains a recorded-cost contract.
-function recordedPortfolioSummary(summary: ProjectFinancePortfolioSummary): Omit<ProjectFinancePortfolioSummary, "commitmentBudget"> {
-  const { commitmentBudget: _commitmentBudget, ...recorded } = summary;
-  return recorded;
-}
-
 function emptyPortfolioSummary(): ProjectFinancePortfolioSummary {
   return {
     commitmentBudget: portfolioFinanceCommitmentBudget([]),
@@ -2305,7 +2388,7 @@ function emptyPortfolioSummary(): ProjectFinancePortfolioSummary {
 
 function emptyEnrichment(): FinanceEnrichment {
   return {
-    commitmentSources: { orders: [], revisions: [], entries: [] },
+    commitmentSources: { assignments: [], orders: [], revisions: [], entries: [] },
     projectNumber: null,
     procurementCostPaise: 0,
     employeePaymentPaise: 0,

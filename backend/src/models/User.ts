@@ -20,6 +20,10 @@ const userSchema = new Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, trim: true },
     emailNormalized: { type: String, required: true, trim: true, lowercase: true },
+    archivedEmail: { type: String, default: undefined },
+    archivedEmailNormalized: { type: String, default: undefined },
+    emailReleasedAt: { type: Date, default: undefined },
+    emailReleasedForInvitationId: { type: String, default: undefined },
     mobile: { type: String, default: null },
     languagesKnown: {
       type: [String], default: [], set: normalizeUserKnownLanguages,

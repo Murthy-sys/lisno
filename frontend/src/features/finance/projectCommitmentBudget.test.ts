@@ -101,6 +101,18 @@ describe("portfolio commitment validation", () => {
     expect(result.budget).toBeNull();
   });
 
+  it("validates the verified subtotal without mixing in unresolved budgets", () => {
+    const partial = { ...ready, status: unresolved.status, reasonCodes: unresolved.reasonCodes,
+      unresolvedProjectCount: 1, overBudgetProjectCount: null };
+    expect(readPortfolioCommitmentBudget({ ...summary, commitmentBudget: partial })).toMatchObject({
+      ready: false, budget: { budgetUsedPaise: 5_000, availableBudgetPaise: 2_200 }
+    });
+    for (const change of [{ unresolvedProjectCount: 2 }, { availableBudgetPaise: 6_000 },
+      { availableBudgetPaise: -5_001 }, { outstandingVendorCommitmentPaise: 0 }, { reasonCodes: [] }]) {
+      expect(readPortfolioCommitmentBudget({ ...summary, commitmentBudget: { ...partial, ...change } }).budget).toBeNull();
+    }
+  });
+
   it("accepts a genuinely empty matching cohort", () => {
     expect(readPortfolioCommitmentBudget({ ...summary, projectCount: 0, costBudgetPaise: 0, recordedCostPaise: 0,
       commitmentBudget: { status: "ready", reasonCodes: [], approvedVendorNetPaise: 0, outstandingVendorCommitmentPaise: 0,

@@ -1,4 +1,4 @@
-import type { ExecutionAction, ExecutionPage, ExecutionPriorityDeadline, ExecutionStatus } from "./executionApi";
+import type { ExecutionAction, ExecutionWork, ExecutionPage, ExecutionPriorityDeadline, ExecutionStatus } from "./executionApi";
 
 export function priorityDeadlineRefreshInterval(items: readonly { priorityDeadline?: ExecutionPriorityDeadline | null }[]): number | false {
   const deadlines = items.flatMap(({ priorityDeadline }) => priorityDeadline?.status === "on_track" ? [Date.parse(priorityDeadline.originalDueAt)] : []).filter(Number.isFinite);
@@ -40,4 +40,12 @@ export function executionDate(value: string | null) {
 export function executionTime(value: string | null, timezone = "Asia/Kolkata") {
   if (!value) return "No update yet";
   return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(new Date(value));
+}
+
+export function executionActionLabel(action: ExecutionAction, work: Pick<ExecutionWork, "dateMode">): string {
+  if (work.dateMode === "reference") {
+    if (action === "acknowledge") return "Acknowledge work";
+    if (action === "propose_schedule") return "Save reference dates";
+  }
+  return executionActionLabels[action];
 }

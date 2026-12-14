@@ -6,6 +6,8 @@ import type { ExecutionPriority } from "../domain/execution-priority-targets.js"
 /** Execution status is separate from the existing immutable Client review lifecycle. */
 export type ExecutionStatus = "assigned" | "awaiting_schedule" | "not_started" | "in_progress" | "blocked" | "awaiting_verification" | "site_verified" | "awaiting_client" | "changes_requested" | "client_approved" | "superseded";
 export type ExecutionAction = "setup" | "acknowledge" | "propose_schedule" | "confirm_schedule" | "request_schedule_revision" | "report" | "submit" | "verify" | "request_changes" | "hold" | "resume" | "exempt_evidence" | ExecutionReportAction;
+export type ExecutionDateMode = "reference" | "schedule" | "unavailable";
+export interface ExecutionReferenceDates { startDate: string | null; finishDate: string | null; updatedAt: string; updatedById: string }
 export type ExecutionUpdateType = "started" | "progress" | "hold" | "completed";
 export interface ExecutionAcknowledgementChecklist {
   version: 1;
@@ -38,8 +40,8 @@ export interface ExecutionCommand {
   nextAction?: string;
   progress?: number;
   status?: "not_started" | "in_progress" | "blocked";
-  startDate?: string;
-  finishDate?: string;
+  startDate?: string | null;
+  finishDate?: string | null;
   reviewDate?: string;
   submissionId?: string;
   imageIds?: string[];
@@ -132,6 +134,8 @@ export interface ExecutionProjectMetadata {
   completionAuthority: "legacy_staff" | "vendor_client";
 }
 export interface ExecutionWork {
+  dateMode: ExecutionDateMode;
+  referenceDates: ExecutionReferenceDates | null;
   reportReviewCounts?: { pending: number; queried: number; replyPending: number };
   executionDeadline?: ExecutionProjectDeadline;
   paymentReadiness?: PmcExecutionPaymentReadiness;
@@ -191,6 +195,8 @@ export interface ExecutionWork {
   canSubmitToClient: boolean;
 }
 export interface ExecutionHistoryEvent {
+  dateMode?: ExecutionDateMode;
+  referenceDates?: ExecutionReferenceDates | null;
   updateType?: ExecutionUpdateType;
   id: string;
   assignmentId: string;

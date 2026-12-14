@@ -1,10 +1,9 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import { z } from "zod";
 
 import type { VendorActivation, VendorInductionAnswer, VendorInductionAttachment, VendorInductionDraft, VendorInductionDraftSaveInput, VendorInductionPublicInspection, VendorInductionPublicSubmitInput, VendorInductionPublishInput, VendorInductionQuestion, VendorInductionQuestionnaire, VendorInductionReopenInput, VendorInductionRequestInput, VendorInductionRequestView, VendorInductionReview, VendorInductionReviewInput, VendorInductionStaffDetail, VendorInductionSubmission, VendorInductionSubmissionReceipt } from "../contracts/vendor-induction.js";
-import { GENERAL_VENDOR_TEMPLATE, INDUCTION_BANKING_FIELD_IDS, generalVendorQuestions, validateGeneralVendorAnswers, validateInductionVerification, inductionVerificationQuestions } from "../domain/vendor-induction-standard.js";
-import { VENDOR_INDUCTION_TERMS } from "../domain/vendor-induction-terms.js";
+import { GENERAL_VENDOR_TEMPLATE, INDUCTION_BANKING_FIELD_IDS, validateGeneralVendorAnswers, validateInductionVerification, inductionVerificationQuestions } from "../domain/vendor-induction-standard.js";
 import type { FileStorage } from "../storage/storage.js";
 import type { ValidatedUpload } from "../middleware/upload.js";
 import { validateVendorInductionAnswers, validateVendorInductionQuestions } from "../domain/vendor-induction.js";
@@ -15,11 +14,11 @@ import { VendorInductionAttachmentModel, VendorInductionDraftModel, VendorInduct
 import { aiEstimatorKnowledgeVendorActorGuard } from "./ai-estimator-knowledge-actor.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
+import { prepareVendorInductionRequest } from "./vendor-induction-request.js";
 import type { VendorInductionMailer } from "./vendor-induction-mailer.js";
 export { currentVendorInductionApproval, vendorInductionApprovals } from "./vendor-induction-read.js";
 
 type Row = Record<string, any>;
-const TOKEN_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 15 * 60 * 1000;
 const PENDING_TIMEOUT_MS = 2 * 60 * 1000;
 const emailSchema = z.string().trim().email().max(320);
@@ -211,17 +210,6 @@ export function createVendorInductionService({ audit, mailer, activationForVendo
         const recipientEmail = emailOf(vendor);
         const vendorType = typeOf(vendor);
         if (!vendorType || !recipientEmail) throw new ApiError(409, "VENDOR_INDUCTION_PROFILE_REQUIRED", "Complete the vendor type and email before requesting induction.");
-        let published = await latestPublished(vendorId, session);
-        const requestReplay = await latestRequest(vendorId, session);
-        if (input.useStandardChecklist && requestReplay?.idempotencyKey !== input.idempotencyKey && (!published || published.template !== GENERAL_VENDOR_TEMPLATE || published.vendorType !== vendorType || published.terms?.version !== VENDOR_INDUCTION_TERMS.version || questionsOf(published).some(question => INDUCTION_BANKING_FIELD_IDS.has(question.id)))) {
-          const normalized = validateVendorInductionQuestions(generalVendorQuestions(), true);
-          const [created] = await VendorInductionQuestionnaireModel.create([{_id: `vendor-induction-questionnaire-${randomUUID()}`, vendorId,
-            version: (published?.version ?? 0) + 1, draftVersion: (await latestDraft(vendorId, session))?.version ?? 1,
-            vendorType, questions: normalized, questionHash: payloadHash({questions:normalized,terms:VENDOR_INDUCTION_TERMS}),
-            template: GENERAL_VENDOR_TEMPLATE, terms: VENDOR_INDUCTION_TERMS, publishedAt: now(), actorId: actor.id, idempotencyKey: `standard-${input.idempotencyKey}`}], {session});
-          published = created!.toObject() as Row;
-        }
-        if (!published || published.vendorType !== vendorType) throw new ApiError(409, "VENDOR_INDUCTION_NO_QUESTIONNAIRE", "Publish a questionnaire for this vendor first.");
         const review = await latestReview(vendorId, session);
         if (currentApproval(review, vendorType)) throw new ApiError(409, "VENDOR_INDUCTION_ALREADY_APPROVED", "Reopen the approved induction before requesting another response.");
         const previous = await latestRequest(vendorId, session);
@@ -246,22 +234,9 @@ export function createVendorInductionService({ audit, mailer, activationForVendo
           const submission = await VendorInductionSubmissionModel.findOne({ requestId: String(previous._id) }).session(session).lean().exec() as Row | null;
           if (submission && (!review || review.submissionId !== submission._id)) throw new ApiError(409, "VENDOR_INDUCTION_AWAITING_REVIEW", "Review the vendor's answers before requesting another response.");
         }
-        if (previous && ["pending", "sent"].includes(previous.status)) await VendorInductionRequestModel.updateOne({ _id: previous._id, status: previous.status }, { $set: { status: "superseded" } }, { session });
-        const rawToken = randomBytes(32).toString("base64url");
-        const expiresAt = new Date(timestamp.getTime() + TOKEN_LIFETIME_MS);
-        const changeNote = ["changes_requested", "rejected"].includes(review?.decision) ? review?.reason ?? null : null;
-        const [created] = await VendorInductionRequestModel.create([{ _id: `vendor-induction-request-${randomUUID()}`, vendorId,
-          version: (previous?.version ?? 0) + 1, questionnaireId: String(published._id), questionnaireVersion: published.version,
-          questionnairePublishedAt: published.publishedAt,
-          questionHash: published.questionHash, questions: published.questions, vendorType, template: published.template ?? null, terms: published.terms ?? null,
-          tokenHash: sha256(rawToken), recipientEmailHash: sha256(recipientEmail), status: "pending", requestedAt: timestamp,
-          expiresAt, sentAt: null, consumedAt: null, requestedById: actor.id, idempotencyKey: input.idempotencyKey,
-          changeNote, submissionKey: null, submissionHash: null }], { session });
-        await audit.appendInMongoTransaction({ actorId: actor.id, action: "vendor_induction.requested", entityType: "vendor_induction", entityId: vendorId,
-          occurredAt: timestamp.toISOString(), newValues: { requestId: String(created!._id), version: (previous?.version ?? 0) + 1,
-            questionnaireVersion: published.version } }, session);
-        return { replay: false as const, requestId: String(created!._id), rawToken,
-          recipient: { name: String(vendor.name), email: recipientEmail }, expiresAt: expiresAt.toISOString(), changeNote };
+        const child = await prepareVendorInductionRequest({ vendor, actor, session, audit, timestamp,
+          idempotencyKey: input.idempotencyKey, previous, review, useStandardChecklist: input.useStandardChecklist === true });
+        return { replay: false as const, ...child };
       });
       if (prepared.replay) return this.read(actor, vendorId);
       let delivered = false;
@@ -270,9 +245,10 @@ export function createVendorInductionService({ audit, mailer, activationForVendo
       await transaction(async session => {
         const row = await VendorInductionRequestModel.findById(prepared.requestId).session(session).lean().exec() as Row | null;
         if (!row || row.status !== "pending") return;
-        const vendor = await vendorById(vendorId, session);
+        const vendor = await AiEstimatorKnowledgeVendorModel.findOneAndUpdate({ _id: vendorId },
+          { $inc: { dependencyEpoch: 1 } }, { session, returnDocument: "after", timestamps: false }).lean().exec() as Row | null;
         const latest = await latestRequest(vendorId, session);
-        const safe = delivered && latest?._id === row._id && vendor.status !== "archived" && row.vendorType === typeOf(vendor) &&
+        const safe = delivered && !!vendor && latest?._id === row._id && vendor.status !== "archived" && row.vendorType === typeOf(vendor) &&
           row.recipientEmailHash === sha256(emailOf(vendor) ?? "");
         const status = safe ? "sent" : "failed"; const timestamp = now();
         await VendorInductionRequestModel.updateOne({ _id: row._id, status: "pending" }, { $set: { status, sentAt: safe ? timestamp : null } }, { session });

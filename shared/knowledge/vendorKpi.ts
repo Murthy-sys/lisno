@@ -85,7 +85,26 @@ export interface VendorKpiStaffVendor {
   readonly emailAvailable: boolean;
 }
 
+export interface VendorOnboardingRequestView {
+  readonly version: number;
+  readonly status: "pending" | "sent" | "failed" | "expired" | "superseded";
+  readonly requestedAt: string;
+  readonly sentAt: string | null;
+  readonly expiresAt: string;
+  readonly canResendAt: string | null;
+}
+export interface VendorOnboardingSummary {
+  readonly request: VendorOnboardingRequestView | null;
+  readonly requestEligibility: "ready" | "pending" | "cooldown" | "missing_profile" | "archived" | "awaiting_procurement" | "complete";
+  readonly kpiStatus: "required" | "submitted";
+  readonly inductionStatus: "required" | "awaiting_review" | "approved" | "changes_requested" | "rejected" | "reopened";
+  readonly expectedInductionRequestVersion: number | null;
+  readonly expectedOnboardingRequestVersion: number | null;
+}
+
 export interface VendorKpiStaffDetail {
+  /** Present on current servers; optional for older clients and stored fixtures. */
+  readonly onboarding?: VendorOnboardingSummary;
   readonly vendor: VendorKpiStaffVendor;
   readonly rubricVersion: number;
   readonly selfAssessment: VendorKpiAssessment | null;
@@ -104,6 +123,8 @@ export interface VendorKpiSaveInput {
 }
 
 export interface VendorKpiRequestInput {
+  readonly expectedInductionRequestVersion?: number | null;
+  readonly expectedOnboardingRequestVersion?: number | null;
   readonly idempotencyKey: string;
   readonly expectedRequestVersion: number | null;
 }

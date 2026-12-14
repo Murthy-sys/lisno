@@ -131,7 +131,7 @@ function SearchVendorField({ value, onChange, error, onBusyChange, onUnresolvedC
       } else {
         // Candidate vendors are saved for onboarding, but cannot be assigned to this item.
         setQuery(vendor.name);
-        setNotice(`${vendor.name} was added as Under Review. Submit the Vendor KPI and rate the Procurement KPI in Procurement > Vendors before assigning new work.`);
+        setNotice(`${vendor.name} was added as Under Review. Submit the Vendor KPI, rate the Procurement KPI and approve induction in Procurement > Vendors before assigning new work.`);
       }
       setAdding(false);
       setVendorName("");
@@ -189,7 +189,7 @@ function SearchVendorField({ value, onChange, error, onBusyChange, onUnresolvedC
       <Field id={`${id}-name`} label="New vendor name" error={nameError}>
         {(props) => <Input {...props} ref={newVendorRef} value={vendorName} maxLength={200} onChange={(event) => { setVendorName(event.target.value); setNameError(""); create.reset(); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveVendor(); } }} />}
       </Field>
-      <p className="ui-field__hint">Saving adds a candidate to the vendor directory. Both KPIs are needed for activation. Unverified vendors remain subject to the ₹50,000 allocation cap.</p>
+      <p className="ui-field__hint">Saving adds a candidate to the vendor directory. Vendor KPI, Procurement KPI and approved induction are needed for activation. Unverified vendors remain subject to the ₹50,000 allocation cap.</p>
       {create.isError ? <InlineMessage tone="error">{procurementError(create.error, "The vendor could not be saved. Try again.")}</InlineMessage> : null}
       <div className="project-procurement-vendor__actions">
         <Button variant="secondary" size="compact" busy={create.isPending} busyLabel="Saving vendor…" onClick={saveVendor}>Save vendor</Button>
@@ -202,10 +202,11 @@ function SearchVendorField({ value, onChange, error, onBusyChange, onUnresolvedC
 
 function missingReadiness(vendor: ProcurementVendorReference): string {
   const readiness = (vendor as ProcurementVendorOption).readiness;
-  if (!readiness) return "Under review · complete both KPIs in Procurement > Vendors";
+  if (!readiness) return "Under review · complete KPI and induction onboarding in Procurement > Vendors";
   const missing = [
     !readiness.vendorSelfKpiComplete && "Vendor KPI",
-    !readiness.procurementKpiComplete && "Procurement KPI"
+    !readiness.procurementKpiComplete && "Procurement KPI",
+    !readiness.inductionApproved && "induction approval"
   ].filter(Boolean);
   return missing.length ? `Under review · complete ${missing.join(" and ")} in Procurement > Vendors` : "Under review · refresh vendor status in Procurement > Vendors";
 }

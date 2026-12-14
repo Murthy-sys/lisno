@@ -2868,6 +2868,33 @@ describe("section-level worker assignment", () => {
     })).toBe(0);
   });
 
+  it("preserves archived contact email in historical task and section assignments", async () => {
+    const fixture = await createSectionAssignmentFixture();
+    const originalEmail = `${fixture.inactiveWorkerId}@example.test`;
+    const archivedKey = `deleted-user:${Buffer.from(fixture.inactiveWorkerId).toString("hex")}`;
+    await UserModel.collection.updateOne({ _id: fixture.inactiveWorkerId }, { $set: {
+      email: archivedKey, emailNormalized: archivedKey, archivedEmail: originalEmail,
+      archivedEmailNormalized: originalEmail, deletedAt: NOW, active: false
+    } });
+    await ProjectWorkflowTaskModel.updateMany(
+      { projectId: fixture.projectId, kind: "trade_execution" },
+      { $set: { assigneeUserId: fixture.inactiveWorkerId, status: "completed", progress: 100, completedAt: NOW } }
+    );
+    const audit = vi.fn(async () => ({ id: "unexpected-audit" }));
+    const workflow = sectionAssignmentWorkflow(audit);
+    const tasks = await workflow.listProjectWorkflowTasks(sectionSuperAdmin(), fixture.projectId);
+    const historicalTasks = tasks.filter(task => task.assignedWorker?.id === fixture.inactiveWorkerId);
+    expect(historicalTasks.length).toBeGreaterThan(0);
+    for (const task of historicalTasks) expect(task.assignedWorker).toMatchObject({
+      id: fixture.inactiveWorkerId, email: originalEmail, active: false
+    });
+    const sections = await workflow.listProjectWorkflowSectionAssignments(sectionSuperAdmin(), fixture.projectId);
+    expect(sections).toEqual(expect.arrayContaining([expect.objectContaining({
+      assignedWorker: expect.objectContaining({ id: fixture.inactiveWorkerId, email: originalEmail, active: false })
+    })]));
+    expect(audit).not.toHaveBeenCalled();
+  });
+
   it("preserves completed assignment history and rejects completed sections", async () => {
     const fixture = await createSectionAssignmentFixture();
     await ProjectWorkflowTaskModel.updateMany(

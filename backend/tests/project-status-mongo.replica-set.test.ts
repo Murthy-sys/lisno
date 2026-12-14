@@ -30,7 +30,7 @@ import { EstimateDesignRevisionModel } from "../src/models/EstimateDesignRevisio
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
 
 vi.mock("../src/services/vendor-readiness.service.js", () => ({
-  vendorActivations: vi.fn(async (vendors: Array<{ _id: string }>) => new Map(vendors.map(vendor => [String(vendor._id), { effectiveStatus: "active" }])))
+  vendorActivations: vi.fn(async (vendors: Array<{ _id: string }>) => new Map(vendors.map(vendor => [String(vendor._id), { lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } }])))
 }));
 
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;

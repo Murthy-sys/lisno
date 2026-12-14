@@ -97,6 +97,11 @@ export interface UserRecord {
   name: string;
   email: string;
   emailNormalized: string;
+  /** Internal lineage for a deleted identity whose login email was released by vendor invitation acceptance. */
+  archivedEmail?: string;
+  archivedEmailNormalized?: string;
+  emailReleasedAt?: string;
+  emailReleasedForInvitationId?: string;
   mobile: string | null;
   address: string | null;
   passwordHash: string;
@@ -1292,6 +1297,13 @@ export interface AppRepository {
   ): Promise<ProjectAccessGrantRecord[]>;
   findUserById(id: string): Promise<UserRecord | null>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
+  /** Only inside vendor invitation acceptance transaction; never used by ordinary registration. */
+  releaseDeletedUserEmailForVendorInvitation(input: {
+    invitationId: string;
+    expectedInvitationVersion: number;
+    emailNormalized: string;
+    releasedAt: string;
+  }): Promise<{ deletedUserId: string } | null>;
   collectDashboardHeadlineObservation(observedAt: string): Promise<void>;
   listDashboardHeadlineObservations(startAt: string, endAt: string): Promise<DashboardHeadlineObservation[]>;
   readSuperAdminDashboardOverview(input: {

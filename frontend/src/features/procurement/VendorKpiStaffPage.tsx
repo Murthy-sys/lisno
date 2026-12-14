@@ -43,7 +43,7 @@ function VendorActivationOverview({ activation, loading, error, onInduction, onK
     { title: "KPI", complete: activation.gates.vendorSelfKpiComplete && activation.gates.procurementKpiComplete, detail: [activation.gates.vendorSelfKpiComplete ? null : "Vendor self KPI missing", activation.gates.procurementKpiComplete ? null : "Procurement KPI missing"].filter(Boolean).join(" · ") || "Both assessments complete", action: onKpi, label: "Open KPI" },
     { title: "Verification", complete: activation.gates.profileComplete && activation.gates.physicalAddressVerified, detail: [activation.gates.profileComplete ? null : "Complete vendor profile", activation.gates.physicalAddressVerified ? null : "Confirm physical address"].filter(Boolean).join(" · ") || "Profile and physical address verified", action: onVerification, label: "Edit vendor" }
   ];
-  return <section className="vendor-induction__activation" aria-label="Vendor activation"><div className="vendor-induction__section-heading"><div><h2>Vendor activation</h2><p>A submitted Vendor KPI and rated Procurement KPI activate the vendor unless it is Inactive or Archived. Induction and verification are tracked separately; unverified vendors have a ₹50,000 allocation cap.</p></div><strong className={`vendor-induction__availability vendor-induction__availability--${activation.effectiveStatus}`}>{activationStatus(activation)}</strong></div><div className="vendor-induction__gate-list">{gates.map((gate) => <div key={gate.title}><div><strong>{gate.title}</strong><span>{gate.complete ? "Complete" : "Pending"}</span><p>{gate.detail}</p></div>{!gate.complete && gate.action ? <Button variant="quiet" onClick={gate.action}>{gate.label}</Button> : null}</div>)}</div></section>;
+  return <section className="vendor-induction__activation" aria-label="Vendor activation"><div className="vendor-induction__section-heading"><div><h2>Vendor activation</h2><p>Vendor self KPI, Procurement KPI and approved induction are required for activation. Inactive and Archived vendors remain unavailable. Profile and physical address verification are tracked separately; unverified vendors have a ₹50,000 allocation cap.</p></div><strong className={`vendor-induction__availability vendor-induction__availability--${activation.effectiveStatus}`}>{activationStatus(activation)}</strong></div><div className="vendor-induction__gate-list">{gates.map((gate) => <div key={gate.title}><div><strong>{gate.title}</strong><span>{gate.complete ? "Complete" : "Pending"}</span><p>{gate.detail}</p></div>{!gate.complete && gate.action ? <Button variant="quiet" onClick={gate.action}>{gate.label}</Button> : null}</div>)}</div></section>;
 }
 
 export function VendorKpiStaffPage() {
@@ -64,7 +64,7 @@ export function VendorKpiStaffPage() {
   const canRead = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_kpi.read");
   const canReadInduction = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_induction.read");
   const canRate = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_kpi.rate");
-  const canRequest = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_kpi.request");
+  const canRequest = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_kpi.request") && hasFrontendPermission(auth.authorization, "procurement.vendor_induction.request");
   const canEdit = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_directory.update");
   const canReadDirectory = staffRole && hasFrontendPermission(auth.authorization, "procurement.vendor_directory.read");
   const canCorrectArchived = auth.user?.role === "super_admin" && hasFrontendPermission(auth.authorization, "ai_estimator_knowledge.configuration.lifecycle");
@@ -106,6 +106,7 @@ export function VendorKpiStaffPage() {
     await Promise.all([
       client.invalidateQueries({ queryKey: knowledgeQueryKeys.masterLists("vendors") }),
       client.invalidateQueries({ queryKey: knowledgeQueryKeys.vendorDirectoryOverview() }),
+      client.invalidateQueries({ queryKey: knowledgeQueryKeys.vendorDetail(vendorId ?? "") }),
       client.invalidateQueries({ queryKey: projectProcurementKeys.vendors }),
       client.invalidateQueries({ queryKey: ["procurement", "vendor-suggestions"] }),
       client.invalidateQueries({ queryKey: vendorInductionKeys.detail(actorId, vendorId ?? "") }),
@@ -123,7 +124,7 @@ export function VendorKpiStaffPage() {
     if (detail.vendor.id !== vendorId) throw new Error("The request belongs to a different vendor.");
     client.setQueryData(vendorKpiKeys.detail(actorId, vendorId!), detail);
     requestInput.current = null;
-    setNotice(detail.request?.status === "sent" ? "KPI request sent to the vendor profile email." : detail.request?.status === "failed" ? "Email delivery failed. You can retry the KPI request." : "KPI request is being processed. Refresh to check delivery.");
+    setNotice(detail.onboarding?.request?.status === "sent" ? "KPI and induction email sent with the outstanding vendor forms." : detail.onboarding?.request?.status === "failed" ? "Email delivery failed. You can retry the KPI and induction request." : "KPI and induction request is being processed. Refresh to check delivery.");
     await refreshAffected();
   } });
 
@@ -137,10 +138,10 @@ export function VendorKpiStaffPage() {
     }
   }
   async function sendRequest() {
-    if (!query.data || !vendorId) return;
-    requestInput.current ??= { expectedRequestVersion: query.data.request?.version ?? null, idempotencyKey: procurementRequestKey() };
+    if (!query.data?.onboarding || !vendorId || !canRequest) return;
+    requestInput.current ??= { expectedRequestVersion: query.data.request?.version ?? null, expectedInductionRequestVersion: query.data.onboarding.expectedInductionRequestVersion, expectedOnboardingRequestVersion: query.data.onboarding.expectedOnboardingRequestVersion, idempotencyKey: procurementRequestKey() };
     try { await request.mutateAsync(requestInput.current); } catch (error) {
-      if (conflict(error)) { requestInput.current = null; void query.refetch(); }
+      if (conflict(error)) { requestInput.current = null; void query.refetch(); void induction.refetch(); }
     }
   }
 
@@ -153,23 +154,33 @@ export function VendorKpiStaffPage() {
   if (detail.vendor.id !== vendorId) return <PageState state="error" message="Vendor KPI identity changed. Refresh the directory." />;
   const { vendor } = detail;
   const type = vendor.vendorType;
-  const canSendNow = detail.requestEligibility === "ready" || (detail.requestEligibility === "cooldown" && detail.request?.canResendAt && new Date(detail.request.canResendAt).getTime() <= Date.now());
-  const requestAllowed = canRequest && vendor.status !== "archived" && !detail.selfAssessment && vendor.emailAvailable && type && canSendNow;
-  const requestLabel = detail.request?.status === "sent" || detail.request?.status === "pending" ? "Resend KPI request" : "Request KPI from vendor";
+  const onboarding = detail.onboarding;
+  const canSendNow = onboarding?.requestEligibility === "ready" || (onboarding?.requestEligibility === "cooldown" && onboarding.request?.canResendAt && new Date(onboarding.request.canResendAt).getTime() <= Date.now());
+  const requestAllowed = canRequest && vendor.status !== "archived" && vendor.emailAvailable && type && canSendNow;
+  const requestLabel = onboarding?.request ? "Resend KPI and induction request" : "Request KPI and induction";
   const activation = induction.data?.vendor.id === vendorId ? induction.data.activation : undefined;
 
   return <main className="vendor-kpi vendor-kpi--staff" aria-labelledby="vendor-kpi-title">
     {deletionReturn ? <Link className="vendor-kpi__back" to={deletionReturn.path} state={{ basketDeletionTarget: deletionReturn }}>Back to basket deletion</Link>
       : <Link className="vendor-kpi__back" to={backPath}>Back to vendors</Link>}
-    <header className="vendor-kpi__header"><div><p className="vendor-kpi__eyebrow">Procurement / Vendor details</p><div className="vendor-kpi__title-row"><h1 id="vendor-kpi-title">{vendor.name}</h1>{section === "overview" && requestAllowed ? <Button busy={request.isPending} onClick={() => void sendRequest()}>{requestLabel}</Button> : null}{section === "overview" ? <Button variant="secondary" busy={query.isFetching} onClick={() => void query.refetch()}>Refresh KPI</Button> : null}</div><p>{vendor.code} · {type === "execution" ? "Execution vendor" : type === "supplier" ? "Supplier" : "Type not recorded"} · {activationStatus(activation)}</p></div><div className="vendor-kpi__official"><span>Official Vendor KPI</span><strong>{formatVendorKpiScore(detail.officialScoreBps)}</strong><small>Procurement rating</small></div></header>
+    <header className="vendor-kpi__header"><div><p className="vendor-kpi__eyebrow">Procurement / Vendor details</p><div className="vendor-kpi__title-row"><h1 id="vendor-kpi-title">{vendor.name}</h1>{section === "overview" && requestAllowed ? <Button busy={request.isPending} onClick={() => void sendRequest()}>{requestLabel}</Button> : null}{section === "overview" ? <Button variant="secondary" busy={query.isFetching} onClick={() => { void query.refetch(); if (canReadInduction) void induction.refetch(); }}>Refresh KPI</Button> : null}</div><p>{vendor.code} · {type === "execution" ? "Execution vendor" : type === "supplier" ? "Supplier" : "Type not recorded"} · {activationStatus(activation)}</p></div><div className="vendor-kpi__official"><span>Official Vendor KPI</span><strong>{formatVendorKpiScore(detail.officialScoreBps)}</strong><small>Procurement rating</small></div></header>
     <nav className="vendor-induction__tabs" aria-label="Vendor detail sections"><button type="button" aria-current={section === "overview" ? "page" : undefined} onClick={() => setSection("overview")}>Overview</button><button type="button" aria-current={section === "induction" ? "page" : undefined} onClick={() => setSection("induction")}>Induction</button></nav>
     {section === "induction" ? !canReadInduction ? <PageState state="error" message="You do not have permission to view vendor induction." /> : induction.isPending ? <PageState state="loading" message="Loading vendor induction…" /> : induction.isError ? <PageState state="error" message={procurementError(induction.error, "Vendor induction could not be loaded.")} action={{ label: "Retry induction", onAction: () => void induction.refetch() }} /> : induction.data.vendor.id !== vendorId ? <PageState state="error" message="Vendor induction identity changed. Refresh the directory." /> : <VendorInductionStaffPanel vendorId={vendorId} detail={induction.data} refetch={() => void induction.refetch()} /> : <>
     <VendorActivationOverview activation={activation} loading={induction.isPending && canReadInduction} error={!canReadInduction || induction.isError} onInduction={() => setSection("induction")} onKpi={() => document.getElementById("vendor-kpi-assessments")?.scrollIntoView({ block: "start" })} onVerification={canEdit && vendor.status !== "archived" ? openEditor : undefined} />
     {notice ? <p className="vendor-kpi__notice" role="status">{notice}{basketSubmitted ? <> <Link to="/procurement/requests">View all my requests</Link></> : null}</p> : null}
     {vendorDraftState.retained?.base?.id === vendorId ? <Button ref={resumeButton} variant="secondary" onClick={openEditor}>Resume vendor draft</Button> : null}
-    {request.isError ? <InlineMessage tone="error">{conflict(request.error) ? "The request state changed. Review the latest status and try again." : procurementError(request.error, "The KPI request could not be sent. Retry when delivery is available.")}</InlineMessage> : null}
-    {detail.request && !detail.selfAssessment ? <p className="vendor-kpi__request" role="status">Vendor request: {detail.request.status}. {detail.request.status === "sent" ? `Link expires ${new Date(detail.request.expiresAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}.` : ""}</p> : null}
-    {!detail.selfAssessment && detail.requestEligibility === "missing_profile" ? <InlineMessage tone="warning">Complete the vendor type and profile email before requesting a self assessment.</InlineMessage> : null}
+    {request.isError ? <InlineMessage tone="error">{conflict(request.error) ? "The request state changed. Review the latest status and try again." : procurementError(request.error, "The KPI and induction request could not be sent. Retry when delivery is available.")}</InlineMessage> : null}
+    {!onboarding ? <InlineMessage tone="warning">Onboarding status is unavailable. Refresh before requesting KPI and induction.</InlineMessage> : <section aria-label="Vendor onboarding" className="vendor-kpi__assessment">
+      <h2>Vendor onboarding</h2>
+      <p className="vendor-kpi__meta">Request the outstanding KPI and induction forms in one email. Completed submissions and approved induction are retained.</p>
+      <p className="vendor-kpi__meta">Vendor KPI: {onboarding.kpiStatus === "submitted" ? "Submitted" : "Awaiting vendor"}. Induction: {({ required: "Awaiting vendor", awaiting_review: "Awaiting Procurement review", approved: "Approved", changes_requested: "Changes requested", rejected: "Rejected", reopened: "Reopened" })[onboarding.inductionStatus]}.</p>
+      {onboarding.request ? <p className="vendor-kpi__request" role="status">Onboarding email: {onboarding.request.status}. {onboarding.request.status === "sent" ? `Links expire ${new Date(onboarding.request.expiresAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}.` : ""}</p> : null}
+      {onboarding.requestEligibility === "missing_profile" ? <InlineMessage tone="warning">Complete the vendor type and profile email before requesting KPI and induction.</InlineMessage> : null}
+      {onboarding.requestEligibility === "pending" ? <p className="vendor-kpi__meta">The email request is being processed. Refresh to check delivery.</p> : null}
+      {onboarding.requestEligibility === "cooldown" && onboarding.request?.canResendAt ? <p className="vendor-kpi__meta">Request again after {new Date(onboarding.request.canResendAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}.</p> : null}
+      {onboarding.requestEligibility === "awaiting_procurement" ? <p className="vendor-kpi__meta">Vendor submissions are complete. Procurement must finish its KPI rating and induction review before activation.</p> : null}
+      {onboarding.requestEligibility === "complete" ? <p className="vendor-kpi__meta">KPI and induction onboarding is complete. Vendor availability follows the activation status above.</p> : null}
+    </section>}
     <section className="vendor-kpi__identity" aria-label="Vendor details"><div><h2>Vendor details</h2><dl><div><dt>Work profile</dt><dd>{vendor.workProfile || "Not recorded"}</dd></div><div><dt>Main baskets</dt><dd>{vendor.mainBasketNames.join(", ") || "Not recorded"}</dd></div><div><dt>Sub baskets</dt><dd>{vendor.subBasketNames.join(", ") || "Not recorded"}</dd></div></dl></div><div className="knowledge-dialog-actions">{canReadDirectory && canEdit && (vendor.status !== "archived" || canCorrectArchived) ? <Button ref={assignmentButton} variant="secondary" disabled={editOpen || assignmentsOpen} onClick={openAssignments}>Manage basket assignments</Button> : null}{canEdit && vendor.status !== "archived" ? <Button variant="secondary" disabled={assignmentsOpen} onClick={openEditor}>Edit vendor</Button> : null}</div></section>
     <VendorLoginAccessPanel vendorId={vendorId} contactEditing={editOpen} onEditContact={canEdit && vendor.status !== "archived" ? openEditor : undefined} />
     {type ? <div id="vendor-kpi-assessments" className="vendor-kpi__columns"><VendorKpiAssessmentView title="Vendor self rating" assessment={detail.selfAssessment} type={type} />{canRate && vendor.status !== "archived" ? <VendorKpiScoreForm key={`${type}-${detail.procurementAssessment?.revision ?? 0}`} title="Procurement rating" type={type} initial={detail.procurementAssessment} busy={save.isPending} submitLabel="Save Procurement KPI" error={save.isError ? conflict(save.error) ? "The KPI changed while you were editing. Review the latest scores before saving." : procurementError(save.error, "The KPI could not be saved. Retry or refresh to check its status.") : undefined} onSave={saveScores} /> : <VendorKpiAssessmentView title="Procurement rating" assessment={detail.procurementAssessment} type={type} />}</div> : <PageState state="empty" message="Set the vendor type before rating this vendor." />}

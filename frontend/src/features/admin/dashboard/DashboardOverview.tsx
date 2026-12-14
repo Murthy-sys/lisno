@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { readPortfolioCommitmentBudget } from "../../finance/projectCommitmentBudget";
 import { useAuth } from "../../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../../auth/authorization";
 import { Surface } from "../../../components/ui/Surface";
 import { DashboardHeadlineSparkline, DashboardHeadlineHistoryDetails, headlineChange } from "./DashboardHeadlineSparkline";
+import { DashboardBudgetHistoryChart, DashboardOverrunList } from "./DashboardBudgetUsage";
 import { DashboardDataChart } from "./DashboardDataChart";
 import { CumulativeCompletionChart, StageDistributionChart, DashboardKeyInsights } from "./DashboardReferenceCharts";
 import { DashboardPriorityProjects } from "./DashboardPriorityProjects";
@@ -13,7 +15,7 @@ import { RecordedCostActivityChart } from "./ExecutiveDashboardCharts";
 import { DashboardActivityHeatmap } from "./DashboardActivityHeatmap";
 import { dashboardMetricPresentation, formatBps, formatPaise, isDashboardMetricUnavailable, workerRoleLabel } from "./dashboardPresentation";
 import { dashboardDetailHref, type DashboardDetailTarget, type DashboardPriorityQuery, type DashboardVendorQuery } from "./dashboardViewModel";
-import { getVisibleDashboardChartDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, projectCreationHeatmapDataset, recordedExpenseDataset } from "./dashboardChartData";
+import { calendarRows, getVisibleDashboardChartDataset, lifecycleDataset, periodActivityComparisonDataset, projectActivityDataset, projectCreationHeatmapDataset, recordedExpenseDataset } from "./dashboardChartData";
 import type { DashboardDataQuality, DashboardTab, SuperAdminDashboardOverview } from "./superAdminDashboardApi";
 
 const dashboardHref = (tab: DashboardTab, days: number, showComparison: boolean) =>
@@ -86,6 +88,8 @@ function ModuleRings({ data, periodDays, showComparison }: { data: SuperAdminDas
   </Surface>;
 }
 
+const roleColors = ["#597821", "#efbf42", "#c88027", "#9ebf53", "#437c71", "#86664a"];
+
 function WorkforcePanel({ data, periodDays, showComparison }: { data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean }) {
   const total = hasValue(data, "workforce.activeWorkers", data.workforce.activeWorkers) ? data.workforce.activeWorkers : null;
   const sourceRoles = isDashboardMetricUnavailable(data.dataQuality, "workforce.roleDistribution") ? null : data.workforce.roleDistribution;
@@ -93,7 +97,6 @@ function WorkforcePanel({ data, periodDays, showComparison }: { data: SuperAdmin
   const complete = total !== null && sourceRoles !== null && roles.length === sourceRoles.length && roles.reduce((sum, role) => sum + role.workerCount, 0) === total;
   const kpi = hasValue(data, "workforce.averageKpi", data.workforce.averageKpi.rateBps) && data.workforce.averageKpi.denominator > 0 ? data.workforce.averageKpi.rateBps : null;
   if (total === null && !roles.length && kpi === null) return null;
-  const max = Math.max(1, ...roles.map((role) => role.workerCount));
   let offset = 0;
   return <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--workforce" aria-labelledby="dashboard-workforce-heading">
     <div className="dashboard-section-heading"><h3 id="dashboard-workforce-heading">Workforce summary</h3><DetailLink target={{ tab: "workforce" }} origin="dashboard-workforce-details" data={data} periodDays={periodDays} showComparison={showComparison}>View workforce</DetailLink></div>
@@ -102,24 +105,37 @@ function WorkforcePanel({ data, periodDays, showComparison }: { data: SuperAdmin
         {complete ? <svg viewBox="0 0 100 100" aria-hidden="true"><circle className="dashboard-ring-track" cx="50" cy="50" r="41" pathLength="100" />{roles.map((role, index) => {
           const share = total > 0 ? role.workerCount * 100 / total : 0;
           const start = offset; offset += share;
-          return <circle key={role.role} cx="50" cy="50" r="41" pathLength="100" fill="none" strokeWidth="12" style={{ stroke: `var(--chart-series-${index % 4 + 1})` }} strokeDasharray={`${share} ${100 - share}`} strokeDashoffset={-start} transform="rotate(-90 50 50)" />;
+          return <circle key={role.role} cx="50" cy="50" r="41" pathLength="100" fill="none" strokeWidth="17" stroke={roleColors[index % roleColors.length]} strokeDasharray={`${share} ${100 - share}`} strokeDashoffset={-start} transform="rotate(-90 50 50)" />;
         })}</svg> : null}
         <span><strong>{total.toLocaleString("en-IN")}</strong><span>Active workers</span></span>
       </DetailLink> : null}
-      {roles.length ? <ul className="dashboard-workforce-roles">{roles.map((role) => <li key={role.role}><DetailLink target={{ tab: "workforce", role: role.role }} origin={`dashboard-workforce-${role.role}`} data={data} periodDays={periodDays} showComparison={showComparison} className="dashboard-workforce-role">
-        <span>{workerRoleLabel(role.role)}</span><strong>{role.workerCount}</strong><span className="dashboard-workforce-role-track" aria-hidden="true"><i style={{ width: `${role.workerCount * 100 / max}%` }} /></span>
+      {roles.length ? <ul className="dashboard-workforce-roles">{roles.map((role, index) => <li key={role.role}><DetailLink target={{ tab: "workforce", role: role.role }} origin={`dashboard-workforce-${role.role}`} data={data} periodDays={periodDays} showComparison={showComparison} className="dashboard-workforce-role">
+        <span><i aria-hidden="true" style={{ backgroundColor: roleColors[index % roleColors.length] }} />{workerRoleLabel(role.role)}</span><strong>{role.workerCount}</strong>
       </DetailLink></li>)}</ul> : null}
     </div>
     {kpi !== null ? <p className="dashboard-support-note">Average calculated KPI <strong>{formatBps(kpi)}</strong></p> : null}
   </Surface>;
 }
 
-function FinancePanel({ data, periodDays, showComparison }: { data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean }) {
-  const expenseChart = getVisibleDashboardChartDataset(recordedExpenseDataset(data));
+function FinancePanel({ data, periodDays, showComparison, canReadProjects }: { canReadProjects: boolean; data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean }) {
+  const expenses = recordedExpenseDataset(data);
+  const expenseChart = getVisibleDashboardChartDataset(expenses);
+  const periodComplete = expenses.rows.length === data.period.days &&
+    calendarRows(data, expenses).every(row => row.values[0] !== null);
+  const historyUnavailable = isDashboardMetricUnavailable(data.dataQuality, "finance.budgetHistory");
+  const overrunsUnavailable = isDashboardMetricUnavailable(data.dataQuality, "finance.overruns");
+  const { budgetHistory, overruns } = data.finance;
+  const usage = data.finance.commitmentBudget !== undefined &&
+    !isDashboardMetricUnavailable(data.dataQuality, "finance.commitmentBudget")
+    ? readPortfolioCommitmentBudget({ ...data.finance, vendorExpensesUnresolved: data.dataQuality.unavailableMetricKeys.includes("finance.vendorExpenses") })
+    : null;
+  const budget = usage?.budget;
+  const partial = !usage?.ready && budget?.budgetUsedPaise != null;
+  const scope = partial ? " (verified subtotal)" : "";
   const facts = [
     ["Cost budget", "finance.costBudgetPaise", data.finance.costBudgetPaise],
     ["Recorded expenses", "finance.recordedCostPaise", data.finance.recordedCostPaise],
-    [data.finance.remainingBudgetPaise < 0 ? "Overspent" : "Remaining budget", "finance.remainingBudgetPaise", data.finance.remainingBudgetPaise]
+    [usage ? "Balance after recorded expenses" : data.finance.remainingBudgetPaise < 0 ? "Overspent" : "Remaining budget", "finance.remainingBudgetPaise", data.finance.remainingBudgetPaise]
   ] as const;
   const costs = [
     ["Procurement", "finance.procurementCostPaise", data.finance.procurementCostPaise],
@@ -129,13 +145,33 @@ function FinancePanel({ data, periodDays, showComparison }: { data: SuperAdminDa
   ] as const;
   const availableFacts = facts.filter(([, key, value]) => hasValue(data, key, value));
   const availableCosts = costs.filter(([, key, value]) => hasValue(data, key, value));
-  if (!expenseChart && !availableFacts.length && !availableCosts.length) return null;
+  const explicitFailure = data.dataQuality.unavailableMetricKeys.some(key =>
+    key === "finance.budgetHistory" || key === "finance.overruns");
+  if (!explicitFailure && !budgetHistory && !overruns && !usage && !expenseChart && !availableFacts.length && !availableCosts.length) return null;
   return <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--finance" aria-labelledby="dashboard-financial-heading">
     <div className="dashboard-section-heading"><h3 id="dashboard-financial-heading">Financial overview</h3><DetailLink target={{ tab: "finance" }} origin="dashboard-finance-details" data={data} periodDays={periodDays} showComparison={showComparison}>Finance details</DetailLink></div>
-    {expenseChart ? <RecordedCostActivityChart data={data} compact /> : null}
+    {usage ? <dl className="dashboard-finance-stats" aria-label="Cumulative budget usage">
+      <div><dt>Budget used{scope}</dt><dd>{budget?.budgetUsedPaise == null ? "Unavailable" : formatPaise(budget.budgetUsedPaise)}</dd></div>
+      <div><dt>Remaining usable budget{scope}</dt><dd>{budget?.availableBudgetPaise == null ? "Unavailable" : formatPaise(budget.availableBudgetPaise)}</dd></div>
+      <div><dt>Outstanding commitments{scope}</dt><dd>{budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : formatPaise(budget.outstandingVendorCommitmentPaise)}</dd></div>
+    </dl> : null}
+    {usage?.message ? <p className="dashboard-support-note" role="status">{usage.message}</p> : null}
+    {historyUnavailable ? <>
+      <p className="dashboard-support-note" role="status">Budget history unavailable.</p>
+      {periodComplete && expenses.total != null ? <p className="dashboard-support-note">Recorded expenses during this period <strong>{formatPaise(expenses.total)}</strong></p> : null}
+    </>
+      : budgetHistory ? <DashboardBudgetHistoryChart data={data} history={budgetHistory} periodExpenses={periodComplete ? expenses.total ?? null : null} />
+      : expenseChart ? <RecordedCostActivityChart data={data} compact /> : null}
+    {overrunsUnavailable ? <p className="dashboard-support-note" role="status">Project overruns unavailable.</p>
+      : overruns ? <DashboardOverrunList report={overruns} canReadProjects={canReadProjects} /> : null}
     {availableFacts.length ? <dl className="dashboard-finance-stats">{availableFacts.map(([label, key, value]) => <div key={key}><dt>{label}</dt><dd>{formatPaise(value)}</dd></div>)}</dl> : null}
     {availableCosts.length ? <dl className="dashboard-finance-costs" aria-label="Recorded cost composition">{availableCosts.map(([label, key, value]) => <div key={key}><dt>{label}</dt><dd>{formatPaise(value)}</dd></div>)}</dl> : null}
-    <p className="dashboard-support-note">Current finance snapshot. Expense chart uses the selected reporting period.</p>
+    <p className="dashboard-support-note">{historyUnavailable || overrunsUnavailable
+      ? "Some financial records could not be verified. Only available figures are shown."
+      : partial ? "Budget usage covers verified projects to date. The chart covers the selected period."
+      : data.dataQuality.unavailableMetricKeys.includes("finance.vendorExpenses")
+      ? "Vendor payments need reconciliation before cumulative expenses and balances can be confirmed."
+      : "Totals cover all projects to date, including non-PMC vendor payments. The chart covers the selected period."}</p>
   </Surface>;
 }
 
@@ -174,6 +210,58 @@ function OperationalActions({ data, periodDays, showComparison, canReadClientRes
   </section>;
 }
 
+const metricIcons = {
+  plan: <path d="M5 4h14v17H5zM9 2v4h6V2ZM9 11h6m-6 5h4" />,
+  budget: <path d="M6 4h12M6 9h12M8 4c9 0 9 9 0 9l9 8" />,
+  layers: <><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></>,
+  complete: <><circle cx="12" cy="12" r="9" /><path d="m7 12 3 3 7-7" /></>,
+  active: <path d="m7 3 14 9-14 9V3Z" />,
+  hold: <><circle cx="12" cy="12" r="9" /><path d="M9 8v8m6-8v8" /></>,
+  overdue: <><path d="m12 3 10 18H2L12 3Z" /><path d="M12 9v5m0 3h.01" /></>,
+};
+
+const headlineMetrics = [
+  { key: "total", label: "Total projects", icon: "layers", target: { tab: "projects" }, context: "Current portfolio" },
+  { key: "planning", label: "In planning", icon: "plan", target: { tab: "projects", projectStatus: "planning" }, context: "Current portfolio" },
+  { key: "active", label: "Projects active", icon: "active", target: { tab: "projects", projectStatus: "active" }, context: "Current portfolio" },
+  { key: "completed", label: "Projects completed", icon: "complete", target: { tab: "projects", projectStatus: "completed" }, context: "Current portfolio" },
+  { key: "budget", label: "Cost budget", icon: "budget", target: { tab: "finance" }, context: "Current cost budget" },
+] as const;
+
+const secondaryMetrics = [
+  { key: "onHold", label: "Projects on hold", icon: "hold", target: { tab: "projects", projectStatus: "on_hold" }, context: "Current portfolio" },
+  { key: "liveOverdue", label: "Live overdue projects", icon: "overdue", target: { tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }, context: "Current overdue deadlines" }
+] as const;
+
+type OverviewMetricItem = typeof headlineMetrics[number] | typeof secondaryMetrics[number];
+
+function OverviewMetric({ item, data, periodDays, showComparison }: {
+  item: OverviewMetricItem; data: SuperAdminDashboardOverview; periodDays: number; showComparison: boolean;
+}) {
+  const historyKey = item.key === "planning" || item.key === "budget" ? null : item.key;
+  const budget = data.finance.costBudgetPaise;
+  const value = item.key === "budget"
+    ? safeValue(data.dataQuality, "finance.costBudgetPaise", hasValue(data, "finance.costBudgetPaise", budget) ? formatPaise(budget) : "Not available")
+    : safeValue(data.dataQuality, `projects.${item.key}`, data.projects[item.key]);
+  // One lakh rupees is ten million paise. Keep the exact value on the link.
+  const display = item.key === "budget" && hasValue(data, "finance.costBudgetPaise", budget) && budget >= 10_000_000
+    ? `₹${(budget / 10_000_000).toLocaleString("en-IN", {maximumFractionDigits: 2})}L` : value.value;
+  const action = item.key === "budget" ? "View finance" : item.key === "liveOverdue" ? "Review schedule risk" : "View projects";
+  const origin = item.key === "total" ? "dashboard-metric-projects" : item.key === "liveOverdue" ? "dashboard-metric-overdue" : `dashboard-projects-${item.key}`;
+  return <article className="dashboard-reference-metric" data-tone={item.key === "liveOverdue" ? "danger" : item.key === "onHold" ? "warning" : "green"}>
+    <DetailLink ariaLabel={`${item.label}: ${value.value}. ${action}`} target={item.target} origin={origin} data={data} periodDays={periodDays} showComparison={showComparison}>
+      <span className="dashboard-reference-metric__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        {metricIcons[item.icon]}
+      </svg></span>
+      <div className="dashboard-reference-metric__copy"><div className="dashboard-reference-metric__reading"><strong title={String(value.value)}>{display}</strong>
+        {historyKey && <DashboardHeadlineSparkline history={data.headlineHistory} metric={historyKey} label={item.label} />}
+      </div>
+      <h3>{item.label}</h3><p>{value.unavailable ? "Not available" : (historyKey && headlineChange(data.headlineHistory, historyKey, showComparison)) ?? item.context}</p></div>
+    </DetailLink>
+    {historyKey && <DashboardHeadlineHistoryDetails history={data.headlineHistory} metric={historyKey} label={item.label} /> }
+  </article>;
+}
+
 export function DashboardOverview({ data, navigationPeriodDays = data.period.days, showComparison = true, priorityProjects, vendorRequestCount, onOpenDetail, paymentSummary }: {
   data: SuperAdminDashboardOverview; navigationPeriodDays?: SuperAdminDashboardOverview["period"]["days"]; showComparison?: boolean; priorityProjects: DashboardPriorityQuery; vendorRequestCount?: DashboardVendorQuery;
   onOpenDetail?: (target: DashboardDetailTarget, originId: string) => void; paymentSummary?: ReactNode;
@@ -192,43 +280,33 @@ export function DashboardOverview({ data, navigationPeriodDays = data.period.day
   const lifecycle = getVisibleDashboardChartDataset(lifecycleDataset(data));
   const comparison = getVisibleDashboardChartDataset(periodActivityComparisonDataset(data, showComparison));
   const heatmap = getVisibleDashboardChartDataset(projectCreationHeatmapDataset(data));
+  const renderMetric = (item: OverviewMetricItem) =>
+    <OverviewMetric key={item.key} item={item} data={data} periodDays={periodDays} showComparison={showComparison} />;
   return <div className="dashboard-overview dashboard-overview--visual">
     <section className="dashboard-reference-metrics" aria-label="Organization headline metrics">
-      {([
-        { key: "total", label: "Total projects", icon: "layers", target: { tab: "projects" }, context: "Current portfolio" },
-        { key: "completed", label: "Projects completed", icon: "complete", target: { tab: "projects", projectStatus: "completed" }, context: "Current portfolio" },
-        { key: "active", label: "Projects active", icon: "active", target: { tab: "projects", projectStatus: "active" }, context: "Current portfolio" },
-        { key: "onHold", label: "Projects on hold", icon: "hold", target: { tab: "projects", projectStatus: "on_hold" }, context: "Current portfolio" },
-        { key: "liveOverdue", label: "Live overdue projects", icon: "overdue", target: { tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }, context: "Current overdue deadlines" }
-      ] as const).map((item) => {
-        const value = safeValue(data.dataQuality, `projects.${item.key}`, data.projects[item.key]);
-        const origin = item.key === "total" ? "dashboard-metric-projects" : item.key === "liveOverdue" ? "dashboard-metric-overdue" : `dashboard-projects-${item.key}`;
-        return <article key={item.key} className="dashboard-reference-metric" data-tone={item.key === "liveOverdue" ? "danger" : item.key === "onHold" ? "warning" : "green"}>
-          <DetailLink ariaLabel={`${item.label}: ${value.value}. ${item.key === "liveOverdue" ? "Review schedule risk" : "View projects"}`} target={item.target} origin={origin} data={data} periodDays={periodDays} showComparison={showComparison}>
-            <span className="dashboard-reference-metric__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-              {item.icon === "layers" ? <><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></> : item.icon === "complete" ? <><circle cx="12" cy="12" r="9" /><path d="m7 12 3 3 7-7" /></> : item.icon === "active" ? <path d="m7 3 14 9-14 9V3Z" /> : item.icon === "hold" ? <><circle cx="12" cy="12" r="9" /><path d="M9 8v8m6-8v8" /></> : <><path d="m12 3 10 18H2L12 3Z" /><path d="M12 9v5m0 3h.01" /></>}
-            </svg></span>
-            <div className="dashboard-reference-metric__copy"><h3>{item.label}</h3><div className="dashboard-reference-metric__reading"><strong>{value.value}</strong><DashboardHeadlineSparkline history={data.headlineHistory} metric={item.key} label={item.label} /></div><p>{value.unavailable ? "Not available" : headlineChange(data.headlineHistory, item.key, showComparison) ?? item.context}</p></div>
-          </DetailLink>
-          <DashboardHeadlineHistoryDetails history={data.headlineHistory} metric={item.key} label={item.label} />
-        </article>;
-      })}
+      {headlineMetrics.map(renderMetric)}
     </section>
     <div className="dashboard-reference-grid">
-      <Surface as="section" className="dashboard-reference-panel">{activity ? <DashboardDataChart dataset={projectActivityDataset(data)} presentation="overview" plotHeight={220} /> : <p>Project activity is unavailable.</p>}</Surface>
-      <Surface as="section" className="dashboard-reference-panel">{lifecycle ? <DashboardDataChart dataset={lifecycleDataset(data)} presentation="overview" plotHeight={220} onActivate={(status) => openDetail({ tab: "projects", projectStatus: status as DashboardDetailTarget["projectStatus"] }, `dashboard-lifecycle-${status}`)} /> : <p>Current project stages are unavailable.</p>}</Surface>
-      <Surface as="section" className="dashboard-reference-panel">{comparison ? <DashboardDataChart dataset={periodActivityComparisonDataset(data, showComparison)} presentation="overview" plotHeight={220} onActivate={(id) => { if (comparisonTargets[id]) openDetail(comparisonTargets[id], `dashboard-comparison-${id}`); }} /> : <p>Period activity comparison is unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel">{activity ? <DashboardDataChart dataset={projectActivityDataset(data)} presentation="overview" plotHeight={185} /> : <p>Project activity is unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel">{lifecycle ? <DashboardDataChart dataset={lifecycleDataset(data)} presentation="overview" plotHeight={185} onActivate={(status) => openDetail({ tab: "projects", projectStatus: status as DashboardDetailTarget["projectStatus"] }, `dashboard-lifecycle-${status}`)} /> : <p>Current project stages are unavailable.</p>}</Surface>
+      <Surface as="section" className="dashboard-reference-panel">{comparison ? <DashboardDataChart dataset={periodActivityComparisonDataset(data, showComparison)} presentation="overview" plotHeight={185} onActivate={(id) => { if (comparisonTargets[id]) openDetail(comparisonTargets[id], `dashboard-comparison-${id}`); }} /> : <p>Period activity comparison is unavailable.</p>}</Surface>
       <Surface as="section" className="dashboard-reference-panel"><CumulativeCompletionChart data={data} /></Surface>
       <Surface as="section" className="dashboard-reference-panel"><StageDistributionChart data={data} /></Surface>
-      <Surface as="section" className="dashboard-reference-panel"><DashboardKeyInsights data={data} showComparison={showComparison} /></Surface>
+      <Surface as="section" className="dashboard-reference-panel"><DashboardKeyInsights onActivate={openDetail} data={data} showComparison={showComparison} /></Surface>
     </div>
     <div className="dashboard-visual-grid dashboard-reference-supporting">
-      <FinancePanel data={data} periodDays={periodDays} showComparison={showComparison} />
-      <ModuleRings data={data} periodDays={periodDays} showComparison={showComparison} />
+      <FinancePanel canReadProjects={canReadProjects} data={data} periodDays={periodDays} showComparison={showComparison} />
       <WorkforcePanel data={data} periodDays={periodDays} showComparison={showComparison} />
       {heatmap ? <Surface as="section" className="dashboard-visual-panel dashboard-visual-panel--heatmap"><DashboardActivityHeatmap data={data} /></Surface> : null}
-      <div className="dashboard-visual-panel dashboard-visual-panel--priority"><DashboardPriorityProjects query={priorityProjects} canReadProjects={canReadProjects} viewAllHref={dashboardDetailHref({ tab: "projects" }, periodDays, showComparison)} /></div>
     </div>
-    <div className="dashboard-visual-actions"><OperationalActions data={data} periodDays={periodDays} showComparison={showComparison} canReadClientResponses={canReadClientResponses} canReadDesignResponses={canReadDesignResponses} vendorRequestCount={canReviewVendorRequests ? vendorRequestCount : undefined} /><ClientSummary data={data} canReadUsers={canReadUsers} />{paymentSummary}</div>
+    <div className="dashboard-overview-pair">
+      <div className="dashboard-visual-panel dashboard-visual-panel--priority"><DashboardPriorityProjects overview query={priorityProjects} canReadProjects={canReadProjects} viewAllHref={dashboardDetailHref({ tab: "projects" }, periodDays, showComparison)} /></div>
+      <OperationalActions data={data} periodDays={periodDays} showComparison={showComparison} canReadClientResponses={canReadClientResponses} canReadDesignResponses={canReadDesignResponses} vendorRequestCount={canReviewVendorRequests ? vendorRequestCount : undefined} />
+    </div>
+    <div className="dashboard-visual-actions"><ClientSummary data={data} canReadUsers={canReadUsers} />{paymentSummary}</div>
+    <div className="dashboard-secondary-metrics">
+      <ModuleRings data={data} periodDays={periodDays} showComparison={showComparison} />
+      {secondaryMetrics.map(renderMetric)}
+    </div>
   </div>;
 }

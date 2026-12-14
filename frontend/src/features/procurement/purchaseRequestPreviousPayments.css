@@ -1,0 +1,18 @@
+.request-previous-payments { min-width: 0; }
+.request-previous-payments h3 { margin: 0 0 0.75rem; }
+.request-previous-payments__scroll { width: 100%; overflow-x: auto; border-block: 1px solid var(--border-color, #d7dacd); }
+.request-previous-payments__scroll:focus-visible { outline: 2px solid var(--color-primary, #24543e); outline-offset: 3px; }
+.request-previous-payments table { width: 100%; min-width: 650px; border-collapse: collapse; font-size: 0.875rem; }
+.request-previous-payments th, .request-previous-payments td { padding: 0.75rem 0.65rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border-color, #d7dacd); overflow-wrap: anywhere; }
+.request-previous-payments thead th { font-weight: 600; word-break: normal; overflow-wrap: normal; }
+.request-previous-payments tbody th { font-weight: 500; }
+.request-previous-payments tbody tr:last-child > * { border-bottom: 0; }
+.request-previous-payments__amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.request-previous-payments__allocation, .request-previous-payments td small { display: block; }
+.request-previous-payments td small { margin-top: 0.2rem; font-size: 0.75rem; }
+.request-previous-payments__caption { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.request-previous-payments__receipts .lc-evidence > label,
+.request-previous-payments__receipts .lc-evidence > .lc-muted { display: none; }
+.request-previous-payments__receipts .lc-files { list-style: none; padding: 0; margin: 0; }
+.request-previous-payments__pages { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+@media (max-width: 600px) { .request-previous-payments th, .request-previous-payments td { padding: 0.65rem 0.5rem; } }

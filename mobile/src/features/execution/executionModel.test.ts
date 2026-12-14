@@ -1,6 +1,6 @@
 import { buildExecutionCommand, buildPolicyCommand, makeDraft, percentage, validDate } from "./executionModel";
 import type { ExecutionPolicy, ExecutionWork } from "./executionTypes";
-const work = { id: "work/a", projectId: "project-a", version: 7, progress: 25, status: "in_progress", tracking: "tracked", allowedActions: ["report", "submit", "verify", "request_changes", "propose_schedule", "confirm_schedule", "hold", "resume", "exempt_evidence", "acknowledge", "setup"], imageIds: ["image/a"], submission: { id: "submission/a" }, evidenceExemption: null } as unknown as ExecutionWork;
+const work = { dateMode: "schedule", referenceDates: null, id: "work/a", projectId: "project-a", version: 7, progress: 25, status: "in_progress", tracking: "tracked", allowedActions: ["report", "submit", "verify", "request_changes", "propose_schedule", "confirm_schedule", "hold", "resume", "exempt_evidence", "acknowledge", "setup"], imageIds: ["image/a"], submission: { id: "submission/a" }, evidenceExemption: null } as unknown as ExecutionWork;
 it("pins all execution commands to the observed version and exact submission/evidence identities", () => {
   for (const action of ["setup", "acknowledge", "verify"] as const) expect(buildExecutionCommand(work, makeDraft(work, action), "same-command")).toMatchObject({ action, expectedVersion: 7, idempotencyKey: "same-command" });
   expect(buildExecutionCommand(work, { ...makeDraft(work, "report"), progress: "29", note: "Fixed the measured frame" }, "same-command")).toEqual({ action: "report", expectedVersion: 7, idempotencyKey: "same-command", progress: 29, status: "in_progress", note: "Fixed the measured frame", imageIds: ["image/a"] });
@@ -34,4 +34,19 @@ it("validates prospective reporting policy shape and preserves version", () => {
   expect(buildPolicyCommand(policy, policy, "Earlier site start", "same-command")).toMatchObject({ expectedVersion: 4, effectiveDate: "2026-11-09", idempotencyKey: "same-command" });
   expect(() => buildPolicyCommand(policy, { ...policy, reminderTime: "25:00" }, "change", "same-command")).toThrow("HH:MM");
   expect(() => buildPolicyCommand(policy, { ...policy, version: 3 }, "change", "same-command")).toThrow("changed");
+});
+
+it.each([["", ""], ["2026-01-01", ""], ["", "2026-01-02"]])("sends independently optional reference dates %s %s", (startDate, finishDate) => {
+  const value: ExecutionWork = { ...work, dateMode: "reference", referenceDates: null };
+  const draft = { ...makeDraft(value, "acknowledge"), startDate, finishDate, checklist: { scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true } };
+  expect(buildExecutionCommand(value, draft, "reference-save")).toMatchObject({ action: "acknowledge", startDate: startDate || null, finishDate: finishDate || null, checklist: { version: 1 } });
+  expect(() => buildExecutionCommand(value, { ...draft, checklist: { ...draft.checklist, scopeReviewed: false } }, "reference-save")).toThrow("declarations");
+});
+it("clears reference dates without editing or requiring the formal schedule", () => {
+  const value: ExecutionWork = { ...work, dateMode: "reference", referenceDates: { startDate: "2026-01-01", finishDate: null, updatedAt: "2026-01-01T00:00:00Z", updatedById: "vendor-a" }, acknowledgementChecklist: { version: 1, scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true } };
+  const draft = makeDraft(value, "propose_schedule");
+  expect(draft.startDate).toBe("2026-01-01");
+  expect(buildExecutionCommand(value, { ...draft, startDate: "" }, "reference-clear")).toMatchObject({ startDate: null, finishDate: null });
+  expect(() => buildExecutionCommand(value, { ...draft, finishDate: "2025-12-31" }, "bad-pair")).toThrow("before");
+  expect(() => buildExecutionCommand({ ...value, dateMode: "unavailable" }, draft, "unavailable")).toThrow("unavailable");
 });

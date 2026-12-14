@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { CumulativeCompletionChart, StageDistributionChart, cumulativeCompletionDataset, dashboardReferenceInsights } from "./DashboardReferenceCharts";
-import { createDashboardDataChartOption } from "./DashboardDataChart";
+import { CumulativeCompletionChart, DashboardKeyInsights, StageDistributionChart, cumulativeCompletionDataset, dashboardReferenceInsights } from "./DashboardReferenceCharts";
+import { DashboardDataChart, createDashboardDataChartOption } from "./DashboardDataChart";
 import { periodActivityComparisonDataset } from "./dashboardChartData";
 import { superAdminDashboardOverviewFixture } from "./dashboardFixtures";
 import type { SuperAdminDashboardOverview } from "./superAdminDashboardApi";
@@ -17,6 +17,13 @@ const completeDays = () => {
 const theme = { series: ["green", "gray"], status: {}, text: "black", mutedText: "gray", grid: "gray", surface: "white" } as unknown as DashboardChartTheme;
 
 describe("reference dashboard analytics", () => {
+  it("identifies previous-only bars when current observations are unavailable", () => {
+    const dataset = periodActivityComparisonDataset(fixture(), true);
+    dataset.rows = dataset.rows.map(row => ({ ...row, values: [null, 3] }));
+    render(<DashboardDataChart dataset={dataset} presentation="overview" />);
+    expect(screen.getByText("Previous period only. Current period unavailable.")).toBeVisible();
+  });
+
   it("accumulates actual completion events without using current portfolio percentage", () => {
     const data = completeDays();
     data.projects.completed = 100;
@@ -49,6 +56,31 @@ describe("reference dashboard analytics", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Show values" }));
     expect(screen.getByRole("cell", { name: "60.0%" })).toBeVisible();
     expect(screen.getByRole("cell", { name: "30.0%" })).toBeVisible();
+  });
+  it("keeps tiny nonzero segments proportional and zero stages in the legend", () => {
+    const data = fixture();
+    Object.assign(data.projects, { total: 200, planning: 159, active: 40, onHold: 0, completed: 1 });
+    const { container } = render(<StageDistributionChart data={data} />);
+    const completed = container.querySelector('.dashboard-stage-segment[data-stage="completed"]');
+    expect(completed).toHaveStyle({ width: "0.5%" });
+    expect(completed).toBeEmptyDOMElement();
+    expect(screen.getByText("On hold (0)")).toBeVisible();
+  });
+  it("opens the matching detail with a focus origin and keeps unavailable insights static", async () => {
+    const data = fixture(), activate = vi.fn(), user = userEvent.setup();
+    data.comparison!.metrics.projects_created.currentStatus = "unavailable";
+    data.comparison!.metrics.estimates_approved.currentStatus = "available";
+    data.comparison!.metrics.estimates_approved.current = 14;
+    render(<DashboardKeyInsights data={data} showComparison onActivate={activate} />);
+    expect(screen.queryByRole("button", { name: /Projects created/ })).toBeNull();
+    const estimates = screen.getByRole("button", { name: /Estimates approved/ });
+    await user.tab();
+    expect(estimates).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(activate).toHaveBeenCalledWith({ tab: "estimation", moduleStatus: "client_approved" }, estimates.id);
+    const risk = screen.getByRole("button", { name: /Live overdue projects/ });
+    await user.click(risk);
+    expect(activate).toHaveBeenCalledWith({ tab: "risk", riskFactor: "schedule", sort: "deadline_asc" }, risk.id);
   });
   it("does not manufacture shares from inconsistent totals", () => {
     const data = fixture();

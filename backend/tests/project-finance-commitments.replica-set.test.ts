@@ -155,7 +155,7 @@ describe("finance approved vendor commitments", () => {
         budgetUsedPaise: 8_500, availableBudgetPaise: 7_500 } });
   });
 
-  it("exposes unresolved historical links and null combined portfolio totals without hiding known recorded costs", async () => {
+  it("exposes unresolved links and restricts dashboard totals to the same verified projects as Finance", async () => {
     await project("project-one", 9_000, true);
     await project("project-two", 20_000);
     await order("project-one");
@@ -168,8 +168,12 @@ describe("finance approved vendor commitments", () => {
       commitmentBudget: { status: "needs_reconciliation", reasonCodes: ["unlinked_procurement_expense"], approvedVendorNetPaise: 5_000,
         outstandingVendorCommitmentPaise: null, budgetUsedPaise: null, availableBudgetPaise: null, budgetStatus: null, utilizationBps: null } });
     expect(result.summary).toMatchObject({ recordedCostPaise: 2_000, commitmentBudget: { status: "needs_reconciliation",
-      approvedVendorNetPaise: 15_000, outstandingVendorCommitmentPaise: null, budgetUsedPaise: null, availableBudgetPaise: null,
+      approvedVendorNetPaise: 10_000, outstandingVendorCommitmentPaise: 10_000, budgetUsedPaise: 10_000, availableBudgetPaise: 6_000,
       unresolvedProjectCount: 1, overBudgetProjectCount: null } });
+    expect(await readProjectFinancePortfolioReport(NOW)).toMatchObject({
+      commitmentBudget: result.summary.commitmentBudget,
+      overruns: { verifiedProjectCount: 1, excludedProjectCount: 1, overBudgetCount: 0 }
+    });
     const filtered = await service.listProjects(actor, { limit: 20, offset: 0, budgetBasis: "including_commitments", budgetStatus: "within_budget" });
     expect(filtered.items.map(item => item.projectId)).toEqual(["project-two"]);
     expect(filtered.summary.commitmentBudget).toMatchObject({ status: "ready", budgetUsedPaise: 10_000, unresolvedProjectCount: 0 });
@@ -221,12 +225,12 @@ describe("finance approved vendor commitments", () => {
     expect(await FinanceLedgerEntryModel.countDocuments()).toBe(1);
   });
 
-  it("preserves the recorded-only organization dashboard contract, including its empty summary", async () => {
-    expect(await readProjectFinancePortfolioReport(NOW)).not.toHaveProperty("commitmentBudget");
+  it("keeps recorded costs separate from dashboard commitments, including its empty summary", async () => {
+    expect(await readProjectFinancePortfolioReport(NOW)).toMatchObject({ commitmentBudget: { budgetUsedPaise: 0 }, overruns: { verifiedProjectCount: 0, projects: [] } });
     await project("project-one");
     await order("project-one");
     const report = await readProjectFinancePortfolioReport(NOW);
-    expect(report).not.toHaveProperty("commitmentBudget");
+    expect(report.commitmentBudget).toMatchObject({ budgetUsedPaise: 5_000, availableBudgetPaise: 2_200 });
     expect(report).toMatchObject({ projectCount: 1, recordedCostPaise: 0, remainingBudgetPaise: 7_200 });
   });
 

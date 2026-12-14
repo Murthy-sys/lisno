@@ -61,8 +61,8 @@ function trend(data: SuperAdminDashboardOverview, id: string, title: string, fie
   const partialReason = reason(data, fields.map((field) => `trends.${field[2]}`)) ?? (rows.some((row) => row.values.some((value) => value === null)) ? "Some dated source values are unavailable." : undefined);
   const allUnavailable = fields.every((field) => isDashboardMetricUnavailable(data.dataQuality, `trends.${field[2]}`)) || (rows.length > 0 && rows.every((row) => row.values.every((value) => value === null)));
   return {
-    id, title, kind: "line", unit, column: unit === "paise" ? "Incurred date (UTC)" : "Date (UTC)",
-    subtitle: unit === "paise" ? "Daily recorded expenses by incurred date." : "Daily recorded events in the selected period.",
+    id, title, kind: "line", unit, column: unit === "paise" ? "Expense date (UTC)" : "Date (UTC)",
+    subtitle: unit === "paise" ? "Vendor payments by payment date and ledger expenses by incurred date." : "Daily recorded events in the selected period.",
     series: fields.map(([key, label]) => ({ id: key, label })), rows,
     footnote: `${chartUtcDate(data.period.startAt)} – ${chartUtcDate(data.period.endAt)} · UTC`,
     partialReason, unavailableReason: allUnavailable ? partialReason ?? "Selected-period history is unavailable." : undefined,
@@ -74,7 +74,7 @@ export function recordedExpenseDataset(data: SuperAdminDashboardOverview): Dashb
   return trend(data, "dashboard-recorded-cost-activity", "Recorded expenses over time", [["recorded-cost-activity", "Recorded expenses", "ledgerExpensesPostedPaise"]], "paise");
 }
 
-function calendarRows(data: SuperAdminDashboardOverview, source: DashboardChartDataset): DashboardChartRow[] {
+export function calendarRows(data: SuperAdminDashboardOverview, source: DashboardChartDataset): DashboardChartRow[] {
   const byDate = new Map(source.rows.map((row) => [row.id, row]));
   const start = new Date(`${data.period.startAt.slice(0, 10)}T00:00:00.000Z`);
   const end = new Date(`${data.period.endAt.slice(0, 10)}T00:00:00.000Z`);

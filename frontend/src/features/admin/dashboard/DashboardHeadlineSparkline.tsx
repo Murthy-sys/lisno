@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { DashboardHeadlineHistory, HeadlineHistoryPoint, HeadlineMetric } from "./superAdminDashboardApi";
 
 export function headlineValue(point: HeadlineHistoryPoint, metric: HeadlineMetric): number | null {
@@ -39,16 +40,40 @@ export function headlineChange(history: DashboardHeadlineHistory | undefined, me
   return `${change > 0 ? "+" : ""}${change.toLocaleString("en-IN", { maximumFractionDigits: 1 })}% vs previous period`;
 }
 
+// Horizontal Bézier handles keep each curve inside its two observed endpoints.
+function observationPath(segment: ReturnType<typeof headlineSegments>[number]) {
+  let path = `M${segment[0].x},${segment[0].y}`;
+  for (let i = 1; i < segment.length; i++) {
+    const from = segment[i - 1], to = segment[i];
+    const mid = (from.x + to.x) / 2;
+    path += ` C${mid},${from.y} ${mid},${to.y} ${to.x},${to.y}`;
+  }
+  return path;
+}
+
 export function DashboardHeadlineSparkline({ history, metric, label }: { history?: DashboardHeadlineHistory; metric: HeadlineMetric; label: string }) {
   const points = history?.definitionVersion === 2 ? history.current : [];
+  const fillId = useId();
   const segments = headlineSegments(points, metric);
   const unavailable = points.some((point) => point.source === "observation" || point.reason === "source_unavailable");
   const count = segments.reduce((sum, segment) => sum + segment.length, 0);
   return <span className="dashboard-headline-sparkline" data-metric={metric}>
     {count ? <svg viewBox="0 0 100 48" role="img" aria-label={`${label} history: ${count} daily observations${count === 1 ? "; history building" : ""}. Exact values in history below.`}>
-      {segments.map((segment, index) => <g key={index}>
-        {segment.length > 1 ? <><polygon points={`${segment[0].x},46 ${segment.map(({ x, y }) => `${x},${y}`).join(" ")} ${segment.at(-1)!.x},46`} fill="currentColor" opacity=".08" /><polyline points={segment.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth="2" /></> : <circle cx={segment[0].x} cy={segment[0].y} r="2.5" fill="currentColor" />}
-      </g>)}
+      <defs>
+        <linearGradient id={fillId} gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="46">
+          <stop stopColor="currentColor" stopOpacity=".42" />
+          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {segments.map((segment, index) => {
+        const first = segment[0], last = segment.at(-1)!;
+        if (segment.length === 1) return <circle key={index} cx={first.x} cy={first.y} r="2.5" fill="currentColor" />;
+        const path = observationPath(segment);
+        return <g key={index}>
+          <path d={`${path} L${last.x},46 H${first.x} Z`} fill={`url(#${fillId})`} />
+          <path d={path} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        </g>;
+      })}
     </svg> : <span className="dashboard-headline-sparkline__empty">{unavailable ? "History unavailable" : "History building"}</span>}
     {count === 1 ? <span className="dashboard-headline-sparkline__empty">History building</span> : null}
   </span>;

@@ -97,6 +97,31 @@ function renderList(url = "/finance") {
 beforeEach(() => { vi.mocked(getProjectBudgetPage).mockReset().mockResolvedValue(response()); });
 
 describe("Super Admin project budgets", () => {
+  it("displays the lifetime spending total even when the paid project is off-page", async () => {
+    const page = committedPage();
+    page.items = page.items.slice(0, 1);
+    vi.mocked(getProjectBudgetPage).mockResolvedValue(page);
+    renderList();
+    expect(await screen.findByText("Recorded expenses: ₹10.00")).toBeVisible();
+    expect(screen.getByText("Remaining usable budget: ₹33.00")).toBeInTheDocument();
+    expect(projectBudgetPageCsv(page, {})).toContain('"Recorded expenses including overheads","10.00"');
+  });
+
+  it("withholds unresolved actuals and balances in the portfolio, project row and CSV", async () => {
+    const page = committedPage();
+    page.items[1].vendorExpenses = { amountPaise: 0, unresolved: true };
+    page.summary.vendorExpensesUnresolved = true;
+    vi.mocked(getProjectBudgetPage).mockResolvedValue(page);
+    renderList();
+    expect(await screen.findByText("Recorded expenses: Unavailable")).toBeVisible();
+    const row = screen.getByRole("rowheader", { name: /Cedar Court/ }).closest("tr")!;
+    expect(row).toHaveTextContent("Recorded: Unavailable");
+    expect(row).toHaveTextContent("Vendor payments need reconciliation");
+    const csv = projectBudgetPageCsv(page, {});
+    expect(csv).toContain('"Recorded expenses including overheads","Unavailable"');
+    expect(csv).toContain('"Remaining usable budget","Unavailable"');
+  });
+
   it("sorts through the server and resets pagination while preserving filters", async () => {
     const user = userEvent.setup();
     renderList("/finance?clientId=client-one&offset=10&limit=25");
@@ -145,6 +170,22 @@ describe("Super Admin project budgets", () => {
     expect(csv).toContain('"Remaining usable budget","33.00"');
     expect(csv).toContain('"90.00","50.00","0.00","18.00","72.00","22.00","69.44"');
     expect(csv).toContain('"40.00","21.00","0.00","8.00","32.00","11.00","65.63"');
+  });
+
+  it("shows verified used and remaining subtotals across pages with explicit exclusions", async () => {
+    const page = committedPage();
+    page.items = page.items.slice(0, 1);
+    page.summary.vendorExpensesUnresolved = true;
+    page.summary.commitmentBudget = { status: "needs_reconciliation", reasonCodes: ["invalid_expense_linkage"],
+      approvedVendorNetPaise: 5_000, outstandingVendorCommitmentPaise: 5_000, budgetUsedPaise: 5_000,
+      availableBudgetPaise: 2_200, unresolvedProjectCount: 1, overBudgetProjectCount: null };
+    vi.mocked(getProjectBudgetPage).mockResolvedValue(page);
+    renderList();
+    expect(await screen.findByText(/1 project excluded pending reconciliation/)).toBeVisible();
+    expect(screen.getByText("Budget Used").closest("div")).toHaveTextContent("₹50");
+    expect(screen.getByText("Remaining usable budget (verified subtotal): ₹22.00")).toBeVisible();
+    expect(screen.getByText("Recorded expenses: Unavailable")).toBeVisible();
+    expect(projectBudgetPageCsv(page, {})).toContain('"Remaining usable budget (verified subtotal)","22.00"');
   });
 
   it("withholds unresolved portfolio totals instead of adding only the ready projects", async () => {

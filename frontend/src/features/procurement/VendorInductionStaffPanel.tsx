@@ -15,6 +15,8 @@ import { procurementError, procurementRequestKey } from "./procurementPresentati
 import { projectProcurementKeys } from "./projectProcurementApi";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
 import { publishVendorInduction, reopenVendorInduction, requestVendorInduction, reviewVendorInduction, saveVendorInductionDraft, vendorInductionKeys } from "./vendorInductionApi";
+import { vendorKpiKeys } from "./vendorKpiApi";
+import { invalidateVendorAccess } from "./vendorLoginAccessApi";
 import { VendorInductionQuestionEditor } from "./VendorInductionQuestionEditor";
 import { answerTypeLabels, validateVendorInductionQuestions } from "./vendorInductionQuestions";
 
@@ -60,6 +62,9 @@ export function VendorInductionStaffPanel({ vendorId, detail, refetch }: { vendo
     await Promise.all([
       client.invalidateQueries({ queryKey: knowledgeQueryKeys.masterLists("vendors") }),
       client.invalidateQueries({ queryKey: knowledgeQueryKeys.vendorDirectoryOverview() }),
+      client.invalidateQueries({ queryKey: knowledgeQueryKeys.vendorDetail(vendorId) }),
+      client.invalidateQueries({ queryKey: vendorKpiKeys.detail(actorId, vendorId) }),
+      invalidateVendorAccess(client),
       client.invalidateQueries({ queryKey: projectProcurementKeys.vendors }),
       client.invalidateQueries({ queryKey: ["procurement", "vendor-suggestions"] }),
       client.invalidateQueries({ queryKey: ["client", "pmc-awards"] }),

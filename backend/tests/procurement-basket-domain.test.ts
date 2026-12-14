@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { analyzePurchaseOrderModeSettings } from "../src/domain/project-purchase-order-mode.js";
 import { projectProcurementBaskets } from "../src/domain/procurement-basket-projection.js";
 import { averageProcurementBasketBidNetPaise, calculateProcurementBasketBid, compareProcurementBasketBids,
-  procurementBasketAwardPreviewSchema, procurementBasketPaymentSchedule, requiredProcurementBasketApprovalSlots,
+  procurementBasketAwardPreviewSchema, procurementBasketPaymentSchedule, legacyProcurementBasketApprovalSlots, selectedProcurementBasketApprovalSlots,
   withProcurementBasketMilestoneReviewers, type ProcurementBasketBoqLine } from "../src/domain/procurement-basket-tender.js";
 import type { ProjectPurchaseOrderPreparationDto, PurchaseOrderPreparationEstimateLine } from "../src/domain/project-purchase-order-preparation.js";
 
@@ -258,8 +258,8 @@ describe("procurement basket finance and identity domain", () => {
   });
 
   it("uses gross ₹50,000 boundary and reconciles the five milestones even for a one-paise order", () => {
-    expect(requiredProcurementBasketApprovalSlots(5_000_000)).toEqual(["procurement"]);
-    expect(requiredProcurementBasketApprovalSlots(5_000_001)).toEqual(["program_manager", "designer", "procurement", "finance_head"]);
+    expect(legacyProcurementBasketApprovalSlots(5_000_000)).toEqual(["procurement"]);
+    expect(legacyProcurementBasketApprovalSlots(5_000_001)).toEqual(["program_manager", "designer", "procurement", "finance_head"]);
     for (const gross of [1, 7, 5_000_000, 5_000_001]) for (const advance of [0, 2_000, 10_000]) {
       const schedule = procurementBasketPaymentSchedule(gross, advance);
       expect(schedule.map(row => row.id)).toEqual(["advance", "mobilisation", "progress_50", "progress_85", "final"]);
@@ -269,13 +269,16 @@ describe("procurement basket finance and identity domain", () => {
     }
   });
 
-  it("defaults small awards to Procurement on every row and leaves high-value chips open for draft editing", () => {
-    const small = withProcurementBasketMilestoneReviewers(4_400_000, procurementBasketPaymentSchedule(4_400_000, 2_000));
-    expect(small.map(row => row.reviewerSlots)).toEqual(Array.from({ length: 5 }, () => ["procurement"]));
-    const large = withProcurementBasketMilestoneReviewers(5_000_001, procurementBasketPaymentSchedule(5_000_001, 2_000));
-    expect(large.map(row => row.reviewerSlots)).toEqual([[], [], [], [], []]);
-    expect(() => withProcurementBasketMilestoneReviewers(4_400_000, small,
-      small.map(row => ({ id: row.id, reviewerSlots: [] })))).toThrow("require Procurement");
+  it.each([4_999_999, 5_000_000, 5_000_001])("defaults reviewers at gross %i and preserves explicit draft choices", gross => {
+    const schedule = procurementBasketPaymentSchedule(gross, 2_000);
+    expect(withProcurementBasketMilestoneReviewers(gross, schedule).map(row => row.reviewerSlots))
+      .toEqual(Array.from({ length: 5 }, () => gross <= 5_000_000 ? ["procurement"] : ["procurement", "finance_head"]));
+    for (const reviewerSlots of [[], ["program_manager"], ["designer"], ["finance_head"], ["procurement"], ["designer", "procurement"]] as const) {
+      const selection = schedule.map(row => ({ id: row.id, reviewerSlots: [...reviewerSlots] }));
+      expect(selectedProcurementBasketApprovalSlots(selection)).toEqual(["program_manager", "designer", "procurement", "finance_head"].filter(role => (reviewerSlots as readonly string[]).includes(role)));
+      expect(withProcurementBasketMilestoneReviewers(gross, schedule, selection).map(row => row.reviewerSlots))
+        .toEqual(selection.map(row => row.reviewerSlots));
+    }
   });
 
   it("rejects duplicate, missing, and unsupported payment-row approvers", () => {

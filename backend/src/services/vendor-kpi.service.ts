@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import mongoose, { type ClientSession } from "mongoose";
 import { z } from "zod";
 
@@ -13,10 +13,10 @@ import { VendorKpiRequestModel } from "../models/VendorKpiRequest.js";
 import { aiEstimatorKnowledgeVendorActorGuard } from "./ai-estimator-knowledge-actor.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
+import { requestVendorOnboarding, vendorOnboardingSummary } from "./vendor-onboarding.service.js";
 import type { VendorKpiMailer } from "./vendor-kpi-mailer.js";
 
 type Row = Record<string, any>;
-const TOKEN_LIFETIME_MS = 24 * 60 * 60 * 1_000;
 const RESEND_COOLDOWN_MS = 15 * 60 * 1_000;
 const PENDING_TIMEOUT_MS = 2 * 60 * 1_000;
 const emailSchema = z.string().trim().email().max(320);
@@ -109,7 +109,8 @@ async function detail(vendor: Row, now: Date, session?: ClientSession): Promise<
     subBasketNames: basketNames.subBasketNames,
     emailAvailable: !!emailOf(vendor) }, rubricVersion: VENDOR_KPI_RUBRIC_VERSION,
     selfAssessment, procurementAssessment, officialScoreBps: procurementAssessment?.averageScoreBps ?? null,
-    request: requestView, requestEligibility: eligibility };
+    request: requestView, requestEligibility: eligibility,
+    onboarding: await vendorOnboardingSummary(vendor, now, !!selfAssessment, !!procurementAssessment, session) };
 }
 
 export async function vendorKpiDirectorySummaries(vendors: readonly Row[], session?: ClientSession): Promise<Map<string, VendorKpiDirectorySummary>> {
@@ -174,61 +175,7 @@ export function createVendorKpiService({ audit, mailer, now = () => new Date() }
       });
     },
     async request(actor, vendorId, input) {
-      await aiEstimatorKnowledgeVendorActorGuard.requireReadActor(actor);
-      if (mailer.deliveryKind === "disabled") throw new ApiError(503, "VENDOR_KPI_MAIL_UNAVAILABLE", "Vendor KPI email delivery is unavailable.");
-      const prepared = await transaction(async session => {
-        await aiEstimatorKnowledgeVendorActorGuard.requireMutationActor(actor, session);
-        const vendor = await lockVendor(vendorId, session);
-        const vendorType = typeOf(vendor);
-        const recipientEmail = emailOf(vendor);
-        if (!vendorType || !recipientEmail) throw new ApiError(409, "VENDOR_KPI_PROFILE_REQUIRED", "Complete the vendor type and email before requesting the KPI.");
-        if (await currentAssessment(vendor, "vendor_self", session)) throw new ApiError(409, "VENDOR_KPI_SELF_SUBMITTED", "This vendor has already submitted the current KPI.");
-        const previous = await latestRequest(vendorId, session);
-        if (previous?.idempotencyKey === input.idempotencyKey) {
-          if (previous.requestedById !== actor.id || (previous.version - 1 || null) !== input.expectedRequestVersion) conflict("VENDOR_KPI_IDEMPOTENCY_CONFLICT");
-          if (previous.status === "pending" && now().getTime() - new Date(previous.requestedAt).getTime() >= PENDING_TIMEOUT_MS) {
-            const timestamp = now();
-            const failed = await VendorKpiRequestModel.updateOne({ _id: previous._id, status: "pending" }, { $set: { status: "failed" } }, { session });
-            if (failed.modifiedCount === 1) await audit.appendInMongoTransaction({ actorId: actor.id, action: "vendor_kpi.delivery_failed",
-              entityType: "vendor_kpi", entityId: vendorId, occurredAt: timestamp.toISOString(),
-              newValues: { requestId: String(previous._id), version: previous.version, status: "failed", reason: "delivery_unconfirmed" } }, session);
-          }
-          return { replay: true as const };
-        }
-        if ((previous?.version ?? null) !== input.expectedRequestVersion) conflict();
-        const timestamp = now();
-        if (previous?.status === "pending" && timestamp.getTime() - new Date(previous.requestedAt).getTime() < PENDING_TIMEOUT_MS)
-          throw new ApiError(409, "VENDOR_KPI_REQUEST_PENDING", "A vendor KPI request is already being sent.");
-        if (previous?.status === "sent" && new Date(previous.expiresAt) > timestamp && timestamp.getTime() - new Date(previous.requestedAt).getTime() < RESEND_COOLDOWN_MS)
-          throw new ApiError(429, "VENDOR_KPI_REQUEST_COOLDOWN", "Please wait before resending the vendor KPI request.");
-        if (previous && ["pending", "sent"].includes(previous.status)) await VendorKpiRequestModel.updateOne({ _id: previous._id, status: previous.status }, { $set: { status: "superseded" } }, { session });
-        const rawToken = randomBytes(32).toString("base64url");
-        const expiresAt = new Date(timestamp.getTime() + TOKEN_LIFETIME_MS);
-        const [created] = await VendorKpiRequestModel.create([{ _id: `vendor-kpi-request-${randomUUID()}`, vendorId, version: (previous?.version ?? 0) + 1,
-          tokenHash: sha256(rawToken), recipientEmailHash: sha256(recipientEmail), vendorType, rubricVersion: VENDOR_KPI_RUBRIC_VERSION,
-          rubricGeneration: generation(vendor), status: "pending", requestedAt: timestamp, expiresAt, sentAt: null, consumedAt: null,
-          requestedById: actor.id, idempotencyKey: input.idempotencyKey, submissionKey: null, submissionHash: null }], { session });
-        await audit.appendInMongoTransaction({ actorId: actor.id, action: "vendor_kpi.requested", entityType: "vendor_kpi", entityId: vendorId,
-          occurredAt: timestamp.toISOString(), newValues: { requestId: String(created!._id), version: (previous?.version ?? 0) + 1 } }, session);
-        return { replay: false as const, requestId: String(created!._id), rawToken, recipient: { name: String(vendor.name), email: recipientEmail }, expiresAt: expiresAt.toISOString() };
-      });
-      if (prepared.replay) return this.read(actor, vendorId);
-      let delivered = false;
-      try { await mailer.sendRequest({ recipient: prepared.recipient, rawToken: prepared.rawToken, expiresAt: prepared.expiresAt }); delivered = true; }
-      catch { /* Persist a failed, unusable generation without leaking transport details. */ }
-      await transaction(async session => {
-        const vendor = await readVendor(vendorId, session);
-        const row = await VendorKpiRequestModel.findById(prepared.requestId).session(session).lean().exec() as Row | null;
-        if (!row || row.status !== "pending") return;
-        const current = await latestRequest(vendorId, session);
-        const safe = delivered && current?._id === row._id && vendor.status !== "archived" && row.vendorType === typeOf(vendor) &&
-          row.rubricGeneration === generation(vendor) && row.recipientEmailHash === sha256(emailOf(vendor) ?? "") && !await currentAssessment(vendor, "vendor_self", session);
-        const status = safe ? "sent" : "failed";
-        const timestamp = now();
-        await VendorKpiRequestModel.updateOne({ _id: row._id, status: "pending" }, { $set: { status, sentAt: safe ? timestamp : null } }, { session });
-        await audit.appendInMongoTransaction({ actorId: actor.id, action: safe ? "vendor_kpi.delivery_sent" : "vendor_kpi.delivery_failed",
-          entityType: "vendor_kpi", entityId: vendorId, occurredAt: timestamp.toISOString(), newValues: { requestId: row._id, version: row.version, status } }, session);
-      });
+      await requestVendorOnboarding({ audit, mailer, now }, actor, vendorId, input);
       return this.read(actor, vendorId);
     },
     async inspect(token) {

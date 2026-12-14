@@ -33,6 +33,27 @@ describe("project activity calendar", () => {
     expect(within(row).getByRole("cell")).toHaveTextContent("0");
   });
 
+  it("aligns UTC dates to Mondays and keeps week navigation on the same weekday", async () => {
+    const data = fixture();
+    data.period = { days: 30, startAt: "2026-08-29T00:00:00.000Z", endAt: "2026-09-27T12:00:00.000Z" };
+    data.trends.push({ ...data.trends[0], date: "2026-09-08", projectsCreated: 1 });
+    const user = userEvent.setup();
+    const { container } = render(<DashboardActivityHeatmap data={data} />);
+    const calendar = container.querySelector(".dashboard-heatmap-days")!;
+    expect(calendar.children).toHaveLength(35);
+    expect(calendar.children[5]).toHaveAccessibleName("29 Aug 2026: 0 projects created");
+    const first = screen.getByRole("button", { name: "1 Sept 2026: 6 projects created" });
+    expect(first).toHaveAttribute("data-level", "4");
+    await user.click(first);
+    await user.keyboard("{ArrowRight}");
+    const next = screen.getByRole("button", { name: "8 Sept 2026: 1 project created" });
+    expect(next).toHaveFocus();
+    expect(next).toHaveAttribute("data-level", "1");
+    expect(screen.getByRole("status")).toHaveTextContent("1 project created");
+    await user.keyboard("{ArrowLeft}");
+    expect(first).toHaveFocus();
+  });
+
   it("omits an unavailable daily source without a diagnostic placeholder", () => {
     const data = fixture();
     data.dataQuality.unavailableMetricKeys = ["trends.projectsCreated"];

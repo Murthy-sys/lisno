@@ -1,3 +1,5 @@
+import { readExecutionDateMode } from "./execution-date-mode.js";
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { projectExecutionDeadline, reportDto, reportActions, reportReviewDto } from "./execution-report-reviews.js";
 import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
 import { notifyExecutionReport } from "./execution-report-notifications.js";
@@ -89,9 +91,11 @@ export async function invalidateExecutionVerificationForClientChanges(assignment
     await VendorExecutionStateModel.create([{ ...state, version: 1, executionRound: 1 }], { session });
     state.version = 1; state.executionRound = 0;
   }
+  const sourceAssignment = await VendorWorkAssignmentModel.findById(assignmentId).session(session).lean();
+  const referenceMode = !!sourceAssignment && await readExecutionDateMode(sourceAssignment.projectId, sourceAssignment.orderId, sourceAssignment.sourceLineItemKey, session) === "reference";
   const version = state.version + 1; const executionRound = state.executionRound + 1;
   await VendorExecutionStateModel.updateOne({ _id: assignmentId, version: state.version }, { $set: { status: "changes_requested", version, executionRound, submissionId: null, verificationId: null, evidenceExemption: null, latestReportAt: null, roundStartedAt: at, latestNote: reason, updatedAt: at,
-    reportingStartsOn: state.schedule ? [state.schedule.startDate, nextExecutionDate(executionLocalDate(at, policy.timezone))].sort().at(-1) : null } }, { session });
+    reportingStartsOn: state.schedule ? [state.schedule.startDate, nextExecutionDate(executionLocalDate(at, policy.timezone))].sort().at(-1) : referenceMode && state.acknowledgedAt ? nextExecutionDate(executionLocalDate(at, policy.timezone)) : null } }, { session });
   await VendorExecutionEventModel.create([{ _id: `execution-event-${randomUUID()}`, assignmentId, projectId: state.projectId, vendorId: state.vendorId, actorId, action: "client_changes_requested", occurredAt: at,
     localDate: executionLocalDate(at, policy.timezone), timezone: policy.timezone, executionRound, version, idempotencyKey: `client-rework:${version}`, requestDigest: executionDigest({ reason, version }), reason, note: reason, progress: state.progress, status: "changes_requested" }], { session });
   await appendExecutionChange({ assignmentId, projectId: state.projectId, vendorId: state.vendorId, version, kind: "client_changes_requested", occurredAt: at }, session);
@@ -103,7 +107,7 @@ export async function initializeIssuedExecution(approval: { orderId: string; pro
   await enrollIssuedExecutionDeadlines(approval.projectId, approval.lines, at, session);
   const member = await UserModel.exists({ role: "vendor", vendorId: approval.vendorId, active: true }).session(session);
   const vendor = member ? await AiEstimatorKnowledgeVendorModel.findById(approval.vendorId).session(session).lean() : null;
-  const accessAvailableAt = vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active" ? at : null;
+  const accessAvailableAt = vendor && hasVendorIssuedWorkAccess(await vendorActivation(vendor, session)) ? at : null;
   for (const line of approval.lines) {
     const id = vendorWorkAssignmentId(approval.orderId, approval.revision, line.id);
     const assignment = await VendorWorkAssignmentModel.findOne({ _id: id, projectId: approval.projectId, vendorId: approval.vendorId, orderId: approval.orderId, orderRevision: approval.revision }).session(session).lean() as Row | null;
@@ -234,11 +238,15 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       const initializing = !state;
       if (!state) state = newState(assignment, at, null);
       const eventId = `execution-event-${randomUUID()}`;
+      const referenceMode = current.dateMode === "reference";
+      const referenceAction = referenceMode && ["acknowledge", "propose_schedule"].includes(fields.action);
       const next: Row = { ...state, updatedAt: at, version: initializing ? 1 : state.version + 1 };
-      if (["acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision"].includes(fields.action)) {
+      if (referenceMode && state.acknowledgedAt && state.status === "awaiting_schedule") next.status = "not_started";
+      if (!referenceAction && ["acknowledge", "propose_schedule", "confirm_schedule", "request_schedule_revision"].includes(fields.action)) {
         if (!current.scheduleConstraints || fields.constraintsVersion !== current.scheduleConstraints.version) conflict("Execution timing or issued scope changed. Refresh before submitting dates.");
         if (["acknowledge", "propose_schedule", "confirm_schedule"].includes(fields.action)) {
-          const problem = scheduleBoundsError(current.scheduleConstraints, fields.startDate!, fields.finishDate!);
+          if (typeof fields.startDate !== "string" || typeof fields.finishDate !== "string") invalid("Choose a start date and a completion date.");
+          const problem = scheduleBoundsError(current.scheduleConstraints, fields.startDate, fields.finishDate);
           if (problem) throw new ApiError(409, "EXECUTION_SCHEDULE_OUTSIDE_TIMELINE", problem);
         }
         if (["confirm_schedule", "request_schedule_revision"].includes(fields.action) &&
@@ -259,6 +267,23 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
         case "setup":
           await recoverExecutionTiming(assignment.projectId, actor.id, at, session); break;
         case "acknowledge": case "propose_schedule": {
+          if (referenceAction) {
+            const startDate = fields.startDate === undefined ? state.referenceDates?.startDate ?? null : fields.startDate;
+            const finishDate = fields.finishDate === undefined ? state.referenceDates?.finishDate ?? null : fields.finishDate;
+            if (startDate && finishDate && finishDate < startDate) invalid("Finish date cannot precede start date.");
+            next.referenceDates = { startDate, finishDate, updatedAt: at, updatedById: actor.id };
+            if (!state.acknowledgementChecklist) {
+              if (!fields.checklist) invalid("Complete all acknowledgement checklist declarations.");
+              next.acknowledgementChecklist = { ...fields.checklist, actorId: actor.id, acknowledgedAt: at.toISOString(),
+                orderId: assignment.orderId, orderRevision: assignment.orderRevision, sourceLineItemKey: assignment.sourceLineItemKey,
+                constraintsVersion: current.scheduleConstraints!.version };
+            }
+            if (fields.action === "acknowledge") {
+              next.acknowledgedAt = at; next.accessAvailableAt = state.accessAvailableAt ?? at; next.status = "not_started";
+              next.reportingStartsOn = state.reportingStartsOn ?? nextExecutionDate(localDate);
+            }
+            break;
+          }
           if ((state.schedule || state.proposedSchedule) && !fields.reason) invalid("A replacement proposal or schedule change needs a reason.");
           if (!state.acknowledgementChecklist) {
             if (!fields.checklist) invalid("Complete all acknowledgement checklist declarations.");
@@ -301,7 +326,7 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
           break;
         }
         case "report":
-          if (fields.updateType === "started" && (state.status !== "not_started" || state.progress !== 0)) invalid("Started working is available only before work has begun.");
+          if (fields.updateType === "started" && (next.status !== "not_started" || state.progress !== 0)) invalid("Started working is available only before work has begun.");
           if (fields.updateType === "hold" && fields.progress !== state.progress) invalid("An on-hold update must preserve the current progress.");
           if ((fields.progress! < state.progress || !fields.updateType && fields.progress === state.progress) && !fields.reason) invalid("No progress or a downward correction needs a reason.");
           if (fields.status === "not_started" && fields.progress !== 0) invalid("Not started work must have zero percent progress.");
@@ -324,13 +349,13 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
           const review = await VendorExecutionReviewModel.findOneAndUpdate({ _id: fields.submissionId, assignmentId, executionRound: state.executionRound, decision: null }, { $set: { decision: { outcome: fields.action === "verify" ? "verified" : "changes_requested", actorId: actor.id, decidedAt: at, reason: fields.reason ?? null, idempotencyKey: fields.idempotencyKey } } }, { session, returnDocument: "after", runValidators: true }).lean();
           if (!review) conflict();
           if (fields.action === "verify") { next.status = "site_verified"; next.verificationId = fields.submissionId; }
-          else { next.status = "changes_requested"; next.executionRound = state.executionRound + 1; next.roundStartedAt = at; next.submissionId = null; next.verificationId = null; next.evidenceExemption = null; next.latestReportAt = null; next.latestNote = fields.reason; next.reportingStartsOn = [state.schedule.startDate, nextExecutionDate(localDate)].sort().at(-1); }
+          else { next.status = "changes_requested"; next.executionRound = state.executionRound + 1; next.roundStartedAt = at; next.submissionId = null; next.verificationId = null; next.evidenceExemption = null; next.latestReportAt = null; next.latestNote = fields.reason; next.reportingStartsOn = state.schedule ? [state.schedule.startDate, nextExecutionDate(localDate)].sort().at(-1) : referenceMode ? nextExecutionDate(localDate) : null; }
           break;
         }
         case "hold":
           if (fields.reviewDate! <= localDate) invalid("A hold needs a future review date.");
           next.hold = { reason: fields.reason, startedAt: at, reviewDate: fields.reviewDate, grantedById: actor.id }; break;
-        case "resume": next.hold = null; next.reportingStartsOn = state.schedule ? [state.schedule.startDate, nextExecutionDate(localDate)].sort().at(-1) : null; break;
+        case "resume": next.hold = null; next.reportingStartsOn = state.schedule ? [state.schedule.startDate, nextExecutionDate(localDate)].sort().at(-1) : referenceMode && state.acknowledgedAt ? nextExecutionDate(localDate) : null; break;
       }
       if (initializing) await VendorExecutionStateModel.create([next], { session });
       else {
@@ -340,13 +365,14 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       await VendorExecutionEventModel.create([{ _id: eventId, reportId: fields.reportId ?? null, reportRevision: fields.expectedReportRevision === undefined ? null : fields.expectedReportRevision + 1, assignmentId, projectId: assignment.projectId, vendorId: assignment.vendorId, actorId: actor.id, action: fields.action, occurredAt: at,
         localDate, timezone: policy.timezone, executionRound: next.executionRound, version: next.version, idempotencyKey: fields.idempotencyKey, requestDigest, note: fields.note ?? "", reason: fields.reason ?? null,
         ...(fields.updateType ? { updateType: fields.updateType } : {}),
+        dateMode: current.dateMode, ...(referenceAction ? { referenceDates: next.referenceDates } : {}),
         acknowledgementChecklist: ["acknowledge", "propose_schedule"].includes(fields.action) ? next.acknowledgementChecklist : null,
         proposalRevision: next.proposedSchedule?.revision ?? fields.proposalRevision ?? null, constraintsVersion: fields.constraintsVersion ?? null,
         nextAction: fields.nextAction ?? null, progress: next.progress, status: fields.action === "report" ? fields.status : next.status, imageIds, startDate: fields.startDate ?? null, finishDate: fields.finishDate ?? null, reviewDate: fields.reviewDate ?? null, submissionId: fields.updateType === "completed" ? next.submissionId : fields.submissionId ?? next.submissionId }], { session });
       await input.audit.appendInMongoTransaction({ actorId: actor.id, action: ["verify", "request_changes"].includes(fields.action) ? "vendor_execution_decided" : "vendor_execution_updated", entityType: "vendor_work", entityId: assignmentId,
         occurredAt: at.toISOString(), newValues: { projectId: assignment.projectId, action: fields.action, ...(fields.reportId ? { reportId: fields.reportId, reportRevision: fields.expectedReportRevision! + 1 } : {}), ...(fields.updateType ? { updateType: fields.updateType } : {}), executionRound: next.executionRound, version: next.version, status: next.status }, reason: fields.reason ?? null }, session);
       await notifyExecutionReport(assignment, fields.action, fields.action === "report" ? eventId : fields.reportId, fields.updateType === "completed", next.version, at, policy.timezone, session);
-      await notifyExecutionSchedule(assignment, fields.action, next.version, at, current.scheduleConstraints?.timezone ?? policy.timezone, session);
+      if (!referenceAction) await notifyExecutionSchedule(assignment, fields.action, next.version, at, current.scheduleConstraints?.timezone ?? policy.timezone, session);
       await change({ projectId: assignment.projectId, vendorId: assignment.vendorId, assignmentId, version: next.version, kind: fields.action, occurredAt: at }, session);
       return dto(actor, await VendorWorkAssignmentModel.findById(assignmentId).session(session).lean() as Row, session);
   }
@@ -409,6 +435,8 @@ export function createVendorExecutionService(input: { audit: AuditService; now?:
       const { limit, offset } = parsed.data;
       const rows = await VendorExecutionEventModel.find({ assignmentId }).sort({ occurredAt: -1, version: -1, _id: -1 }).skip(offset).limit(limit).session(session).lean() as Row[];
       return { items: rows.map(row => ({ id: String(row._id), assignmentId, action: row.action, actorId: row.actorId, occurredAt: iso(row.occurredAt)!, executionRound: row.executionRound, localDate: row.localDate,
+        ...(row.dateMode ? { dateMode: row.dateMode } : {}),
+        ...(row.referenceDates ? { referenceDates: { ...row.referenceDates, updatedAt: iso(row.referenceDates.updatedAt)! } } : {}),
         acknowledgementChecklist: row.acknowledgementChecklist ?? null, proposalRevision: row.proposalRevision ?? null, constraintsVersion: row.constraintsVersion ?? null,
         ...(row.updateType ? { updateType: row.updateType } : {}), note: row.note, reason: row.reason ?? null, nextAction: row.nextAction ?? null, startDate: row.startDate ?? null, finishDate: row.finishDate ?? null, reviewDate: row.reviewDate ?? null, progress: row.progress ?? null, status: row.status ?? null })), total: await VendorExecutionEventModel.countDocuments({ assignmentId }).session(session), limit, offset };
     }); },

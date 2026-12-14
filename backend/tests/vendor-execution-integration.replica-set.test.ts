@@ -1,3 +1,5 @@
+// Isolated schedule state-machine regressions. Real issued routing is covered in vendor-reference-dates.replica-set.test.ts.
+vi.mock("../src/services/execution-date-mode.js", () => ({ readExecutionDateMode: vi.fn(async () => "schedule") }));
 import { acknowledgementChecklist, fixtureExecutionTiming } from "./fixtures/execution-timing.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import mongoose from "mongoose";
@@ -38,7 +40,7 @@ import { createVendorWorkService, onPurchaseOrderApproved } from "../src/service
 import type { FileStorage } from "../src/storage/storage.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 const now = new Date("2026-10-08T06:00:00Z");
 const actor = (id: string, role: PublicUser["role"], vendorId?: string): PublicUser => ({ id, name: id, email: `${id}@example.test`, role, ...(vendorId ? { vendorId } : {}) });
 const vendor = actor("vendor", "vendor", "vendor-a");

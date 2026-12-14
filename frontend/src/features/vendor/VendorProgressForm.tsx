@@ -38,7 +38,7 @@ export function VendorProgressForm({ work, disabled, formRef, photos, onSaved, o
   const fileInput = useRef<HTMLInputElement>(null);
   const current = draft ?? initialDraft(work);
   const stale = current.version !== work.version;
-  const canReport = work.allowedActions.includes("report") && Boolean(work.schedule);
+  const canReport = work.allowedActions.includes("report") && (work.dateMode === "reference" || Boolean(work.schedule));
   const canStart = work.status === "not_started" && work.progress === 0;
   const needsPhotos = current.updateType === "progress" || current.updateType === "completed";
   const canUpload = hasFrontendPermission(auth.authorization, "procurement.vendor_work.media.upload");

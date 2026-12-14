@@ -25,6 +25,7 @@ const budgetStatusLabels = {
 /** All amounts come from the reconciled backend projection; ledger pages never supply totals. */
 export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket }) {
   const titleId = useId();
+  const recorded = bucket.vendorExpenses?.unresolved ? null : bucket.recordedCostPaise;
   const commitment = readProjectCommitmentBudget(bucket);
   const budget = commitment.ready ? commitment.budget : null;
   const used = budget?.budgetUsedPaise ?? null;
@@ -39,7 +40,8 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
     { label: "Reserved margin (20%)", hint: "Reserved, not usable", amount: bucket.targetProfitPaise, ratio: share(bucket.targetProfitPaise, bucket.approvedSubtotalPaise), denominator: "of total budget", tone: "reserve" },
     { label: "Usable budget", hint: "After the reserved margin", amount: bucket.costBudgetPaise, ratio: share(bucket.costBudgetPaise, bucket.approvedSubtotalPaise), denominator: "of total budget", tone: "usable" },
     { label: "Budget used", hint: "Recorded costs + outstanding commitments", amount: used, ratio: utilization, denominator: "of usable budget", tone: "spending" },
-    { label: "Recorded expenses", hint: "Includes recorded overheads", amount: bucket.recordedCostPaise, ratio: share(bucket.recordedCostPaise, bucket.costBudgetPaise), denominator: "of usable budget", tone: "spending" },
+    { label: "Recorded expenses", hint: "Includes recorded overheads", amount: recorded, ratio: share(recorded, bucket.costBudgetPaise), denominator: "of usable budget", tone: "spending" },
+    ...(bucket.vendorExpenses && recorded !== null ? [{ label: "Balance after recorded expenses", hint: "Before outstanding commitments", amount: bucket.remainingBudgetPaise, ratio: null, denominator: "", tone: "remaining" }] : []),
     { label: "Outstanding vendor commitments", hint: "Approved vendor costs not yet recorded", amount: budget?.outstandingVendorCommitmentPaise ?? null, ratio: null, denominator: "", tone: "spending" },
     ...(!commitment.ready && commitment.budget?.approvedVendorNetPaise != null ? [{ label: "Approved vendor commitments", hint: "Before matching recorded expenses", amount: commitment.budget.approvedVendorNetPaise, ratio: null, denominator: "", tone: "spending" }] : []),
     { label: "Overheads", hint: "Included in recorded expenses and budget usage", amount: bucket.overheadPaise, ratio: overheadShare, denominator: "of total budget", tone: "overhead" },
@@ -55,6 +57,9 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
     <div className="project-budget-overview__panels">
     <section className="project-budget-overview__visual" aria-labelledby={titleId}>
       <h3 id={titleId}>Budget Allocation</h3>
+      {budget?.clientDirectAssignmentNetPaise && Number.isSafeInteger(budget.clientDirectAssignmentNetPaise) && budget.clientDirectAssignmentNetPaise > 0
+        ? <p>Budget used excludes {formatPaise(budget.clientDirectAssignmentNetPaise)} of assigned PMC work payable directly by the client.</p>
+        : null}
       {commitment.message ? <p role="status">{commitment.message}</p> : null}
       <BudgetAllocationStage metrics={budgetLiquidMetrics(bucket)} />
       {overrun ? <p className="project-budget-overview__overrun"><strong>{formatPaise(Math.abs(available!))} over usable budget.</strong> Recorded costs and outstanding commitments exceed the budget after the reserved margin.</p> : null}
@@ -84,10 +89,11 @@ export function ProjectBudgetOverview({ bucket }: { bucket: ProjectFinanceBucket
 }
 
 export function ProjectBudgetCostBreakdown({ bucket }: { bucket: ProjectFinanceBucket }) {
+  const recorded = bucket.vendorExpenses?.unresolved ? null : bucket.recordedCostPaise;
   const commitment = readProjectCommitmentBudget(bucket);
   const budget = commitment.ready ? commitment.budget : null;
   const rows = [
-    { label: "Procurement", value: bucket.procurementCostPaise },
+    { label: "Procurement", value: recorded === null ? null : bucket.procurementCostPaise },
     { label: "Employee payments", value: bucket.employeePaymentPaise },
     { label: "Other project expenses", value: bucket.otherExpensePaise },
     { label: "Overheads", value: bucket.overheadPaise }
@@ -96,8 +102,11 @@ export function ProjectBudgetCostBreakdown({ bucket }: { bucket: ProjectFinanceB
     <h3>Cost Breakdown</h3>
     <p>Recorded costs and outstanding approved vendor commitments. Overheads are included in recorded expenses.</p>
     {commitment.message ? <p role="status">{commitment.message}</p> : null}
-    <dl>{rows.map((row) => <div key={row.label}><dt>{row.label}</dt><dd><strong>{formatPaise(row.value)}</strong><small>{share(row.value, bucket.recordedCostPaise) ? `${share(row.value, bucket.recordedCostPaise)} of recorded expenses` : "No recorded spending"}</small></dd></div>)}
-      <div><dt>Recorded expenses</dt><dd><strong>{formatPaise(bucket.recordedCostPaise)}</strong></dd></div>
+    <dl>{rows.map((row) => <div key={row.label}><dt>{row.label}</dt><dd>
+      <strong>{row.value === null ? "Unavailable" : formatPaise(row.value)}</strong>
+      {recorded !== null ? <small>{recorded > 0 ? `${share(row.value, recorded)} of recorded expenses` : "No recorded spending"}</small> : null}
+    </dd></div>)}
+      <div><dt>Recorded expenses</dt><dd><strong>{recorded === null ? "Unavailable" : formatPaise(recorded)}</strong></dd></div>
       <div><dt>Outstanding vendor commitments</dt><dd><strong>{budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : formatPaise(budget.outstandingVendorCommitmentPaise)}</strong></dd></div>
       {!commitment.ready && commitment.budget?.approvedVendorNetPaise != null ? <div><dt>Approved vendor commitments</dt><dd><strong>{formatPaise(commitment.budget.approvedVendorNetPaise)}</strong></dd></div> : null}
       <div className="project-budget-costs__total"><dt>Budget used</dt><dd><strong>{budget?.budgetUsedPaise == null ? "Unavailable" : formatPaise(budget.budgetUsedPaise)}</strong></dd></div>

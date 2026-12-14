@@ -147,3 +147,17 @@ describe("vendor progress form", () => {
   });
 
 });
+
+it("starts reference-mode work without a schedule while keeping PMC and permissions gated", async () => {
+  const command = vi.spyOn(executionApi, "vendorCommand").mockResolvedValue(executionFixture);
+  const value: ExecutionWork = { ...executionFixture, dateMode: "reference", schedule: null, referenceDates: null, status: "not_started", progress: 0 };
+  const queryClient = new QueryClient();
+  const view = render(form(value), { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> });
+  await userEvent.type(screen.getByLabelText(/Work performed/), "Prepared the ceiling surface");
+  await userEvent.click(screen.getByRole("button", { name: "Start work" }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith(value.id, expect.objectContaining({ action: "report", updateType: "started" })));
+  view.rerender(form({ ...value, dateMode: "schedule" }));
+  expect(screen.getByRole("button", { name: "Start work" })).toBeDisabled();
+  view.rerender(form({ ...value, allowedActions: [] }));
+  expect(screen.getByRole("button", { name: "Start work" })).toBeDisabled();
+});

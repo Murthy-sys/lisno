@@ -52,7 +52,22 @@ export const VENDOR_KPI_SCHEMAS: Readonly<Record<string, Shape>> = {
     subBasketNames: { type: "array", items: { type: "string" } },
     emailAvailable: { type: "boolean" }
   }),
+  VendorOnboardingRequestView: object({
+    version: { type: "integer", minimum: 1 },
+    status: { type: "string", enum: ["pending", "sent", "failed", "expired", "superseded"] },
+    requestedAt: dateTime, sentAt: { ...dateTime, nullable: true }, expiresAt: dateTime,
+    canResendAt: { ...dateTime, nullable: true }
+  }),
+  VendorOnboardingSummary: object({
+    request: { allOf: [ref("VendorOnboardingRequestView")], nullable: true },
+    requestEligibility: { type: "string", enum: ["ready", "pending", "cooldown", "missing_profile", "archived", "awaiting_procurement", "complete"] },
+    kpiStatus: { type: "string", enum: ["required", "submitted"] },
+    inductionStatus: { type: "string", enum: ["required", "awaiting_review", "approved", "changes_requested", "rejected", "reopened"] },
+    expectedInductionRequestVersion: { type: "integer", minimum: 1, nullable: true },
+    expectedOnboardingRequestVersion: { type: "integer", minimum: 1, nullable: true }
+  }),
   VendorKpiStaffDetail: object({
+    onboarding: ref("VendorOnboardingSummary"),
     vendor: ref("VendorKpiStaffVendor"), rubricVersion: { type: "integer", minimum: 1 },
     selfAssessment: { allOf: [ref("VendorKpiAssessment")], nullable: true },
     procurementAssessment: { allOf: [ref("VendorKpiAssessment")], nullable: true },
@@ -66,8 +81,10 @@ export const VENDOR_KPI_SCHEMAS: Readonly<Record<string, Shape>> = {
     idempotencyKey, scores, comment
   }, ["rubricVersion", "expectedRevision", "idempotencyKey", "scores"]),
   VendorKpiRequestInput: object({
-    idempotencyKey, expectedRequestVersion: { type: "integer", minimum: 1, nullable: true }
-  }),
+    idempotencyKey, expectedRequestVersion: { type: "integer", minimum: 1, nullable: true },
+    expectedInductionRequestVersion: { type: "integer", minimum: 1, nullable: true },
+    expectedOnboardingRequestVersion: { type: "integer", minimum: 1, nullable: true }
+  }, ["idempotencyKey", "expectedRequestVersion"]),
   VendorKpiPublicVendor: object({
     name: { type: "string" }, vendorType,
     workProfile: { type: "string" },

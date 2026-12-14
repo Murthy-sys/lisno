@@ -13,7 +13,7 @@ import { z } from "zod";
 import { calculatePurchaseOrderLine, calculatePurchaseOrderTotals, type ApprovedPurchaseOrderLine } from "../domain/project-purchase-order.js";
 import { procurementItemIdentity, plannedOrderQuantityMatchesUom } from "../domain/project-procurement.js";
 import { MAX_FINANCE_AMOUNT_PAISE } from "../domain/project-finance.js";
-import { requiredProcurementBasketApprovalSlots, PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE,
+import { legacyProcurementBasketApprovalSlots, selectedProcurementBasketApprovalSlots, procurementBasketMilestoneReviewersSchema, PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE,
   type ProcurementBasketBoqLine } from "../domain/procurement-basket-tender.js";
 import { procurementBasketLineBoqReady } from "../domain/procurement-basket-projection.js";
 import { ApiError } from "../middleware/errors.js";
@@ -134,7 +134,13 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
           gross !== proposal.totals?.totalPaise || bid.totals.netPaise !== proposal.totals?.netPaise)
           conflict("The selected quote totals are inconsistent.");
         const clientApproval = proposal.approvalRoute === "client";
-        const required = clientApproval ? ["client"] : requiredProcurementBasketApprovalSlots(gross);
+        const savedSelections = (proposal.milestones as Row[]).every(row => !Object.prototype.hasOwnProperty.call(row, "reviewerSlots"))
+          ? null : procurementBasketMilestoneReviewersSchema.safeParse((proposal.milestones as Row[])
+            .map(row => ({ id: row.id, reviewerSlots: row.reviewerSlots })));
+        if (!clientApproval && savedSelections && (!savedSelections.success || savedSelections.data.some(row => !row.reviewerSlots.length)))
+          conflict("The saved payment reviewers are incomplete. Revise the award.");
+        const required = clientApproval ? ["client"] : savedSelections?.success
+          ? selectedProcurementBasketApprovalSlots(savedSelections.data) : legacyProcurementBasketApprovalSlots(gross);
         const proposalSlots = new Set((proposal.requiredSlots as string[]) ?? []);
         if (clientApproval && (proposalSlots.size !== 1 || !proposalSlots.has("client"))) conflict("The Client approval route is invalid.");
         if (required.some(slot => !proposalSlots.has(slot))) conflict("The award approval route is incomplete.");
@@ -155,7 +161,9 @@ export function createProjectPurchaseOrderBasketIssueService(input: { audit: Aud
         for (const decision of relevantApprovals) {
           const expectedRole = decision.slot === "budget_override" ? "super_admin"
             : decision.slot === "program_manager" ? "site_manager" : decision.slot;
-          if (approverById.get(String(decision.actorId))?.role !== expectedRole ||
+          const actualRole = approverById.get(String(decision.actorId))?.role;
+          const eligibleRole = actualRole === expectedRole || decision.slot === "finance_head" && actualRole === "super_admin";
+          if (!eligibleRole ||
             (decision.slot === "program_manager" && decision.actorId !== proposal.programManagerId) ||
             (decision.slot === "designer" && decision.actorId !== proposal.designerId) ||
             (decision.slot === "client" && decision.actorId !== proposal.clientId))

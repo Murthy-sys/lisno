@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import type { ExecutionPolicy } from "../contracts/vendor-execution.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
@@ -108,7 +109,7 @@ async function activeVendorActor(actor: PublicUser, session: ClientSession): Pro
   const user = await storedActor(actor, session);
   if (user.role !== "vendor" || typeof user.vendorId !== "string") forbidden();
   const vendor = await AiEstimatorKnowledgeVendorModel.findById(user.vendorId).session(session).lean() as Row | null;
-  if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(403, "VENDOR_WORK_ACCESS_BLOCKED", "Vendor access is unavailable while the vendor is not active.");
+  if (!vendor || !hasVendorIssuedWorkAccess(await vendorActivation(vendor, session))) throw new ApiError(403, "VENDOR_WORK_ACCESS_BLOCKED", "Vendor access is unavailable while the vendor is not active.");
   return user.vendorId;
 }
 async function requireVendorAssignment(actor: PublicUser, assignmentId: string, session: ClientSession): Promise<Row> {

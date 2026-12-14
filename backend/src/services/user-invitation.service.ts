@@ -193,7 +193,7 @@ export function createUserInvitationService(
         const createInput = parseCreateInput({ name: source.name, email: source.email, mobile: source.mobile, role: "vendor", vendorId: source.vendorId });
         if (isReservedDemoEmail(createInput.emailNormalized)) emailNotAllowed();
         await transaction.coordinateClientEmail(createInput.emailNormalized);
-        await assertCreateEmailAvailable(transaction, createInput.emailNormalized);
+        await assertCreateEmailAvailable(transaction, createInput.emailNormalized, createInput.role);
         if ((await transaction.findVendorBoundUsers(source.vendorId)).length > 0) notActionable();
         const actor = await transaction.findUserById(source.actorId);
         if (!actor) invitationUnavailable();
@@ -291,7 +291,7 @@ export function createUserInvitationService(
           createInput.emailNormalized,
           issuedAt
         );
-        await assertCreateEmailAvailable(transaction, createInput.emailNormalized);
+        await assertCreateEmailAvailable(transaction, createInput.emailNormalized, createInput.role);
 
         const prior = await transaction.findPendingUserInvitationByEmail(
           createInput.emailNormalized
@@ -403,7 +403,7 @@ export function createUserInvitationService(
           current.emailNormalized,
           issuedAt
         );
-        await assertResendEmailActionable(transaction, current.emailNormalized);
+        await assertResendEmailActionable(transaction, current.emailNormalized, current.role);
 
         let updated: UserInvitationRecord;
         try {
@@ -545,6 +545,14 @@ export function createUserInvitationService(
           if (current!.authority && !(await invitationAuthorityMatches(transaction, current!, true))) invitationUnavailable();
           if (current!.authority && (await transaction.findVendorBoundUsers(current!.vendorId!)).length > 0) invitationUnavailable();
 
+          const releasedClaim = current!.role === "vendor"
+            ? await transaction.releaseDeletedUserEmailForVendorInvitation({
+              invitationId: current!.id,
+              expectedInvitationVersion: current!.version,
+              emailNormalized: current!.emailNormalized,
+              releasedAt: acceptedAt
+            })
+            : null;
           const createdUser = await transaction.createUser({
             name: current!.name,
             email: current!.email,
@@ -589,7 +597,8 @@ export function createUserInvitationService(
                 userId: createdUser.id,
                 emailNormalized: current!.emailNormalized,
                 role: current!.role,
-                ...(current!.role === "vendor" ? { vendorId: current!.vendorId } : {})
+                ...(current!.role === "vendor" ? { vendorId: current!.vendorId } : {}),
+                ...(releasedClaim ? { releasedDeletedUserId: releasedClaim.deletedUserId } : {})
               }
             },
             transaction
@@ -659,7 +668,7 @@ async function assertPublicInvitationAvailable(
   }
   if (!(await invitationAuthorityMatches(repository, invitation))) invitationUnavailable();
   if (
-    (await repository.findUserByEmail(invitation.emailNormalized)) ||
+    (await emailClaimBlocksInvitation(repository, invitation.emailNormalized, invitation.role)) ||
     (await repository.hasUnclaimedClientProjectByEmail(
       invitation.emailNormalized
     ))
@@ -748,11 +757,22 @@ async function requireActiveSuperAdmin(
   return storedActor;
 }
 
+/** Only invitation acceptance may release this claim; ordinary signup remains blocked. */
+export function isReusableDeletedVendorInvitationClaim(user: UserRecord): boolean {
+  return !!user.deletedAt && !user.active && user.role !== "vendor" && !user.vendorId;
+}
+
+async function emailClaimBlocksInvitation(repository: AppRepository, emailNormalized: string, role: InvitableRole): Promise<boolean> {
+  const user = await repository.findUserByEmail(emailNormalized);
+  return !!user && !(role === "vendor" && isReusableDeletedVendorInvitationClaim(user));
+}
+
 async function assertCreateEmailAvailable(
   repository: AppRepository,
-  emailNormalized: string
+  emailNormalized: string,
+  role: InvitableRole
 ): Promise<void> {
-  if (await repository.findUserByEmail(emailNormalized)) accountExists();
+  if (await emailClaimBlocksInvitation(repository, emailNormalized, role)) accountExists();
   if (await repository.hasUnclaimedClientProjectByEmail(emailNormalized)) {
     emailNotAllowed();
   }
@@ -760,10 +780,11 @@ async function assertCreateEmailAvailable(
 
 async function assertResendEmailActionable(
   repository: AppRepository,
-  emailNormalized: string
+  emailNormalized: string,
+  role: InvitableRole
 ): Promise<void> {
   if (
-    (await repository.findUserByEmail(emailNormalized)) ||
+    (await emailClaimBlocksInvitation(repository, emailNormalized, role)) ||
     (await repository.hasUnclaimedClientProjectByEmail(emailNormalized))
   ) {
     notActionable();
@@ -857,7 +878,7 @@ async function deliverGeneration(
 
   const currentGeneration = await repository.findUserInvitationById(attempt.record.id);
   const generationAvailable = currentGeneration?.status === "pending" && currentGeneration.tokenGeneration === attempt.record.tokenGeneration && currentGeneration.tokenHash === attempt.record.tokenHash;
-  const autoIdentityAvailable = !attempt.record.authority || (!(await repository.findUserByEmail(attempt.record.emailNormalized)) && (await repository.findVendorBoundUsers(attempt.record.vendorId!)).length === 0);
+  const autoIdentityAvailable = !attempt.record.authority || (!(await emailClaimBlocksInvitation(repository, attempt.record.emailNormalized, attempt.record.role)) && (await repository.findVendorBoundUsers(attempt.record.vendorId!)).length === 0);
   if (!generationAvailable || !autoIdentityAvailable || !(await invitationAuthorityMatches(repository, attempt.record))) {
     delivery = { status: "failed", failureCode: "INVITATION_ISSUER_UNAVAILABLE" };
   } else if (
@@ -965,7 +986,7 @@ async function presentRecord(
   const inviter = await repository.findUserById(invitation.invitedById);
   if (!inviter) throw new RepositoryConflictError(`User invitation ${invitation.id} has no inviter.`);
   const issuerMatches = await invitationAuthorityMatches(repository, invitation);
-  const claimed = !!(await repository.findUserByEmail(invitation.emailNormalized));
+  const claimed = await emailClaimBlocksInvitation(repository, invitation.emailNormalized, invitation.role);
   const reserved = await repository.hasUnclaimedClientProjectByEmail(
     invitation.emailNormalized
   );

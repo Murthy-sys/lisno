@@ -118,6 +118,7 @@ const capturedRequest = { ...projectRequest, revisions: projectRequest.revisions
 })) };
 
 beforeEach(() => {
+  server.use(http.get("/api/v1/admin/milestone-payment-requests", () => HttpResponse.json({ data: { items: [], opportunities: [], total: 0, limit: 20, offset: 0, eligible: true, blockers: [] } })));
   vi.spyOn(statusApi, "getProjectStatus").mockImplementation(async projectId => ({
     projectId, projectName: projectId, projectStatus: "active", state: "active", serverNow: "2026-11-24T10:00:00Z", issue: null,
     currentStage: { key: "procurement", label: "Procurement review" },

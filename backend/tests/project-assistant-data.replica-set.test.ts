@@ -1,3 +1,4 @@
+import { readExecutionDateMode } from "../src/services/execution-date-mode.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { insertChatMongoFixture } from "./helpers/project-chat-mongo.js";
@@ -166,18 +167,19 @@ async function executionFixture() {
   const f = await fixture();
   const assignment = { _id: "assignment", projectId: "a", vendorId: "vendor", orderId: "order", orderRevision: 1, lineId: "issued-line", procurementItemId: "proc-item", estimateId: "estimate-a", estimateVersion: 3, estimateReviewRoundId: "review-a", sourceLineItemKey: "approved-line", sourceSectionId: "pop", roomName: "Hall", itemName: "False ceiling", status: "in_progress", currentRound: 1, version: 1, progress: 0, note: "PRIVATE_INTERNAL_NOTE" };
   await VendorWorkAssignmentModel.collection.insertOne(assignment as never);
-  await ProjectPurchaseOrderModel.collection.insertOne({ _id: "order", projectId: "a", vendorId: "vendor", status: "approved", approvedRevisionId: "order-revision", approvedRevision: 1, cancelledAt: null } as never);
-  await ProjectPurchaseOrderRevisionModel.collection.insertOne({ _id: "order-revision", projectId: "a", orderId: "order", vendorId: "vendor", revision: 1,
-    lines: [{ id: "issued-line", procurementItemId: "proc-item", sourceLineItemKey: "approved-line", unitRatePaise: 12345678 }] } as never);
+  await ProjectPurchaseOrderModel.collection.insertOne({ _id: "order", projectId: "a", vendorId: "vendor", status: "approved", approvedRevisionId: "order-revision", approvedRevision: 1, approvedTotalPaise: 2000, cancelledAt: null } as never);
+  await ProjectPurchaseOrderRevisionModel.collection.insertOne({ _id: "order-revision", projectId: "a", orderId: "order", vendorId: "vendor", revision: 1, totalPaise: 2000,
+    lines: [{ id: "issued-line", procurementItemId: "proc-item", sourceLineItemKey: "approved-line", estimateId: "estimate-a", estimateVersion: 3, estimateReviewRoundId: "review-a", netPaise: 2000, gstPaise: 0, totalPaise: 2000, unitRatePaise: 12345678 }] } as never);
   await VendorExecutionStateModel.collection.insertOne({ _id: "assignment", assignmentId: "assignment", projectId: "a", vendorId: "vendor", version: 1, status: "in_progress", executionRound: 1, progress: 45, latestNote: "PRIVATE_INTERNAL_NOTE", proposedSchedule: { startDate: "2026-10-09", finishDate: "2026-10-13", reason: "PRIVATE_REASON" }, schedule: null } as never);
   return f;
 }
 describe("assistant Client execution facts", () => {
-  it("distinguishes proposed/confirmed schedule and reported/site-verified/accepted completion, without private notes or order prices", async () => {
+  it("omits non-PMC proposals while retaining confirmed history and reported/site-verified/accepted completion", async () => {
     const f = await executionFixture();
     const proposed = await f.sources.execution();
     expect(proposed.facts.some(fact => fact.value.includes("45% reported"))).toBe(true);
-    expect(proposed.facts.some(fact => fact.label.includes("proposed schedule") && fact.value.includes("awaiting confirmation"))).toBe(true);
+    expect(await readExecutionDateMode("a", "order", "approved-line")).toBe("reference");
+    expect(proposed.facts.some(fact => fact.label.includes("proposed schedule") || fact.value.includes("awaiting confirmation"))).toBe(false);
     expect(JSON.stringify(proposed)).not.toMatch(/PRIVATE|12345678|unitRatePaise|cost|margin/);
     await VendorExecutionStateModel.collection.updateOne({ _id: "assignment" }, { $set: { status: "site_verified", progress: 100, submissionId: "verification", verificationId: "verification", schedule: { startDate: "2026-10-10", finishDate: "2026-10-15", revision: 1, confirmedAt: new Date(CHAT_NOW), confirmedById: "site-a" } }, $inc: { version: 1 } });
     await VendorExecutionReviewModel.collection.insertOne({ _id: "verification", assignmentId: "assignment", projectId: "a", vendorId: "vendor", executionRound: 1, decision: { outcome: "verified", actorId: "site-a", decidedAt: new Date(CHAT_NOW) } } as never);
@@ -186,6 +188,28 @@ describe("assistant Client execution facts", () => {
     await VendorWorkAssignmentModel.collection.updateOne({ _id: "assignment" }, { $set: { status: "client_approved" } });
     await VendorWorkReviewModel.collection.insertOne({ _id: "client-review", assignmentId: "assignment", projectId: "a", vendorId: "vendor", clientId: "client-a", round: 1, status: "approved", decision: { decision: "approve", actorId: "client-a", decidedAt: new Date(CHAT_NOW) } } as never);
     expect((await f.sources.execution()).facts.some(fact => fact.value === "Client accepted.")).toBe(true);
+  });
+  it("keeps PMC proposal review facts and never exposes reference dates as deadlines", async () => {
+    const f = await executionFixture();
+    await EstimateClientReviewRoundModel.collection.updateOne({ _id: "review-a" }, { $set: {
+      "estimateSnapshot.lineItems.0.pricingMode": "pmc",
+      "estimateSnapshot.lineItems.0.classification": "special",
+      "estimateSnapshot.lineItems.0.pmcVendorPayable": true,
+      "estimateSnapshot.lineItems.0.pmcPaymentSplit": { version: 2, marginBps: 1000,
+        vendorAmountPaise: 20000, lisnoAmountPaise: 2000, estimatedValuePaise: 22000,
+        vendorPayablePaise: 20000, lisnoPayablePaise: 2360, totalPayablePaise: 22360,
+        taxBasis: { subtotalPaise: 2000, gstPaise: 360 } },
+      "estimateSnapshot.pmcPaymentSummary": { version: 2, vendorPayablePaise: 20000, lisnoPayablePaise: 2360,
+        pmcTotalPayablePaise: 22360, otherWorkPayablePaise: 0, roundOffPaise: 0,
+        customerTotalPayablePaise: 22360, nonPmcMilestoneBasisPaise: 0 }
+    } });
+    await VendorExecutionStateModel.collection.updateOne({ _id: "assignment" }, { $set: {
+      referenceDates: { startDate: "2099-01-01", finishDate: "2099-12-31", updatedAt: new Date(CHAT_NOW), updatedById: "vendor-user" }
+    } });
+    expect(await readExecutionDateMode("a", "order", "approved-line")).toBe("schedule");
+    const result = await f.sources.execution();
+    expect(result.facts).toEqual(expect.arrayContaining([expect.objectContaining({ label: expect.stringContaining("proposed schedule"), value: expect.stringContaining("awaiting confirmation") })]));
+    expect(JSON.stringify(result.facts)).not.toContain("2099-");
   });
   it("withholds facts for mismatched issued lineage and cancelled work", async () => {
     const f = await executionFixture();

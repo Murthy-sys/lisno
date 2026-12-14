@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { assertSignedOrderItems } from "./material-signoff-order.service.js";
 import { vendorMaterialRequirements, type VendorMaterialRequirement } from "../domain/material-demand.js";
 import type { DesignSignoffView } from "../contracts/design-signoff.js";
@@ -484,7 +485,7 @@ export function createProjectPurchaseOrderService(input: { audit: AuditService; 
           .select({ role: 1, vendorId: 1 }).session(session).lean();
         if (!user || user.role !== "vendor" || !user.vendorId) throw new ApiError(404, "PURCHASE_ORDER_NOT_FOUND", "Purchase order not found.");
         const vendor = await AiEstimatorKnowledgeVendorModel.findOne({ _id: user.vendorId, status: "active", archivedAt: null }).session(session).lean();
-        if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(404, "PURCHASE_ORDER_NOT_FOUND", "Purchase order not found.");
+        if (!vendor || !hasVendorIssuedWorkAccess(await vendorActivation(vendor, session))) throw new ApiError(404, "PURCHASE_ORDER_NOT_FOUND", "Purchase order not found.");
         const order = await ProjectPurchaseOrderModel.findOne({ _id: orderId, vendorId: user.vendorId,
           approvedRevisionId: { $ne: null }, cancelledAt: null }).session(session).lean();
         if (!order) throw new ApiError(404, "PURCHASE_ORDER_NOT_FOUND", "Purchase order not found.");
@@ -540,7 +541,7 @@ async function requireSuperAdmin(actor: PublicUser, session: ClientSession): Pro
 }
 async function requireActiveVendor(vendorId: string, session: ClientSession): Promise<Row> {
   const vendor = await AiEstimatorKnowledgeVendorModel.findOneAndUpdate({ _id: vendorId, status: "active", archivedAt: null }, { $inc: { dependencyEpoch: 1 } }, { session, returnDocument: "after", runValidators: true, timestamps: false }).lean();
-  if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate the vendor and complete both KPIs before assigning this purchase order.");
+  if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate the vendor and complete both KPIs and induction approval before assigning this purchase order.");
   return vendor;
 }
 async function assertNoProjectRequestOverlap(projectId: string, itemIds: readonly string[], session: ClientSession): Promise<void> {

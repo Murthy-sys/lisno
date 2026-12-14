@@ -383,10 +383,32 @@ async function largeReviewers(): Promise<Array<{ id: "advance" | "mobilisation" 
     kind: "finance", title: "Finance review", assigneeRole: "finance_head", openedAt: at });
   return (["advance", "mobilisation", "progress_50", "progress_85", "final"] as const).map(id => ({
     id, reviewerSlots: id === "advance" ? ["program_manager" as const, "designer" as const]
-      : id === "final" ? ["procurement" as const, "finance_head" as const] : [] }));
+      : id === "final" ? ["procurement" as const, "finance_head" as const] : ["procurement" as const] }));
 }
 
 describe("approved basket award issuance", () => {
+  it("issues a large selected Procurement and Super Admin Finance award without PM or Designer approvals", async () => {
+    await largeReviewers();
+    await ProjectWorkflowTaskModel.deleteOne({ _id: "site-task-a" });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { programManagerId: null, assignedDesignerIds: [] } });
+    const reviewers = procurementReviewers.map(row => ({ ...row, reviewerSlots: ["procurement" as const, "finance_head" as const] }));
+    const { submitted, awardId, enquiryId } = await autoAward({ unitPricePaise: 600_000, reviewers, service: awards });
+    expect(submitted.proposal.requiredSlots).toEqual(["procurement", "finance_head"]);
+    expect(await awards.approvalQueue({ id: "site-manager", role: "site_manager" } as PublicUser)).toEqual([]);
+    let current = await awards.decide(buyer, awardId, { expectedVersion: submitted.version,
+      proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "selected-proc-approve",
+      slot: "procurement", decision: "approve", reason: null });
+    current = await awards.decide({ id: "super-admin", role: "super_admin" } as PublicUser, awardId, {
+      expectedVersion: current.version, proposalRevisionId: current.proposalRevisionId,
+      idempotencyKey: "selected-finance-approve", slot: "finance_head", decision: "approve", reason: null });
+    expect(current.status).toBe("ready_to_issue");
+    const issued = await issue.issue(buyer, "project-a", "basket-a", enquiryId, awardId,
+      { expectedVersion: current.version, idempotencyKey: "selected-role-issue" });
+    expect(issued.purchaseOrderId).toBeTruthy();
+    expect(await ProcurementBasketAwardApprovalModel.find({ awardId }).distinct("slot"))
+      .toEqual(expect.arrayContaining(["procurement", "finance_head"]));
+  });
+
   it("copies the dispatched material requirements into issued scope without changing approved commitments", async () => {
     const variant = { id: "primer-material", description: "Approved primer", minimumOrderQuantity: 2,
       packSize: "1.25 kg pack", packQuantity: { quantity: "1.25", unit: "kg" },

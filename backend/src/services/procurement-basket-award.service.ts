@@ -9,7 +9,7 @@ import { assertDesignRequirementsPoAllowed } from "./design-requirements.service
 import { procurementPreparationProjectFilter, procurementPreparationProjectAllowed } from "./procurement.service.js";
 import type { ClientSession, PipelineStage } from "mongoose";
 import { averageProcurementBasketBidNetPaise, compareProcurementBasketBids, procurementBasketDigest, procurementBasketPaymentSchedule,
-  requiredProcurementBasketApprovalSlots, withProcurementBasketMilestoneReviewers,
+  selectedProcurementBasketApprovalSlots, withProcurementBasketMilestoneReviewers,
   procurementBasketMilestoneReviewersSchema, PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE,
   type ProcurementBasketMilestoneReviewersInput, type ProcurementBasketAwardCreateInput,
   type ProcurementBasketAwardLineTerms, type ProcurementBasketAwardUpdateInput, type ProcurementBasketAwardWithdrawInput,
@@ -37,7 +37,6 @@ import { assertBasketActionReady, assertBasketSourceUnreserved, basketReconcilia
   requireBasketBuyer, tenderConflict, tenderId, tenderIso, tenderTransaction, type TenderRow }
   from "./procurement-basket-tender-support.service.js";
 import { buildProjectPurchaseOrderPreparation } from "./project-purchase-order-preparation.service.js";
-import { requireFinanceProjectAccess } from "./project-finance.service.js";
 import { assertBasketFrozenApprovers, requireBasketProjectApprovers, resolveBasketProjectApprovers,
   type BasketProjectApprovers } from "./procurement-basket-approvers.service.js";
 
@@ -372,13 +371,13 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         await assertProposalFresh(award, proposal, session);
         await assertAwardDesignRequirements(award, session);
         const inductionProof = await fenceAndRequireAwardVendorInduction(String(proposal.vendorId), String(proposal.vendorName), session);
-        if (proposal.requiredSlots.includes("finance_head")) {
+        if (proposalReviewerSlots(proposal).includes("finance_head")) {
           const financeTask = await ProjectWorkflowTaskModel.exists({ projectId, kind: "finance",
             assigneeRole: "finance_head" }).session(session);
-          const activeFinance = await UserModel.exists({ role: "finance_head", active: true }).session(session);
+          const activeFinance = await UserModel.exists({ role: { $in: ["finance_head", "super_admin"] }, active: true, deletedAt: null }).session(session);
           if (!financeTask || !activeFinance)
             tenderConflict("PROCUREMENT_BASKET_FINANCE_REVIEWER_REQUIRED",
-              "Assign an active Finance reviewer to this project before submitting the work order.");
+              "Assign this project a Finance workflow and ensure an active Finance Head or Super Admin can review the work order.");
         }
         const autoIssueOnApproval = proposal.approvalRoute !== "client" && ![2, 3].includes(project.estimationWorkflowVersion ?? 0) &&
           ![2, 3].includes(proposal.preparationSource?.workflowVersion ?? 0) && input.autoIssueOnApproval === true;
@@ -407,24 +406,26 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
     approvalQueue(actor) {
       return tenderTransaction(async session => {
         await requireActiveActor(actor, session);
-        const slot = reviewerSlot(actor.role);
-        if (!slot) return [];
+        const slots = reviewerSlots(actor.role);
+        if (!slots.length) return [];
         const pipeline: PipelineStage[] = [
           { $match: { status: "pending_approvals" } },
           { $lookup: { from: ProcurementBasketAwardRevisionModel.collection.name,
             localField: "currentProposalRevisionId", foreignField: "_id", as: "proposal" } },
           { $unwind: "$proposal" },
-          { $match: { "proposal.requiredSlots": slot } },
+          { $set: { approvalSlot: "$proposal.requiredSlots" } },
+          { $unwind: "$approvalSlot" },
+          { $match: { approvalSlot: { $in: slots } } },
           { $lookup: { from: ProjectModel.collection.name, localField: "projectId",
             foreignField: "_id", as: "project" } },
           { $unwind: "$project" },
           { $match: { "project.status": "active" } }
         ];
-        if (slot === "program_manager") pipeline.push({ $match: {
+        if (actor.role === "site_manager") pipeline.push({ $match: {
           "proposal.programManagerId": actor.id } });
-        if (slot === "designer") pipeline.push({ $match: {
+        if (actor.role === "designer") pipeline.push({ $match: {
           "project.assignedDesignerIds": actor.id, "proposal.designerId": actor.id } });
-        if (slot === "finance_head") pipeline.push(
+        if (slots.includes("finance_head")) pipeline.push(
           { $lookup: { from: ProjectWorkflowTaskModel.collection.name,
             let: { projectId: "$projectId" }, pipeline: [
               { $match: { $expr: { $and: [
@@ -432,18 +433,18 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
                 { $eq: ["$assigneeRole", "finance_head"] }
               ] } } }, { $limit: 1 }
             ], as: "financeTasks" } },
-          { $match: { "financeTasks.0": { $exists: true } } });
+          { $match: { $or: [{ approvalSlot: { $ne: "finance_head" } }, { "financeTasks.0": { $exists: true } }] } });
         pipeline.push(
           { $lookup: { from: ProcurementBasketAwardApprovalModel.collection.name,
-            let: { awardId: "$_id", proposalRevisionId: "$currentProposalRevisionId" }, pipeline: [
+            let: { awardId: "$_id", proposalRevisionId: "$currentProposalRevisionId", slot: "$approvalSlot" }, pipeline: [
               { $match: { $expr: { $and: [
                 { $eq: ["$awardId", "$$awardId"] },
                 { $eq: ["$proposalRevisionId", "$$proposalRevisionId"] },
-                { $eq: ["$slot", slot] }
+                { $or: [{ $eq: ["$slot", "$$slot"] }, { $eq: ["$actorId", actor.id] }] }
               ] } } }, { $limit: 1 }
             ], as: "decisions" } },
           { $match: { decisions: { $size: 0 } } },
-          { $sort: { updatedAt: 1, _id: 1 } });
+          { $sort: { updatedAt: 1, _id: 1, approvalSlot: 1 } });
         const result: Array<{ awardId: string; projectId: string; enquiryId: string; mainBasketId: string;
           projectName: string; basketName: string; vendorName: string; grossPaise: number; slot: string; status: string }> = [];
         for (let offset = 0; result.length < 100; offset += 100) {
@@ -462,7 +463,8 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
             }
             const project = award.project as TenderRow;
             const approvers = await proposalApprovers(award, proposal, session);
-            if (actorSlot(actor, approvers, proposal) !== slot) continue;
+            const slot = String(award.approvalSlot);
+            if (!actorSlots(actor, approvers, proposal).includes(slot)) continue;
             const basket = await currentBasket(String(award.projectId), String(award.mainBasketId), session).catch(() => null);
             result.push({ awardId: String(award._id), projectId: String(award.projectId), enquiryId: String(award.enquiryId),
               mainBasketId: String(award.mainBasketId), projectName: String(project.name), basketName: basket?.name ?? "Main basket",
@@ -481,11 +483,12 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         if (!award) throw new ApiError(404, "PROCUREMENT_BASKET_AWARD_NOT_FOUND", "This award is unavailable.");
         const proposal = await currentProposal(award, session);
         const approvers = await proposalApprovers(award, proposal, session);
-        const slot = actorSlot(actor, approvers, proposal);
-        if (!slot || !(proposal.requiredSlots as string[]).includes(slot))
-          throw new ApiError(403, "FORBIDDEN", "You cannot review this work order.");
-        if (actor.role === "finance_head")
-          await requireFinanceProjectAccess({ id: actor.id, role: "finance_head" }, String(award.projectId), session);
+        const slots = actorSlots(actor, approvers, proposal).filter(slot => proposal.requiredSlots.includes(slot));
+        if (!slots.length) throw new ApiError(403, "FORBIDDEN", "You cannot review this work order.");
+        if (proposal.approvalRoute !== "client") await requireInternalAwardProject(award, proposal, session);
+        // Budget override access is independent of Finance workflow eligibility.
+        if (slots.every(slot => slot === "finance_head"))
+          await requireFinanceAwardProject(String(award.projectId), session);
         return awardDto(award, session);
       });
     },
@@ -499,12 +502,13 @@ export function createProcurementBasketAwardService({ audit, now = () => new Dat
         await requireActiveActor(actor, session);
         const award = await ProcurementBasketAwardModel.findById(awardId).session(session).lean() as TenderRow | null;
         if (!award) throw new ApiError(404, "PROCUREMENT_BASKET_AWARD_NOT_FOUND", "This award is unavailable.");
-        if (actor.role === "finance_head")
-          await requireFinanceProjectAccess({ id: actor.id, role: "finance_head" }, String(award.projectId), session);
+        if (input.slot === "finance_head" && reviewerSlots(actor.role).includes("finance_head"))
+          await requireFinanceAwardProject(String(award.projectId), session);
         const proposal = await currentProposal(award, session);
         const approvers = await proposalApprovers(award, proposal, session, true);
-        if (actorSlot(actor, approvers, proposal) !== input.slot ||
+        if (!actorSlots(actor, approvers, proposal).includes(input.slot) ||
           !proposal.requiredSlots.includes(input.slot)) throw new ApiError(403, "FORBIDDEN", "You cannot approve this work order slot.");
+        if (proposal.approvalRoute !== "client") await requireInternalAwardProject(award, proposal, session);
         const autoIssueOnApproval = await automaticIssueEnabled(award, proposal, session);
         const replay = await ProcurementBasketAwardApprovalModel.findOne({ awardId,
           proposalRevisionId: input.proposalRevisionId, actorId: actor.id, idempotencyKey: input.idempotencyKey })
@@ -728,7 +732,6 @@ async function prepareAward(enquiry: TenderRow, bidId: string, advanceBasisPoint
     throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED", "Select payment-row approvers before saving the work-order proposal.");
   const budgetOverrideRequired = approvalRoute === "internal" && gross >= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE &&
     BigInt(preparation.committedPaise) + BigInt(bid.totals.netPaise) > BigInt(preparation.approvedEstimatePaise);
-  const requiredSlots = approvalRoute === "client" ? ["client"] : [...requiredProcurementBasketApprovalSlots(gross), ...(budgetOverrideRequired ? ["budget_override" as const] : [])];
   let milestones: ProcurementBasketPaymentMilestone[];
   try {
     milestones = approvalRoute === "client" ? procurementBasketPaymentSchedule(gross, advanceBasisPoints).map(row => ({ ...row, reviewerSlots: [] }))
@@ -737,9 +740,12 @@ async function prepareAward(enquiry: TenderRow, bidId: string, advanceBasisPoint
     if (!(error instanceof RangeError)) throw error;
     throw new ApiError(400, "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_INVALID", error.message);
   }
+  const requiredSlots = approvalRoute === "client" ? ["client"] : [...selectedProcurementBasketApprovalSlots(
+    milestones.map(row => ({ id: row.id, reviewerSlots: row.reviewerSlots ?? [] }))),
+    ...(budgetOverrideRequired ? ["budget_override" as const] : [])];
   const approvers = await resolveBasketProjectApprovers(String(enquiry.projectId), preparation.estimateSource.estimateId,
-    requiredSlots, session, fence);
-  if (approvalRoute === "internal" && designerId && designerId !== approvers.assignedDesigner?.id)
+    [...new Set([...requiredSlots, ...milestones.flatMap(row => row.reviewerSlots ?? [])])], session, fence);
+  if (approvalRoute === "internal" && requiredSlots.includes("designer") && designerId && designerId !== approvers.assignedDesigner?.id)
     tenderConflict("PROCUREMENT_BASKET_DESIGNER_NOT_ASSIGNED", "The Designer must match this project's current assignment.");
   if (fence) requireBasketProjectApprovers(approvers);
   const vendorInduction = await readWorkOrderVendorInduction(row.vendorId, row.vendorName, session);
@@ -750,7 +756,7 @@ async function prepareAward(enquiry: TenderRow, bidId: string, advanceBasisPoint
     ...approvers, designerOptions: approvers.assignedDesigner ? [approvers.assignedDesigner] : [],
     programManagerId: approvers.assignedSiteManager?.id ?? null, lines: row.lines };
   return { comparison, bid, preview, project, preparation, sourceReconciliation, basketPreparationDigest: basket.preparationDigest,
-    selectedDesignerId: requiredSlots.includes("designer") ? approvers.assignedDesigner?.id ?? null : null, kpiAssessment };
+    selectedDesignerId: (requiredSlots.includes("designer") || milestones.some(row => row.reviewerSlots?.includes("designer"))) ? approvers.assignedDesigner?.id ?? null : null, kpiAssessment };
 }
 
 function proposalRecord(awardId: string, enquiry: TenderRow,
@@ -772,7 +778,7 @@ function proposalRecord(awardId: string, enquiry: TenderRow,
     committedNetPaise: preparation.committedPaise,
     terms, lineTerms, advanceBasisPoints: preview.milestones[0]!.basisPoints, milestones: preview.milestones,
     requiredSlots: preview.requiredSlots, budgetOverrideRequired: preview.budgetOverrideRequired,
-    programManagerId: preview.requiredSlots.includes("program_manager") ? preview.programManagerId : null, designerId: calculation.selectedDesignerId };
+    programManagerId: (preview.requiredSlots.includes("program_manager") || preview.milestones.some(row => row.reviewerSlots?.includes("program_manager"))) ? preview.programManagerId : null, designerId: calculation.selectedDesignerId };
   const proposalDigest = procurementBasketDigest(data);
   return { _id: proposalId, ...data, proposalDigest, createdAt: at, createdById: actorId };
 }
@@ -789,23 +795,21 @@ function milestoneSelections(raw: unknown): ProcurementBasketMilestoneReviewersI
   return parsed.data;
 }
 
+/** Assignment validation includes payment reviewers without expanding award approval authority. */
+function proposalReviewerSlots(proposal: TenderRow): string[] {
+  return [...new Set<string>([...proposal.requiredSlots,
+    ...(proposal.approvalRoute === "client" ? [] : milestoneSelections(proposal.milestones)?.flatMap(row => row.reviewerSlots) ?? [])])];
+}
+
 function assertSubmittedMilestoneReviewerCoverage(proposal: TenderRow): void {
   if (proposal.approvalRoute === "client") return;
   const selected = milestoneSelections(proposal.milestones);
   if (!selected) return; // Proposals saved before selectable approvers use their existing approval route.
-  const grossPaise = Number(proposal.totals?.totalPaise);
-  if (grossPaise <= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE) {
-    if (selected.some(row => row.reviewerSlots.length !== 1 || row.reviewerSlots[0] !== "procurement"))
-      tenderConflict("PROCUREMENT_BASKET_MILESTONE_REVIEWERS_INVALID",
-        "Orders up to ₹50,000 require Procurement on every payment row.");
-    return;
-  }
-  const covered = new Set<string>(selected.flatMap(row => row.reviewerSlots));
-  const missing = requiredProcurementBasketApprovalSlots(grossPaise).filter(slot => !covered.has(slot));
-  const labels: Record<string, string> = { program_manager: "Project Manager", designer: "Design",
-    procurement: "Procurement", finance_head: "Finance" };
+  const missing = selected.filter(row => row.reviewerSlots.length === 0);
+  const labels: Record<string, string> = { advance: "Advance", mobilisation: "Mobilisation",
+    progress_50: "Progress 50%", progress_85: "Progress 85%", final: "Final" };
   if (missing.length) tenderConflict("PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED",
-    `Select approver chips for ${missing.map(slot => labels[slot]).join(", ")} before submitting.`);
+    `Select at least one reviewer on each payment row before submitting: ${missing.map(row => labels[row.id]).join(", ")}.`);
 }
 
 /** Keep supplied terms and frozen BOQ terms; an unset field stays unset. */
@@ -953,8 +957,8 @@ export async function assertProposalFresh(award: TenderRow, proposal: TenderRow,
   if ((proposal.approvalRoute ?? "internal") !== current.preview.approvalRoute)
     tenderConflict("PROCUREMENT_BASKET_REVISION_REQUIRED", "Save a fresh proposal for Client-only PMC approval.");
   const approvers = await resolveBasketProjectApprovers(String(award.projectId), current.preparation.estimateSource.estimateId,
-    proposal.requiredSlots, session, true);
-  assertBasketFrozenApprovers(proposal, approvers);
+    proposalReviewerSlots(proposal), session, true);
+  assertBasketFrozenApprovers({ ...proposal, requiredSlots: proposalReviewerSlots(proposal) }, approvers);
   resolveProcurementBasketAwardLineTerms(proposal.lineTerms,
     current.comparison.revision.lines as ProcurementBasketBoqLine[], true);
   // Frozen proposals retain the approval route recorded before the small-order policy changed.
@@ -993,25 +997,38 @@ async function requireActiveActor(actor: PublicUser, session: ClientSession): Pr
   if (!await activeRole(actor.id, actor.role, session)) throw new ApiError(403, "FORBIDDEN", "Your account cannot review this work order.");
 }
 
-function actorSlot(actor: PublicUser, approvers: BasketProjectApprovers, proposal: TenderRow): string | null {
-  if (proposal.approvalRoute === "client") return actor.role === "client" && approvers.assignedClient?.id === actor.id && proposal.clientId === actor.id ? "client" : null;
-  if (actor.role === "site_manager" && approvers.assignedSiteManager?.id === actor.id && proposal.programManagerId === actor.id) return "program_manager";
-  if (actor.role === "designer" && approvers.assignedDesigner?.id === actor.id && proposal.designerId === actor.id) return "designer";
-  if (actor.role === "procurement") return "procurement";
-  if (actor.role === "finance_head") return "finance_head";
-  if (actor.role === "super_admin") return "budget_override";
-  return null;
+/** Allowed decision slots, never a substituted actor identity. */
+function actorSlots(actor: PublicUser, approvers: BasketProjectApprovers, proposal: TenderRow): string[] {
+  if (proposal.approvalRoute === "client") return actor.role === "client" && approvers.assignedClient?.id === actor.id && proposal.clientId === actor.id ? ["client"] : [];
+  if (actor.role === "site_manager") return approvers.assignedSiteManager?.id === actor.id && proposal.programManagerId === actor.id ? ["program_manager"] : [];
+  if (actor.role === "designer") return approvers.assignedDesigner?.id === actor.id && proposal.designerId === actor.id ? ["designer"] : [];
+  return reviewerSlots(actor.role);
 }
 
-function reviewerSlot(role: PublicUser["role"]): string | null {
+function reviewerSlots(role: PublicUser["role"]): string[] {
   switch (role) {
-    case "site_manager": return "program_manager";
-    case "designer": return "designer";
-    case "procurement": return "procurement";
-    case "finance_head": return "finance_head";
-    case "super_admin": return "budget_override";
-    default: return null;
+    case "site_manager": return ["program_manager"];
+    case "designer": return ["designer"];
+    case "procurement": return ["procurement"];
+    case "finance_head": return ["finance_head"];
+    case "super_admin": return ["finance_head", "budget_override"];
+    default: return [];
   }
+}
+
+async function requireInternalAwardProject(award: TenderRow, proposal: TenderRow, session: ClientSession): Promise<void> {
+  const projectId = String(award.projectId);
+  if (!await ProjectModel.exists({ _id: projectId, status: "active" }).session(session))
+    throw new ApiError(404, "NOT_FOUND", "The requested resource was not found.");
+  const boq = await ProcurementBasketBoqRevisionModel.findById(proposal.boqRevisionId).session(session).lean() as TenderRow | null;
+  if (!boq || await basketAwardApprovalRoute(projectId,
+    (boq.lines as ProcurementBasketBoqLine[]).map(line => line.sourceLineItemKey), session) !== "internal")
+    throw new ApiError(403, "FORBIDDEN", "You cannot review this work order.");
+}
+
+async function requireFinanceAwardProject(projectId: string, session: ClientSession): Promise<void> {
+  if (!await ProjectWorkflowTaskModel.exists({ projectId, kind: "finance", assigneeRole: "finance_head" }).session(session))
+    throw new ApiError(404, "NOT_FOUND", "The requested resource was not found.");
 }
 
 async function assertAwardDesignRequirements(award: TenderRow, session: ClientSession): Promise<void> {

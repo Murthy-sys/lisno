@@ -1,5 +1,7 @@
 # Lisno
 
+[Workflow manual](docs/workflows/index.html) · Open `docs/workflows/index.html` locally in a browser for illustrated workflows, role responsibilities and troubleshooting. Keep the checkout together for source links.
+
 Lisno is a role-based design operations platform. Designers manage delivery
 work, managers and heads oversee deadlines and evaluations, and clients see
 only approved, client-visible plans.

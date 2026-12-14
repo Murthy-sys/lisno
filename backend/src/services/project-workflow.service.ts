@@ -1269,7 +1269,7 @@ export function createProjectWorkflowService(input: {
               role: task.assigneeRole,
               active: true
             })
-              .select({ _id: 1, name: 1, email: 1, role: 1, active: 1 })
+              .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, role: 1, active: 1 })
               .session(session)
               .lean();
         if (workerId !== null && !worker) {
@@ -1294,7 +1294,7 @@ export function createProjectWorkflowService(input: {
           const currentWorker = currentWorkerId === null
             ? null
             : await UserModel.findById(currentWorkerId)
-                .select({ _id: 1, name: 1, email: 1, role: 1, active: 1 })
+                .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, role: 1, active: 1 })
                 .session(session)
                 .lean();
           return operationalTaskDto(task, String(project.name), currentWorker);
@@ -1726,7 +1726,7 @@ export function createProjectWorkflowService(input: {
         const assignee = updated.assigneeUserId == null
           ? null
           : await UserModel.findById(updated.assigneeUserId)
-              .select({ _id: 1, name: 1, email: 1, role: 1, active: 1 })
+              .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, role: 1, active: 1 })
               .session(session)
               .lean();
         return operationalTaskDto(updated, String(project.name), assignee);
@@ -2147,7 +2147,7 @@ function operationalTaskDto(
       : {
           id: assigneeId,
           name: assignee ? String(assignee.name) : "Unavailable assignee",
-          email: assignee ? String(assignee.email) : "",
+          email: assignee ? String(assignee.archivedEmail ?? assignee.email) : "",
           role: String(assignee?.role ?? task.assigneeRole) as AssignableExecutionRole,
           active: assignee ? Boolean(assignee.active) : false
         },
@@ -2176,7 +2176,7 @@ async function hydrateOperationalTaskDtos(
   const assignees = assigneeIds.length === 0
     ? []
     : await UserModel.find({ _id: { $in: assigneeIds } })
-        .select({ _id: 1, name: 1, email: 1, role: 1, active: 1 })
+        .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, role: 1, active: 1 })
         .lean();
   const assigneeById = new Map(
     assignees.map((assignee) => [String(assignee._id), assignee])
@@ -2316,7 +2316,7 @@ async function hydrateSectionAssignmentDtos(
   const assignees = assigneeIds.length === 0
     ? []
     : await UserModel.find({ _id: { $in: assigneeIds } })
-        .select({ _id: 1, name: 1, email: 1, role: 1, active: 1 })
+        .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, role: 1, active: 1 })
         .session(session)
         .lean();
   const assigneeById = new Map(
@@ -2343,7 +2343,7 @@ async function hydrateSectionAssignmentDtos(
         ? {
             id: String(assignee._id),
             name: String(assignee.name),
-            email: String(assignee.email),
+            email: String(assignee.archivedEmail ?? assignee.email),
             role: aggregate.assigneeRole,
             active: Boolean(assignee.active)
           }

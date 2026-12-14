@@ -189,9 +189,11 @@ export function SuperAdminProjectBudgets() {
 
 function BudgetTotals({ summary }: { summary: ProjectFinancePortfolioSummary }) {
   const commitment = readPortfolioCommitmentBudget(summary);
+  const budget = commitment.budget;
+  const partial = !commitment.ready && budget?.budgetUsedPaise != null;
   const totals = [
     { label: "Total Project Budget", value: summary.approvedSubtotalPaise, note: "Approved amount excluding GST", icon: "budget" },
-    { label: "Budget Used", value: commitment.ready ? commitment.budget!.budgetUsedPaise : null, note: "Recorded costs + outstanding commitments", icon: "spending" },
+    { label: "Budget Used", value: budget?.budgetUsedPaise ?? null, note: partial ? "Verified subtotal" : "Recorded costs + outstanding commitments", icon: "spending" },
     { label: "Total Overheads", value: summary.overheadPaise, note: "Included in recorded expenses", icon: "overheads" },
     { label: "Reserved Margin (20%)", value: summary.targetProfitPaise, note: "Reserved and not available to spend", icon: "margin" },
     { label: "Total Usable Budget", value: summary.costBudgetPaise, note: "After the 20% margin reserve", icon: "wallet" }
@@ -202,7 +204,17 @@ function BudgetTotals({ summary }: { summary: ProjectFinancePortfolioSummary }) 
       <dt><span className="project-budgets__total-icon" aria-hidden="true"><BudgetIcon variant={total.icon} /></span>{total.label}</dt>
       <dd title={total.value === null ? "Unavailable" : formatPaise(total.value)} aria-label={total.value === null ? `${total.label}: unavailable` : formatPaise(total.value)}>{total.value === null ? "Unavailable" : compactPaise(total.value)}</dd>
       <dd className="project-budgets__total-note">{total.note}</dd>
-      {total.icon === "spending" ? <dd className="project-budgets__total-note"><details><summary>Spending details</summary><p>Recorded expenses: {formatPaise(summary.recordedCostPaise)}</p><p>Outstanding commitments: {commitment.ready ? formatPaise(commitment.budget!.outstandingVendorCommitmentPaise!) : "Unavailable"}</p>{!commitment.ready && commitment.budget?.approvedVendorNetPaise != null ? <p>Approved vendor commitments: {formatPaise(commitment.budget.approvedVendorNetPaise)}</p> : null}</details></dd> : null}
+      {total.icon === "spending" ? <dd className="project-budgets__total-note">
+        <p>Recorded expenses: {summary.vendorExpensesUnresolved ? "Unavailable" : formatPaise(summary.recordedCostPaise)}</p>
+        <details><summary>Spending details</summary>
+          <p>Balance after recorded expenses: {summary.vendorExpensesUnresolved ? "Unavailable" : formatPaise(summary.remainingBudgetPaise)}</p>
+          <p>Outstanding commitments{partial ? " (verified subtotal)" : ""}: {budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : formatPaise(budget.outstandingVendorCommitmentPaise)}</p>
+          {!commitment.ready && !partial && budget?.approvedVendorNetPaise != null ? <p>Approved vendor commitments: {formatPaise(budget.approvedVendorNetPaise)}</p> : null}
+        </details>
+      </dd> : null}
+      {total.icon === "wallet" ? <dd className="project-budgets__total-note">
+        <p>Remaining usable budget{partial ? " (verified subtotal)" : ""}: {budget?.availableBudgetPaise == null ? "Unavailable" : formatPaise(budget.availableBudgetPaise)}</p>
+      </dd> : null}
 
     </div>)}
   </dl>
@@ -221,7 +233,7 @@ function BudgetRow({ bucket, number, returnSearch }: { bucket: ProjectFinanceBuc
     <td>{number}</td>
     <th scope="row"><Link to={href}>{bucket.projectName}</Link><small><ProjectId projectNumber={bucket.projectNumber} /></small><span className="project-budgets__row-badges"><span className={`project-budgets__stage project-budgets__stage--${bucket.status}`}>{financeStageLabels[bucket.status]}</span><span className={`project-budgets__utilization project-budgets__utilization--${budget?.budgetStatus ?? "unavailable"}`} title="Percentage of usable budget used or committed">{utilization == null ? "Utilization unavailable" : `${compactNumber.format(utilization / 100)}% used`}</span></span>{commitment.message ? <small>{commitment.message}</small> : null}</th>
     <td><span className="project-budgets__client"><ListIcon variant="person" />{bucket.clientName ?? (bucket.clientId === null ? "Unlinked client" : "Name unavailable")}</span></td>
-    <td>{tableMoney.format(bucket.approvedSubtotalPaise / 100)}</td><td>{used === null ? "Unavailable" : tableMoney.format(used / 100)}<small>Recorded: {tableMoney.format(bucket.recordedCostPaise / 100)}</small><small>Outstanding: {budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : tableMoney.format(budget.outstandingVendorCommitmentPaise / 100)}</small>{!commitment.ready && commitment.budget?.approvedVendorNetPaise != null ? <small>Approved commitments: {tableMoney.format(commitment.budget.approvedVendorNetPaise / 100)}</small> : null}</td><td>{tableMoney.format(bucket.overheadPaise / 100)}</td><td>{tableMoney.format(bucket.targetProfitPaise / 100)}</td><td>{tableMoney.format(bucket.costBudgetPaise / 100)}</td>
+    <td>{tableMoney.format(bucket.approvedSubtotalPaise / 100)}</td><td>{used === null ? "Unavailable" : tableMoney.format(used / 100)}<small>Recorded: {bucket.vendorExpenses?.unresolved ? "Unavailable" : tableMoney.format(bucket.recordedCostPaise / 100)}</small><small>Outstanding: {budget?.outstandingVendorCommitmentPaise == null ? "Unavailable" : tableMoney.format(budget.outstandingVendorCommitmentPaise / 100)}</small>{!commitment.ready && commitment.budget?.approvedVendorNetPaise != null ? <small>Approved commitments: {tableMoney.format(commitment.budget.approvedVendorNetPaise / 100)}</small> : null}</td><td>{tableMoney.format(bucket.overheadPaise / 100)}</td><td>{tableMoney.format(bucket.targetProfitPaise / 100)}</td><td>{tableMoney.format(bucket.costBudgetPaise / 100)}</td>
     <td className={available !== null && available < 0 ? "project-budgets__negative" : undefined}>{available === null ? "Unavailable" : tableMoney.format(available / 100)}</td>
     <td>{budget?.budgetStatus ? <span className={`project-budgets__status project-budgets__status--${budget.budgetStatus}`}>{budgetStatusLabels[budget.budgetStatus]}</span> : <span>Not available</span>}</td>
     <td><Link className="project-budgets__details-link" to={href} aria-label={`View details for ${bucket.projectName}`}><ListIcon variant="eye" />View details</Link></td>

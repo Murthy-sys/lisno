@@ -1,3 +1,8 @@
+import { ProcurementMilestonePaymentRequestSubmissionModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel } from "../src/models/ProcurementMilestonePaymentRequest.js";
+import { EstimateModel } from "../src/models/Estimate.js";
+import { readVendorExpenses } from "../src/services/project-vendor-expenses.js";
+import { lcDigest } from "../src/domain/procurement-lifecycle.js";
+import { readPaymentSource } from "../src/services/procurement-payments/source.js";
 import { readOrderPayments } from "../src/services/procurement-payments/projection.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
@@ -35,7 +40,7 @@ import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 let key = 0;
 const service = createProcurementPaymentsService({ audit: createAuditService(createMemoryRepository()), now: () => lifecycleAt });
-const paymentModels = [ProcurementLifecycleCommandModel, ProcurementLifecycleEvidenceModel, ProcurementPaymentAccountModel, ProcurementPaymentAuthorizationModel, ProcurementPaymentObligationModel, ProcurementPaymentTransactionModel, ProcurementPaymentCorrectionModel, ProcurementPaymentReconciliationModel, ProcurementPaymentRetentionModel, AuditEventModel];
+const paymentModels = [ProcurementMilestonePaymentRequestSubmissionModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementLifecycleCommandModel, ProcurementLifecycleEvidenceModel, ProcurementPaymentAccountModel, ProcurementPaymentAuthorizationModel, ProcurementPaymentObligationModel, ProcurementPaymentTransactionModel, ProcurementPaymentCorrectionModel, ProcurementPaymentReconciliationModel, ProcurementPaymentRetentionModel, AuditEventModel];
 beforeAll(async () => { replica = await startMongoReplicaSet("procurement-payments"); for (const model of paymentModels) await model.syncIndexes(); }, 120000);
 beforeEach(async () => { await replica.clear(); key = 0; });
 afterAll(async () => { await replica?.stop(); });
@@ -44,6 +49,9 @@ async function fixture(suffix = "a", total = 60000, legacy = false) {
   const f = await seedLifecycleFixture(suffix);
   // This suite exercises the internal Finance route, with complete immutable issued lineage.
   await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${f.projectId}-review` }, { $set: { "estimateSnapshot.lineItems.$[].pricingMode": "sub_vendor" } });
+  await EstimateModel.collection.updateOne({ _id: `${f.projectId}-estimate` }, { $set: { "lineItems.$[].pricingMode": "sub_vendor" } });
+  const admin = lifecycleActor(`${f.projectId}-milestone-admin`, "super_admin");
+  await UserModel.collection.insertOne({ _id: admin.id, ...admin, active: true } as any);
   const issued = await ProjectPurchaseOrderRevisionModel.collection.findOne({ _id: f.revisionId });
   await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: { lines: issued!.lines.map((line: any, index: number) => ({ ...line, estimateId: `${f.projectId}-estimate`, estimateVersion: 1, estimateReviewRoundId: `${f.projectId}-review`, netPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)), gstPaise: 0, totalPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)) })) } });
   const awardId = `${f.orderId}-award`, proposalId = `${awardId}-proposal`, assessmentId = `${f.orderId}-assessment`, assessmentRevisionId = `${assessmentId}-revision`;
@@ -59,13 +67,37 @@ async function fixture(suffix = "a", total = 60000, legacy = false) {
     const source = await lcTransaction(session => readPaymentCertificationSource(f.projectId, f.orderId, milestone.id, session));
     await ProjectPaymentCertificationModel.collection.insertOne({ _id: `${f.orderId}-cert-${milestone.id}`, projectId: f.projectId, orderId: f.orderId, orderRevisionId: f.revisionId, proposalRevisionId: proposalId, milestoneId: milestone.id, amountPaise: milestone.amountPaise, sourceToken: source.token, status: "certified" } as any);
   }
-  return { ...f, total, assessmentRevisionId, assessmentId, proposalId, milestones };
+  return { ...f, admin, total, assessmentRevisionId, assessmentId, proposalId, milestones };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function order(f: Fixture, actor = f.finance) { return (await service.list(actor, f.projectId)).items[0]!; }
 async function command(f: Fixture, input: Record<string, unknown>, actor = f.finance) {
   const current = await order(f, actor);
-  return service.command(actor, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: `payment-command-${++key}`, ...input });
+  const result = await service.command(actor, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: `payment-command-${++key}`, ...input });
+  if (input.action === "authorize") await seedApprovedRequests(f, result);
+  return result;
+}
+/** Approved snapshots isolate the ledger regressions; the request suite tests submission and decisions. */
+async function seedApprovedRequests(f: Fixture, current: Awaited<ReturnType<typeof order>>) {
+  for (const milestone of current.milestones.filter(row => (row.authorizedNetPaise ?? 0) > 0)) {
+    const requestId = `${f.orderId}-approved-${milestone.id}`;
+    const revisionId = `${requestId}-revision-${++key}`;
+    const previous = await ProcurementMilestonePaymentRequestModel.findById(requestId).lean();
+    await ProcurementMilestonePaymentRequestRevisionModel.create({ _id: revisionId, requestId, projectId: f.projectId, orderId: f.orderId,
+      orderRevisionId: f.revisionId, vendorId: f.vendorId, sourceDigest: current.sourceDigest, milestoneId: milestone.id,
+      milestoneName: milestone.name, orderNumber: current.orderNumber, vendorName: current.vendorName, basisPoints: milestone.basisPoints,
+      grossPaise: milestone.contractGrossPaise, amountPaise: milestone.authorizedNetPaise, dueDate: milestone.dueDate!,
+      reason: "Approved fixture milestone cash ceiling", createdById: f.buyer.id, createdAt: lifecycleAt });
+    await ProcurementMilestonePaymentRequestSubmissionModel.create({ _id: `${revisionId}-submission`, requestId, revisionId, projectId: f.projectId,
+      authorizationId: current.authorizationId, authorizedNetPaise: milestone.authorizedNetPaise,
+      paymentVersion: current.version, actorId: f.buyer.id, at: lifecycleAt });
+    await ProcurementMilestonePaymentRequestDecisionModel.create({ _id: `${revisionId}-decision`, requestId, revisionId, projectId: f.projectId,
+      decision: "approve", reason: "Reviewed fixture milestone payment", actorId: f.admin.id, at: lifecycleAt });
+    if (previous) await ProcurementMilestonePaymentRequestModel.updateOne({ _id: requestId }, { $set: { currentRevisionId: revisionId, approvalStatus: "approved" }, $inc: { version: 1 } });
+    else await ProcurementMilestonePaymentRequestModel.create({ _id: requestId, projectId: f.projectId, orderId: f.orderId, orderRevisionId: f.revisionId,
+      vendorId: f.vendorId, milestoneId: milestone.id, currentRevisionId: revisionId, approvalStatus: "approved", active: true, version: 1,
+      createdById: f.buyer.id, createdAt: lifecycleAt });
+  }
 }
 async function ready(f: Fixture) {
   await command(f, { action: "confirm_dates", dates: ["advance", "final"].map(milestoneId => ({ milestoneId, dueDate: "2026-11-26" })), reason: "Confirmed vendor terms" });
@@ -74,22 +106,67 @@ async function ready(f: Fixture) {
 async function recordInput(f: Fixture, id: string, amountPaise: number, milestoneId = "advance", extra: Record<string, unknown> = {}) {
   const evidenceId = `${id}-evidence`;
   await ProcurementLifecycleEvidenceModel.collection.insertOne({ _id: evidenceId, projectId: f.projectId, entityId: id, purpose: "payment", uploaderId: f.buyer.id, referenceEpoch: 0 } as any);
-  return { action: "record", transactionId: id, amountPaise, allocations: [{ milestoneId, amountPaise }], paidAt: lifecycleAt.toISOString(), method: "bank_transfer", reference: `Bank ${id}`, evidenceIds: [evidenceId], ...extra };
+  const request = await ProcurementMilestonePaymentRequestModel.findById(`${f.orderId}-approved-${milestoneId}`).lean();
+  return { ...(request ? { procurementMilestoneRequestId: String(request._id), procurementMilestoneRequestRevisionId: request.currentRevisionId } : {}), action: "record", transactionId: id, amountPaise, allocations: [{ milestoneId, amountPaise }], paidAt: lifecycleAt.toISOString(), method: "bank_transfer", reference: `Bank ${id}`, evidenceIds: [evidenceId], ...extra };
 }
 
 describe("procurement external payment integrity", () => {
+  it("projects immutable saved shares and gross across unequal schedules with a commercial-only direct-payment digest", async () => {
+    const a = await fixture("saved-shares-a", 37_170_000), b = await fixture("saved-shares-b", 10_020);
+    const schedules = [
+      { f: a, values: [["advance", 2000, 7_434_000], ["mobilisation", 1500, 5_575_500], ["progress_50", 2500, 9_292_500], ["progress_85", 2500, 9_292_500], ["final", 1500, 5_575_500]] as const },
+      { f: b, values: [["advance", 3333, 3339], ["final", 6667, 6681]] as const }
+    ];
+    for (const { f, values } of schedules) {
+      const milestones = values.map(([id, basisPoints, amountPaise]) => ({ id, name: id, basisPoints, amountPaise, reviewerSlots: ["procurement"] }));
+      await ProcurementBasketAwardRevisionModel.collection.updateOne({ _id: f.proposalId }, { $set: { milestones } });
+      const projected = await order(f);
+      expect(projected.milestones.map(row => [row.id, row.basisPoints, row.contractGrossPaise])).toEqual(values);
+      expect(projected.milestones.reduce((sum, row) => sum + row.contractGrossPaise, 0)).toBe(f.total);
+      expect(projected.milestones.every(row => row.remainingPaise === null)).toBe(true);
+      const source = await lcTransaction(session => readPaymentSource(f.projectId, f.orderId, session));
+      const commercialMilestones = source.milestones.map(row => ({ id: row.id, name: row.name, amountPaise: row.amountPaise }));
+      const commercialDigest = lcDigest({ projectId: f.projectId, orderId: f.orderId, orderRevisionId: source.order.approvedRevisionId,
+        status: source.order.status, cancelledAt: source.order.cancelledAt, vendorId: source.order.vendorId, proposalRevisionId: source.proposal?._id,
+        milestones: commercialMilestones, assessment: source.assessment ? { id: source.assessment._id, gross: source.assessment.invoiceTotalPaise,
+          withholding: source.assessment.tdsPaise, net: source.assessment.netPayablePaise } : null, blockers: source.blockers });
+      expect(projected.sourceDigest).toBe(commercialDigest);
+      await ProjectPaymentCertificationModel.collection.updateMany({ orderId: f.orderId }, { $set: { status: "rejected", sourceToken: "changed-reviewer-token" } });
+      await ProcurementBasketAwardRevisionModel.collection.updateOne({ _id: f.proposalId }, { $set: { "milestones.0.reviewerSlots": ["designer", "finance_head"] } });
+      expect((await order(f)).sourceDigest).toBe(projected.sourceDigest);
+      expect((await order(f)).milestones.map(row => row.contractGrossPaise)).toEqual(values.map(row => row[2]));
+    }
+    expect((await order(a)).milestones[0]?.basisPoints).toBe(2000);
+    expect((await order(b)).milestones[0]?.basisPoints).toBe(3333);
+  });
+
+  it("does not invent historical shares or expose unissued awards as payable schedules", async () => {
+    const f = await fixture("historical-shares");
+    await ProcurementBasketAwardRevisionModel.collection.updateOne({ _id: f.proposalId }, { $unset: { "milestones.0.basisPoints": "" },
+      $set: { "milestones.1.basisPoints": 10001 } });
+    expect((await order(f)).milestones.map(row => row.basisPoints)).toEqual([null, null, 0]);
+    await ProcurementBasketAwardModel.collection.updateOne({ _id: `${f.orderId}-award` }, { $set: { status: "ready_to_issue" } });
+    const unavailable = await order(f);
+    expect(unavailable.sourceAvailable).toBe(false);
+    expect(unavailable.milestones).toEqual([]);
+    expect(unavailable.blockers).toContainEqual(expect.objectContaining({ code: "PAYMENT_SOURCE_UNAVAILABLE" }));
+    await expect(command(f, { action: "authorize", basis: "advance", assessmentRevisionId: null,
+      allocations: [{ milestoneId: "advance", grossPaise: 1000, withholdingPaise: 0, netPaise: 1000 }], reason: "Unissued award cannot pay" }))
+      .rejects.toMatchObject({ status: 409 });
+  });
+
   it("retains payment history, overdue alerts and exact replay while blocking unsigned payment changes", async () => {
     const f = await fixture("unsigned-payments"); await ready(f); const current = await order(f);
     const payload = { ...await recordInput(f, "payment-before-signoff-gate", 10000), orderId: f.orderId,
       expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: "payment-before-signoff-key" };
-    const paid = await service.command(f.buyer, f.projectId, payload);
+    const paid = await service.command(f.finance, f.projectId, payload);
     const history = await service.history(f.finance, f.projectId);
     await DesignPlanSignoffModel.deleteMany({ projectId: f.projectId });
     const page = await service.list(f.finance, f.projectId, { status: "overdue" });
     expect(page.designSignoff).toMatchObject({ procurementAllowed: false, state: "awaiting_client_signoff" });
     expect(page.items[0]).toMatchObject({ paidPaise: 10000, allowedActions: [] });
     expect(await service.history(f.finance, f.projectId)).toEqual(history);
-    expect(await service.command(f.buyer, f.projectId, payload)).toEqual(paid);
+    expect(await service.command(f.finance, f.projectId, payload)).toEqual(paid);
     await expect(command(f, { action: "reverse", transactionId: "payment-before-signoff-gate", reason: "Correction while unsigned" }))
       .rejects.toMatchObject({ code: "CLIENT_DESIGN_SIGNOFF_REQUIRED" });
     expect(await ProcurementPaymentTransactionModel.countDocuments({ projectId: f.projectId })).toBe(1);
@@ -108,7 +185,11 @@ describe("procurement external payment integrity", () => {
     expect(bReady.authorizedNetPaise).toBe(126000);
     expect((await service.list(a.finance, a.projectId, { status: "overdue", limit: 1 })).total).toBe(1);
     expect((await service.list(a.finance, a.projectId, { status: "paid" })).total).toBe(0); expect(aReady.milestones[2]?.timing).toBe("no_payment_required");
-    const partial = await command(a, await recordInput(a, "partial-a", 17000), a.buyer);
+    const partial = await command(a, await recordInput(a, "partial-a", 17000));
+    const expenses = await readVendorExpenses([a.projectId, b.projectId]);
+    expect(expenses.get(a.projectId)).toMatchObject({ amountPaise: 17000, unresolved: false,
+      payments: [{ transactionId: "partial-a", amountPaise: 17000 }] });
+    expect(expenses.get(b.projectId)).toMatchObject({ amountPaise: 0, payments: [] });
     expect(await FinanceLedgerEntryModel.collection.find({}).sort({ _id: 1 }).toArray()).toEqual(ledgerBefore);
     expect(await ProjectFinanceBucketModel.collection.find({}).sort({ _id: 1 }).toArray()).toEqual(bucketsBefore);
     expect(partial.remainingPaise).toBe(37000); expect((await order(b)).paidPaise).toBe(0);
@@ -118,31 +199,35 @@ describe("procurement external payment integrity", () => {
   it("replays authorized identical commands, rejects stale writes and concurrent overspend, and preserves reversal history", async () => {
     const f = await fixture(); await ready(f); const current = await order(f);
     const payload = { ...await recordInput(f, "payment-one", 27000), orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: "payment-original-key" };
-    const first = await service.command(f.buyer, f.projectId, payload);
-    expect(await service.command(f.buyer, f.projectId, payload)).toEqual(first);
-    await expect(service.command(f.buyer, f.projectId, { ...payload, amountPaise: 26000 })).rejects.toMatchObject({ status: 409 });
+    const first = await service.command(f.finance, f.projectId, payload);
+    expect(await service.command(f.finance, f.projectId, payload)).toEqual(first);
+    await expect(service.command(f.finance, f.projectId, { ...payload, amountPaise: 26000 })).rejects.toMatchObject({ status: 409 });
     await command(f, { action: "reverse", transactionId: "payment-one", reason: "Bank amount was entered incorrectly" });
     expect((await order(f)).paidPaise).toBe(0);
     await command(f, await recordInput(f, "payment-replacement", 17000, "advance", { reference: "Bank payment-one", replacesTransactionId: "payment-one" }));
     const state = await order(f); const common = { orderId: f.orderId, expectedVersion: state.version, sourceDigest: state.sourceDigest };
-    const attempts = await Promise.allSettled(["race-one", "race-two"].map(async id => service.command(f.buyer, f.projectId, { ...common, ...await recordInput(f, id, 10000), idempotencyKey: `concurrent-${id}` })));
+    const attempts = await Promise.allSettled(["race-one", "race-two"].map(async id => service.command(f.finance, f.projectId, { ...common, ...await recordInput(f, id, 10000), idempotencyKey: `concurrent-${id}` })));
     expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect((await order(f)).milestones[0]?.remainingPaise).toBe(0);
+    const expenses = (await readVendorExpenses([f.projectId])).get(f.projectId)!;
+    expect(expenses.amountPaise).toBe(27000);
+    expect(expenses.payments).toHaveLength(2);
+    expect(expenses.payments.map(payment => payment.transactionId)).not.toContain("payment-one");
     const history = await service.history(f.finance, f.projectId, { limit: 2, offset: 1 });
     expect(history.total).toBe(4); expect(history.items).toHaveLength(2);
     expect(await ProcurementPaymentTransactionModel.findById("payment-one").lean()).toMatchObject({ amountPaise: 27000 });
-    await ProjectWorkflowTaskModel.updateOne({ _id: `${f.projectId}-procurement` }, { $set: { assigneeUserId: "replacement-person" } });
-    await expect(service.command(f.buyer, f.projectId, payload)).rejects.toMatchObject({ status: 404 });
+    await ProjectWorkflowTaskModel.updateOne({ _id: `${f.projectId}-finance` }, { $set: { assigneeUserId: "replacement-person" } });
+    await expect(service.command(f.finance, f.projectId, payload)).rejects.toMatchObject({ status: 404 });
   });
 
-  it("requires current certification and assessment, preserves overdue dates through proposals, and rejects cross-record evidence", async () => {
+  it("ignores non-PMC certification while enforcing current assessment, original dates and scoped receipt evidence", async () => {
     const f = await fixture(); await ready(f);
     await command(f, { action: "propose_dates", dates: [{ milestoneId: "advance", dueDate: "2026-12-20" }], reason: "Vendor requested a later date" }, f.buyer);
     expect((await order(f)).milestones[0]).toMatchObject({ dueDate: "2026-11-26", originalDueDate: "2026-11-26", proposedDueDate: "2026-12-20", timing: "overdue" });
     const input = await recordInput(f, "evidence-parent", 1000);
     await expect(command(f, { ...input, transactionId: "wrong-parent" })).rejects.toMatchObject({ status: 409 });
     await ProjectPaymentCertificationModel.collection.updateOne({ _id: `${f.orderId}-cert-advance` }, { $set: { status: "rejected" } });
-    await expect(command(f, input)).rejects.toMatchObject({ status: 409 });
+    expect((await order(f)).milestones[0]).toMatchObject({ readiness: "ready", certificationStatus: "not_required" });
     await ProjectPaymentCertificationModel.collection.updateOne({ _id: `${f.orderId}-cert-advance` }, { $set: { status: "certified" } });
     await ProcurementBasketInvoiceAssessmentModel.collection.updateOne({ _id: f.assessmentId }, { $set: { currentRevisionId: "missing-revision" } });
     await expect(command(f, input)).rejects.toMatchObject({ status: 409 });
@@ -191,10 +276,13 @@ describe("procurement external payment integrity", () => {
     expect((await order(f)).paidPaise).toBe(19000); expect((await order(f)).remainingPaise).toBeNull();
     const assessed = await ready(f); expect(assessed.paidPaise).toBe(19000); expect(assessed.remainingPaise).toBe(35000);
     const input = await recordInput(f, "multi-milestone", 10000, "advance", { allocations: [{ milestoneId: "advance", amountPaise: 8000 }, { milestoneId: "final", amountPaise: 2000 }] });
-    const paid = await command(f, input); expect(paid.paidPaise).toBe(29000); expect(paid.milestones[0]?.remainingPaise).toBe(0);
+    await expect(command(f, input)).rejects.toMatchObject({ status: 409 });
+    await command(f, await recordInput(f, "advance-invoice-remainder", 8000));
+    const paid = await command(f, await recordInput(f, "final-invoice-part", 2000, "final"));
+    expect(paid.paidPaise).toBe(29000); expect(paid.milestones[0]?.remainingPaise).toBe(0);
     await ProcurementBasketInvoiceAssessmentRevisionModel.collection.updateOne({ _id: f.assessmentRevisionId }, { $set: { invoiceTotalPaise: 20000, tdsPaise: 2000, netPayablePaise: 18000 } });
     await expect(command(f, { action: "authorize", basis: "invoice", assessmentRevisionId: f.assessmentRevisionId, allocations: [{ milestoneId: "advance", grossPaise: 10000, withholdingPaise: 1000, netPaise: 9000 }, { milestoneId: "final", grossPaise: 10000, withholdingPaise: 1000, netPaise: 9000 }, { milestoneId: "zero", grossPaise: 0, withholdingPaise: 0, netPaise: 0 }], reason: "Reconcile revised invoice" })).rejects.toMatchObject({ status: 409 });
-    expect(await ProcurementPaymentTransactionModel.countDocuments()).toBe(2);
+    expect(await ProcurementPaymentTransactionModel.countDocuments()).toBe(3);
   });
 
   it("rejects duplicate external references, inactive actors, and issued-order scope changes", async () => {
@@ -216,13 +304,14 @@ describe("procurement external payment integrity", () => {
     const retentionId = approved.milestones[0]!.retention!.id;
     const admin = lifecycleActor("retention-admin", "super_admin"); await UserModel.collection.insertOne({ _id: admin.id, ...admin, active: true } as any);
     await command(f, { action: "acknowledge_retention", retentionId, reason: "Acknowledge this exact retained grant" }, admin);
-    const partial = await command(f, await recordInput(f, "retained-preclose", 1000), f.buyer);
+    const partial = await command(f, await recordInput(f, "retained-preclose", 1000));
     expect(partial.milestones[0]!.retention).toMatchObject({ id: retentionId, amountPaise: 2700, remainingPaise: 1700 });
     expect((await ProcurementPaymentTransactionModel.findById("retained-preclose").lean())!.allocations[0]).toMatchObject({ retentionId, retentionAmountPaise: 1000 });
     await ProjectModel.collection.updateOne({ _id: f.projectId }, { $set: { status: "completed", completionDecisionId: "retention-signoff" } });
-    const settled = await command(f, await recordInput(f, "retained-postclose", 1700), f.buyer);
+    const settled = await command(f, await recordInput(f, "retained-postclose", 1700));
     expect(settled.milestones[0]!.retention!.remainingPaise).toBe(0);
-    expect(settled.allowedActions).not.toContain("record");
+    // Finance retains correction authority; Procurement has no payable retained grant left.
+    expect((await order(f, f.buyer)).allowedActions).not.toContain("record");
     await command(f, { action: "reverse", transactionId: "ordinary-preclose", reason: "Correct the original bank reference" });
     const reopened = await order(f, f.buyer);
     expect(reopened.milestones[0]).toMatchObject({ remainingPaise: 24300, retention: { remainingPaise: 0 } });
@@ -236,7 +325,7 @@ describe("procurement external payment integrity", () => {
     expect((await ProcurementPaymentTransactionModel.findById("ordinary-corrected").lean())!.allocations[0]).toMatchObject({ retentionId: null, retentionAmountPaise: 0 });
     await command(f, { action: "reverse", transactionId: "retained-postclose", reason: "Correct the retained transfer reference" });
     expect((await order(f, f.buyer)).milestones[0]!.retention!.remainingPaise).toBe(1700);
-    const resettled = await command(f, await recordInput(f, "retained-resettled", 1700), f.buyer);
+    const resettled = await command(f, await recordInput(f, "retained-resettled", 1700));
     expect(resettled.milestones[0]!.retention!.remainingPaise).toBe(0);
     expect((await ProjectModel.findById(f.projectId).lean())!.completionDecisionId).toBe("retention-signoff");
   });
@@ -303,6 +392,8 @@ it("routes pure PMC away from Finance actions and alerts without writing interna
   expect((await service.list(f.finance, f.projectId)).items).toEqual([]);
   expect(await lcTransaction(session => listPaymentAlertSources(f.projectId, session, lifecycleAt))).toEqual([]);
   const current = await lcTransaction(session => readOrderPayments(f.projectId, f.orderId, session, lifecycleAt));
+  expect(current.milestones.map(row => row.basisPoints)).toEqual([5000, 5000, 0]);
+  expect(current.milestones.map(row => row.contractGrossPaise)).toEqual([0, 0, 0]);
   await expect(service.command(f.finance, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: "forbidden-pmc-finance", action: "confirm_dates", dates: [{ milestoneId: "advance", dueDate: "2026-11-26" }], reason: "Attempt internal route" })).rejects.toMatchObject({ status: 409 });
   expect(await ProcurementPaymentAccountModel.countDocuments({ projectId: f.projectId })).toBe(0);
   expect(await ProcurementPaymentTransactionModel.countDocuments({ projectId: f.projectId })).toBe(0);

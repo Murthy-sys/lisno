@@ -1,4 +1,5 @@
 import { vendorLoginAccessFixture } from "./vendorLoginAccessFixtures";
+import type { VendorLoginAccess } from "./vendorLoginAccessApi";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -62,7 +63,8 @@ vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: role =
 const base: VendorKpiStaffDetail = {
   vendor: { id: "vendor-one", code: "TIMBER", name: "Timber House", status: "active", vendorType: "execution", workProfile: "Cabinetry", mainBasketNames: ["Carpentry"], subBasketNames: ["Cabinets"], emailAvailable: true },
   rubricVersion: 1, selfAssessment: null, procurementAssessment: null, officialScoreBps: null,
-  request: null, requestEligibility: "ready"
+  request: null, requestEligibility: "ready",
+  onboarding: { request: null, requestEligibility: "ready", kpiStatus: "required", inductionStatus: "required", expectedInductionRequestVersion: null, expectedOnboardingRequestVersion: null }
 };
 const assessment: VendorKpiAssessment = {
   id: "assessment-one", vendorId: "vendor-one", source: "procurement", vendorType: "execution", rubricVersion: 1,
@@ -102,6 +104,37 @@ beforeEach(() => {
 });
 
 describe("staff vendor KPI", () => {
+  it.each(["procurement", "super_admin"] as const)("lets %s refresh a cleared email conflict and explicitly send the vendor invitation", async actor => {
+    role = actor;
+    const commands: unknown[] = [];
+    let loginAccess: VendorLoginAccess = {
+      ...vendorLoginAccessFixture, access: "blocked", blockedReasonCode: "VENDOR_EMAIL_CONFLICT", availableActions: []
+    };
+    server.use(
+      http.get("/api/v1/procurement/vendors/vendor-one/login-access", () => data(loginAccess)),
+      http.post("/api/v1/procurement/vendors/vendor-one/login-access/send", async ({ request }) => {
+        commands.push(await request.json());
+        loginAccess = { ...loginAccess, delivery: { ...loginAccess.delivery, state: "queued" }, availableActions: [] };
+        return data(loginAccess);
+      })
+    );
+    staff();
+    const panel = await screen.findByRole("region", { name: "Vendor login access" });
+    expect(await within(panel).findByText("Access blocked")).toBeVisible();
+    expect(within(panel).getByText(/The saved email belongs to another account/)).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: "Send invitation" })).not.toBeInTheDocument();
+    loginAccess = { ...vendorLoginAccessFixture, vendorVersion: 7 };
+    await userEvent.click(within(panel).getByRole("button", { name: "Refresh access" }));
+    const send = await within(panel).findByRole("button", { name: "Send invitation" });
+    expect(send).toBeEnabled();
+    expect(within(panel).queryByText(/The saved email belongs to another account/)).not.toBeInTheDocument();
+    expect(commands).toEqual([]);
+    await userEvent.click(send);
+    expect(await within(panel).findByText("Email queued. Delivery status will update after processing.")).toBeVisible();
+    expect(commands).toEqual([{ expectedVendorVersion: 7, invitationId: null, expectedInvitationVersion: null, idempotencyKey: expect.any(String) }]);
+    expect(within(panel).queryByText("Account active")).not.toBeInTheDocument();
+  });
+
   it("offers a login invitation in the saved vendor overview before any order", async () => {
     const commands: unknown[] = [];
     let loginAccess = vendorLoginAccessFixture;
@@ -149,12 +182,12 @@ describe("staff vendor KPI", () => {
     const requests: unknown[] = [];
     server.use(http.post("/api/v1/procurement/vendor-kpis/vendor-one/requests", async ({ request }) => {
       requests.push(await request.json());
-      return data({ ...base, request: { status: "sent", version: 1, requestedAt: "2026-09-28T00:00:00Z", expiresAt: "2026-09-29T00:00:00Z", sentAt: "2026-09-28T00:00:00Z", canResendAt: null }, requestEligibility: "pending" });
+      return data({ ...base, request: { status: "sent", version: 1, requestedAt: "2026-09-28T00:00:00Z", expiresAt: "2026-09-29T00:00:00Z", sentAt: "2026-09-28T00:00:00Z", canResendAt: null }, requestEligibility: "pending", onboarding: { ...base.onboarding!, request: { status: "sent", version: 1, requestedAt: "2026-09-28T00:00:00Z", expiresAt: "2026-09-29T00:00:00Z", sentAt: "2026-09-28T00:00:00Z", canResendAt: null }, requestEligibility: "pending", expectedInductionRequestVersion: 1, expectedOnboardingRequestVersion: 1 } });
     }));
     staff(); const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Request KPI from vendor" }));
-    expect(await screen.findByText(/Vendor request: sent/)).toBeVisible();
-    expect(requests).toHaveLength(1);
+    await user.click(await screen.findByRole("button", { name: "Request KPI and induction" }));
+    expect(await screen.findByText(/Onboarding email: sent/)).toBeVisible();
+    expect(requests).toEqual([{ expectedRequestVersion: null, expectedInductionRequestVersion: null, expectedOnboardingRequestVersion: null, idempotencyKey: expect.any(String) }]);
     expect(screen.getByText("Not rated")).toBeVisible();
   });
 
@@ -162,13 +195,14 @@ describe("staff vendor KPI", () => {
     server.use(http.post("/api/v1/procurement/vendor-kpis/vendor-one/requests", () => data({
       ...base,
       request: { status: "failed", version: 1, requestedAt: "2026-09-28T00:00:00Z", expiresAt: "2026-09-29T00:00:00Z", sentAt: null, canResendAt: null },
-      requestEligibility: "ready"
+      requestEligibility: "ready",
+      onboarding: { ...base.onboarding!, request: { status: "failed", version: 1, requestedAt: "2026-09-28T00:00:00Z", expiresAt: "2026-09-29T00:00:00Z", sentAt: null, canResendAt: null }, expectedInductionRequestVersion: 1, expectedOnboardingRequestVersion: 1 }
     })));
     staff(); const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Request KPI from vendor" }));
-    expect(await screen.findByText("Email delivery failed. You can retry the KPI request.")).toBeVisible();
-    expect(screen.getByText(/Vendor request: failed/)).toBeVisible();
-    expect(screen.queryByText("KPI request sent to the vendor profile email.")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Request KPI and induction" }));
+    expect(await screen.findByText("Email delivery failed. You can retry the KPI and induction request.")).toBeVisible();
+    expect(screen.getByText(/Onboarding email: failed/)).toBeVisible();
+    expect(screen.queryByText("KPI and induction email sent with the outstanding vendor forms.")).not.toBeInTheDocument();
   });
 
   it("refreshes an external self submission without turning it into the official score", async () => {
@@ -176,13 +210,63 @@ describe("staff vendor KPI", () => {
     let current: VendorKpiStaffDetail = base;
     server.use(http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => data(current)));
     staff(); const user = userEvent.setup();
-    expect(await screen.findByRole("button", { name: "Request KPI from vendor" })).toBeVisible();
-    current = { ...base, selfAssessment: self, requestEligibility: "self_submitted" };
+    expect(await screen.findByRole("button", { name: "Request KPI and induction" })).toBeVisible();
+    current = { ...base, selfAssessment: self, requestEligibility: "self_submitted", onboarding: { ...base.onboarding!, kpiStatus: "submitted", inductionStatus: "awaiting_review", requestEligibility: "awaiting_procurement" } };
     await user.click(screen.getByRole("button", { name: "Refresh KPI" }));
     const selfPanel = await screen.findByRole("region", { name: "Vendor self rating" });
     expect(within(selfPanel).getByText("90/100")).toBeVisible();
     expect(screen.getByText("Not rated")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Request KPI from vendor" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request KPI and induction" })).not.toBeInTheDocument();
+  });
+
+  it("requests outstanding induction after KPI submission and preserves the score", async () => {
+    const self = { ...assessment, source: "vendor_self" as const };
+    const current = { ...base, selfAssessment: self, requestEligibility: "self_submitted" as const,
+      onboarding: { ...base.onboarding!, kpiStatus: "submitted" as const, expectedInductionRequestVersion: 2, expectedOnboardingRequestVersion: 3 } };
+    const writes: unknown[] = [];
+    server.use(http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => data(current)),
+      http.post("/api/v1/procurement/vendor-kpis/vendor-one/requests", async ({ request }) => { writes.push(await request.json()); return data(current); }));
+    staff();
+    const requestButton = await screen.findByRole("button", { name: "Request KPI and induction" });
+    requestButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ expectedInductionRequestVersion: 2, expectedOnboardingRequestVersion: 3 });
+    expect(screen.getByText(/Vendor KPI: Submitted. Induction: Awaiting vendor/)).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Vendor self rating" })).getByText("90/100")).toBeVisible();
+  });
+
+  it("requires induction request permission and does not infer missing onboarding state", async () => {
+    permissions = ["procurement.vendor_kpi.read", "procurement.vendor_kpi.request", "procurement.vendor_induction.read"];
+    const view = staff();
+    await screen.findByRole("heading", { name: "Timber House" });
+    expect(screen.queryByRole("button", { name: "Request KPI and induction" })).not.toBeInTheDocument();
+    view.unmount(); permissions = undefined;
+    server.use(http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => data({ ...base, onboarding: undefined })));
+    staff();
+    expect(await screen.findByText("Onboarding status is unavailable. Refresh before requesting KPI and induction.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request KPI and induction" })).not.toBeInTheDocument();
+  });
+
+  it("shows incomplete induction as an activation requirement after both KPI ratings", async () => {
+    server.use(http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => data({ ...base, selfAssessment: { ...assessment, source: "vendor_self" }, procurementAssessment: assessment, officialScoreBps: 9000,
+      onboarding: { ...base.onboarding!, kpiStatus: "submitted", inductionStatus: "awaiting_review", requestEligibility: "awaiting_procurement" } })),
+      http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data({ ...inductionBase, activation: { ...inductionBase.activation, gates: { ...inductionBase.activation.gates, vendorSelfKpiComplete: true, procurementKpiComplete: true } } })));
+    staff();
+    expect(await screen.findByText("Vendor submissions are complete. Procurement must finish its KPI rating and induction review before activation.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request KPI and induction" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Vendor activation" })).getByText("Under Review")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open induction" })).toBeVisible();
+  });
+
+  it("refreshes a stale combined request version instead of silently retrying", async () => {
+    let reads = 0;
+    server.use(http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => { reads++; return data(base); }),
+      http.post("/api/v1/procurement/vendor-kpis/vendor-one/requests", () => HttpResponse.json({ error: { code: "VERSION_CONFLICT", message: "Changed" } }, { status: 409 })));
+    staff();
+    await userEvent.click(await screen.findByRole("button", { name: "Request KPI and induction" }));
+    expect(await screen.findByText("The request state changed. Review the latest status and try again.")).toBeVisible();
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
   });
 
   it("uses a new staff idempotency key when scores change after an uncertain response", async () => {

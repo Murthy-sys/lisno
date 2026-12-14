@@ -10,6 +10,7 @@ import {
   type VendorInductionQuestion,
   type VendorInductionStaffDetail,
   type VendorInductionSubmission,
+  type VendorInductionReviewInput,
   vendorInductionStarterQuestions,
 } from "../../../../shared/knowledge/vendorInduction";
 import type { AuthenticatedSession } from "../../contracts/session";
@@ -48,7 +49,7 @@ type Command =
   | { readonly kind: "save"; readonly input: { readonly expectedVersion: number | null; readonly idempotencyKey: string; readonly vendorType: "execution" | "supplier"; readonly questions: readonly VendorInductionQuestion[] } }
   | { readonly kind: "publish"; readonly input: { readonly expectedDraftVersion: number; readonly idempotencyKey: string } }
   | { readonly kind: "request"; readonly input: { readonly expectedRequestVersion: number | null; readonly idempotencyKey: string } }
-  | { readonly kind: "review"; readonly input: { readonly submissionId: string; readonly decision: "approved" | "changes_requested"; readonly reason: string | null; readonly expectedReviewVersion: number | null; readonly idempotencyKey: string } }
+  | { readonly kind: "review"; readonly input: VendorInductionReviewInput }
   | { readonly kind: "reopen"; readonly input: { readonly reason: string; readonly expectedReviewVersion: number; readonly idempotencyKey: string } };
 
 function VendorSection({ title, children, nested = false }: { readonly title: string; readonly children: ReactNode; readonly nested?: boolean }) {
@@ -62,10 +63,11 @@ export function VendorActivationSummary({ activation, onOpenInduction }: { reado
   const gates = activation.gates;
   return <VendorSection title="Vendor availability">
     <Text style={styles.status}>{statusLabel[activation.effectiveStatus]}</Text>
-    <KnowledgeText>Only Active vendors can be selected for new procurement work. Existing allocations remain visible.</KnowledgeText>
+    <KnowledgeText>Vendor self KPI, Procurement KPI and approved induction are required for Active status. Inactive and Archived vendors remain unavailable for new work. Existing allocations remain visible.</KnowledgeText>
     <Gate label="Induction approved" complete={gates.inductionApproved} />
     <Gate label="Vendor self KPI" complete={gates.vendorSelfKpiComplete} />
     <Gate label="Procurement KPI" complete={gates.procurementKpiComplete} />
+    <KnowledgeText>Profile and physical address verification remain separate checks; unverified vendors retain the existing ₹50,000 allocation cap.</KnowledgeText>
     <Gate label="Vendor profile complete" complete={gates.profileComplete} />
     <Gate label="Physical address verified by Procurement" complete={gates.physicalAddressVerified} />
     {!gates.inductionApproved && onOpenInduction ? <Button label="Open induction" variant="secondary" size="compact" onPress={onOpenInduction} /> : null}
@@ -101,6 +103,8 @@ export function VendorInductionStaffSection({ session, vendorId, detail, loading
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importSelected, setImportSelected] = useState<readonly string[]>([]);
   const [reason, setReason] = useState("");
+  const [verification, setVerification] = useState<Record<string, string>>({});
+  const [decision, setDecision] = useState<VendorInductionReviewInput["decision"]>("approved");
   const [notice, setNotice] = useState("");
   const saveKey = useRef(createIdempotencyKey());
   const publishKey = useRef(createIdempotencyKey());
@@ -112,6 +116,7 @@ export function VendorInductionStaffSection({ session, vendorId, detail, loading
     setImportPreview(null);
     setPreviewAnswers([]);
   }, [sourceVersion]);
+  useEffect(() => { setVerification({}); setDecision("approved"); setReason(""); reviewKey.current = createIdempotencyKey(); }, [vendorId, detail?.submission?.id]);
   const dirty = JSON.stringify(questions) !== JSON.stringify(detail?.draft?.questions ?? detail?.published?.questions ?? []);
   const validation = validateQuestions(questions);
   const action = useMutation({ mutationFn: async (command: Command) => {
@@ -132,6 +137,7 @@ export function VendorInductionStaffSection({ session, vendorId, detail, loading
     setReason("");
     setNotice(({ save: "Induction draft saved.", publish: "Questionnaire published.", request: "Induction request saved. Check delivery status below.", review: "Review decision saved.", reopen: "Induction reopened." } as const)[kind]);
     await invalidate("knowledge-changed");
+    await client.invalidateQueries({ queryKey: privateQueryKey({ environmentId: configured.environment.environment.id, userId: session.user.id }, "vendors", "vendor-kpi", vendorId) });
   } });
   const workbookImport = useMutation({ mutationFn: selectVendorInductionWorkbook, retry: false, onSuccess: result => { if (result) { setImportPreview(result); setImportSelected(result.legacy ? [] : result.questions.map(question => question.id)); } } });
   const workbookShare = useMutation({ mutationFn: async (kind: "template" | "saved") => shareVendorInductionWorkbook(kind, questions), retry: false });
@@ -150,6 +156,13 @@ export function VendorInductionStaffSection({ session, vendorId, detail, loading
   const hasDraft = Boolean(detail?.draft);
   const canPublish = canEdit && hasDraft && !dirty && Boolean(questions.length) && !validation.length && !busy;
   const canSend = canRequest && detail?.requestEligibility === "ready" && !dirty && !busy && !blocked;
+
+  const standardReview = detail?.submission?.questionnaire.template === "general_vendor_v1";
+  const verificationQuestions = detail?.verificationQuestions ?? [];
+  const verificationComplete = verificationQuestions.length > 0 && verificationQuestions.every(question => !question.required || question.options.includes(verification[question.key] ?? ""));
+  const verificationApproved = verificationQuestions.every(question => !question.required || ["verified", "not_applicable"].includes(verification[question.key] ?? ""));
+  const reasonRequired = decision !== "approved" || Object.values(verification).some(value => ["rejected", "requires_clarification"].includes(value));
+  const canSubmitVerification = verificationComplete && (decision !== "approved" || verificationApproved) && (!reasonRequired || Boolean(reason.trim()));
 
   if (loading && !detail) return <StateView title="Loading induction" message="Loading the current questionnaire and review…" />;
   if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return <StateView title="Induction unavailable" message="Your current account cannot view this vendor induction." tone="denied" />;
@@ -208,7 +221,14 @@ export function VendorInductionStaffSection({ session, vendorId, detail, loading
         <AnswerList submission={detail.submission} questions={detail.submission.questionnaire.questions} />
       </> : <KnowledgeText>No answers have been submitted for review.</KnowledgeText>}
       {detail.review ? <KnowledgeText>Latest decision: {detail.review.decision.replaceAll("_", " ")} · {formatDate(detail.review.reviewedAt)}{detail.review.reason ? ` · ${detail.review.reason}` : ""}</KnowledgeText> : null}
-      {canReview && detail.submission && detail.review?.submissionId !== detail.submission.id ? <>
+      {canReview && detail.submission && detail.review?.submissionId !== detail.submission.id ? standardReview ? <>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Internal verification checklist</Text>
+        {!verificationQuestions.length ? <KnowledgeText error>Verification checks are unavailable. Refresh before reviewing induction.</KnowledgeText> : verificationQuestions.map(question => <KnowledgeSelect key={question.key} label={`${question.label}${question.required ? " (required)" : ""}`} value={verification[question.key] ?? ""} placeholder="Select a decision" options={question.options.map(value => ({ value, label: ({ verified: "Verified", rejected: "Rejected", requires_clarification: "Requires clarification", not_applicable: "Not applicable", yes: "Yes", no: "No" } as Record<string, string>)[value] ?? value }))} disabled={busy || blocked} onChange={value => { setVerification(current => ({ ...current, [question.key]: value })); reviewKey.current = createIdempotencyKey(); }} />)}
+        <Field label="Internal verification remarks" value={reason} onChangeText={value => { setReason(value); reviewKey.current = createIdempotencyKey(); }} multiline maxLength={1000} editable={!busy && !blocked} />
+        <KnowledgeSelect label="Final onboarding decision" value={decision} allowEmpty={false} options={[{ value: "approved", label: "Approve" }, { value: "rejected", label: "Reject" }, { value: "changes_requested", label: "Request more information" }]} disabled={busy || blocked} onChange={value => { setDecision(value as VendorInductionReviewInput["decision"]); reviewKey.current = createIdempotencyKey(); }} />
+        <KnowledgeText>Complete each required check. Rejection or clarification requires remarks.</KnowledgeText>
+        <Button label="Submit verification" disabled={busy || blocked || !canSubmitVerification} loading={action.isPending && action.variables?.kind === "review"} onPress={() => action.mutate({ kind: "review", input: { submissionId: detail.submission!.id, decision, reason: reason.trim() || null, expectedReviewVersion: detail.review?.version ?? null, idempotencyKey: reviewKey.current, verification } })} />
+      </> : <>
         <Field label="Review reason (required when requesting changes)" value={reason} onChangeText={setReason} multiline maxLength={1000} editable={!busy && !blocked} />
         <View style={knowledgeStyles.row}>
           <Button label="Approve induction" disabled={busy || blocked} loading={action.isPending && action.variables?.kind === "review"} onPress={() => action.mutate({ kind: "review", input: { submissionId: detail.submission!.id, decision: "approved", reason: reason.trim() || null, expectedReviewVersion: detail.review?.version ?? null, idempotencyKey: reviewKey.current } })} />

@@ -155,6 +155,32 @@ describe("staff vendor induction", () => {
     expect(writes[0]).toMatchObject({ submissionId: "submission-one", decision: "changes_requested", reason: "Please clarify site supervision.", expectedReviewVersion: null });
   });
 
+  it("refreshes onboarding and activation after approving submitted induction", async () => {
+    const submitted = { id: "submission-one", requestId: "request-one", questionnaireVersion: 1, questionnaire, answers: [{ questionId: "crew", value: 12 }, { questionId: "subcontract", value: false }], submittedAt: "2026-09-28T11:00:00Z" };
+    let approved = false;
+    let kpiReads = 0;
+    let current: VendorInductionStaffDetail = { ...baseInduction, published: questionnaire, submission: submitted, requestEligibility: "awaiting_review", activation: { ...activation, gates: { ...activation.gates, vendorSelfKpiComplete: true, procurementKpiComplete: true } }, history: { submissions: [submitted], reviews: [] } };
+    server.use(
+      http.get("/api/v1/procurement/vendor-kpis/vendor-one", () => { kpiReads++; return data({ ...baseKpi, onboarding: { request: null, requestEligibility: approved ? "complete" : "awaiting_procurement", kpiStatus: "submitted", inductionStatus: approved ? "approved" : "awaiting_review", expectedInductionRequestVersion: 1, expectedOnboardingRequestVersion: 1 } }); }),
+      http.get("/api/v1/procurement/vendor-inductions/vendor-one", () => data(current)),
+      http.post("/api/v1/procurement/vendor-inductions/vendor-one/reviews", () => {
+        approved = true;
+        current = { ...current, review: { id: "review-one", submissionId: submitted.id, decision: "approved", reason: null, actorId: "procurement-one", reviewedAt: "2026-09-28T12:00:00Z", version: 1 }, requestEligibility: "approved", activation: { ...current.activation, effectiveStatus: "active", gates: { ...current.activation.gates, inductionApproved: true } } };
+        return data(current);
+      })
+    );
+    const view = staffPage();
+    const invalidate = vi.spyOn(view.client, "invalidateQueries");
+    await userEvent.click(await screen.findByRole("button", { name: "Induction" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve induction" }));
+    await screen.findByText("Vendor induction approved.");
+    await waitFor(() => expect(kpiReads).toBeGreaterThan(1));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["procurement", "vendor-login-access"] });
+    await userEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(await screen.findByText("KPI and induction onboarding is complete. Vendor availability follows the activation status above.")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Vendor activation" })).getByText("Active")).toBeVisible();
+  });
+
   it("previews imported workbook questions and requires explicit selection before saving", async () => {
     const writes: unknown[] = [];
     server.use(

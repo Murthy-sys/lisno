@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import type { ClientSession } from "mongoose";
 import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
@@ -42,7 +43,7 @@ export async function readMongoProjectStatusExecutionEvidence(projectId: string,
     _id: { $in: approvedVendorIds }, status: "active", archivedAt: null
   }).session(session).lean() : [];
   const activations = await vendorActivations(vendors, session);
-  const vendorIds = vendors.filter(vendor => activations.get(String(vendor._id))?.effectiveStatus === "active")
+  const vendorIds = vendors.filter(vendor => hasVendorIssuedWorkAccess(activations.get(String(vendor._id))))
     .map(vendor => String(vendor._id));
   const procurementTasks = await ProjectWorkflowTaskModel.find({ projectId, kind: "procurement", assigneeUserId: { $ne: null } })
     .select({ assigneeUserId: 1 }).session(session).lean();

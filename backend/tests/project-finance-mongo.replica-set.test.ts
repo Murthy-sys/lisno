@@ -1,7 +1,11 @@
 import { effectiveFinanceBaselineExpression, financeTotalsReconcileExpression } from "../src/domain/project-finance-rounding-expression.js";
 import mongoose from "mongoose";
+import * as vendorSource from "../src/services/project-vendor-expenses.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ProjectPurchaseOrderModel } from "../src/models/ProjectPurchaseOrder.js";
+import { ProjectPurchaseOrderRevisionModel } from "../src/models/ProjectPurchaseOrderRevision.js";
+import { VendorWorkAssignmentModel } from "../src/models/VendorWorkAssignment.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../src/models/Estimate.js";
@@ -13,6 +17,9 @@ import { ProjectWorkflowTaskModel } from "../src/models/ProjectWorkflowTask.js";
 import { UserModel } from "../src/models/User.js";
 import {
   createProjectFinanceService,
+  readProjectFinanceExpenseActivity,
+  readProjectFinancePortfolioReport,
+  readProjectFinanceDashboardProjects,
   ensurePendingProjectFinanceBucket,
   openProjectFinanceBucket
 } from "../src/services/project-finance.service.js";
@@ -133,6 +140,104 @@ describe("project finance lifecycle and ledger", () => {
     } } }, { $replaceRoot: { newRoot: effectiveFinanceBaselineExpression("$$ROOT", "$effectiveBaseline") } }]).toArray();
     expect(projected[0]).not.toHaveProperty("approvedRoundOffPaise");
     expect(projected[0]).toHaveProperty("approvedContractTotalPaise", 8_264);
+  });
+
+  it("deducts only assigned work from usable budget across detail, filtered rows and portfolio coverage", async () => {
+    const projectId = "assigned-a";
+    await createProject(projectId, "Shared name");
+    await createProject("assigned-b", "Shared name");
+    const source = { estimateId: "estimate-assigned-a", estimateVersion: 3, estimateReviewRoundId: "round-assigned-a" };
+    const order = { projectId, vendorId: "vendor-a", orderId: "order-a", orderNumber: "WO-A" };
+    const lines = [10_000_000, 5_000_000].map((netPaise, index) => ({
+      ...source, id: "line-" + index, sourceLineItemKey: "item-" + index, sourceSectionId: "section",
+      procurementItemId: "procurement-" + index, itemName: "Installation", netPaise, gstPaise: 0, totalPaise: netPaise
+    }));
+    await EstimateClientReviewRoundModel.collection.insertOne({
+      _id: source.estimateReviewRoundId, projectId, estimateId: source.estimateId, estimateVersion: source.estimateVersion,
+      status: "approved", decision: "approve", decisionSource: "client_portal", decidedById: "client", decidedAt: NOW,
+      dedupeKey: "approved-assigned", sendGeneration: 1,
+      estimateSnapshot: { subtotal: 860_000, gst: 154_800, total: 1_014_800,
+        lineItems: lines.map(line => ({ id: line.sourceLineItemKey, included: true, pricingMode: "sub_vendor" })) }
+    } as never);
+    await ProjectPurchaseOrderModel.collection.insertOne({
+      _id: order.orderId, projectId, vendorId: order.vendorId, orderNumber: order.orderNumber, ...source,
+      status: "approved", approvedRevisionId: "revision-a", approvedRevision: 1, approvedAt: NOW,
+      approvedNetPaise: 15_000_000, approvedGstPaise: 0, approvedTotalPaise: 15_000_000
+    } as never);
+    await ProjectPurchaseOrderRevisionModel.collection.insertOne({
+      _id: "revision-a", ...source, ...order, revision: 1, lines, netPaise: 15_000_000, gstPaise: 0, totalPaise: 15_000_000
+    } as never);
+    const [assigned] = lines;
+    await VendorWorkAssignmentModel.create({
+      _id: "assignment-a", ...source, projectId, vendorId: order.vendorId, orderId: order.orderId,
+      orderRevision: 1, lineId: assigned.id, sourceLineItemKey: assigned.sourceLineItemKey,
+      sourceSectionId: assigned.sourceSectionId, procurementItemId: assigned.procurementItemId,
+      roomName: "Hall", itemName: assigned.itemName, description: "Installation", status: "awaiting_vendor_access",
+      version: 1, progress: 0, currentRound: 1, note: "Assigned"
+    });
+    const service = createProjectFinanceService({ now: () => NOW });
+    const actor = superAdminActor();
+    const usage = { status: "ready", budgetUsedPaise: 10_000_000, availableBudgetPaise: 58_800_000 };
+    expect(await service.getBucket(actor, projectId)).toMatchObject({
+      costBudgetPaise: 68_800_000, recordedCostPaise: 0, commitmentBudget: usage
+    });
+    expect(await service.listProjects(actor, { projectId, limit: 1, offset: 0 })).toMatchObject({
+      items: [{ projectId, commitmentBudget: usage }], summary: { projectCount: 1, commitmentBudget: usage }
+    });
+    const totals = { ...usage, availableBudgetPaise: 138_800_000, unresolvedProjectCount: 0 };
+    expect((await service.listProjects(actor, { limit: 1, offset: 0 })).summary).toMatchObject({
+      projectCount: 2, commitmentBudget: totals
+    });
+    expect(await readProjectFinancePortfolioReport(NOW)).toMatchObject({ commitmentBudget: totals });
+
+    await createProject("broken-order", "Shared name");
+    await ProjectPurchaseOrderModel.collection.insertOne({
+      _id: "missing-revision", projectId: "broken-order", status: "approved", approvedRevisionId: "missing"
+    } as never);
+    const mixed = { ...totals, status: "needs_reconciliation", unresolvedProjectCount: 1 };
+    expect((await service.listProjects(actor, { limit: 1, offset: 1 })).summary).toMatchObject({
+      projectCount: 3, commitmentBudget: mixed
+    });
+    expect(await readProjectFinancePortfolioReport(NOW)).toMatchObject({ commitmentBudget: mixed });
+    expect(await FinanceLedgerEntryModel.countDocuments()).toBe(0);
+  });
+
+  it("reconciles vendor-only expenses across detail, pagination, portfolio and half-open UTC windows", async () => {
+    const ids = ["advance-a", "advance-b"];
+    await createProject(ids[0], "Shared name");
+    await createProject(ids[1], "Shared name", { approvedMoney: {
+      subtotalRupees: 500_000, gstRupees: 90_000, totalRupees: 590_000
+    } });
+    const start = new Date("2026-08-24T00:00:00Z");
+    const end = new Date("2026-08-25T00:00:00Z");
+    const payments = (id: string, amountPaise: number, paidAt: Date) => ({
+      amountPaise, unresolved: false, unresolvedPaidDates: [],
+      payments: [{ transactionId: id, orderId: "order-" + id, orderRevisionId: "rev-" + id,
+        paidAt, amountPaise, commitmentReliefPaise: amountPaise }]
+    });
+    const amounts = new Map([
+      [ids[0], payments(ids[0], 2_000_000, start)],
+      [ids[1], payments(ids[1], 4_200_000, end)]
+    ]);
+    vi.spyOn(vendorSource, "readVendorExpenses").mockImplementation(async projects =>
+      new Map(projects.map(id => [id, amounts.get(id)!])));
+    vi.spyOn(vendorSource, "vendorExpenseProjectIds").mockResolvedValue(ids);
+    const service = createProjectFinanceService({ now: () => NOW });
+    const detail = await service.getBucket(superAdminActor(), ids[0]);
+    expect(detail).toMatchObject({ procurementCostPaise: 2_000_000, directSpendPaise: 2_000_000,
+      otherExpensePaise: 0, recordedCostPaise: 2_000_000, remainingBudgetPaise: 78_000_000,
+      currentProfitPaise: 98_000_000, vendorExpenses: { payments: [{ transactionId: ids[0], paidAt: start.toISOString() }] } });
+    const page = await service.listProjects(superAdminActor(), { limit: 1, offset: 0 });
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0].vendorExpenses?.payments).toBeUndefined();
+    const totals = { recordedCostPaise: 6_200_000, procurementCostPaise: 6_200_000, remainingBudgetPaise: 113_800_000 };
+    expect(page.summary).toMatchObject(totals);
+    expect(await readProjectFinancePortfolioReport(NOW)).toMatchObject(totals);
+    expect(await readProjectFinanceDashboardProjects(NOW, [ids[1]])).toMatchObject([{ recordedCostPaise: 4_200_000 }]);
+    expect(await readProjectFinanceExpenseActivity(start, end)).toEqual([{ date: "2026-08-24", amountPaise: 2_000_000 }]);
+    expect(await readProjectFinanceExpenseActivity(end, NOW)).toEqual([{ date: "2026-08-25", amountPaise: 4_200_000 }]);
+    expect(await FinanceLedgerEntryModel.countDocuments()).toBe(0);
+    expect(await ProjectFinanceBucketModel.countDocuments()).toBe(0);
   });
 
   it("keeps Project IDs aligned across unequal same-name budgets, details, and filter options", async () => {

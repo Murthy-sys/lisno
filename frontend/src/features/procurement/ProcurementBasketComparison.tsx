@@ -39,7 +39,7 @@ const REVIEWER_LABELS: Record<BasketMilestoneReviewerSlot, string> = {
   program_manager: "Project Manager", designer: "Designer", procurement: "Procurement", finance_head: "Finance"
 };
 function defaultReviewers(grossPaise: number | undefined): BasketMilestoneReviewers[] {
-  return MILESTONE_IDS.map((id) => ({ id, reviewerSlots: grossPaise !== undefined && grossPaise <= 5_000_000 ? ["procurement"] : [] }));
+  return MILESTONE_IDS.map((id) => ({ id, reviewerSlots: grossPaise === undefined ? [] : grossPaise > 5_000_000 ? ["procurement", "finance_head"] : ["procurement"] }));
 }
 function savedReviewers(award: BasketAward): BasketMilestoneReviewers[] | null {
   return award.proposal.milestones.every((milestone) => milestone.reviewerSlots !== undefined)
@@ -99,6 +99,8 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
   const [advance, setAdvance] = useState(current ? String(current.proposal.advanceBasisPoints / 100) : "20");
   const [milestoneReviewers, setMilestoneReviewers] = useState<BasketMilestoneReviewers[]>(() => defaultReviewers(bid?.quoteGrossPaise ?? current?.proposal.totals.totalPaise));
   const [reviewersTouched, setReviewersTouched] = useState(false);
+  const reviewerBaseVersion = useRef(current?.version ?? null);
+  const reviewerWarningId = useId();
   const [message, setMessage] = useState("");
   const [closing, setClosing] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -114,9 +116,13 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
   useEffect(() => {
     if (!current) return;
     setAdvance(String(current.proposal.advanceBasisPoints / 100));
-    setMilestoneReviewers(current.bidId === bid?.bidId || !bid ? savedReviewers(current) ?? defaultReviewers(current.proposal.totals.totalPaise) : defaultReviewers(bid.quoteGrossPaise));
-    setReviewersTouched(false);
+    if (!reviewersTouched) {
+      setMilestoneReviewers(savedReviewers(current) ?? defaultReviewers(bid?.quoteGrossPaise ?? current.proposal.totals.totalPaise));
+      reviewerBaseVersion.current = current.version;
+    }
   }, [current?.id, current?.version, bid?.bidId]);
+  const reviewersStale = Boolean(reviewersTouched && current && current.version !== reviewerBaseVersion.current);
+  const staleReviewerMessage = "This award changed while you were editing reviewers. Close and reopen the award to review the latest saved selections.";
   const bps = basisPoints(advance);
   const previewKey = ["procurement", "award-preview", projectId, basketId, enquiry.id] as const;
   const preview = useQuery({ queryKey: [...previewKey, bid?.bidId, bps, milestoneReviewers],
@@ -140,12 +146,12 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
     saved.bidId === bid.bidId && saved.proposal.advanceBasisPoints === bps &&
     reviewersMatch(saved) &&
     (saved.proposal.approvalRoute ?? "internal") === (currentPreview?.approvalRoute ?? "internal") &&
-    (!currentPreview?.requiredSlots.includes("designer") || saved.proposal.designerId === currentPreview.assignedDesigner?.id) &&
+    (!(currentPreview?.requiredSlots.includes("designer") || milestoneReviewers.some((row) => row.reviewerSlots.includes("designer"))) || saved.proposal.designerId === currentPreview?.assignedDesigner?.id) &&
     saved.proposal.totals.netPaise === preview.data?.totals.netPaise &&
     saved.proposal.totals.gstPaise === preview.data?.totals.gstPaise &&
     saved.proposal.totals.totalPaise === preview.data?.totals.totalPaise &&
     saved.proposal.budgetOverrideRequired === preview.data?.budgetOverrideRequired &&
-    (!currentPreview?.requiredSlots.includes("program_manager") || saved.proposal.programManagerId === currentPreview.assignedSiteManager?.id) &&
+    (!(currentPreview?.requiredSlots.includes("program_manager") || milestoneReviewers.some((row) => row.reviewerSlots.includes("program_manager"))) || saved.proposal.programManagerId === currentPreview?.assignedSiteManager?.id) &&
     saved.proposal.recommendedBidId === preview.data?.recommendedBidId &&
     saved.proposal.requiredSlots.join(",") === preview.data?.requiredSlots.join(","));
   }
@@ -172,6 +178,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
     await afterChange();
   }
   function rememberSaved(saved: BasketAward) {
+    reviewerBaseVersion.current = saved.version;
     savedDraftRef.current = saved;
     queryClient.setQueryData(procurementBasketKeys.award(projectId, basketId, saved.id), saved);
     setCreatedAwardId(saved.id);
@@ -183,6 +190,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
     return issueBasketAward(projectId, basketId, enquiry.id, saved.id, { expectedVersion: saved.version, idempotencyKey });
   }
   const sendForApprovals = useMutation({ mutationFn: async () => {
+    if (reviewersStale) throw new Error(staleReviewerMessage);
     if (!bid || !bid.eligible || bps === null)
       throw new Error("Enter a valid advance percentage.");
     if (currentPreview?.approvalBlocker || currentPreview?.vendorInduction && currentPreview.vendorInduction.status !== "approved")
@@ -240,7 +248,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
       let refreshed: BasketAward | null = null;
       try {
         refreshed = await getBasketAward(projectId, basketId, enquiry.id, saved.id);
-        rememberSaved(refreshed);
+        queryClient.setQueryData(procurementBasketKeys.award(projectId, basketId, refreshed.id), refreshed);
         await refresh(saved.id);
       } catch { /* Keep the saved revision and request key for a safe retry. */ }
       if (refreshed && (refreshed.status === "issued" || refreshed.status === "ready_to_issue" ||
@@ -267,8 +275,8 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
   } });
   const result = !bid ? current?.proposal : upToDate && current ? current.proposal : bps === null ? undefined : preview.data;
   const clientApproval = result?.approvalRoute === "client";
-  const missingReviewers = !clientApproval && proposalEditable && result?.totals.totalPaise && result.totals.totalPaise > 5_000_000
-    ? REVIEWERS.filter(({ slot }) => !milestoneReviewers.some((row) => row.reviewerSlots.includes(slot))).map(({ slot }) => REVIEWER_LABELS[slot]) : [];
+  const missingReviewers = !clientApproval && proposalEditable && !showLegacyReviewers
+    ? result?.milestones.filter((milestone) => !milestoneReviewers.find((row) => row.id === milestone.id)?.reviewerSlots.length).map((milestone) => milestone.name) ?? [] : [];
   const approvals = current?.approvals ?? [];
   const awaiting = (current?.proposal.requiredSlots ?? []).filter((slot) => !approvals.some((entry) => entry.slot === slot && entry.decision === "approve"));
   const directIssue = Boolean(result && procurementCanIssue(result));
@@ -304,11 +312,15 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
     setClosing(true);
     closeTimerRef.current = setTimeout(onClose, 180);
   }
+  const approvalRequirementsChanged = Boolean(current && current.proposal.approvalRoute !== "client" &&
+    ["pending_approvals", "ready_to_issue"].includes(current.status) && previewReady &&
+    current.bidId === bid?.bidId && currentPreview &&
+    current.proposal.requiredSlots.join(",") !== currentPreview.requiredSlots.join(","));
   const canSend = proposalEditable && (!current || current.status === "draft" || current.status === "rejected" || !upToDate ||
     current.status === "pending_approvals" && directIssue && awaiting.includes("procurement"));
   const canRetryIssue = current?.status === "ready_to_issue" && Boolean(current.proposalRevisionId) && !current.requiresRevision &&
     (!bid || upToDate && approverBlockers.length === 0 && !missingAssignment);
-  const awardActionLabel = clientApproval ? "Send to Client for approval" : collaborative ? "Submit for internal approval"
+  const awardActionLabel = approvalRequirementsChanged ? "Revise and resubmit approvals" : clientApproval ? "Send to Client for approval" : collaborative ? "Submit for internal approval"
     : !directIssue ? "Send for approvals" : currentVendorInductionBlocked ? "Approve award" : "Issue work order & lock payment";
   const displayVendor = bid?.vendorName ?? current?.proposal.vendorName;
   const displayTotals = bid ? { netPaise: bid.quoteNetPaise, gstPaise: bid.quoteGstPaise, totalPaise: bid.quoteGrossPaise } : current?.proposal.totals;
@@ -320,7 +332,7 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
       {!bid && current ? <p role="alert" className="procurement-basket__notice">This saved bid is no longer current. Review its frozen proposal below, then choose an eligible current bid and send a new revision for approvals.</p> : null}
       {current?.requiresRevision ? <p role="alert" className="procurement-basket__notice">{enquiry.sourceReconciliation ? "The final estimate source changed. Review this proposal and submit a new award revision for fresh approval. Unchanged bids can be retained." : "This award was withdrawn for a BOQ revision. Resend the revised BOQ and choose a current bid before sending it again."}</p> : null}
       {bid && current && current.bidId !== bid.bidId ? <p className="procurement-basket__notice">Sending this bid will create a new proposal revision. Existing approvals remain in history and the new revision needs its own approvals.</p> : null}
-      {bid && current && current.bidId === bid.bidId && preview.data && !upToDate ? <p className="procurement-basket__notice">The saved proposal differs from the current inputs or server calculation. Sending it will create a new approval revision.</p> : null}
+      {approvalRequirementsChanged ? <p className="procurement-basket__notice">The saved award uses different approval requirements. Revise and resubmit to use the selected roles. Existing approvals remain in history; the selected roles must approve the new revision again.</p> : bid && current && current.bidId === bid.bidId && preview.data && !upToDate ? <p className="procurement-basket__notice">The saved proposal differs from the current inputs or server calculation. Sending it will create a new approval revision.</p> : null}
       <div className="procurement-basket__award-vendor"><div><span>{bid ? "Selected vendor" : "Saved award"}</span><h3>{displayVendor ?? "Vendor unavailable"}</h3><p>{bid ? `KPI ${score(bid.officialKpiScoreBps)} · Comparison ${score(bid.comparisonScoreBps)}` : `Proposal revision ${current?.proposal.revision ?? "unavailable"}`}</p></div><strong>{displayTotals ? formatPaise(displayTotals.totalPaise) : "Amount unavailable"}</strong></div>
       {vendorInduction?.length ? <WorkOrderVendorInduction vendors={vendorInduction} /> : null}
       {approvalInductionBlocked ? <button type="button" disabled={busy || award.isFetching} onClick={async () => {
@@ -332,10 +344,12 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
         {needsSiteManager && currentPreview?.assignedSiteManager ? <p>Assigned project Project Manager: <strong>{currentPreview.assignedSiteManager.name}</strong></p> : null}
         {needsDesigner && currentPreview?.assignedDesigner ? <p>Assigned project Designer: <strong>{currentPreview.assignedDesigner.name}</strong></p> : null}
         {bid && preview.isFetching && preview.data ? <p role="status">Updating payment schedule…</p> : null}
-        {bid && preview.isPending ? <p role="status">Calculating payment schedule…</p> : bid && preview.isError ? <p role="alert" className="procurement-basket__error">{procurementError(preview.error, "The payment schedule could not be calculated.")}</p> : result ? <ol>{result.milestones.map((milestone) => <li key={milestone.id}><span>{milestone.name}</span><span>{(milestone.basisPoints / 100).toFixed(2)}%</span><strong>{formatPaise(milestone.amountPaise)}</strong><div className="procurement-basket__reviewer-chips" role="group" aria-label={`${milestone.name} approvers`}>{clientApproval ? <span>Client approval</span> : showLegacyReviewers ? <span>Approver chips not recorded</span> : REVIEWERS.map(({ slot, label }) => <button key={slot} type="button" aria-label={`${milestone.name} ${REVIEWER_LABELS[slot]} approver`} aria-pressed={milestoneReviewers.find((row) => row.id === milestone.id)?.reviewerSlots.includes(slot) ?? false} disabled={!proposalEditable || busy || result.totals.totalPaise <= 5_000_000} onClick={() => { setReviewersTouched(true); setMilestoneReviewers((rows) => rows.map((row) => row.id !== milestone.id ? row : { ...row, reviewerSlots: row.reviewerSlots.includes(slot) ? row.reviewerSlots.filter((selected) => selected !== slot) : [...row.reviewerSlots, slot] })); }}>{label}</button>)}</div></li>)}</ol> : null}
-        {!clientApproval && result && result.totals.totalPaise <= 5_000_000 ? <p>Procurement reviews every payment row. Other approvers are unavailable for this amount.</p> : null}
-        {missingReviewers.length ? <p role="status" className="procurement-basket__reviewer-warning">Select {missingReviewers.join(", ")} on at least one payment row before submitting.</p> : null}
+        {bid && preview.isPending ? <p role="status">Calculating payment schedule…</p> : bid && preview.isError ? <p role="alert" className="procurement-basket__error">{procurementError(preview.error, "The payment schedule could not be calculated.")}</p> : result ? <ol>{result.milestones.map((milestone) => <li key={milestone.id}><span>{milestone.name}</span><span>{(milestone.basisPoints / 100).toFixed(2)}%</span><strong>{formatPaise(milestone.amountPaise)}</strong><div className="procurement-basket__reviewer-chips" role="group" aria-label={`${milestone.name} approvers`}>{clientApproval ? <span>Client approval</span> : showLegacyReviewers ? <span>Approver chips not recorded</span> : REVIEWERS.map(({ slot, label }) => <button key={slot} type="button" aria-label={`${milestone.name} ${REVIEWER_LABELS[slot]} approver`} aria-pressed={milestoneReviewers.find((row) => row.id === milestone.id)?.reviewerSlots.includes(slot) ?? false} disabled={!proposalEditable || busy} onClick={() => { setReviewersTouched(true); setMilestoneReviewers((rows) => rows.map((row) => row.id !== milestone.id ? row : { ...row, reviewerSlots: row.reviewerSlots.includes(slot) ? row.reviewerSlots.filter((selected) => selected !== slot) : [...row.reviewerSlots, slot] })); }}>{label}</button>)}</div></li>)}</ol> : null}
+        {!clientApproval && result && result.totals.totalPaise <= 5_000_000 ? <p>Procurement is selected by default. Choose at least one reviewer for each payment row.</p> : null}
+        {missingReviewers.length ? <p id={reviewerWarningId} role="status" className="procurement-basket__reviewer-warning">Select at least one reviewer for: {missingReviewers.join(", ")} before submitting.</p> : null}
       </div>
+      {result ? <p>{approvalRequirementsChanged ? "Approvals after resubmission" : "Required award approvals"}: {result.requiredSlots.map(approvalName).join(", ") || "Select reviewers on each payment row"}.</p> : null}
+      {collaborative && current?.status === "pending_approvals" ? <p role="status">{approvalRequirementsChanged ? "Current revision is awaiting" : "Awaiting"} {awaiting.map(approvalName).join(", ") || "approval updates"}.</p> : null}
       {result ? <p className="procurement-basket__approval-status" role="status">{approvalStatus}</p> : null}
       {result?.requiredSlots.includes("budget_override") ? <p className="procurement-basket__notice">A Super Admin budget override approval is required before this work order can be issued.</p> : null}
       {collaborative ? <WorkOrderReadiness readiness={issueReadiness} /> : null}
@@ -343,9 +357,10 @@ function AwardModal({ projectId, basketId, enquiry, bid, awardId, frozen, collab
       {current?.status === "ready_to_issue" && current.issueBlocker ? <p role="alert" className="procurement-basket__error">{current.issueBlocker.message}</p> : null}
       {!clientApproval && showLegacyReviewers && proposalEditable && !frozen && bid ? <button className="procurement-basket__choose-reviewers" type="button" onClick={() => setReviewersTouched(true)}>Select approvers for a new revision</button> : null}
       {approverBlockers.map((blocker) => <p key={`${blocker.slot}:${blocker.code}`} role="alert" className="procurement-basket__error">{blocker.message}</p>)}
+      {reviewersStale ? <p role="alert" className="procurement-basket__error">{staleReviewerMessage}</p> : null}
       {message ? <p role={sendForApprovals.isError || issue.isError ? "alert" : "status"} className={sendForApprovals.isError || issue.isError ? "procurement-basket__error" : "procurement-basket__notice"}>{message}</p> : null}
     </div></div>
-    <div className="procurement-basket__award-modal-footer ui-dialog__actions"><div className="procurement-basket__drawer-actions"><button type="button" onClick={closeModal} disabled={dismissBusy}>Close</button>{canSend ? <button type="button" disabled={busy || approvalInductionBlocked || missingReviewers.length > 0 || bps === null || !previewReady || approverBlockers.length > 0 || missingAssignment} onClick={() => sendForApprovals.mutate()}>{awardActionLabel}</button> : null}{canRetryIssue ? <button type="button" disabled={busy || inductionBlocked || collaborative && !issueReadiness?.canIssue} onClick={() => issue.mutate()}>{collaborative ? "Issue approved work order" : "Retry issue and lock"}</button> : null}</div></div>
+    <div className="procurement-basket__award-modal-footer ui-dialog__actions"><div className="procurement-basket__drawer-actions"><button type="button" onClick={closeModal} disabled={dismissBusy}>Close</button>{canSend ? <button type="button" aria-describedby={missingReviewers.length ? reviewerWarningId : undefined} disabled={busy || reviewersStale || approvalInductionBlocked || missingReviewers.length > 0 || bps === null || !previewReady || approverBlockers.length > 0 || missingAssignment} onClick={() => sendForApprovals.mutate()}>{awardActionLabel}</button> : null}{canRetryIssue ? <button type="button" disabled={busy || inductionBlocked || collaborative && !issueReadiness?.canIssue} onClick={() => issue.mutate()}>{collaborative ? "Issue approved work order" : "Retry issue and lock"}</button> : null}</div></div>
   </Dialog>;
 }
 

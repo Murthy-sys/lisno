@@ -55,3 +55,10 @@
   .finance-entry-workspace__actions { width: 100%; justify-content: flex-start; }
   .finance-entry-workspace__actions > .ui-button { flex: 1 1 auto; }
 }
+
+.finance-vendor-expenses { overflow-wrap: anywhere; }
+.finance-vendor-expenses summary { padding: var(--space-3); font-weight: 600; cursor: pointer; }
+.finance-vendor-expenses summary small { display: block; font-weight: 400; }
+.finance-vendor-expenses p, .finance-vendor-expenses ul { margin: 0 var(--space-3) var(--space-3); }
+.finance-vendor-expenses p, .finance-vendor-expenses small { color: var(--color-text-muted); font: var(--type-metadata); }
+.finance-vendor-expenses li { padding-block: var(--space-2); border-top: 1px solid var(--color-border-default); }

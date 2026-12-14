@@ -1,3 +1,5 @@
+import { approvedEstimateLineItemKey } from "../domain/estimate-line-item.js";
+import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import mongoose, { type ClientSession } from "mongoose";
 import { createHash } from "node:crypto";
 import type { VendorPaymentCheck, VendorPaymentChecksPage } from "../contracts/vendor-payment-checks.js";
@@ -43,6 +45,21 @@ async function ownedPayment(actor: PublicUser, id: string, session: ClientSessio
   return payment;
 }
 
+async function issuedMainLineScope(projectId: string, revision: Row | null, applicableLineIds: Set<string>, session: ClientSession): Promise<NonNullable<VendorPaymentCheck["mainLineScope"]>> {
+  const result: NonNullable<VendorPaymentCheck["mainLineScope"]> = [];
+  for (const line of revision?.lines ?? []) {
+    if (!applicableLineIds.has(String(line.id))) continue;
+    const review = line.estimateReviewRoundId && line.estimateId && Number.isSafeInteger(line.estimateVersion)
+      ? await EstimateClientReviewRoundModel.findOne({ _id: line.estimateReviewRoundId, projectId, estimateId: line.estimateId, estimateVersion: line.estimateVersion, status: "approved" }).session(session).lean() as Row | null : null;
+    const matches = (review?.estimateSnapshot?.lineItems ?? []).filter((entry: Row, index: number) => entry.included && approvedEstimateLineItemKey({ id: entry.id, estimateId: line.estimateId, estimateVersion: line.estimateVersion, index }) === line.sourceLineItemKey);
+    const source = matches.length === 1 ? matches[0] : null;
+    const mainLineId = typeof source?.mainLineId === "string" && source.mainLineId.trim() ? source.mainLineId : null;
+    result.push({ orderLineId: String(line.id), itemName: String(line.itemName ?? "Issued item"), mainLineId,
+      mainLineName: mainLineId && typeof source?.mainLineName === "string" && source.mainLineName.trim() ? source.mainLineName : null });
+  }
+  return result;
+}
+
 async function lisnoRow(actor: PublicUser, payment: Row, session: ClientSession): Promise<VendorPaymentCheck | null> {
   const scope = { projectId: payment.projectId, orderId: payment.orderId };
   const order = await ProjectPurchaseOrderModel.findOne({ _id: payment.orderId, projectId: payment.projectId, vendorId: actor.vendorId }).session(session).lean() as Row | null;
@@ -50,10 +67,12 @@ async function lisnoRow(actor: PublicUser, payment: Row, session: ClientSession)
   if (!order || !project || payment.vendorId !== actor.vendorId) return null;
   const revision = await ProjectPurchaseOrderRevisionModel.findOne({ _id: payment.orderRevisionId, ...scope, vendorId: actor.vendorId }).session(session).lean() as Row | null;
   const blockers: VendorPaymentCheck["blockers"] = [];
+  const applicableLineIds = new Set<string>();
   try {
     if (!revision || !Array.isArray(revision.lines)) throw new Error("Missing issued revision");
     const lines = await classifyIssuedLines(payment.projectId, revision.lines, session);
-    if (!lines.some(line => line.route === "lisno_finance")) throw new Error("No Lisno payment scope");
+    for (const line of lines) if (line.route === "lisno_finance") applicableLineIds.add(line.orderLineId);
+    if (!applicableLineIds.size) throw new Error("No Lisno payment scope");
   } catch {
     blockers.push({ code: "VENDOR_PAYMENT_SOURCE_UNAVAILABLE", message: "The original issued payment scope requires review before acknowledgement." });
   }
@@ -72,6 +91,7 @@ async function lisnoRow(actor: PublicUser, payment: Row, session: ClientSession)
     id: String(payment._id), source: "lisno", payer: "lisno", projectId: payment.projectId, projectName: String(project.name),
     orderId: payment.orderId, orderNumber: String(order.orderNumber), vendorId: payment.vendorId, amountPaise: payment.amountPaise,
     paidAt: iso(payment.paidAt), recordedAt: iso(payment.recordedAt), method: payment.method, reference: payment.reference,
+    mainLineScope: await issuedMainLineScope(payment.projectId, revision, applicableLineIds, session),
     milestones: (payment.allocations as Row[]).map(part => ({ id: part.milestoneId,
       name: String(proposal?.milestones?.find((milestone: Row) => milestone.id === part.milestoneId)?.name ?? part.milestoneId), amountPaise: part.amountPaise })),
     status: reversal || replacement ? "reversed" : acknowledgedAt ? "acknowledged" : blockers.length ? "unavailable" : "pending",

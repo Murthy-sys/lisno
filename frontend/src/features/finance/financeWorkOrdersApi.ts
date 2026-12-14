@@ -40,12 +40,14 @@ export function getFinanceWorkOrderAssessment(orderId: string, signal?: AbortSig
   );
 }
 
-export function saveFinanceWorkOrderAssessment(orderId: string, input: {
+export interface FinanceInvoiceAssessmentInput {
   expectedVersion: number; idempotencyKey: string; invoiceNumber: string; invoiceDate: string;
   invoiceEvidenceReference: string; invoiceTotalPaise: number; tdsBasisPaise: number;
   tdsRateBasisPoints: number; withholdingEffectiveDate: string;
   withholdingRuleReference: string; reason: string;
-}) {
+}
+
+export function saveFinanceWorkOrderAssessment(orderId: string, input: FinanceInvoiceAssessmentInput) {
   return apiClient.post<FinanceInvoiceAssessment>(
     `/finance/work-orders/${encodeURIComponent(orderId)}/invoice-assessment`, input
   );

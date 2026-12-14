@@ -44,7 +44,7 @@ export function VendorKpiStaffScreen({ session, vendorId }: { readonly session: 
   const permissions = session.authorization.permissions;
   const canRead = (session.user.role === "procurement" || session.user.role === "super_admin") && permissions.includes("procurement.vendor_kpi.read");
   const canRate = canRead && permissions.includes("procurement.vendor_kpi.rate");
-  const canRequest = canRead && permissions.includes("procurement.vendor_kpi.request");
+  const canRequest = canRead && permissions.includes("procurement.vendor_kpi.request") && new Set<string>(permissions).has("procurement.vendor_induction.request");
   const canReadInduction = canRead && new Set<string>(permissions).has("procurement.vendor_induction.read");
   const [section, setSection] = useState<"overview" | "induction">("overview");
   const queryKey = privateQueryKey({ environmentId: configured.environment.environment.id, userId: session.user.id }, "vendors", "vendor-kpi", vendorId);
@@ -76,11 +76,11 @@ export function VendorKpiStaffScreen({ session, vendorId }: { readonly session: 
     return result;
   }, retry: false, onSuccess: async result => { client.setQueryData(queryKey, result); setNotice("Procurement KPI saved."); await invalidate("knowledge-changed"); if (canReadInduction) await client.invalidateQueries({ queryKey: inductionKey }); } });
   const request = useMutation({ mutationFn: async (input: VendorKpiRequestInput) => {
-    if (!canRequest || !query.data) throw new Error("Vendor KPI request permission is required.");
+    if (!canRequest || !query.data?.onboarding) throw new Error("Vendor onboarding request permission and current details are required.");
     const result = await configured.runtime.api.authenticated.post<VendorKpiStaffDetail>(`${detailPath(vendorId)}/requests`, input);
     if (result.vendor.id !== vendorId) throw new Error("Vendor identity changed. Refresh before continuing.");
     return result;
-  }, retry: false, onSuccess: async result => { client.setQueryData(queryKey, result); requestKey.current = createIdempotencyKey(); setNotice("KPI request saved. Check its delivery status below."); await invalidate("knowledge-changed"); } });
+  }, retry: false, onSuccess: async result => { client.setQueryData(queryKey, result); requestKey.current = createIdempotencyKey(); setNotice(result.onboarding?.request?.status === "sent" ? "KPI and induction request sent. Completed requirements are preserved." : result.onboarding?.request?.status === "failed" ? "Email delivery failed. Retry the KPI and induction request." : "KPI and induction request is being processed. Refresh to check delivery."); await invalidate("knowledge-changed"); if (canReadInduction) await client.invalidateQueries({ queryKey: inductionKey }); } });
 
   const accessLost = denied(query.error) || denied(induction.error) || denied(editError) || denied(save.error) || denied(request.error);
   if (!canRead || accessLost) return <StateView tone="denied" title="Vendor KPI unavailable" message="Your current account cannot view this vendor KPI." />;
@@ -89,11 +89,12 @@ export function VendorKpiStaffScreen({ session, vendorId }: { readonly session: 
   const detail = query.data;
   if (!detail) return <StateView tone="error" title="Vendor KPI unavailable" message="The vendor assessment was not returned." />;
   const availability = induction.data?.activation.effectiveStatus;
-  const availabilityLabel = availability === "active" ? "Active" : availability === "inactive" ? "Inactive" : availability === "archived" ? "Archived" : detail.vendor.status === "archived" ? "Archived" : detail.vendor.status === "inactive" ? "Inactive" : "Under Review";
+  const availabilityLabel = availability === "active" ? "Active" : availability === "inactive" ? "Inactive" : availability === "archived" ? "Archived" : detail.vendor.status === "archived" ? "Archived" : detail.vendor.status === "inactive" ? "Inactive" : availability === "under_review" ? "Under Review" : "Status unavailable";
   const rubricCurrent = detail.rubricVersion === VENDOR_KPI_RUBRIC_VERSION;
   const vendorType = detail.vendor.vendorType;
-  const mayRequest = canRequest && detail.requestEligibility === "ready" && !detail.selfAssessment && vendorType !== null && detail.vendor.emailAvailable && detail.vendor.status !== "archived" && !query.isRefetchError;
-  const requestLabel = detail.request ? "Resend KPI request" : "Request KPI from vendor";
+  const onboarding = detail.onboarding;
+  const mayRequest = canRequest && onboarding?.requestEligibility === "ready" && vendorType !== null && detail.vendor.emailAvailable && detail.vendor.status !== "archived" && !query.isRefetchError && !conflict(request.error);
+  const requestLabel = onboarding?.request ? "Resend KPI and induction request" : "Request KPI and induction";
   const refresh = () => { requestKey.current = createIdempotencyKey(); setNotice(""); save.reset(); request.reset(); edit.reset(); setEditError(null); void query.refetch(); if (canReadInduction) void induction.refetch(); };
 
   return <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={refresh} tintColor={colors.primary} />}>
@@ -107,7 +108,7 @@ export function VendorKpiStaffScreen({ session, vendorId }: { readonly session: 
         <Button label="Induction" variant={section === "induction" ? "primary" : "secondary"} size="compact" onPress={() => setSection("induction")} />
       </View> : null}
       {section === "overview" ? <View style={styles.actions}>
-        {mayRequest ? <Button label={requestLabel} size="compact" loading={request.isPending} disabled={request.isPending || save.isPending || !rubricCurrent} onPress={() => request.mutate({ idempotencyKey: requestKey.current, expectedRequestVersion: detail.request?.version ?? null })} /> : null}
+        {mayRequest ? <Button label={requestLabel} size="compact" loading={request.isPending} disabled={request.isPending || save.isPending || !rubricCurrent} onPress={() => request.mutate({ idempotencyKey: requestKey.current, expectedRequestVersion: detail.request?.version ?? null, expectedInductionRequestVersion: onboarding!.expectedInductionRequestVersion, expectedOnboardingRequestVersion: onboarding!.expectedOnboardingRequestVersion })} /> : null}
         {vendorContext.canRead ? <Button label={vendorContext.canUpdate && detail.vendor.status !== "archived" ? "Edit vendor" : "View vendor profile"} variant="secondary" size="compact" loading={edit.isPending} onPress={() => edit.mutate()} /> : null}
       </View> : null}
       {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
@@ -135,13 +136,19 @@ export function VendorKpiStaffScreen({ session, vendorId }: { readonly session: 
       {canRate && detail.vendor.status !== "archived" ? <ProcurementRatingForm key={`${detail.vendor.id}:${vendorType}:${detail.procurementAssessment?.revision ?? 0}`} vendorType={vendorType} assessment={detail.procurementAssessment} busy={save.isPending} error={save.error} stale={query.isRefetchError || conflict(save.error)} onSave={input => save.mutate(input)} onReload={refresh} /> : null}
     </> : <StateView title="Vendor type required" message="Complete the vendor profile before requesting or rating KPI." />}
     <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>Vendor request</Text>
-      {detail.selfAssessment ? <Text style={styles.meta}>Self assessment submitted on {dateLabel(detail.selfAssessment.submittedAt)}.</Text>
-        : detail.request ? <Text style={styles.meta}>Status: {detail.request.status.replaceAll("_", " ")} · Requested {dateLabel(detail.request.requestedAt)} · Expires {dateLabel(detail.request.expiresAt)}</Text>
-        : <Text style={styles.meta}>No self assessment request has been sent.</Text>}
-      {detail.requestEligibility === "missing_profile" ? <Text style={styles.meta}>Add a vendor type and saved email in the vendor profile to request KPI.</Text> : null}
-      {detail.requestEligibility === "cooldown" || detail.requestEligibility === "pending" ? <Text style={styles.meta}>A request is already in progress. {detail.request?.canResendAt ? `Resend available after ${dateLabel(detail.request.canResendAt)}.` : "Refresh for its latest delivery status."}</Text> : null}
-      {detail.requestEligibility === "archived" ? <Text style={styles.meta}>Archived vendors cannot receive requests.</Text> : null}
+      <Text accessibilityRole="header" style={styles.sectionTitle}>KPI and induction request</Text>
+      {!onboarding ? <StateView tone="error" title="Onboarding details unavailable" message="Refresh before requesting KPI and induction." actionLabel="Refresh onboarding" onAction={refresh} /> : <>
+        <Text style={styles.meta}>Vendor KPI: {onboarding.kpiStatus === "submitted" ? "Submitted" : "Required"}. Induction: {onboarding.inductionStatus.replaceAll("_", " ")}.</Text>
+        <Text style={styles.meta}>One email includes links for the outstanding forms. Submitted answers and approved induction are retained.</Text>
+        {onboarding.request ? <Text style={styles.meta}>Delivery: {onboarding.request.status.replaceAll("_", " ")} · Requested {dateLabel(onboarding.request.requestedAt)} · Expires {dateLabel(onboarding.request.expiresAt)}</Text> : <Text style={styles.meta}>No combined request has been sent.</Text>}
+        {onboarding.request?.status === "failed" ? <Text accessibilityLiveRegion="polite" style={styles.error}>Email delivery failed. Send a new request when delivery is available.</Text> : null}
+        {onboarding.requestEligibility === "missing_profile" ? <Text style={styles.meta}>Add a vendor type and saved email in the vendor profile to request KPI and induction.</Text> : null}
+        {onboarding.requestEligibility === "cooldown" || onboarding.requestEligibility === "pending" ? <Text style={styles.meta}>A request is already in progress. {onboarding.request?.canResendAt ? `Resend available after ${dateLabel(onboarding.request.canResendAt)}.` : "Refresh for its latest delivery status."}</Text> : null}
+        {onboarding.requestEligibility === "archived" ? <Text style={styles.meta}>Archived vendors cannot receive requests.</Text> : null}
+        {onboarding.inductionStatus === "awaiting_review" ? <Text style={styles.meta}>Induction answers are awaiting Procurement verification.</Text> : null}
+        {onboarding.requestEligibility === "awaiting_procurement" ? <Text style={styles.meta}>Vendor submissions are complete. Save the Procurement KPI and review the induction checklist to finish onboarding.</Text> : null}
+        {onboarding.requestEligibility === "complete" ? <Text style={styles.meta}>KPI and induction onboarding is complete. Vendor availability follows the status shown above.</Text> : null}
+      </>}
       {request.isError ? <Text accessibilityLiveRegion="assertive" style={styles.error}>{conflict(request.error) ? "The request changed. Refresh before retrying." : "The request could not be confirmed. Retry keeps the same request identity."}</Text> : null}
     </View>
     {editing ? <KnowledgeVendorEditor context={vendorContext} existing={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void invalidate("knowledge-changed"); void query.refetch(); if (canReadInduction) void induction.refetch(); }} /> : null}

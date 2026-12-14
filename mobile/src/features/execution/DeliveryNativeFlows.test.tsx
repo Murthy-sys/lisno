@@ -157,3 +157,15 @@ it("guards vendor tab navigation while an execution draft is dirty", async () =>
   get.mockImplementation(async path => path.startsWith("/execution/work/") ? work : path.startsWith("/vendor/work/execution") ? { project: null, projectCounts: null, items: [work], total: 1, limit: 25, offset: 0, counts, policy: null, canManagePolicy: false } : { id: work.id, projectId: work.projectId, version: 3 });
   const view = await mount(<VendorWorkWorkspace session={vendor} workId="work/a" />); await fireEvent.changeText(await view.findByLabelText("Work note"), "Unsaved report"); await fireEvent.press(view.getByRole("button", { name: "Issued work orders" })); expect(alert).toHaveBeenCalledWith("Unsaved changes", expect.any(String), expect.any(Array)); expect(view.getByLabelText("Work note").props.value).toBe("Unsaved report"); alert.mockRestore();
 });
+
+it("acknowledges non-PMC work with optional reference dates and accessible declarations", async () => {
+  const value = { ...work, dateMode: "reference", referenceDates: null, allowedActions: ["acknowledge"], status: "assigned" };
+  get.mockResolvedValue(value); post.mockResolvedValue({ ...value, version: 8, allowedActions: ["report"] });
+  const view = await mount(<Context user={vendor}>{c => <ExecutionDetailPanel context={c} assignmentId="work/a" vendor />}</Context>);
+  const start = await view.findByLabelText("Start date (optional, YYYY-MM-DD)");
+  expect(start.props.value).toBe("");
+  expect(view.getByLabelText("Tentative completion date (optional, YYYY-MM-DD)").props.value).toBe("");
+  for (const checkbox of view.getAllByRole("checkbox")) await fireEvent.press(checkbox);
+  await fireEvent.press(view.getByRole("button", { name: "Acknowledge work" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/vendor/work/work%2Fa/execution", expect.objectContaining({ action: "acknowledge", startDate: null, finishDate: null, checklist: { version: 1, scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true } })));
+});

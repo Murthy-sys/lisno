@@ -262,10 +262,18 @@ export function compareProcurementBasketBids(bids: readonly ProcurementBasketCom
 
 export const PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE = 5_000_000;
 export type ProcurementBasketApprovalSlot = "program_manager" | "designer" | "procurement" | "finance_head" | "budget_override";
-export function requiredProcurementBasketApprovalSlots(grossPaise: number): ProcurementBasketApprovalSlot[] {
+/** Compatibility validation for historical proposals without stored reviewer selections. */
+export function legacyProcurementBasketApprovalSlots(grossPaise: number): ProcurementBasketApprovalSlot[] {
   if (!Number.isSafeInteger(grossPaise) || grossPaise <= 0 || grossPaise > MAX_FINANCE_AMOUNT_PAISE) throw new RangeError("Invalid award gross amount.");
   return grossPaise <= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE
     ? ["procurement"] : ["program_manager", "designer", "procurement", "finance_head"];
+}
+
+/** Ordinary award authority is the deterministic union of the saved row selections. */
+export function selectedProcurementBasketApprovalSlots(input: ProcurementBasketMilestoneReviewersInput): ProcurementBasketApprovalSlot[] {
+  const selected = procurementBasketMilestoneReviewersSchema.parse(input);
+  const roles = new Set(selected.flatMap(row => row.reviewerSlots));
+  return (["program_manager", "designer", "procurement", "finance_head"] as const).filter(role => roles.has(role));
 }
 
 export const PROCUREMENT_BASKET_MILESTONE_NAMES = ["Advance", "Mobilisation", "Progress 50%", "Progress 85%", "Final"] as const;
@@ -277,11 +285,8 @@ export function withProcurementBasketMilestoneReviewers(grossPaise: number,
   if (parsed && !parsed.success) throw new RangeError("Select each payment row and approver only once.");
   const selection = parsed?.data ?? schedule.map(row => ({ id: row.id,
     reviewerSlots: grossPaise <= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE
-      ? ["procurement" as const] : [] }));
+      ? ["procurement" as const] : ["procurement" as const, "finance_head" as const] }));
   const byId = new Map(selection.map(row => [row.id, row.reviewerSlots]));
-  if (grossPaise <= PROCUREMENT_BASKET_APPROVAL_THRESHOLD_GROSS_PAISE &&
-    selection.some(row => row.reviewerSlots.length !== 1 || row.reviewerSlots[0] !== "procurement"))
-    throw new RangeError("Orders up to ₹50,000 require Procurement on every payment row.");
   return schedule.map(row => ({ ...row, reviewerSlots: [...(byId.get(row.id) ?? [])] }));
 }
 export function procurementBasketPaymentSchedule(grossPaise: number, advanceBasisPoints: number): ProcurementBasketPaymentMilestone[] {

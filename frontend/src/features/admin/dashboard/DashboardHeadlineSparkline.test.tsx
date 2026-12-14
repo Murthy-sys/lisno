@@ -19,6 +19,16 @@ describe("headline observation sparklines", () => {
     expect(segments.flat().map((p) => p.y)).toEqual([24, 24, 24]);
     expect(headlineSegments([data[0], data[3]], "total")).toHaveLength(2);
   });
+  it("separates area fills and strokes around missing dates", () => {
+    const data = history();
+    data.current[1] = point("2026-12-09", 8);
+    data.current[2] = point("2026-12-10", null);
+    const { container } = render(<DashboardHeadlineSparkline history={data} metric="total" label="Total" />);
+    const strokes = container.querySelectorAll("path[stroke]");
+    expect(strokes).toHaveLength(2);
+    expect(strokes[1].getAttribute("d")).toMatch(/^M50,42 /);
+    expect(container.querySelectorAll('path[fill^="url"]')).toHaveLength(2);
+  });
   it.each(["total", "completed", "active", "onHold", "liveOverdue"] as const)("uses %s counts independently", (metric) => {
     const data = history();
     data.current = [point("2026-12-08", null)];

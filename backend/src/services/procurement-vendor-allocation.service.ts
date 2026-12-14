@@ -82,7 +82,7 @@ export async function assertPurchaseOrderAllocations(input: {
   const vendors = await lockProcurementVendors(items.map(item => item.vendorId), session);
   for (const [vendorId, vendor] of vendors) {
     const activation = await vendorActivation(vendor, session);
-    if (activation.effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate every selected vendor and complete both KPIs before approval.");
+    if (activation.effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate every selected vendor and complete both KPIs and induction approval before approval.");
     if (activation.gates?.physicalAddressVerified !== true) {
       const allocation = await procurementVendorAllocationTotals(vendorId, session);
       if (allocation.unknownItemCount > 0 || allocation.totalAllocatedWorkPaise > BigInt(UNVERIFIED_VENDOR_ALLOCATION_CAP_PAISE)) {
