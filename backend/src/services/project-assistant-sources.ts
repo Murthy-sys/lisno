@@ -1,3 +1,4 @@
+import { readExecutionDateMode } from "./execution-date-mode.js";
 import { createClientQuotationProjectionService } from "./client-quotation-projection.service.js";
 import type { ClientSession } from "mongoose";
 import type { AssistantCatalogueCandidate, AssistantFact, AssistantFactBundle, AssistantReadScope, AssistantReadSources, AssistantSourceVersion } from "../contracts/project-chat-assistant.js";
@@ -207,7 +208,7 @@ async function readExecution(context: AssistantContext, tx?: ChatTransaction): P
     facts.push(fact(projectId, `work-${id}`, label, accepted ? "Client accepted." : site === "changes_requested" ? "Client requested changes; work needs correction and Site Manager verification." : site === "unavailable" ? "Client completion review needs verification by the project team." : verified ? "Site verified; awaiting Client acceptance." : state?.status === "awaiting_verification" ? "Vendor submitted completion; Site Manager verification is pending." : state?.status === "blocked" ? "Vendor reported a blocker; team follow-up is required." : "Work has been issued; completion is not yet verified."));
     if (Number.isSafeInteger(progress) && progress >= 0 && progress <= 100) facts.push(fact(projectId, `reported-${id}`, `${label}: vendor reported progress`, `${progress}% reported; this is not a Client acceptance.`));
     const proposal = state?.proposedSchedule;
-    if (proposal && validDate(proposal.startDate) && validDate(proposal.finishDate)) facts.push(fact(projectId, `proposed-${id}`, `${label}: proposed schedule`, `${proposal.startDate} to ${proposal.finishDate}; awaiting confirmation.`));
+    if (proposal && validDate(proposal.startDate) && validDate(proposal.finishDate) && await readExecutionDateMode(projectId, assignment.orderId, assignment.sourceLineItemKey, tx.session) === "schedule") facts.push(fact(projectId, `proposed-${id}`, `${label}: proposed schedule`, `${proposal.startDate} to ${proposal.finishDate}; awaiting confirmation.`));
     const schedule = state?.schedule;
     if (schedule && positive(schedule.revision) && validDate(schedule.confirmedAt) && validDate(schedule.startDate) && validDate(schedule.finishDate)) facts.push(fact(projectId, `confirmed-${id}`, `${label}: confirmed schedule`, `${schedule.startDate} to ${schedule.finishDate}; confirmed work dates, not a project handover commitment.`));
   }

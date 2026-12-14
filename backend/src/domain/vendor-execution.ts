@@ -12,10 +12,13 @@ export const executionCommandSchema = z.object({
   reportId: z.string().min(1).max(500).optional(), expectedReportRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   expectedVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), idempotencyKey: z.string().trim().min(8).max(128),
   note: note.optional(), reason: note.optional(), nextAction: note.optional(), progress: z.number().int().min(0).max(100).optional(),
-  status: z.enum(["not_started", "in_progress", "blocked"]).optional(), startDate: date.optional(), finishDate: date.optional(), reviewDate: date.optional(), submissionId: z.string().min(1).max(500).optional(), imageIds: z.array(z.string().min(1).max(500)).max(20).optional()
+  status: z.enum(["not_started", "in_progress", "blocked"]).optional(), startDate: date.nullable().optional(), finishDate: date.nullable().optional(), reviewDate: date.optional(), submissionId: z.string().min(1).max(500).optional(), imageIds: z.array(z.string().min(1).max(500)).max(20).optional()
 }).strict().superRefine((value, ctx) => {
   const require = (field: keyof typeof value) => { if (value[field] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} is required.` }); };
-  if (["acknowledge", "propose_schedule", "confirm_schedule"].includes(value.action)) { require("startDate"); require("finishDate"); require("constraintsVersion"); }
+  if (value.action === "confirm_schedule") { require("startDate"); require("finishDate"); require("constraintsVersion"); }
+  if (!["acknowledge", "propose_schedule"].includes(value.action)) {
+    for (const field of ["startDate", "finishDate"] as const) if (value[field] === null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} must be a date.` });
+  }
   if (value.action === "acknowledge") require("checklist");
   if (["confirm_schedule", "request_schedule_revision"].includes(value.action)) { require("proposalRevision"); require("constraintsVersion"); }
   if (value.startDate && value.finishDate && value.finishDate < value.startDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["finishDate"], message: "Finish date cannot precede start date." });
@@ -87,8 +90,8 @@ export function sortVendorExecution(items: readonly ExecutionWork[], sort?: Vend
     let comparison = 0;
     if (sort === "work_name_asc") comparison = compareText(a.itemName.toLocaleLowerCase("en-IN"), b.itemName.toLocaleLowerCase("en-IN"));
     else {
-      const aDue = a.schedule?.finishDate ?? a.proposedSchedule?.finishDate;
-      const bDue = b.schedule?.finishDate ?? b.proposedSchedule?.finishDate;
+      const aDue = a.schedule?.finishDate ?? (a.dateMode === "reference" ? undefined : a.proposedSchedule?.finishDate);
+      const bDue = b.schedule?.finishDate ?? (b.dateMode === "reference" ? undefined : b.proposedSchedule?.finishDate);
       if (!aDue && bDue) return 1;
       if (aDue && !bDue) return -1;
       if (aDue && bDue) comparison = compareText(aDue, bDue) * (sort === "due_desc" ? -1 : 1);

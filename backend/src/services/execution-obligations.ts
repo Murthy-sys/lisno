@@ -1,3 +1,4 @@
+import { readExecutionDateMode } from "./execution-date-mode.js";
 import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import type { ClientSession } from "mongoose";
@@ -41,7 +42,11 @@ export async function reportingContext(assignment: ReportingRow, state: Reportin
   const review = clientReview || ["awaiting_verification", "site_verified"].includes(state?.status ?? "");
   const payment = await readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey);
   const available = Boolean(current && project?.status === "active" && account);
-  return { project, account, current, sourceAvailable, clientReview, review, available, payment, eligible: Boolean(payment.ready && available && sourceAvailable && state?.reportingStartsOn && state.schedule && !review && !state.hold) };
+  const dateMode = await readExecutionDateMode(assignment.projectId, assignment.orderId, assignment.sourceLineItemKey, session);
+  const reportingReady = Boolean(payment.ready && available && sourceAvailable && state &&
+    (dateMode === "reference" ? state.acknowledgedAt : dateMode === "schedule" && state.schedule) && !review && !state.hold);
+  return { project, account, current, sourceAvailable, clientReview, review, available, payment, dateMode,
+    reportingReady, eligible: Boolean(reportingReady && state?.reportingStartsOn) };
 }
 async function firstReport(assignmentId: string, start: Date, end: Date, session?: ClientSession) {
   return VendorExecutionEventModel.findOne({ assignmentId, action: "report", occurredAt: { $gte: start, $lt: end } }).sort({ occurredAt: 1, _id: 1 }).session(session ?? null).lean() as Promise<ReportingRow | null>;

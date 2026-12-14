@@ -49,8 +49,8 @@ export interface ExecutionCommand {
   nextAction?: string;
   progress?: number;
   status?: "not_started" | "in_progress" | "blocked";
-  startDate?: string;
-  finishDate?: string;
+  startDate?: string | null;
+  finishDate?: string | null;
   reviewDate?: string;
   submissionId?: string;
   imageIds?: string[];
@@ -140,7 +140,12 @@ export interface UnissuedPriorityDeadline {
   priorityDeadline: ExecutionPriorityDeadline;
 }
 
+export interface ExecutionReferenceDates {
+  startDate: string | null; finishDate: string | null; updatedAt: string; updatedById: string;
+}
 export interface ExecutionWork {
+  dateMode: "reference" | "schedule" | "unavailable";
+  referenceDates: ExecutionReferenceDates | null;
   reportReviewCounts?: { pending: number; queried: number; replyPending: number };
   executionDeadline?: ExecutionProjectDeadline;
   materialRequirements?: readonly VendorMaterialRequirement[];
@@ -199,6 +204,8 @@ export interface ExecutionWork {
   canSubmitToClient: boolean;
 }
 export interface ExecutionHistoryEvent {
+  dateMode?: "reference" | "schedule" | "unavailable";
+  referenceDates?: ExecutionReferenceDates | null;
   updateType?: VendorUpdateType | null;
   id: string;
   assignmentId: string;

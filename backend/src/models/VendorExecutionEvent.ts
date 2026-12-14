@@ -3,6 +3,8 @@ import { model, models, Schema } from "./mongoose.js";
 /** Append-only command journal. The unique request key is also the transaction receipt. */
 const schema = new Schema({
   _id: { type: String, required: true, immutable: true }, assignmentId: { type: String, required: true, immutable: true }, projectId: { type: String, required: true, immutable: true }, vendorId: { type: String, required: true, immutable: true },
+  dateMode: { type: String, enum: ["reference", "schedule", "unavailable"], default: undefined, immutable: true },
+  referenceDates: { type: new Schema({ startDate: { type: String, default: null }, finishDate: { type: String, default: null }, updatedAt: { type: Date, required: true }, updatedById: { type: String, required: true } }, { _id: false, strict: "throw" }), default: undefined, immutable: true },
   acknowledgementChecklist: { type: Schema.Types.Mixed, default: null, immutable: true },
   proposalRevision: { type: Number, default: null, immutable: true }, constraintsVersion: { type: String, default: null, immutable: true },
   updateType: { type: String, enum: ["started", "progress", "hold", "completed"], default: undefined, immutable: true },

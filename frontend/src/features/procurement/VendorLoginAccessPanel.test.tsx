@@ -63,6 +63,28 @@ describe("Procurement vendor login access", () => {
     expect(vendorLoginAccessApi.resend).toHaveBeenCalledWith("vendor-one", expect.objectContaining({ invitationId: "invite-one", expectedInvitationVersion: 3 }));
     expect(vendorLoginAccessApi.send).not.toHaveBeenCalled();
   });
+  it("shows a failed setup email after processing without claiming delivery or account activation", async () => {
+    const view = setup();
+    await userEvent.click(await screen.findByRole("button", { name: "Send invitation" }));
+    expect(await screen.findByText("Email queued. Delivery status will update after processing.")).toBeVisible();
+    current = {
+      ...current,
+      access: "setup_pending",
+      invitation: { id: "invite-one", version: 2, status: "delivery_failed", deliveryStatus: "failed", expiresAt: "2026-10-12T08:00:00Z" },
+      delivery: { ...current.delivery, state: "failed", failureCode: "INVITATION_DELIVERY_FAILED" },
+      availableActions: ["resend_invitation"]
+    };
+    await act(async () => { await view.client.invalidateQueries({ queryKey: vendorLoginAccessKeys.detail("buyer-one", "vendor-one") }); });
+    expect(await screen.findByText("Email failed")).toBeVisible();
+    expect(screen.getByText(/The password setup email could not be delivered/)).toBeVisible();
+    expect(screen.getByText("Password setup pending")).toBeVisible();
+    expect(screen.queryByText("Email queued. Delivery status will update after processing.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Email sent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Account active")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resend invitation" })).toBeEnabled();
+    expect(vendorLoginAccessApi.send).toHaveBeenCalledTimes(1);
+    expect(vendorLoginAccessApi.resend).not.toHaveBeenCalled();
+  });
   it("shows active account without password setup controls", async () => {
     current = { ...current, access: "active", availableActions: [] };
     setup(); expect(await screen.findByText("Account active")).toBeVisible();

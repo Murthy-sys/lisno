@@ -1,5 +1,6 @@
 import type { ExecutionCounts, ExecutionPage, ExecutionWork } from "./executionApi";
 export const executionFixture: ExecutionWork = {
+  dateMode: "schedule", referenceDates: null,
   id: "work-one", timezone: "Asia/Kolkata", projectId: "project-one", projectName: "Oak residence", vendorId: "vendor-one", vendorName: "Oak Works",
   orderId: "order-one", orderNumber: "PO-100", orderRevision: 2, lineId: "line-one", sourceLineItemKey: "source-one",
   itemName: "Oak wall panelling", roomName: "Living room", description: "Install wall panelling to the issued scope.", scopeType: "execution",

@@ -1,5 +1,6 @@
 import { model, models, Schema } from "./mongoose.js";
 
+const referenceDates = new Schema({ startDate: { type: String, default: null }, finishDate: { type: String, default: null }, updatedAt: { type: Date, required: true }, updatedById: { type: String, required: true } }, { _id: false, strict: "throw" });
 const text = { type: String, default: null, maxlength: 2_000 };
 const schedule = new Schema({ startDate: { type: String, required: true }, finishDate: { type: String, required: true }, revision: { type: Number, required: true }, confirmedAt: { type: Date, required: true }, confirmedById: { type: String, required: true } }, { _id: false, strict: "throw" });
 const proposal = new Schema({ startDate: { type: String, required: true }, finishDate: { type: String, required: true }, reason: text,
@@ -17,6 +18,7 @@ const schema = new Schema({
   progress: { type: Number, required: true, min: 0, max: 100, validate: Number.isSafeInteger }, latestNote: { type: String, default: "", maxlength: 2_000 }, latestReportAt: { type: Date, default: null },
   acknowledgementChecklist: { type: Schema.Types.Mixed, default: null }, proposalRevision: { type: Number, default: 0, min: 0 },
   acknowledgedAt: { type: Date, default: null }, accessAvailableAt: { type: Date, default: null }, proposedSchedule: { type: proposal, default: null }, schedule: { type: schedule, default: null },
+  referenceDates: { type: referenceDates, default: null },
   reportingStartsOn: { type: String, default: null }, hold: { type: hold, default: null }, evidenceExemption: { type: exemption, default: null },
   submissionId: { type: String, default: null }, verificationId: { type: String, default: null }, roundStartedAt: { type: Date, required: true },
   createdAt: { type: Date, required: true, immutable: true }, updatedAt: { type: Date, required: true }

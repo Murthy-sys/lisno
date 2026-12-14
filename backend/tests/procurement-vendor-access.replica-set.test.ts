@@ -270,3 +270,71 @@ describe.each(["location", "languages"] as const)("Procurement invitation %s-onl
     await expect(invitations.inspect(f.messages[1].rawToken)).rejects.toMatchObject({ code: "INVITATION_UNAVAILABLE" });
   });
 });
+
+describe("Deleted staff email invitation reuse", () => {
+  async function formerStaff() {
+    await UserModel.create({ _id: "former-designer", name: "Former Designer", email: "vendor-one@example.test", emailNormalized: "vendor-one@example.test", role: "designer", active: false, deletedAt: NOW, deletedById: actor.id, passwordHash: "original-hash", version: 4, sessionVersion: 5, managerId: "historical-manager", authorizedClientIds: ["historical-client"] });
+  }
+  async function send(f: Awaited<ReturnType<typeof fixture>>) {
+    const dto = await f.service.readVendorAccess(actor, "vendor-one");
+    expect(dto).toMatchObject({ availableActions: ["send_invitation"], blockedReasonCode: null });
+    await f.service.sendVendorInvitation(actor, "vendor-one", command(dto), "send_invitation");
+    await f.service.runOnce();
+    expect(f.messages).toHaveLength(1);
+    return createUserInvitationService({ repository: f.repository, audit: f.audit, mailer: f.invitationMailer, clock: f.clock, passwordHasher: async () => "vendor-new-hash" });
+  }
+  it.each([false, true])("sends and accepts deleted staff email while preserving history (legacy email index: %s)", async legacyIndex => {
+    const f = await fixture(); await formerStaff();
+    if (legacyIndex) await UserModel.collection.createIndex({ email: 1 }, { unique: true, name: "email_1" });
+    try {
+      const invitations = await send(f);
+      expect(await UserModel.findById("former-designer").lean()).toMatchObject({ emailNormalized: "vendor-one@example.test", version: 4 });
+      await expect(invitations.inspect(f.messages[0].rawToken)).resolves.toMatchObject({ role: "vendor" });
+      await invitations.accept({ rawToken: f.messages[0].rawToken, password: "StrongPassword!123" });
+      const old = await UserModel.findById("former-designer").select("+passwordHash").lean();
+      expect(old).toMatchObject({ archivedEmail: "vendor-one@example.test", archivedEmailNormalized: "vendor-one@example.test", active: false, role: "designer", version: 5, sessionVersion: 6, managerId: "historical-manager", authorizedClientIds: ["historical-client"], passwordHash: "original-hash" });
+      expect(old?.deletedAt).toEqual(NOW);
+      expect(old?.email).not.toBe("vendor-one@example.test");
+      expect(await f.repository.findUserById("former-designer")).toMatchObject({ email: "vendor-one@example.test", role: "designer", active: false });
+      const fresh = await f.repository.findUserByEmail("vendor-one@example.test");
+      expect(fresh).toMatchObject({ role: "vendor", vendorId: "vendor-one", active: true, managerId: null, authorizedClientIds: [], passwordHash: "vendor-new-hash" });
+      expect(fresh!.id).not.toBe("former-designer");
+      expect(fresh!.email).toBe("vendor-one@example.test");
+      expect(await UserModel.countDocuments({ email: "vendor-one@example.test" })).toBe(1);
+      expect(await f.service.readVendorAccess(actor, "vendor-one")).toMatchObject({ access: "active", availableActions: [] });
+      const events = await f.repository.pageAuditEvents({ entityId: fresh!.id }, { limit: 10, offset: 0 });
+      expect(events.items.find(row => row.action === "user.invited_created")).toMatchObject({ actorId: fresh!.id, newValues: { userId: fresh!.id, releasedDeletedUserId: "former-designer" } });
+    } finally {
+      if (legacyIndex) await UserModel.collection.dropIndex("email_1");
+    }
+  });
+  it("rolls back archived email, new user and invitation consumption on audit failure", async () => {
+    const f = await fixture(); await formerStaff(); const normal = await send(f);
+    const audit = createAuditService(f.repository); const append = audit.append.bind(audit);
+    audit.append = async (input, transaction) => { if (input.action === "user_invitation.accepted") throw new Error("forced acceptance audit failure"); return append(input, transaction); };
+    const failing = createUserInvitationService({ repository: f.repository, audit, mailer: f.invitationMailer, clock: f.clock, passwordHasher: async () => "hash" });
+    await expect(failing.accept({ rawToken: f.messages[0].rawToken, password: "StrongPassword!123" })).rejects.toThrow("forced acceptance audit failure");
+    expect(await UserModel.findById("former-designer").lean()).toMatchObject({ emailNormalized: "vendor-one@example.test", version: 4, sessionVersion: 5 });
+    expect(await UserModel.countDocuments({ vendorId: "vendor-one" })).toBe(0);
+    expect(await UserInvitationModel.findOne().lean()).toMatchObject({ status: "pending", acceptedUserId: null });
+    await normal.accept({ rawToken: f.messages[0].rawToken, password: "StrongPassword!123" });
+    expect(await UserModel.countDocuments({ vendorId: "vendor-one" })).toBe(1);
+  });
+  it("allows only one identity when two acceptance commands race", async () => {
+    const f = await fixture(); await formerStaff(); const invitations = await send(f);
+    const results = await Promise.allSettled([invitations.accept({ rawToken: f.messages[0].rawToken, password: "StrongPassword!123" }), invitations.accept({ rawToken: f.messages[0].rawToken, password: "StrongPassword!123" })]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(await UserModel.countDocuments({ emailNormalized: "vendor-one@example.test" })).toBe(1);
+    expect(await UserModel.countDocuments({ vendorId: "vendor-one" })).toBe(1);
+    expect(await UserModel.findById("former-designer").lean()).toMatchObject({ version: 5, sessionVersion: 6, archivedEmailNormalized: "vendor-one@example.test" });
+  });
+  it.each(["inactive-staff", "active-staff", "deleted-vendor"])("keeps %s conflicts blocked", async kind => {
+    const f = await fixture();
+    await UserModel.create({ _id: "conflicting-user", name: "Conflict", email: "vendor-one@example.test", emailNormalized: "vendor-one@example.test", role: kind === "deleted-vendor" ? "vendor" : "designer", ...(kind === "deleted-vendor" ? { vendorId: "vendor-two", deletedAt: NOW } : {}), active: kind === "active-staff", passwordHash: "old-hash", version: 1 });
+    const dto = await f.service.readVendorAccess(actor, "vendor-one");
+    expect(dto).toMatchObject({ access: "blocked", blockedReasonCode: "VENDOR_EMAIL_CONFLICT", availableActions: [] });
+    await expect(f.service.sendVendorInvitation(actor, "vendor-one", command(dto), "send_invitation")).rejects.toMatchObject({ code: "VENDOR_EMAIL_CONFLICT" });
+    expect(f.messages).toHaveLength(0);
+    expect(await UserInvitationModel.countDocuments()).toBe(0);
+  });
+});

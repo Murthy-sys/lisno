@@ -1,4 +1,5 @@
 import { vendorLoginAccessFixture } from "./vendorLoginAccessFixtures";
+import type { VendorLoginAccess } from "./vendorLoginAccessApi";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -103,6 +104,37 @@ beforeEach(() => {
 });
 
 describe("staff vendor KPI", () => {
+  it.each(["procurement", "super_admin"] as const)("lets %s refresh a cleared email conflict and explicitly send the vendor invitation", async actor => {
+    role = actor;
+    const commands: unknown[] = [];
+    let loginAccess: VendorLoginAccess = {
+      ...vendorLoginAccessFixture, access: "blocked", blockedReasonCode: "VENDOR_EMAIL_CONFLICT", availableActions: []
+    };
+    server.use(
+      http.get("/api/v1/procurement/vendors/vendor-one/login-access", () => data(loginAccess)),
+      http.post("/api/v1/procurement/vendors/vendor-one/login-access/send", async ({ request }) => {
+        commands.push(await request.json());
+        loginAccess = { ...loginAccess, delivery: { ...loginAccess.delivery, state: "queued" }, availableActions: [] };
+        return data(loginAccess);
+      })
+    );
+    staff();
+    const panel = await screen.findByRole("region", { name: "Vendor login access" });
+    expect(await within(panel).findByText("Access blocked")).toBeVisible();
+    expect(within(panel).getByText(/The saved email belongs to another account/)).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: "Send invitation" })).not.toBeInTheDocument();
+    loginAccess = { ...vendorLoginAccessFixture, vendorVersion: 7 };
+    await userEvent.click(within(panel).getByRole("button", { name: "Refresh access" }));
+    const send = await within(panel).findByRole("button", { name: "Send invitation" });
+    expect(send).toBeEnabled();
+    expect(within(panel).queryByText(/The saved email belongs to another account/)).not.toBeInTheDocument();
+    expect(commands).toEqual([]);
+    await userEvent.click(send);
+    expect(await within(panel).findByText("Email queued. Delivery status will update after processing.")).toBeVisible();
+    expect(commands).toEqual([{ expectedVendorVersion: 7, invitationId: null, expectedInvitationVersion: null, idempotencyKey: expect.any(String) }]);
+    expect(within(panel).queryByText("Account active")).not.toBeInTheDocument();
+  });
+
   it("offers a login invitation in the saved vendor overview before any order", async () => {
     const commands: unknown[] = [];
     let loginAccess = vendorLoginAccessFixture;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionWork } from "../src/contracts/vendor-execution.js";
-import { executionQuerySchema, sortVendorExecution, vendorExecutionQuerySchema, vendorExecutionSummary } from "../src/domain/vendor-execution.js";
+import { executionCommandSchema, executionQuerySchema, sortVendorExecution, vendorExecutionQuerySchema, vendorExecutionSummary } from "../src/domain/vendor-execution.js";
 import { EXECUTION_QUERIES, EXECUTION_SCHEMAS } from "../src/openapi/vendor-execution.js";
 
 const row = (id: string, overrides: Partial<ExecutionWork> = {}) => ({ id, itemName: id, status: "assigned", acknowledgedAt: null, schedule: null, proposedSchedule: null, ...overrides }) as ExecutionWork;
@@ -29,6 +29,16 @@ describe("vendor reference summary and ordering", () => {
     expect(sortVendorExecution(items, "due_desc").map(item => item.id)).toEqual(["late", "tie-a", "tie-b", "unknown-a", "unknown-b"]);
     expect(sortVendorExecution(items)).toEqual(items);
     expect(items[0]?.id).toBe("unknown-b");
+  });
+  it("never sorts reference dates or historical pending proposals as deadlines", () => {
+    const reference = row("reference", { dateMode: "reference", referenceDates: { startDate: null, finishDate: "2020-01-01", updatedAt: "2026-10-01T00:00:00Z", updatedById: "vendor" }, proposedSchedule: { startDate: "2020-01-01", finishDate: "2020-01-02", reason: null } });
+    expect(sortVendorExecution([reference, row("schedule", { dateMode: "schedule", schedule: confirmed("2026-10-05") })], "due_asc").map(item => item.id)).toEqual(["schedule", "reference"]);
+  });
+  it("accepts independently omitted or null reference dates while keeping confirmation strict", () => {
+    const base = { action: "propose_schedule", expectedVersion: 1, idempotencyKey: "reference-dates-key" };
+    for (const dates of [{}, { startDate: null }, { finishDate: null }, { startDate: "2026-01-01" }, { finishDate: "2026-01-01" }]) expect(executionCommandSchema.safeParse({ ...base, ...dates }).success).toBe(true);
+    expect(executionCommandSchema.safeParse({ ...base, startDate: "2026-02-30" }).success).toBe(false);
+    expect(executionCommandSchema.safeParse({ ...base, action: "confirm_schedule", startDate: null, finishDate: null, proposalRevision: 1, constraintsVersion: "current" }).success).toBe(false);
   });
   it("sorts names without case distinctions with assignment IDs as deterministic ties", () => {
     expect(sortVendorExecution([row("b", { itemName: "Alpha" }), row("z", { itemName: "Zulu" }), row("a", { itemName: "alpha" })], "work_name_asc").map(item => item.id)).toEqual(["a", "b", "z"]);

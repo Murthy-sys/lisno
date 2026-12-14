@@ -10,7 +10,7 @@ import { currentVendorReport } from "../vendor/vendorWorkflowPresentation";
 import { siteWorkStatus } from "./siteManagerPresentation";
 import { executionApi, executionKeys, type ExecutionCommand, type ExecutionWork } from "../execution/executionApi";
 import { executionDate, executionTime } from "../execution/executionPresentation";
-import { ExecutionTimingSummary, ExecutionScheduleFields, emptyChecklist, scheduleBlocker, scheduleValidation } from "../execution/ExecutionScheduleFields";
+import { ExecutionReferenceDates, ExecutionTimingSummary, ExecutionScheduleFields, emptyChecklist, scheduleBlocker, scheduleValidation } from "../execution/ExecutionScheduleFields";
 import "./manager-monitoring.css";
 
 type ManagerAction = "confirm_schedule" | "request_schedule_revision" | "verify" | "request_changes" | "resume" | "setup";
@@ -112,7 +112,7 @@ export function ManagerWorkMonitor({ work, disabled, onSaved, onDirty, onBusy, p
   return <div className="manager-monitor">
     <div className="manager-monitor__status"><strong>{siteWorkStatus(work)}</strong>{work.status === "awaiting_verification" ? <span>Awaiting your verification</span> : work.status === "awaiting_client" ? <span>Waiting for Client acceptance</span> : null}</div>
     <ExecutionProjectDeadline deadline={work.executionDeadline} />
-    <dl className="manager-monitor__dates"><div><dt>Finish date</dt><dd>{work.schedule ? executionDate(work.schedule.finishDate) : "Awaiting schedule confirmation"}</dd></div><div><dt>Latest vendor update</dt><dd>{report ? executionTime(report.reportedAt, work.timezone) : "No update this round"}</dd></div></dl>
+    <dl className="manager-monitor__dates"><div><dt>Confirmed finish date</dt><dd>{work.schedule ? executionDate(work.schedule.finishDate) : work.dateMode === "reference" ? "No formal schedule" : "Awaiting schedule confirmation"}</dd></div><div><dt>Latest vendor update</dt><dd>{report ? executionTime(report.reportedAt, work.timezone) : "No update this round"}</dd></div></dl>
     {work.flags.includes("overdue") ? <p className="manager-monitor__attention">Work is overdue.</p> : null}
     {work.daily.state === "missing" || work.flags.includes("missing_update") ? <p className="manager-monitor__attention">The vendor's latest required update is missing.</p> : null}
     {work.hold ? <InlineMessage tone="warning">On hold: {work.hold.reason}. Review {executionDate(work.hold.reviewDate)}.</InlineMessage> : null}
@@ -121,7 +121,7 @@ export function ManagerWorkMonitor({ work, disabled, onSaved, onDirty, onBusy, p
     {work.submission ? <section aria-label="Completion submitted"><h3>Completion submitted</h3><p>{executionTime(work.submission.submittedAt, work.timezone)}</p>{work.submission.note !== report?.note ? <p>{work.submission.note}</p> : null}</section> : null}
     {reports}
     {!work.latestVendorReport?.review || work.submission ? photos : null}
-    {!reviewingSchedule ? <details className="execution__disclosure"><summary>Timing details</summary><ExecutionTimingSummary work={work} audience="internal" /></details> : null}
+    {!reviewingSchedule ? <details className="execution__disclosure"><summary>Timing details</summary><ExecutionReferenceDates work={work} /><ExecutionTimingSummary work={work} audience="internal" /></details> : null}
     {!reviewingSchedule ? form : null}
     {!work.sourceAvailable ? <InlineMessage tone="warning">The issued source is unavailable. Review actions are unavailable until it is resolved.</InlineMessage> : null}
     {validation ? <InlineMessage tone="error">{validation}</InlineMessage> : null}{mutation.isError ? <InlineMessage tone="error">{procurementError(mutation.error, "The action could not be saved. Your inputs are preserved.")}</InlineMessage> : null}{notice ? <p role="status" className="execution__notice">{notice}</p> : null}

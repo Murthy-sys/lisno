@@ -1,3 +1,4 @@
+import { readExecutionDateMode } from "./execution-date-mode.js";
 import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { verifiedProjectCommitment } from "../domain/project-deadlines.js";
 import { projectExecutionDeadline, reportReviewDto, reportActions } from "./execution-report-reviews.js";
@@ -132,7 +133,9 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   const currentOrder = order && !order.cancelledAt && order.approvedRevision === assignment.orderRevision && order.approvedRevisionId && order.status !== "cancelled" && assignment.status !== "superseded";
   const legacyReview = !state && ["submitted_for_client", "client_approved"].includes(assignment.status);
   const accepted = assignment.status === "client_approved" && (!state || state.status === "site_verified");
-  const status: ExecutionWork["status"] = !currentOrder ? "superseded" : accepted ? "client_approved" : assignment.status === "submitted_for_client" ? "awaiting_client" : state?.status ?? "assigned";
+  const dateMode = await executionCached(cache, `date-mode:${assignment.orderId}:${assignment.sourceLineItemKey}`, () => readExecutionDateMode(assignment.projectId, assignment.orderId, assignment.sourceLineItemKey, session));
+  const effectiveStatus = dateMode === "reference" && state?.acknowledgedAt && state.status === "awaiting_schedule" ? "not_started" : state?.status;
+  const status: ExecutionWork["status"] = !currentOrder ? "superseded" : accepted ? "client_approved" : assignment.status === "submitted_for_client" ? "awaiting_client" : effectiveStatus ?? "assigned";
   const accessActive = await executionCached(cache, `vendor-access:${assignment.vendorId}`, async () => {
     const accounts = await UserModel.find({ vendorId: assignment.vendorId }).select({ role: 1, active: 1 }).limit(2).session(session).lean();
     return Boolean(accounts.length === 1 && accounts[0]?.role === "vendor" && accounts[0].active && vendor && hasVendorIssuedWorkAccess(await vendorActivation(vendor, session)));
@@ -148,7 +151,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   if (!state && !legacyReview && currentOrder) flags.push("setup_required");
   if (state && !state.acknowledgedAt && accessActive) flags.push("acknowledgement_required");
   if (state && !state.acknowledgedAt && state.accessAvailableAt && localDate >= nextExecutionDate(executionLocalDate(new Date(state.accessAvailableAt), policy.timezone)) && at >= executionCutoff(nextExecutionDate(executionLocalDate(new Date(state.accessAvailableAt), policy.timezone)), policy.deadlineTime, policy.timezone)) flags.push("acknowledgement_overdue");
-  if (state && !state.schedule && currentOrder) flags.push("schedule_required");
+  if (dateMode === "schedule" && state && !state.schedule && currentOrder) flags.push("schedule_required");
   if (daily.state === "missing") flags.push("missing_update");
   if (daily.state === "late") flags.push("late_update");
   if (state?.hold && state.hold.reviewDate <= localDate) flags.push("hold_review_due");
@@ -176,12 +179,12 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   if (editable && !state && !legacyReview && manager) allowedActions.push("setup");
   if (editable && state) {
     if (actor.role === "vendor" && editableExecutionStates.includes(state.status) && !state.hold) {
-      if (!state.acknowledgedAt) allowedActions.push("acknowledge");
-      else { allowedActions.push("propose_schedule"); if (state.schedule && paymentReadiness.ready) { allowedActions.push("report"); if (state.progress === 100 && state.latestReportAt && new Date(state.latestReportAt) >= new Date(state.roundStartedAt)) allowedActions.push("submit"); } }
+      if (!state.acknowledgedAt && dateMode !== "unavailable") allowedActions.push("acknowledge");
+      else if (state.acknowledgedAt && dateMode !== "unavailable") { allowedActions.push("propose_schedule"); if ((dateMode === "reference" || state.schedule) && paymentReadiness.ready) { allowedActions.push("report"); if (state.progress === 100 && state.latestReportAt && new Date(state.latestReportAt) >= new Date(state.roundStartedAt)) allowedActions.push("submit"); } }
     }
     if (manager && editableExecutionStates.includes(state.status)) {
       if (!project?.executionTiming) allowedActions.push("setup");
-      if (state.acknowledgedAt && state.proposedSchedule?.revision && state.proposedSchedule.status !== "revision_requested") {
+      if (dateMode === "schedule" && state.acknowledgedAt && state.proposedSchedule?.revision && state.proposedSchedule.status !== "revision_requested") {
         allowedActions.push("request_schedule_revision");
         if (state.proposedSchedule.revision && state.proposedSchedule.constraintsVersion && state.acknowledgementChecklist) allowedActions.push("confirm_schedule");
       }
@@ -198,9 +201,10 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
     const projected = latestVendorReport.review ?? reportReviewDto(null);
     latestVendorReport = { ...latestVendorReport, review: { ...projected, history: [] }, allowedActions: reportActions(projected, actor, editable) };
   }
-  let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (editableExecutionStates.includes(state.status) && state.proposedSchedule && state.proposedSchedule.status !== "revision_requested") || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
+  let nextOwner: ExecutionWork["nextOwner"] = accepted || !currentOrder ? "none" : !accessActive ? "super_admin" : !state ? legacyReview ? "client" : "site_manager" : !state.acknowledgedAt ? "vendor" : (dateMode === "schedule" && editableExecutionStates.includes(state.status) && state.proposedSchedule && state.proposedSchedule.status !== "revision_requested") || state.status === "awaiting_verification" || state.hold ? "site_manager" : status === "site_verified" ? "client" : "vendor";
   if (!siteManager && nextOwner === "site_manager") nextOwner = "super_admin";
   return {
+    dateMode, referenceDates: state?.referenceDates ? { ...state.referenceDates, updatedAt: iso(state.referenceDates.updatedAt)! } : null,
     paymentReadiness, reportReviewCounts, executionDeadline: projectExecutionDeadline(project, policy.timezone),
     ...(materialRequirements?.length ? { materialRequirements } : {}),
     id: String(assignment._id), projectId: assignment.projectId, projectName: project?.name ?? assignment.projectId, ...(includeProjectNumber ? { projectNumber } : {}), vendorId: assignment.vendorId, vendorName: vendor?.name ?? order?.vendorName ?? assignment.vendorId,

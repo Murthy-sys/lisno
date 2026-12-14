@@ -233,3 +233,50 @@ it.each([
   fireEvent.submit(screen.getByRole("form", { name: "Update Main Line workflow" }));
   expect(screen.getAllByText(message)).toHaveLength(2);
 });
+
+it.each(["", "2026-01-01"])("acknowledges reference-mode work with optional dates (%s) despite expired timing", async startDate => {
+  const writes: Record<string, unknown>[] = [];
+  let work: ExecutionWork = { ...executionFixture, dateMode: "reference", referenceDates: null, status: "assigned", schedule: null, acknowledgedAt: null, acknowledgementChecklist: null, scheduleConstraints: { ...executionFixture.scheduleConstraints!, blockers: ["The execution window has expired."] }, allowedActions: ["acknowledge"] };
+  server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })), http.post("/api/v1/vendor/work/work-one/execution", async ({ request }) => {
+    writes.push(await request.json() as Record<string, unknown>);
+    work = { ...work, version: 5, status: "not_started", allowedActions: ["report", "propose_schedule"], acknowledgedAt: "2026-12-14T08:00:00Z" };
+    return HttpResponse.json({ data: work });
+  }));
+  renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor onClose={() => {}} /></MemoryRouter>);
+  const button = await screen.findByRole("button", { name: "Acknowledge work" });
+  const start = screen.getByLabelText("Start date (optional)");
+  const finish = screen.getByLabelText("Tentative completion date (optional)");
+  for (const input of [start, finish]) { expect(input).not.toBeRequired(); expect(input).not.toHaveAttribute("min"); expect(input).not.toHaveAttribute("max"); }
+  expect(screen.queryByText(/execution window has expired/)).not.toBeInTheDocument();
+  const user = userEvent.setup();
+  for (const checkbox of screen.getAllByRole("checkbox")) await user.click(checkbox);
+  expect(screen.getByLabelText("I can arrange the resources needed for the awarded work.")).toBeChecked();
+  if (startDate) fireEvent.change(start, { target: { value: startDate } });
+  await user.click(button);
+  expect(await screen.findByRole("form", { name: "Update work status" })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ action: "acknowledge", startDate: startDate || null, finishDate: null, checklist: { version: 1, scopeReviewed: true, requirementsReviewed: true, resourcesPlanned: true } });
+  expect(writes[0]).not.toHaveProperty("constraintsVersion");
+});
+
+it("edits and clears saved reference dates without proposing a schedule", async () => {
+  const writes: unknown[] = [];
+  const work = { ...executionFixture, dateMode: "reference", schedule: null, referenceDates: { startDate: "2026-12-20", finishDate: "2026-12-22", updatedAt: "2026-12-14T08:00:00Z", updatedById: "vendor-user" }, allowedActions: ["report", "propose_schedule"] };
+  server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: work })), http.post("/api/v1/vendor/work/work-one/execution", async ({ request }) => { writes.push(await request.json()); return HttpResponse.json({ data: { ...work, version: 5 } }); }));
+  renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor onClose={() => {}} /></MemoryRouter>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit reference dates" }));
+  expect(screen.getByLabelText("Start date (optional)")).toHaveValue("2026-12-20");
+  fireEvent.change(screen.getByLabelText("Start date (optional)"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Tentative completion date (optional)"), { target: { value: "" } });
+  expect(screen.queryByRole("textbox", { name: /Reason/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save reference dates" }));
+  expect(await screen.findByRole("form", { name: "Update work status" })).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({ action: "propose_schedule", startDate: null, finishDate: null })]);
+});
+
+it("keeps acknowledgement unavailable when the authoritative date mode is missing", async () => {
+  server.use(http.get("/api/v1/execution/work/work-one", () => HttpResponse.json({ data: { ...executionFixture, dateMode: undefined, schedule: null, acknowledgedAt: null, allowedActions: ["acknowledge"] } })));
+  renderWithQuery(<MemoryRouter><ExecutionDetailPanel assignmentId="work-one" vendor onClose={() => {}} /></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: "Acknowledge and submit dates" })).toBeDisabled();
+});

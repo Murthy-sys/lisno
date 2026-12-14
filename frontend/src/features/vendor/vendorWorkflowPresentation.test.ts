@@ -118,3 +118,9 @@ describe("vendor workflow presentation", () => {
     expect(reported.primaryAction).toMatchObject({ action: "report" });
   });
 });
+
+it("prioritizes reports over optional references and ignores legacy schedule review", () => {
+  const value = work({ dateMode: "reference", schedule: null, allowedActions: ["propose_schedule", "report"], proposedSchedule: { startDate: "2026-01-01", finishDate: "2026-01-02", reason: null, status: "pending" } });
+  expect(vendorWorkflowPresentation(value)).toMatchObject({ primaryAction: { action: "report", label: "Update progress" }, reviewLabel: null });
+  expect(vendorWorkflowPresentation(value).guidance).not.toContain("confirmation");
+});

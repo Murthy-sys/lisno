@@ -1,3 +1,5 @@
+// Isolated schedule state-machine regressions. Real issued routing is covered in vendor-reference-dates.replica-set.test.ts.
+vi.mock("../src/services/execution-date-mode.js", () => ({ readExecutionDateMode: vi.fn(async () => "schedule") }));
 import { ExecutionNotificationModel } from "../src/models/ExecutionNotification.js";
 import { acknowledgementChecklist, fixtureExecutionTiming } from "./fixtures/execution-timing.js";
 import mongoose from "mongoose";

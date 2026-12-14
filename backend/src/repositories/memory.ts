@@ -1,3 +1,4 @@
+import { deletedUserEmailKey } from "./deleted-user-email.js";
 import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import { HEADLINE_DEFINITION_VERSION, headlineObservationSlot } from "../domain/dashboard-headline-history.js";
@@ -174,6 +175,7 @@ const mutationMethods = new Set<keyof AppRepository>([
   "createUser",
   "updateUser",
   "deleteUser",
+  "releaseDeletedUserEmailForVendorInvitation",
   "updateUserCredentials",
   "setUserProfilePhoto",
   "clearUserProfilePhoto",
@@ -1399,6 +1401,35 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       return copyOrNull(
         state.users.find((user) => user.emailNormalized === normalizedEmail)
       );
+    },
+
+    async releaseDeletedUserEmailForVendorInvitation(input) {
+      if (!inTransaction) throw new RepositoryConflictError("Email release requires an invitation acceptance transaction.");
+      const emailNormalized = normalizeEmail(input.emailNormalized);
+      const invitation = state.userInvitations?.find(row => row.id === input.invitationId);
+      if (!invitation || invitation.role !== "vendor" || !invitation.vendorId || invitation.status !== "pending" ||
+          invitation.version !== input.expectedInvitationVersion || invitation.emailNormalized !== emailNormalized ||
+          !Number.isFinite(Date.parse(input.releasedAt)) || Date.parse(invitation.expiresAt) <= Date.parse(input.releasedAt)) {
+        throw new RepositoryConflictError("Vendor invitation changed before email release.");
+      }
+      const current = state.users.find(user => user.emailNormalized === emailNormalized);
+      if (!current) return null;
+      if (!current.deletedAt || current.active || current.role === "vendor" || current.vendorId) {
+        throw new RepositoryConflictError("Email is reserved by an ineligible identity.");
+      }
+      const archivedKey = deletedUserEmailKey(current.id);
+      if (state.users.some(user => user.id !== current.id && user.emailNormalized === archivedKey)) {
+        throw new RepositoryConflictError("Deleted identity email reservation already exists.");
+      }
+      current.archivedEmail = current.email;
+      current.archivedEmailNormalized = emailNormalized;
+      current.emailReleasedAt = input.releasedAt;
+      current.emailReleasedForInvitationId = invitation.id;
+      current.emailNormalized = archivedKey;
+      current.version = (current.version ?? 1) + 1;
+      current.sessionVersion = (current.sessionVersion ?? 1) + 1;
+      current.updatedAt = input.releasedAt;
+      return { deletedUserId: current.id };
     },
 
     async collectDashboardHeadlineObservation(observedAt) {

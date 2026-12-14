@@ -11,7 +11,7 @@ import { ProcurementVendorInvitationIntentModel } from "../models/ProcurementVen
 import { VendorAccessIntentModel } from "../models/VendorAccessIntent.js";
 import type { AppRepository, UserInvitationRecord } from "../repositories/types.js";
 import type { PublicUser } from "./auth.service.js";
-import { invitationAuthorityMatches } from "./user-invitation.service.js";
+import { invitationAuthorityMatches, isReusableDeletedVendorInvitationClaim } from "./user-invitation.service.js";
 import { vendorActivation } from "./vendor-readiness.service.js";
 import { requireActor } from "./workflow.js";
 export const VENDOR_ACCESS_COOLDOWN_MS = 60_000;
@@ -52,7 +52,7 @@ export async function vendorLoginContext(repository: AppRepository, vendorId: st
   if (vendor.status !== "active" || activation.effectiveStatus !== "active" && !issuedAccountAccess) blockedReasonCode = "VENDOR_UNAVAILABLE";
   else if (accounts.length > 1) blockedReasonCode = "VENDOR_ACCOUNT_AMBIGUOUS";
   else if (account && (!account.active || account.role !== "vendor")) blockedReasonCode = "VENDOR_ACCOUNT_UNAVAILABLE";
-  else if (contactAccount && contactAccount.id !== account?.id) blockedReasonCode = "VENDOR_EMAIL_CONFLICT";
+  else if (contactAccount && contactAccount.id !== account?.id && !isReusableDeletedVendorInvitationClaim(contactAccount)) blockedReasonCode = "VENDOR_EMAIL_CONFLICT";
   else if (!account && (!normalized || !invitationNameSchema.safeParse(profile?.nameOfRepresentative).success || !invitationMobileSchema.safeParse(profile?.phoneNumber).success)) blockedReasonCode = "VENDOR_CONTACT_INVALID";
   else if (normalized && isReservedDemoEmail(normalized)) blockedReasonCode = "DEMO_EXTERNAL_DELIVERY_BLOCKED";
   else if (!account && normalized && await repository.hasUnclaimedClientProjectByEmail(normalized)) blockedReasonCode = "VENDOR_EMAIL_CONFLICT";

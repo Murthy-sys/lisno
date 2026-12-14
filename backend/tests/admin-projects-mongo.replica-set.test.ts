@@ -1103,3 +1103,23 @@ it("preserves assignment eligibility after enabling v2 from an immutable legacy 
     canAssignDesigner: true, designerAssignmentBlockedReason: null
   });
 });
+
+
+it("preserves archived estimator and designer contact in historical project summaries", async () => {
+  await Promise.all([insertUser("mongo-super-admin", "super_admin"), insertUser("mongo-estimator", "estimator_sales")]);
+  await UserModel.create({ _id: "historical-designer", name: "Historical designer", email: "deleted-user:designer", emailNormalized: "deleted-user:designer",
+    archivedEmail: "designer-history@example.test", archivedEmailNormalized: "designer-history@example.test", passwordHash: "unused",
+    role: "designer", active: false, deletedAt: new Date(NOW), accountKind: "standard", version: 3 });
+  await UserModel.updateOne({ _id: "mongo-estimator" }, { $set: { email: "deleted-user:estimator", emailNormalized: "deleted-user:estimator",
+    archivedEmail: "estimator-history@example.test", archivedEmailNormalized: "estimator-history@example.test", active: false, deletedAt: new Date(NOW) } });
+  await insertAdminProject("archived-contact-project", "Historical contacts");
+  await insertAdminLead("archived-contact-lead", "archived-contact-project");
+  await insertApprovedEstimate({ id: "archived-contact-estimate", leadId: "archived-contact-lead", projectId: "archived-contact-project", version: 2,
+    subtotal: 1000, gst: 180, total: 1180, clientDecisionAt: NOW });
+  await EstimateModel.updateOne({ _id: "archived-contact-estimate" }, { $set: { designPlanDesignerId: "historical-designer" } });
+  const repository = createMongoRepository();
+  const actor = (await repository.findUserById("mongo-super-admin"))!;
+  const project = await repository.findAdminProject(actor, "archived-contact-project");
+  expect(project?.estimator).toMatchObject({ id: "mongo-estimator", email: "estimator-history@example.test" });
+  expect(project?.estimate?.designPlanDesigner).toMatchObject({ id: "historical-designer", email: "designer-history@example.test" });
+});

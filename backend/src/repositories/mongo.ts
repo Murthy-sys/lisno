@@ -1,3 +1,4 @@
+import { deletedUserEmailKey } from "./deleted-user-email.js";
 import { designTimezoneAt } from "./design-timezone.js";
 import { collectMongoHeadlineObservation, listMongoHeadlineObservations } from "./dashboard-headline-history.js";
 import { handoffTaskState, type SalesDesignHandoff } from "../domain/sales-design-handoff.js";
@@ -260,7 +261,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       .map((document) => document.assignedEstimatorId)
       .filter((id): id is string => typeof id === "string");
     const estimatorQuery = UserModel.find({ _id: { $in: estimatorIds } })
-      .select({ _id: 1, name: 1, email: 1, title: 1 })
+      .select({ _id: 1, name: 1, email: 1, archivedEmail: 1, title: 1 })
       .lean();
     const estimateQuery = EstimateModel.find({
       $or: [
@@ -336,7 +337,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     if (designerIds.length > 0) {
       const designerQuery = UserModel.find({
         _id: { $in: designerIds }
-      }).select({ _id: 1, name: 1, email: 1 }).lean();
+      }).select({ _id: 1, name: 1, email: 1, archivedEmail: 1 }).lean();
       if (session) designerQuery.session(session);
       designerDocuments = await designerQuery.exec();
     }
@@ -423,7 +424,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     const projectUsers = [...estimatorDocuments, ...designerDocuments].map((document) => ({
       id: idOf(document),
       name: document.name,
-      email: document.email
+      email: document.archivedEmail ?? document.email
     }));
     const estimates: EstimateSummaryRecord[] = estimateDocuments.map((document) => {
       const currentRound = currentRoundByEstimateId.get(idOf(document));
@@ -1731,6 +1732,40 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       if (session) query.session(session);
       const document = await query.lean().exec();
       return document ? mapUser(document) : null;
+    },
+
+    async releaseDeletedUserEmailForVendorInvitation(input) {
+      if (!session?.inTransaction()) throw new RepositoryConflictError("Email release requires an invitation acceptance transaction.");
+      const emailNormalized = normalizeEmail(input.emailNormalized);
+      const invitation = await repository.findUserInvitationById(input.invitationId);
+      if (!invitation || invitation.role !== "vendor" || !invitation.vendorId || invitation.status !== "pending" ||
+          invitation.version !== input.expectedInvitationVersion || invitation.emailNormalized !== emailNormalized ||
+          !Number.isFinite(Date.parse(input.releasedAt)) || Date.parse(invitation.expiresAt) <= Date.parse(input.releasedAt)) {
+        throw new RepositoryConflictError("Vendor invitation changed before email release.");
+      }
+      const current = await UserModel.findOne({ emailNormalized }).session(session).lean();
+      if (!current) return null;
+      if (!current.deletedAt || current.active || current.role === "vendor" || current.vendorId) {
+        throw new RepositoryConflictError("Email is reserved by an ineligible identity.");
+      }
+      const versionFilter = (current.version ?? 1) === 1
+        ? { $or: [{ version: 1 }, { version: { $exists: false } }] }
+        : { version: current.version };
+      const result = await UserModel.updateOne({
+        _id: current._id, emailNormalized, active: false, deletedAt: current.deletedAt, ...versionFilter
+      }, { $set: {
+        email: deletedUserEmailKey(String(current._id)),
+        emailNormalized: deletedUserEmailKey(String(current._id)),
+        archivedEmail: current.email,
+        archivedEmailNormalized: emailNormalized,
+        emailReleasedAt: date(input.releasedAt),
+        emailReleasedForInvitationId: invitation.id,
+        version: (current.version ?? 1) + 1,
+        sessionVersion: (current.sessionVersion ?? 1) + 1,
+        updatedAt: date(input.releasedAt)
+      } }, { session, runValidators: true, timestamps: false });
+      if (result.matchedCount !== 1) throw new RepositoryConflictError("Deleted identity changed before email release.");
+      return { deletedUserId: String(current._id) };
     },
 
     collectDashboardHeadlineObservation: collectMongoHeadlineObservation,
@@ -4039,7 +4074,7 @@ async function pageUserInvitations(
               localField: "invitedById",
               foreignField: "_id",
               pipeline: [
-                { $project: { _id: 1, name: 1, email: 1, role: 1 } },
+                { $project: { _id: 1, name: 1, email: { $ifNull: ["$archivedEmail", "$email"] }, role: 1 } },
                 { $limit: 1 }
               ],
               as: "inviterRows"
@@ -4333,8 +4368,12 @@ function mapUser(document: PlainDocument): UserRecord {
   return {
     id: idOf(document),
     name: document.name,
-    email: document.email,
+    email: document.deletedAt && document.archivedEmail ? String(document.archivedEmail) : document.email,
     emailNormalized: document.emailNormalized ?? normalizeEmail(document.email),
+    ...(document.archivedEmail ? { archivedEmail: String(document.archivedEmail) } : {}),
+    ...(document.archivedEmailNormalized ? { archivedEmailNormalized: String(document.archivedEmailNormalized) } : {}),
+    ...(document.emailReleasedAt ? { emailReleasedAt: iso(document.emailReleasedAt) } : {}),
+    ...(document.emailReleasedForInvitationId ? { emailReleasedForInvitationId: String(document.emailReleasedForInvitationId) } : {}),
     mobile: document.mobile ?? null,
     address: document.address ?? null,
     location: document.location ?? null,

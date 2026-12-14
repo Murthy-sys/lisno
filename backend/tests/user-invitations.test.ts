@@ -2375,3 +2375,26 @@ describe("invitation language metadata", () => {
     expect(await disabled.repository.listAuditEvents({})).toEqual([]);
   });
 });
+
+describe("Super Admin vendor invitations using a deleted staff email", () => {
+  it("creates, lists, resends and accepts without restoring the old staff identity", async () => {
+    const { seed, operator } = standardSeed();
+    seed.vendorInvitationTargets = [{ id: "vendor-reused", status: "active" }];
+    let now = new Date(NOW);
+    const { repository, service } = setup(seed, { clock: () => now, passwordHasher: async () => ACCEPTED_PASSWORD_HASH });
+    const old = await repository.createUser({ name: "Old Staff", email: "reused-staff@example.test", passwordHash: "old-hash", role: "designer", active: false });
+    await repository.deleteUser(old.id, old.version, { deletedAt: NOW, deletedById: operator.id });
+    const first = await service.create(publicUser(operator), { name: "Vendor Representative", email: old.email, mobile: "+919000000000", role: "vendor", vendorId: "vendor-reused" });
+    expect(first).toMatchObject({ currentLinkAvailable: true, deliveryStatus: "sent", availableActions: ["resend", "revoke"] });
+    expect((await service.list(publicUser(operator), {}, { limit: 10, offset: 0 })).items.find(row => row.id === first.id)).toMatchObject({ currentLinkAvailable: true });
+    now = new Date(now.getTime() + MINUTE + 1);
+    const resent = await service.resend(publicUser(operator), first.id, { version: first.version });
+    expect(resent.currentLinkAvailable).toBe(true);
+    await expect(service.inspect(Buffer.alloc(32, 1).toString("base64url"))).rejects.toMatchObject({ code: "INVITATION_UNAVAILABLE" });
+    await service.accept({ rawToken: Buffer.alloc(32, 2).toString("base64url"), password: ACCEPTED_PASSWORD });
+    const current = await repository.findUserByEmail(old.email);
+    expect(current).toMatchObject({ role: "vendor", vendorId: "vendor-reused", active: true });
+    expect(current!.id).not.toBe(old.id);
+    expect(await repository.findUserById(old.id)).toMatchObject({ active: false, deletedAt: NOW, role: "designer", email: old.email });
+  });
+});

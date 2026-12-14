@@ -1,3 +1,5 @@
+import { readExecutionDateMode } from "../src/services/execution-date-mode.js";
+import { executionEscalationReasons } from "../src/services/execution-reminder-scheduler.js";
 import { readPmcExecutionPaymentReadiness } from "../src/services/pmc-client-payments/readiness.js";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
@@ -30,6 +32,7 @@ import { appendExecutionChange } from "../src/services/execution-change-events.j
 import { executionCutoff } from "../src/domain/vendor-execution.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
+vi.mock("../src/services/execution-date-mode.js", () => ({ readExecutionDateMode: vi.fn() }));
 vi.mock("../src/services/pmc-client-payments/readiness.js", () => ({ readPmcExecutionPaymentReadiness: vi.fn() }));
 vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ lifecycleStatus: vendor.status, effectiveStatus: vendor.status === "active" ? "active" : "inactive", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 const user = (id: string, role: PublicUser["role"], vendorId?: string): PublicUser => ({ id, role, name: id, email: `${id}@example.test`, ...(vendorId ? { vendorId } : {}) });
@@ -52,6 +55,7 @@ beforeAll(async () => {
   for (const model of [...executionDeliveryModels, ExecutionChangeEventModel, UserModel, AuditEventModel]) await model.syncIndexes();
 }, 120000);
 beforeEach(async () => {
+  vi.mocked(readExecutionDateMode).mockResolvedValue("reference");
   vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: false, ready: true, requiredAdvancePaise: 0, acknowledgedAdvancePaise: 0, blockers: [] });
   await replica.clear(); sent = []; at("2026-10-09T03:29:00Z"); service = make();
   await UserModel.collection.insertMany([vendor, otherVendor, site, otherManager, admin].map(actor => ({ _id: actor.id, ...actor, active: true, emailNormalized: actor.email, accountKind: "standard", createdAt: new Date("2026-10-01T00:00:00Z"), updatedAt: new Date("2026-10-01T00:00:00Z") })) as any);
@@ -376,6 +380,7 @@ describe("execution SSE", () => {
 
 
 it("starts PMC reporting the full day after delayed advance acknowledgement without an unpaid cursor", async () => {
+  vi.mocked(readExecutionDateMode).mockResolvedValue("schedule");
   at("2026-10-12T14:00:00Z"); // After local reporting and escalation cutoffs.
   vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: true, ready: true, requiredAdvancePaise: 10000, acknowledgedAdvancePaise: 10000, advanceAcknowledgedAt: clock.toISOString(), blockers: [] });
   expect(await ExecutionReportingCursorModel.countDocuments()).toBe(0);
@@ -393,6 +398,7 @@ it("starts PMC reporting the full day after delayed advance acknowledgement with
 });
 
 it("does not backfill unpaid days when scheduler first returns several days after PMC acknowledgement", async () => {
+  vi.mocked(readExecutionDateMode).mockResolvedValue("schedule");
   vi.mocked(readPmcExecutionPaymentReadiness).mockResolvedValue({ applicable: true, ready: true, requiredAdvancePaise: 10000, acknowledgedAdvancePaise: 10000, advanceAcknowledgedAt: "2026-10-12T14:00:00Z", blockers: [] });
   at("2026-10-14T03:30:00Z");
   await service.runOnce();
@@ -400,4 +406,85 @@ it("does not backfill unpaid days when scheduler first returns several days afte
   expect(obligations).toHaveLength(4);
   expect(obligations.every(row => row.localDate >= "2026-10-13")).toBe(true);
   expect(obligations.filter(row => row.outcome === "missing").every(row => row.localDate === "2026-10-13")).toBe(true);
+});
+
+
+describe("reference-only execution reporting", () => {
+  it("starts legacy acknowledged unscheduled work prospectively without backfilled penalties", async () => {
+    await VendorExecutionStateModel.updateMany({}, { $set: {
+      schedule: null, reportingStartsOn: null, status: "awaiting_schedule",
+      acknowledgedAt: new Date("2026-09-01T03:00:00Z")
+    } });
+    at("2026-10-12T14:00:00Z");
+    expect(await daily()).toMatchObject({ state: "not_due", dueAt: null });
+    expect((await VendorExecutionStateModel.findById("assignment-a").lean())?.reportingStartsOn).toBeNull();
+    await service.runOnce();
+    const first = await VendorExecutionStateModel.findById("assignment-a").lean();
+    expect(first?.reportingStartsOn).toBe("2026-10-13");
+    expect(first?.schedule).toBeNull();
+    expect(await ExecutionDailyObligationModel.countDocuments()).toBe(0);
+    expect(await ExecutionNotificationModel.countDocuments()).toBe(0);
+    await service.runOnce();
+    expect((await VendorExecutionStateModel.findById("assignment-a").lean())?.version).toBe(first?.version);
+    at("2026-10-13T03:30:00Z");
+    await service.runOnce();
+    const obligations = await ExecutionDailyObligationModel.find().lean();
+    expect(obligations).toHaveLength(2);
+    expect(obligations.every(row => row.localDate === "2026-10-13" && row.outcome === "pending")).toBe(true);
+    expect(await daily()).toMatchObject({ state: "due" });
+  });
+  it("keeps obligation and escalation decisions identical for absent, past and future reference dates", async () => {
+    await VendorExecutionStateModel.updateMany({}, { $set: { schedule: null, referenceDates: null } });
+    at("2026-10-09T14:00:00Z");
+    const assignment = (await VendorWorkAssignmentModel.findById("assignment-a").lean())!;
+    const policy = await service.policyForProject("project-a");
+    const before = await daily();
+    const reasons = await executionEscalationReasons(assignment, (await VendorExecutionStateModel.findById("assignment-a").lean())!, policy, clock);
+    expect(reasons).not.toContain("Schedule confirmation required");
+    expect(reasons).not.toContain("Work deadline overdue");
+    for (const [startDate, finishDate] of [["2020-01-01", "2020-01-02"], ["2035-01-01", "2035-12-31"]]) {
+      await VendorExecutionStateModel.updateMany({}, { $set: { referenceDates: { startDate, finishDate, updatedAt: clock, updatedById: vendor.id } } });
+      expect(await daily()).toEqual(before);
+      expect(await executionEscalationReasons(assignment, (await VendorExecutionStateModel.findById("assignment-a").lean())!, policy, clock)).toEqual(reasons);
+    }
+    await service.runOnce();
+    const obligations = await ExecutionDailyObligationModel.find().sort({ _id: 1 }).lean();
+    expect(obligations).toHaveLength(2);
+    expect(obligations.every(row => row.localDate === "2026-10-09" && row.outcome === "missing")).toBe(true);
+    const starts = (await VendorExecutionStateModel.findById("assignment-a").lean())?.reportingStartsOn;
+    await VendorExecutionStateModel.updateMany({}, { $set: { referenceDates: null } });
+    await service.runOnce();
+    expect(await ExecutionDailyObligationModel.find().sort({ _id: 1 }).lean()).toEqual(obligations);
+    expect((await VendorExecutionStateModel.findById("assignment-a").lean())?.reportingStartsOn).toBe(starts);
+  });
+  it.each(["schedule", "unavailable"] as const)("retains the schedule gate for %s mode", async mode => {
+    vi.mocked(readExecutionDateMode).mockResolvedValue(mode);
+    await VendorExecutionStateModel.updateMany({}, { $set: { schedule: null, reportingStartsOn: null } });
+    at("2026-10-12T14:00:00Z");
+    await service.runOnce();
+    expect(await ExecutionDailyObligationModel.countDocuments()).toBe(0);
+    expect((await VendorExecutionStateModel.findById("assignment-a").lean())?.reportingStartsOn).toBeNull();
+    expect(await daily()).toMatchObject({ state: "not_due" });
+    const assignment = (await VendorWorkAssignmentModel.findById("assignment-a").lean())!;
+    const state = (await VendorExecutionStateModel.findById("assignment-a").lean())!;
+    expect(await executionEscalationReasons(assignment, state, await service.policyForProject("project-a"), clock)).toContain("Schedule confirmation required");
+  });
+  it("does not accrue obligations when classification is unavailable even with a confirmed schedule", async () => {
+    vi.mocked(readExecutionDateMode).mockResolvedValue("unavailable");
+    await VendorExecutionStateModel.updateMany({}, { $set: {
+      schedule: { startDate: "2026-10-01", finishDate: "2026-10-30", revision: 1, confirmedAt: clock, confirmedById: "manager" },
+      reportingStartsOn: "2026-10-01"
+    } });
+    at("2026-10-12T14:00:00Z");
+    await service.runOnce();
+    expect(await ExecutionDailyObligationModel.countDocuments()).toBe(0);
+    expect(await daily()).toMatchObject({ state: "not_due" });
+  });
+  it("does not initialize reporting while an independent access gate is blocked", async () => {
+    await VendorExecutionStateModel.updateMany({}, { $set: { schedule: null, reportingStartsOn: null } });
+    await UserModel.updateOne({ _id: vendor.id }, { $set: { active: false } });
+    await service.runOnce();
+    expect(await ExecutionDailyObligationModel.countDocuments()).toBe(0);
+    expect((await VendorExecutionStateModel.findById("assignment-a").lean())?.reportingStartsOn).toBeNull();
+  });
 });
