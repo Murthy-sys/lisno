@@ -1,3 +1,5 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
+import { ProjectPurchaseOrderModel } from "../models/ProjectPurchaseOrder.js";
 import type { ClientSession } from "mongoose";
 import { hasPermission } from "../domain/authorization.js";
 import { isReservedDemoEmail } from "../domain/demo-identities.js";
@@ -42,7 +44,12 @@ export async function vendorLoginContext(repository: AppRepository, vendorId: st
   const invitation = normalized ? await repository.findPendingUserInvitationByEmail(normalized) : null;
   const account = accounts[0];
   let blockedReasonCode: string | null = null;
-  if (vendor.status !== "active" || (await vendorActivation(vendor, session)).effectiveStatus !== "active") blockedReasonCode = "VENDOR_UNAVAILABLE";
+  const activation = await vendorActivation(vendor, session);
+  // An existing account may continue its issued work while onboarding for new work is pending.
+  const issuedAccountAccess = account && hasVendorIssuedWorkAccess(activation) && await ProjectPurchaseOrderModel.exists({
+    vendorId, approvedRevisionId: { $type: "string" }, approvedRevision: { $gte: 1 }, cancelledAt: null, status: { $ne: "cancelled" }
+  }).session(session ?? null);
+  if (vendor.status !== "active" || activation.effectiveStatus !== "active" && !issuedAccountAccess) blockedReasonCode = "VENDOR_UNAVAILABLE";
   else if (accounts.length > 1) blockedReasonCode = "VENDOR_ACCOUNT_AMBIGUOUS";
   else if (account && (!account.active || account.role !== "vendor")) blockedReasonCode = "VENDOR_ACCOUNT_UNAVAILABLE";
   else if (contactAccount && contactAccount.id !== account?.id) blockedReasonCode = "VENDOR_EMAIL_CONFLICT";

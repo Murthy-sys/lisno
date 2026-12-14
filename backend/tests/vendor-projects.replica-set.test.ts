@@ -19,7 +19,7 @@ import type { PublicUser } from "../src/services/auth.service.js";
 import { createVendorExecutionService } from "../src/services/vendor-execution.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ effectiveStatus: vendor.status === "active" ? "active" : "inactive" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ lifecycleStatus: vendor.status, effectiveStatus: vendor.status === "active" ? "active" : "inactive", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 const actor = (id: string, role: PublicUser["role"], vendorId?: string): PublicUser => ({ id, name: id, email: `${id}@example.test`, role, ...(vendorId ? { vendorId } : {}) });
 const vendor = actor("vendor-user", "vendor", "vendor-a");
 const otherVendor = actor("other-vendor", "vendor", "vendor-b");

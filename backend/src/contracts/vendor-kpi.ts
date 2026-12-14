@@ -25,7 +25,26 @@ export interface VendorKpiStaffVendor {
   readonly mainBasketNames: readonly string[]; readonly subBasketNames: readonly string[];
   readonly emailAvailable: boolean;
 }
+export interface VendorOnboardingRequestView {
+  readonly version: number;
+  readonly status: "pending" | "sent" | "failed" | "expired" | "superseded";
+  readonly requestedAt: string;
+  readonly sentAt: string | null;
+  readonly expiresAt: string;
+  readonly canResendAt: string | null;
+}
+export interface VendorOnboardingSummary {
+  readonly request: VendorOnboardingRequestView | null;
+  readonly requestEligibility: "ready" | "pending" | "cooldown" | "missing_profile" | "archived" | "awaiting_procurement" | "complete";
+  readonly kpiStatus: "required" | "submitted";
+  readonly inductionStatus: "required" | "awaiting_review" | "approved" | "changes_requested" | "rejected" | "reopened";
+  readonly expectedInductionRequestVersion: number | null;
+  readonly expectedOnboardingRequestVersion: number | null;
+}
+
 export interface VendorKpiStaffDetail {
+  /** Present on current servers; optional for older clients and stored fixtures. */
+  readonly onboarding?: VendorOnboardingSummary;
   readonly vendor: VendorKpiStaffVendor; readonly rubricVersion: number;
   readonly selfAssessment: VendorKpiAssessment | null; readonly procurementAssessment: VendorKpiAssessment | null;
   readonly officialScoreBps: number | null; readonly request: VendorKpiRequestView | null;
@@ -35,7 +54,12 @@ export interface VendorKpiSaveInput {
   readonly rubricVersion: number; readonly expectedRevision: number | null; readonly idempotencyKey: string;
   readonly scores: readonly VendorKpiCategoryScore[]; readonly comment?: string | null;
 }
-export interface VendorKpiRequestInput { readonly idempotencyKey: string; readonly expectedRequestVersion: number | null }
+export interface VendorKpiRequestInput {
+  readonly expectedInductionRequestVersion?: number | null;
+  readonly expectedOnboardingRequestVersion?: number | null;
+  readonly idempotencyKey: string;
+  readonly expectedRequestVersion: number | null;
+}
 export interface VendorKpiPublicInspection {
   readonly vendor: { readonly name: string; readonly vendorType: VendorKpiVendorType;
     readonly workProfile: string; readonly representativeName: string; readonly representativePosition: string };

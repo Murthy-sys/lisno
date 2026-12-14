@@ -44,12 +44,12 @@ beforeEach(async () => {
 afterAll(async () => { await replica?.stop(); });
 
 describe("vendor activation", () => {
-  it("applies lifecycle precedence and requires both KPI gates while retaining other readiness details", () => {
+  it("applies lifecycle precedence and requires both KPI gates and induction while retaining other readiness details", () => {
     expect(deriveVendorActivation("active", gates).effectiveStatus).toBe("active");
-    for (const key of ["vendorSelfKpiComplete", "procurementKpiComplete"] as const) {
+    for (const key of ["vendorSelfKpiComplete", "procurementKpiComplete", "inductionApproved"] as const) {
       expect(deriveVendorActivation("active", { ...gates, [key]: false }).effectiveStatus).toBe("under_review");
     }
-    for (const key of ["inductionApproved", "profileComplete", "physicalAddressVerified"] as const) {
+    for (const key of ["profileComplete", "physicalAddressVerified"] as const) {
       const activation = deriveVendorActivation("active", { ...gates, [key]: false });
       expect(activation.effectiveStatus).toBe("active");
       expect(activation.gates[key]).toBe(false);
@@ -69,7 +69,7 @@ describe("vendor activation", () => {
       $unset: { "procurementProfile.physicalAddressVerifiedById": "", "procurementProfile.nameOfRepresentative": "" } });
     await VendorInductionReviewModel.deleteMany({ vendorId: "ready" });
     expect(await vendorActivation((await AiEstimatorKnowledgeVendorModel.findById("ready").lean())!))
-      .toMatchObject({ effectiveStatus: "active", gates: { inductionApproved: false, vendorSelfKpiComplete: true,
+      .toMatchObject({ effectiveStatus: "under_review", gates: { inductionApproved: false, vendorSelfKpiComplete: true,
         procurementKpiComplete: true, profileComplete: false, physicalAddressVerified: false } });
   });
 

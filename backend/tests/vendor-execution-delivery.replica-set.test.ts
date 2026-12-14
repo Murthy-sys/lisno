@@ -31,7 +31,7 @@ import { executionCutoff } from "../src/domain/vendor-execution.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
 vi.mock("../src/services/pmc-client-payments/readiness.js", () => ({ readPmcExecutionPaymentReadiness: vi.fn() }));
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ effectiveStatus: vendor.status === "active" ? "active" : "inactive" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ lifecycleStatus: vendor.status, effectiveStatus: vendor.status === "active" ? "active" : "inactive", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 const user = (id: string, role: PublicUser["role"], vendorId?: string): PublicUser => ({ id, role, name: id, email: `${id}@example.test`, ...(vendorId ? { vendorId } : {}) });
 const vendor = user("delivery-vendor", "vendor", "vendor-a"), otherVendor = user("delivery-other-vendor", "vendor", "vendor-b");
 const site = user("delivery-site", "site_manager"), manager = site, otherManager = user("other-manager", "site_manager"), admin = user("delivery-admin", "super_admin");

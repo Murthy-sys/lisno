@@ -1,0 +1,68 @@
+.milestone-requests { border-block: 1px solid var(--color-border, #d5d8cf); padding-block: 1.25rem; margin-block: 1.25rem; }
+.milestone-request-list { padding: 0; list-style: none; }
+.milestone-request-list > li { border-top: 1px solid var(--color-border, #d5d8cf); padding-block: 1rem; }
+.milestone-request-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; }
+.milestone-request-facts dt { font-size: .875rem; color: var(--color-text-muted, #5b6458); }
+.milestone-request-facts dd { margin: .25rem 0 0; overflow-wrap: anywhere; }
+.milestone-requests button, .milestone-requests input, .milestone-requests textarea { max-width: 100%; }
+.milestone-requests .payment-actions { flex-wrap: wrap; }
+@media (max-width: 600px) { .milestone-request-facts { grid-template-columns: 1fr 1fr; } .milestone-requests .payment-section-head { align-items: stretch; flex-direction: column; } }
+
+.ui-drawer--contextual.purchase-request-panel { inline-size: 60vw; max-inline-size: 100vw; box-shadow: none; }
+.purchase-request-panel .ui-drawer__body { min-inline-size: 0; }
+.purchase-request-panel .ui-drawer__header, .purchase-request-panel .ui-drawer__footer { flex-shrink: 0; }
+.purchase-request-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
+.purchase-request-selected { border-block-end: 1px solid var(--color-border); padding-block-end: 1.25rem; margin-block-end: 1.25rem; }
+.purchase-request-selected h3 { margin-block: .5rem; }
+.purchase-request-selected label { display: grid; gap: .25rem; }
+.purchase-request-selected output { display: block; font-size: 1.7rem; font-weight: 700; color: var(--color-primary, #24513d); }
+.purchase-request-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem 1.5rem; }
+.purchase-request-fields dt { color: var(--color-text-muted); font-size: .875rem; }
+.purchase-request-fields dd { margin: .25rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.purchase-request-fields label { display: grid; align-content: start; gap: .5rem; min-inline-size: 0; }
+.purchase-request-fields input, .purchase-request-fields textarea { inline-size: 100%; max-inline-size: 100%; box-sizing: border-box; border: 1px solid var(--color-border, #d5d8cf); border-radius: 0; padding: .75rem; background: var(--color-surface, #f7f7f2); color: inherit; }
+.purchase-request-fields textarea { min-block-size: 7rem; }
+.purchase-request-form fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.purchase-request-form legend { font-weight: 600; margin-block-end: 1rem; }
+.purchase-request-snapshot section { border-block-start: 1px solid var(--color-border); padding-block: 1.25rem; margin-block-start: 1.25rem; min-inline-size: 0; }
+.purchase-request-snapshot h3 { font-size: 1.125rem; margin-block: 0 1rem; }
+.purchase-request-table { overflow-x: auto; max-inline-size: 100%; }
+.purchase-request-table table { border-collapse: collapse; min-inline-size: 42rem; inline-size: 100%; }
+.purchase-request-table th, .purchase-request-table td { text-align: start; padding: .65rem; border-block-end: 1px solid var(--color-border); vertical-align: top; }
+.purchase-request-table caption { text-align: start; padding-block-end: .5rem; }
+.purchase-request-schedule { list-style: none; padding: 0; }
+.purchase-request-schedule li { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 1rem; padding-block: .75rem; border-block-end: 1px solid var(--color-border); }
+.purchase-request-schedule li[aria-current] { color: var(--color-primary,#24513d); }
+.purchase-request-terms { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .ui-drawer--contextual.purchase-request-panel { inline-size: 100vw; } }
+@media (max-width: 600px) { .purchase-request-fields { grid-template-columns: minmax(0,1fr); } .purchase-request-actions { justify-content: stretch; } .purchase-request-actions .ui-button { flex: 1 1 auto; } .purchase-request-schedule li { grid-template-columns: minmax(0,1fr) auto; } .purchase-request-schedule li strong { grid-column: 1 / -1; } }
+.admin-payment-decision, .admin-payment-form, .admin-payment-setup, .admin-payment-confirmation { min-inline-size: 0; border-block-start: 1px solid var(--color-border,#d5d8cf); margin-block: 1.5rem; padding-block: 1.25rem; }
+.admin-payment-decision label, .admin-payment-form label { display: grid; gap: .5rem; min-inline-size: 0; margin-block: .75rem; }
+.admin-payment-decision input, .admin-payment-decision select, .admin-payment-decision textarea { box-sizing: border-box; inline-size: 100%; border: 1px solid var(--color-border,#d5d8cf); border-radius: 0; padding: .75rem; background: var(--color-surface,#f7f7f2); color: inherit; font: inherit; }
+.admin-payment-decision > label { max-inline-size: 30rem; }
+.admin-payment-decision fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.admin-payment-decision textarea { min-block-size: 6rem; }
+.admin-payment-requirements { padding-block: 1rem; }
+.admin-payment-requirements li { margin-block: .5rem; overflow-wrap: anywhere; }
+.admin-payment-setup summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
+.admin-payment-form input[readonly] { font-weight: 700; }
+.admin-payment-confirmation p { overflow-wrap: anywhere; }
+
+.admin-payment-form .lc-files li { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .5rem; }
+
+/* Compact payment review; full order/preparation layouts remain separate. */
+.purchase-request-review-panel .request-current-payment { margin-block: 1.25rem; }
+.purchase-request-review-panel .request-current-payment h3 { margin: 0; font-size: .875rem; color: var(--color-text-muted,#5b6458); font-weight: 500; }
+.purchase-request-review-panel .request-current-payment p { margin: .35rem 0 0; font-size: 1.125rem; font-weight: 600; }
+.purchase-request-review-panel .admin-payment-decision { margin-block: 1rem 0; padding-block: 0; border: 0; }
+.purchase-request-review-panel .admin-payment-form { margin-block: 0; padding-block: 0; border: 0; }
+.purchase-request-review-panel .admin-payment-form :is(input,select,textarea) { box-sizing: border-box; inline-size: 100%; border: 1px solid var(--color-border,#d5d8cf); border-radius: 0; padding: .75rem; background: var(--color-surface,#f7f7f2); color: inherit; font: inherit; }
+.purchase-request-review-panel .admin-payment-form fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.purchase-request-review-panel .admin-payment-form input[type=checkbox] { inline-size: auto; justify-self: start; }
+.purchase-request-review-panel .request-payment-destination { margin-block: 1rem; }
+.purchase-request-review-panel .request-payment-destination h4 { margin: 0; }
+.purchase-request-review-panel .admin-payment-requirements p { margin: 0 0 .5rem; }
+.request-pdf-viewer { display: grid; gap: 1rem; }
+.request-pdf-viewer object { width: 100%; height: 65vh; min-height: 320px; border: 1px solid var(--color-border, #d4d7cd); }
+.request-pdf-viewer > a { justify-self: start; }
+.request-fixed-payment { display: flex; justify-content: space-between; gap: 1rem; }

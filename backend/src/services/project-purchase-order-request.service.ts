@@ -745,7 +745,7 @@ async function requireSuperAdmin(actor: PublicUser, session: ClientSession): Pro
 async function requireActiveVendor(vendorId: string, session: ClientSession): Promise<Row> {
   const vendor = await AiEstimatorKnowledgeVendorModel.findOneAndUpdate({ _id: vendorId, status: "active", archivedAt: null },
     { $inc: { dependencyEpoch: 1 } }, { session, returnDocument: "after", runValidators: true, timestamps: false }).lean() as Row | null;
-  if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate each vendor and complete both KPIs before ordering.");
+  if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") throw new ApiError(409, "PURCHASE_ORDER_VENDOR_NOT_READY", "Activate each vendor and complete both KPIs and induction approval before ordering.");
   return vendor;
 }
 async function manualOrderItems(projectId: string, session: ClientSession): Promise<{ approved: Set<string>; open: Set<string> }> {

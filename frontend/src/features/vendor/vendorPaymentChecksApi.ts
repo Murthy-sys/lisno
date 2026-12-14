@@ -15,6 +15,7 @@ export interface VendorPaymentCheck {
   recordedAt: string;
   method: string;
   reference: string;
+  mainLineScope?: Array<{ orderLineId: string; mainLineId: string | null; mainLineName: string | null; itemName: string }>;
   milestones: Array<{ id: string; name: string; amountPaise: number }>;
   status: "pending" | "acknowledged" | "reversed" | "unavailable";
   acknowledgedAt: string | null;

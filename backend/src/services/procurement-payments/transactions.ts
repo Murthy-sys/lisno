@@ -1,3 +1,4 @@
+import { validateProcurementMilestoneSettlement } from "../procurement-milestone-payment-requests/settlement.js";
 import { validateVendorRequestSettlement } from "../vendor-payment-requests/settlement.js";
 import type { ClientSession } from "mongoose";
 import type { PublicUser } from "../auth.service.js";
@@ -19,10 +20,12 @@ import type { LifecycleRow } from "../procurement-lifecycle/access.js";
 import { paymentRows, projectPaymentOrder, effectivePaid, effectiveNewPayments, retentionRemaining, authorizationCurrent } from "./projection.js";
 import { readPaymentSource } from "./source.js";
 
-export async function applyPaymentCommand(actor: PublicUser, projectId: string, input: ProcurementPaymentCommand, session: ClientSession, project: LifecycleRow, at: Date) {
+type ScheduledAuthorizationCommand = Omit<Extract<ProcurementPaymentCommand, { action: "authorize" }>, "basis"> & { basis: "schedule" };
+
+export async function applyPaymentCommand(actor: PublicUser, projectId: string, input: ProcurementPaymentCommand | ScheduledAuthorizationCommand, session: ClientSession, project: LifecycleRow, at: Date, context?: { requestScheduleAuthorization?: true }) {
   const lifecycle = await ProcurementLifecycleStateModel.findOne({ projectId }).session(session).lean();
-  if (!lifecycle) lcConflict("Set up the procurement lifecycle before payment actions.");
   const source = await readPaymentSource(projectId, input.orderId, session, true);
+  if (!lifecycle && source.paymentPolicy !== "request_approval") lcConflict("Set up the procurement lifecycle before payment actions.");
   const rows = await paymentRows(projectId, input.orderId, session);
   if ((rows.account?.version ?? 0) !== input.expectedVersion) lcConflict("This order's payment record changed. Refresh before continuing.");
   if (source.digest !== input.sourceDigest) lcConflict("The issued milestone, reviewer, or Finance source changed. Refresh before continuing.");
@@ -50,6 +53,15 @@ export async function applyPaymentCommand(actor: PublicUser, projectId: string, 
       if (!source.assessment || source.assessment._id !== input.assessmentRevisionId) lcConflict("Use the current Finance invoice assessment.");
       if (totals.grossPaise !== source.assessment.invoiceTotalPaise || totals.withholdingPaise !== source.assessment.tdsPaise || totals.netPaise !== source.assessment.netPayablePaise) lcConflict("Milestone allocations must exactly reconcile to the assessed invoice and withholding.");
       if (source.milestones.some(row => !input.allocations.some(part => part.milestoneId === row.id))) lcConflict("Include every issued milestone in the invoice allocation, including zero amounts.");
+    } else if (input.basis === "schedule") {
+      if (!context?.requestScheduleAuthorization || source.paymentPolicy !== "request_approval" || source.assessment || input.assessmentRevisionId !== null) lcConflict("Scheduled authorization requires a reviewed non-PMC phase request.");
+      if (source.milestones.some(row => !input.allocations.some(part => part.milestoneId === row.id))) lcConflict("Preserve every issued phase in scheduled authorization.");
+      if (rows.authorization && !authorizationCurrent(source, rows)) lcConflict("Reconcile the existing payment authorization before paying this request.");
+      for (const part of input.allocations) {
+        const prior = rows.authorization?.allocations.find((row: LifecycleRow) => row.milestoneId === part.milestoneId);
+        if (prior && (prior.grossPaise !== part.grossPaise || prior.withholdingPaise !== part.withholdingPaise || prior.netPaise !== part.netPaise)) lcConflict("Existing phase authorizations and deductions cannot be replaced by the payment default.");
+        if (!prior && (part.withholdingPaise !== 0 || part.grossPaise !== milestone(part.milestoneId).amountPaise || part.netPaise !== part.grossPaise)) lcConflict("New phase authorization must use its exact issued amount.");
+      }
     } else {
       if (source.assessment || input.assessmentRevisionId !== null || input.allocations.length !== 1 || input.allocations[0]?.milestoneId !== "advance") lcConflict("An advance authorization must use only the issued advance milestone before invoice assessment.");
     }
@@ -63,6 +75,7 @@ export async function applyPaymentCommand(actor: PublicUser, projectId: string, 
     await ProcurementPaymentAuthorizationModel.create([{ _id: id, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, proposalRevisionId: source.proposal!._id, basis: input.basis, assessmentRevisionId: input.assessmentRevisionId, allocations, accountVersion: version, authorizedById: actor.id, authorizedAt: at, reason: input.reason }], { session });
     changes.currentAuthorizationId = id;
   } else if (input.action === "record") {
+    await validateProcurementMilestoneSettlement(actor, input, source, before, rows, session, at);
     await validateVendorRequestSettlement(actor, input, source, before, rows, session);
     if (!before.openingConfirmed) lcConflict("Finance must reconcile historical payments first.");
     if (!authorizationCurrent(source, rows)) lcConflict("Current Finance authorization is required.");
@@ -101,7 +114,7 @@ export async function applyPaymentCommand(actor: PublicUser, projectId: string, 
     const duplicate = await ProcurementPaymentTransactionModel.findOne({ projectId, vendorId: source.order.vendorId, method: input.method, normalizedReference, isReferenceOrigin: true }).session(session).lean();
     if (duplicate && (!replaced || (replaced.referenceOriginId ?? replaced._id) !== duplicate._id)) lcConflict("This payment reference is already recorded. Use Finance correction/reconciliation; do not record it twice.");
     if (await ProcurementPaymentTransactionModel.exists({ _id: input.transactionId }).session(session)) lcConflict("This transaction ID is already recorded.");
-    await ProcurementPaymentTransactionModel.create([{ _id: input.transactionId, vendorPaymentRequestId: input.vendorPaymentRequestId ?? null, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, authorizationId: rows.authorization!._id, currency: "INR", amountPaise: input.amountPaise, allocations, paidAt: new Date(input.paidAt), recordedAt: at, actorId: actor.id, method: input.method, reference: input.reference, normalizedReference, isReferenceOrigin: !duplicate, referenceOriginId: duplicate?._id ?? null, evidenceIds: input.evidenceIds, note: input.note ?? null, replacesTransactionId: replaced?._id ?? null }], { session });
+    await ProcurementPaymentTransactionModel.create([{ _id: input.transactionId, vendorPaymentRequestId: input.vendorPaymentRequestId ?? null, procurementMilestoneRequestId: input.procurementMilestoneRequestId ?? null, procurementMilestoneRequestRevisionId: input.procurementMilestoneRequestRevisionId ?? null, projectId, orderId: input.orderId, vendorId: source.order.vendorId, orderRevisionId: source.order.approvedRevisionId, authorizationId: rows.authorization!._id, currency: "INR", amountPaise: input.amountPaise, allocations, paidAt: new Date(input.paidAt), recordedAt: at, actorId: actor.id, method: input.method, reference: input.reference, normalizedReference, isReferenceOrigin: !duplicate, referenceOriginId: duplicate?._id ?? null, evidenceIds: input.evidenceIds, note: input.note ?? null, replacesTransactionId: replaced?._id ?? null }], { session });
   } else if (input.action === "reverse" || input.action === "request_correction") {
     if (!rows.payments.some(row => row._id === input.transactionId)) lcConflict("Choose a recorded payment from this project and order.");
     if (input.action === "reverse" && rows.corrections.some(row => row.kind === "reversal" && row.transactionId === input.transactionId)) lcConflict("This payment already has an immutable reversal.");

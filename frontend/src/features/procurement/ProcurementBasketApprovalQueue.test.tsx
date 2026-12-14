@@ -16,9 +16,11 @@ import type { ProjectStatusSummary } from "../../api/types";
 import { authorizationFor } from "../../test/authFixtures";
 import * as statusApi from "../project-status/projectStatusApi";
 
-vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "admin-viewer", role: "super_admin" }, status: "authenticated", authorization: authorizationFor("super_admin") }) }));
+const auth = vi.hoisted(() => ({ role: "super_admin" as "super_admin" | "finance_head", payments: false }));
+vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: "admin-viewer", role: auth.role }, status: "authenticated", authorization: authorizationFor(auth.role, [...authorizationFor(auth.role).permissions, ...(auth.payments ? ["procurement.lifecycle.oversight" as const, "finance.procurement_payments.manage" as const] : [])]) }) }));
 
 beforeEach(() => {
+  auth.role = "super_admin"; auth.payments = false;
   vi.spyOn(statusApi, "getProjectStatus").mockImplementation(async projectId => ({
     projectId, projectName: "Aurora Villa", projectStatus: "active", state: "active", serverNow: "2026-11-24T10:00:00Z", issue: null,
     currentStage: { key: "procurement", label: "Procurement review" },
@@ -50,6 +52,87 @@ function FinanceCacheProbe({ read }: { read: () => Promise<number> }) {
 }
 
 describe("work order approval queue", () => {
+  it.each(["draft", "pending_approvals", "ready_to_issue", "issued"] as const)("offers payment navigation only after issuance: %s", async status => {
+    auth.payments = true;
+    const current: BasketAward = { ...award, status, issuedPurchaseOrderId: status === "issued" ? "order/one" : null };
+    server.use(
+      http.get("/api/v1/work-order-approvals", () => HttpResponse.json({ data: [{ awardId: award.id, projectId: award.projectId, enquiryId: award.enquiryId, mainBasketId: award.mainBasketId, projectName: "Aurora Villa", basketName: "Painting", vendorName: "Sharma Interiors", grossPaise: 70800, slot: "budget_override", status: "pending_approvals" }] })),
+      http.get("/api/v1/work-order-approvals/award-one", () => HttpResponse.json({ data: current }))
+    );
+    renderWithQuery(<MemoryRouter><ProcurementBasketApprovalQueue /></MemoryRouter>);
+    await userEvent.click(await screen.findByRole("button", { name: /Aurora Villa.*Painting/ }));
+    await screen.findByRole("heading", { name: "Sharma Interiors" });
+    if (status === "issued") expect(screen.getByRole("link", { name: "Open vendor payments" })).toHaveAttribute("href", "/finance/projects/project-one?paymentOrder=order%2Fone#vendor-payments");
+    else {
+      expect(screen.queryByRole("link", { name: "Open vendor payments" })).not.toBeInTheDocument();
+      expect(screen.getByText(status === "ready_to_issue" ? "Procurement must issue this work order before Finance can set up milestone payments." : "Complete the required approvals and issue this work order before setting up milestone payments.")).toBeVisible();
+    }
+  });
+
+  it.each(["super_admin", "finance_head"] as const)("allows %s to decide the Finance slot without an override", async role => {
+    auth.role = role;
+    const decisions: unknown[] = [];
+    let current: BasketAward = { ...award, proposal: { ...award.proposal, requiredSlots: ["finance_head"], budgetOverrideRequired: false,
+      milestones: [{ ...award.proposal.milestones[0]!, reviewerSlots: ["finance_head"] }] } };
+    server.use(
+      http.get("/api/v1/work-order-approvals", () => HttpResponse.json({ data: [{ awardId: award.id, projectId: award.projectId,
+        enquiryId: award.enquiryId, mainBasketId: award.mainBasketId, projectName: "Aurora Villa", basketName: "Painting",
+        vendorName: "Sharma Interiors", grossPaise: 70800, slot: "finance_head", status: "pending_approvals" }] })),
+      http.get("/api/v1/work-order-approvals/award-one", () => HttpResponse.json({ data: current })),
+      http.post("/api/v1/work-order-approvals/award-one/decision", async ({ request }) => {
+        decisions.push(await request.json());
+        current = { ...current, version: 5, status: "ready_to_issue", approvals: [{ slot: "finance_head", actorId: "admin-viewer",
+          decision: "approve", reason: null, decidedAt: "2026-12-14T00:00:00Z" }] };
+        return HttpResponse.json({ data: current });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<MemoryRouter><ProcurementBasketApprovalQueue /></MemoryRouter>);
+    await user.click(await screen.findByRole("button", { name: /Sharma Interiors.*Finance/u }));
+    expect(await screen.findByText("Finance decision · Proposal revision 4")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Payment rows for your approval" })).getByText("Advance")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Approve revision" }));
+    await waitFor(() => expect(decisions).toHaveLength(1));
+    expect(decisions[0]).toMatchObject({ slot: "finance_head", expectedVersion: 4, proposalRevisionId: "proposal-four", decision: "approve" });
+    expect(await screen.findByText("Your approval was recorded. Procurement needs to complete work order issuance.")).toBeVisible();
+  });
+
+  it.each([false, true])("keeps Finance and override separate and blocks a second decision after refresh: %s", async concurrent => {
+    const decisions: unknown[] = [];
+    let current: BasketAward = { ...award, proposal: { ...award.proposal, requiredSlots: ["finance_head", "budget_override"] } };
+    const recordFinance = () => { current = { ...current, version: 5, approvals: [{ slot: "finance_head", actorId: "admin-viewer",
+      decision: "approve", reason: null, decidedAt: "2026-12-14T00:00:00Z" }] }; };
+    if (!concurrent) recordFinance();
+    server.use(
+      http.get("/api/v1/work-order-approvals", () => HttpResponse.json({ data: ["finance_head", "budget_override"].map(slot => ({
+        awardId: award.id, projectId: award.projectId, enquiryId: award.enquiryId, mainBasketId: award.mainBasketId,
+        projectName: "Aurora Villa", basketName: "Painting", vendorName: "Sharma Interiors", grossPaise: 70800, slot, status: "pending_approvals" })) })),
+      http.get("/api/v1/work-order-approvals/award-one", () => HttpResponse.json({ data: current })),
+      http.post("/api/v1/work-order-approvals/award-one/decision", async ({ request }) => {
+        decisions.push(await request.json()); recordFinance();
+        return HttpResponse.json({ error: { code: "PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT", message: "This award changed. Reload before deciding." } }, { status: 409 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<MemoryRouter><ProcurementBasketApprovalQueue /></MemoryRouter>);
+    expect(await screen.findByRole("button", { name: /Sharma Interiors.*Finance/u })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Sharma Interiors.*Budget override/u }));
+    expect(await screen.findByText("Budget override decision · Proposal revision 4")).toBeVisible();
+    expect(screen.getByText("Finance and Budget override require decisions from different people. You may decide one of these slots on this proposal.")).toBeVisible();
+    if (concurrent) {
+      expect(screen.getByRole("button", { name: "Approve revision" })).toBeDisabled();
+      await user.type(screen.getByLabelText("Reason for budget override"), "Reviewed budget exception.");
+      await user.click(screen.getByRole("button", { name: "Approve revision" }));
+      await waitFor(() => expect(decisions).toHaveLength(1));
+      expect(decisions[0]).toMatchObject({ slot: "budget_override", decision: "approve" });
+    }
+    expect(await screen.findByText("You already recorded a decision on this proposal. Another eligible reviewer must handle this approval slot.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve revision" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject revision" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Your approval was recorded on this award revision.")).not.toBeInTheDocument();
+    expect(decisions).toHaveLength(concurrent ? 1 : 0);
+  });
+
   it.each(["matching", "wrong project", "wrong award"])("shows status only for the selected matching award: %s", async match => {
     server.use(
       http.get("/api/v1/work-order-approvals", () => HttpResponse.json({ data: [{ awardId: "award-one", projectId: "project-one", enquiryId: "enquiry-one", mainBasketId: "basket-one", projectName: "Aurora Villa", basketName: "Painting", vendorName: "Sharma Interiors", grossPaise: 70800, slot: "budget_override", status: "pending_approvals" }] })),
@@ -124,7 +207,7 @@ describe("work order approval queue", () => {
       http.post("/api/v1/work-order-approvals/award-one/decision", async ({ request }) => {
         decisions.push(await request.json());
         currentAward = { ...award, version: 6, status: "issued", issuedPurchaseOrderId: "order-one",
-          approvals: [{ slot: "budget_override", actorId: "admin-one", decision: "approve",
+          approvals: [{ slot: "budget_override", actorId: "admin-viewer", decision: "approve",
             reason: "Verified approved budget exception.", decidedAt: "2026-10-05T00:00:00Z" }] };
         return HttpResponse.json({ data: currentAward });
       })
@@ -153,7 +236,7 @@ describe("work order approval queue", () => {
   it("reuses a decision key when the first request fails", async () => {
     const requests: Array<{ idempotencyKey: string }> = [];
     const issued: BasketAward = { ...award, version: 6, status: "issued", issuedPurchaseOrderId: "order-one",
-      approvals: [{ slot: "budget_override", actorId: "admin-one", decision: "approve",
+      approvals: [{ slot: "budget_override", actorId: "admin-viewer", decision: "approve",
         reason: "Verified approved budget exception.", decidedAt: "2026-10-05T00:00:00Z" }] };
     let currentAward = award;
     const readBudget = vi.fn(async () => currentAward.status === "issued" ? 5000 : 0);
@@ -188,7 +271,7 @@ describe("work order approval queue", () => {
 
   it("refreshes a committed decision when its response is lost", async () => {
     const issued: BasketAward = { ...award, version: 6, status: "issued", issuedPurchaseOrderId: "order-one",
-      approvals: [{ slot: "budget_override", actorId: "admin-one", decision: "approve",
+      approvals: [{ slot: "budget_override", actorId: "admin-viewer", decision: "approve",
         reason: "Verified approved budget exception.", decidedAt: "2026-10-05T00:00:00Z" }] };
     let currentAward = award;
     const readBudget = vi.fn(async () => currentAward.status === "issued" ? 5000 : 0);

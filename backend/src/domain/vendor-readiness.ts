@@ -2,10 +2,10 @@ import type { VendorActivation, VendorLifecycleStatus } from "../contracts/vendo
 
 export type VendorActivationGates = VendorActivation["gates"];
 
-/** Lifecycle overrides activation; the two current KPI assessments make a vendor assignable. */
+/** Lifecycle overrides activation; current KPI assessments and approved induction are required. */
 export function deriveVendorActivation(lifecycleStatus: VendorLifecycleStatus, gates: VendorActivationGates): VendorActivation {
   const effectiveStatus = lifecycleStatus === "archived" ? "archived"
     : lifecycleStatus === "inactive" ? "inactive"
-      : gates.vendorSelfKpiComplete && gates.procurementKpiComplete ? "active" : "under_review";
+      : gates.vendorSelfKpiComplete && gates.procurementKpiComplete && gates.inductionApproved ? "active" : "under_review";
   return { lifecycleStatus, effectiveStatus, gates };
 }

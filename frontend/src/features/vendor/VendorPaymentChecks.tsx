@@ -8,6 +8,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { DownloadButton } from "../../components/ui/DownloadButton";
 import { Select } from "../../components/ui/Field";
 import { formatPaise } from "../finance/financeFormat";
+import { refreshProcurementLifecycle } from "../procurement/procurementLifecycleQueries";
 import { refreshPmcPayments } from "../pmc-payments/pmcPaymentApi";
 import { procurementRequestKey } from "../procurement/procurementPresentation";
 import { acknowledgeVendorPayment, getVendorPaymentChecks, getVendorPaymentEvidence, vendorPaymentCheckKeys,
@@ -88,7 +89,7 @@ function PaymentChecks({ actorId, vendorId, sessionId, canAcknowledgeLisno, canA
     {page?.items.length ? <div className="vendor-payments__table-wrap" role="region" aria-label="Vendor payments" tabIndex={0}>
       <table><caption className="sr-only">Payments received for your work</caption><thead><tr><th scope="col">Project / order</th><th scope="col">Paid by</th><th scope="col">Payment Details</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>{page.items.map(row => <tr key={paymentKey(row)}>
-          <th scope="row"><div className="vendor-payments__project"><span className="vendor-payments__project-icon"><VendorExecutionIcon name="building" /></span><div><strong>{row.projectName}</strong><span>{row.orderNumber}</span><div className="vendor-payments__milestones">{row.milestones.map(item => <span key={item.id}>{item.name}</span>)}</div></div></div></th>
+          <th scope="row"><div className="vendor-payments__project"><span className="vendor-payments__project-icon"><VendorExecutionIcon name="building" /></span><div><strong>{row.projectName}</strong><span>{row.orderNumber}</span><PaymentMainLineScope payment={row} /><div className="vendor-payments__milestones">{row.milestones.map(item => <span key={item.id}>{item.name}</span>)}</div></div></div></th>
           <td><span className="vendor-payments__metadata"><VendorExecutionIcon name="person" />{payerLabel(row)}</span><span className="vendor-payments__metadata"><VendorExecutionIcon name="building" />{row.source === "pmc" ? "PMC" : "Non-PMC"}</span></td>
           <td><span className="vendor-payments__metadata"><VendorExecutionIcon name="calendar" />{dateLabel(row.paidAt)} · {methodLabel(row.method)}</span><span className="vendor-payments__metadata"><VendorExecutionIcon name="payment" />{row.reference}</span>
             {row.evidence.length ? <details className="vendor-payments__evidence"><summary>Transaction evidence ({row.evidence.length})</summary>
@@ -110,7 +111,7 @@ function PaymentChecks({ actorId, vendorId, sessionId, canAcknowledgeLisno, canA
     {selected && detailOnly ? <PaymentDetails selected={selected} current={current} blocked={blocked} onClose={() => setSelected(null)} onRefresh={refresh} /> : selected ? <AcknowledgePayment key={paymentKey(selected)} selected={selected} current={current} blocked={blocked || !current || !canAct(current)}
       onClose={() => setSelected(null)} onRefresh={refresh} onSaved={async () => {
         setSelected(null); setNotice("Payment receipt acknowledged.");
-        await Promise.all([client.invalidateQueries({ queryKey: vendorPaymentCheckKeys }), refreshPmcPayments(client)]);
+        await Promise.all([client.invalidateQueries({ queryKey: vendorPaymentCheckKeys }), refreshPmcPayments(client), refreshProcurementLifecycle(client)]);
       }} /> : null}
   </section>;
 }
@@ -124,7 +125,7 @@ function PaymentDetails({ selected, current, blocked, onClose, onRefresh }: {
       <p>Paid by <strong>{payerLabel(selected)}</strong> · <strong>{formatPaise(selected.amountPaise)}</strong></p>
       <p>{dateLabel(selected.paidAt)} · {methodLabel(selected.method)} · {selected.reference}</p>
       <p>{statuses[selected.status]}{selected.acknowledgedAt ? ` · ${dateLabel(selected.acknowledgedAt)}` : ""}</p>
-      {selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
+      <PaymentMainLineScope payment={selected} />{selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
       {selected.blockers.map(blocker => <p key={blocker.code}>{blocker.message}</p>)}
       {stale ? <p role="alert">This payment changed. Close these details and review the latest payment.</p> : null}
       {blocked ? <p role="status">Refresh payment access to view evidence.</p> : null}
@@ -148,7 +149,7 @@ function AcknowledgePayment({ selected, current, blocked, onClose, onRefresh, on
   return <Dialog className="vendor-payments-dialog" title="Acknowledge payment received" eyebrow="Payment check" description={`${selected.projectName} · ${selected.orderNumber}`} busy={mutation.isPending} onClose={onClose}>
     <div className="vendor-payments__confirmation"><p>Paid by <strong>{payerLabel(selected)}</strong> · <strong>{formatPaise(selected.amountPaise)}</strong></p>
       <p>{dateLabel(selected.paidAt)} · {methodLabel(selected.method)} · {selected.reference}</p>
-      {selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
+      <PaymentMainLineScope payment={selected} />{selected.milestones.map(item => <p key={item.id}>{item.name}: {formatPaise(item.amountPaise)}</p>)}
       {!blocked && !stale ? selected.evidence.map(file => <PaymentEvidence key={file.id} payment={selected} file={file} />) : null}
       <label><input type="checkbox" checked={confirmed} disabled={blocked || needsRefresh || stale || mutation.isPending} onChange={event => setConfirmed(event.target.checked)} />I confirm that I received this payment from {payerLabel(selected)}.</label>
       {stale ? <p role="alert">This payment changed. Close this check and review the latest payment details.</p> : null}
@@ -183,4 +184,9 @@ function PaymentEvidence({ payment, file }: { payment: VendorPaymentCheck; file:
       {file.mimeType === "application/pdf" ? <iframe className="vendor-payments__preview" title={`Receipt ${payment.reference}`} src={url} /> : <img className="vendor-payments__preview" alt={`Receipt ${payment.reference}`} src={url} />}
     </Dialog> : null}
   </div>;
+}
+
+function PaymentMainLineScope({ payment }: { payment: VendorPaymentCheck }) {
+  if (payment.source !== "lisno") return null;
+  return <div className="vendor-payment-main-lines"><strong>Main Line scope</strong>{payment.mainLineScope?.length ? <ul>{payment.mainLineScope.map(line => <li key={line.orderLineId}>{line.mainLineName ?? "Main Line not recorded"}{line.itemName ? ` · ${line.itemName}` : ""}</li>)}</ul> : <span>Issued Main Line details are unavailable.</span>}</div>;
 }

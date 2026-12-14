@@ -56,7 +56,7 @@ const procurementReviewers: ProcurementBasketMilestoneReviewersInput = milestone
   reviewerSlots: ["procurement"] }));
 const fullReviewers: ProcurementBasketMilestoneReviewersInput = milestoneIds.map(id => ({ id,
   reviewerSlots: id === "advance" ? ["program_manager", "designer"] :
-    id === "final" ? ["procurement", "finance_head"] : [] }));
+    id === "final" ? ["procurement", "finance_head"] : ["program_manager"] }));
 const basket: ProcurementBasketDetailDto = { id: "basket-a", name: "Painting", classification: "special",
   automaticSubVendor: false, boqReady: true, standardCost: null, projectId: "project-a",
   estimateSource: { estimateId: "estimate-a", estimateVersion: 1, estimateReviewRoundId: "round-a" },
@@ -1624,6 +1624,60 @@ describe("procurement basket tender transaction flow", () => {
       .toMatchObject({ bidId: bidA.bidId, nonRecommendedReason: historicalReason });
   });
 
+  it.each(["program_manager", "designer", "procurement", "finance_head"] as const)(
+    "submits a small award requiring only the selected %s reviewer", async slot => {
+      const enquiry = await sentEnquiry(["vendor-a"]);
+      const token = sent[0]!.rawToken;
+      const publicBoq = await enquiries.inspectVendorBoq(token);
+      const bid = await enquiries.submitVendorBid({ token, idempotencyKey: "selected-reviewer-bid",
+        lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise: 440_000, gstBasisPoints: 0 }] });
+      const refreshed = await enquiries.get(buyer, "project-a", "basket-a", enquiry.id);
+      const milestoneReviewers = milestoneIds.map(id => ({ id, reviewerSlots: [slot] }));
+      const award = await awards.create(buyer, "project-a", "basket-a", enquiry.id, {
+        expectedVersion: refreshed.version, idempotencyKey: "selected-reviewer-award", bidId: bid.bidId,
+        advanceBasisPoints: 0, terms: null, designerId: null, milestoneReviewers,
+        lineTerms: await currentAwardLineTerms(enquiry.id), nonRecommendedReason: null });
+      expect(award.proposal.requiredSlots).toEqual([slot]);
+      const frozen = await ProcurementBasketAwardRevisionModel.findById(award.proposalRevisionId).lean();
+      if (slot === "program_manager") expect(frozen?.programManagerId).toBe("site-manager");
+      if (slot === "designer") expect(frozen?.designerId).toBe("designer");
+      if (slot === "program_manager" || slot === "designer") {
+        const role = slot === "program_manager" ? "site_manager" : "designer";
+        await UserModel.create({ _id: "replacement-reviewer", name: "Replacement", email: "replacement@example.test",
+          emailNormalized: "replacement@example.test", passwordHash: "fixture", role, active: true });
+        if (slot === "program_manager") {
+          await ProjectWorkflowTaskModel.updateOne({ _id: "site-task-a" }, { $set: { assigneeUserId: "replacement-reviewer" } });
+          await ProjectModel.updateOne({ _id: "project-a" }, { $set: { programManagerId: "replacement-reviewer" } });
+        } else {
+          await ProjectModel.updateOne({ _id: "project-a" }, { $set: { assignedDesignerIds: ["replacement-reviewer"] } });
+          await EstimateModel.updateOne({ _id: "estimate-a" }, { $set: { designPlanDesignerId: "replacement-reviewer" } });
+        }
+        await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+          { expectedVersion: award.version, idempotencyKey: "changed-selected-reviewer" }))
+          .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_PROPOSAL_STALE" });
+        if (slot === "program_manager") {
+          await ProjectWorkflowTaskModel.updateOne({ _id: "site-task-a" }, { $set: { assigneeUserId: "site-manager" } });
+          await ProjectModel.updateOne({ _id: "project-a" }, { $set: { programManagerId: "site-manager" } });
+        } else {
+          await ProjectModel.updateOne({ _id: "project-a" }, { $set: { assignedDesignerIds: ["designer"] } });
+          await EstimateModel.updateOne({ _id: "estimate-a" }, { $set: { designPlanDesignerId: "designer" } });
+        }
+      }
+      if (slot === "finance_head") {
+        const financeTask = await ProjectWorkflowTaskModel.findById("finance-task-a").lean();
+        await ProjectWorkflowTaskModel.deleteOne({ _id: "finance-task-a" });
+        await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+          { expectedVersion: award.version, idempotencyKey: "missing-selected-finance" }))
+          .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_FINANCE_REVIEWER_REQUIRED" });
+        await ProjectWorkflowTaskModel.create(financeTask);
+      }
+      const submitted = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+        { expectedVersion: award.version, idempotencyKey: "selected-reviewer-submit" });
+      expect(submitted.status).toBe("pending_approvals");
+      expect(submitted.proposal.milestones.map(row => row.reviewerSlots)).toEqual(milestoneReviewers.map(row => row.reviewerSlots));
+      expect((await awards.approvalQueue(buyer)).map(row => row.slot)).toEqual(slot === "procurement" ? ["procurement"] : []);
+    });
+
   it("requires the current proposal approval and keeps a sub-threshold award separate from issue", async () => {
     const enquiry = await sentEnquiry(["vendor-a"]);
     const token = sent[0]!.rawToken;
@@ -1822,6 +1876,186 @@ describe("procurement basket tender transaction flow", () => {
     expect(ready.status).toBe("ready_to_issue");
   });
 
+  async function financeAwardDraft(unitPricePaise = 600_000) {
+    const enquiry = await sentEnquiry(["vendor-a"]);
+    const token = sent[0]!.rawToken;
+    const publicBoq = await enquiries.inspectVendorBoq(token);
+    const bid = await enquiries.submitVendorBid({ token, idempotencyKey: "admin-finance-bid",
+      lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise, gstBasisPoints: 0 }] });
+    const refreshed = await enquiries.get(buyer, "project-a", "basket-a", enquiry.id);
+    const award = await awards.create(buyer, "project-a", "basket-a", enquiry.id,
+      { expectedVersion: refreshed.version, idempotencyKey: "admin-finance-award", bidId: bid.bidId,
+        advanceBasisPoints: 2_000, terms: null, designerId: "designer", milestoneReviewers: fullReviewers,
+        lineTerms: await currentAwardLineTerms(enquiry.id), nonRecommendedReason: null });
+    return { enquiry, award };
+  }
+  const adminFinanceActor = { id: "super-admin", role: "super_admin" } as PublicUser;
+  const secondAdminActor = { id: "super-admin-two", role: "super_admin" } as PublicUser;
+  async function addSecondAdmin() {
+    await UserModel.create({ _id: secondAdminActor.id, name: "Second Admin", email: "second-admin@example.test",
+      emailNormalized: "second-admin@example.test", passwordHash: "fixture", role: "super_admin", superAdminSeat: 2, active: true });
+  }
+
+  it("revises historical four-role requirements explicitly without carrying prior decisions forward", async () => {
+    const { enquiry, award } = await financeAwardDraft();
+    const selected = milestoneIds.map(id => ({ id, reviewerSlots: ["procurement" as const, "finance_head" as const] }));
+    // Fixture represents a proposal saved under the old amount-based policy.
+    await ProcurementBasketAwardRevisionModel.updateOne({ _id: award.proposalRevisionId }, { $set: {
+      milestones: award.proposal.milestones.map(row => ({ ...row, reviewerSlots: ["procurement", "finance_head"] }))
+    } });
+    let current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "legacy-selected-submit" });
+    for (const [actor, slot] of [[buyer, "procurement"], [adminFinanceActor, "finance_head"]] as const) {
+      current = await awards.decide(actor, award.id, { expectedVersion: current.version,
+        proposalRevisionId: current.proposalRevisionId, idempotencyKey: `legacy-${slot}`,
+        slot, decision: "approve", reason: null });
+    }
+    expect(current.status).toBe("pending_approvals");
+    expect(current.proposal.requiredSlots).toEqual(["program_manager", "designer", "procurement", "finance_head"]);
+    const oldRevision = current.proposalRevisionId;
+    const updateInput = { expectedVersion: current.version, idempotencyKey: "legacy-selected-revise",
+      advanceBasisPoints: 2_000, milestoneReviewers: selected };
+    const revised = await awards.update(buyer, "project-a", "basket-a", enquiry.id, award.id, updateInput);
+    expect((await awards.update(buyer, "project-a", "basket-a", enquiry.id, award.id, updateInput)).proposalRevisionId).toBe(revised.proposalRevisionId);
+    expect(revised.proposal.requiredSlots).toEqual(["procurement", "finance_head"]);
+    expect(revised.approvals).toEqual([]);
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ proposalRevisionId: oldRevision })).toBe(2);
+    expect((await ProcurementBasketAwardRevisionModel.findById(oldRevision).lean())?.requiredSlots)
+      .toEqual(["program_manager", "designer", "procurement", "finance_head"]);
+    current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: revised.version, idempotencyKey: "legacy-selected-resubmit" });
+    await expect(awards.decide({ id: "designer", role: "designer" } as PublicUser, award.id, {
+      expectedVersion: current.version, proposalRevisionId: current.proposalRevisionId,
+      idempotencyKey: "unselected-designer", slot: "designer", decision: "approve", reason: null })).rejects.toMatchObject({ status: 403 });
+    await expect(awards.decide(buyer, award.id, { expectedVersion: current.version,
+      proposalRevisionId: oldRevision, idempotencyKey: "stale-selected", slot: "procurement", decision: "approve", reason: null }))
+      .rejects.toMatchObject({ status: 409 });
+    for (const [actor, slot] of [[buyer, "procurement"], [adminFinanceActor, "finance_head"]] as const) {
+      current = await awards.decide(actor, award.id, { expectedVersion: current.version,
+        proposalRevisionId: current.proposalRevisionId, idempotencyKey: `new-${slot}`,
+        slot, decision: "approve", reason: null });
+    }
+    expect(current.status).toBe("ready_to_issue");
+    expect(current.approvals).toHaveLength(2);
+  });
+
+  it("allows active Super Admin Finance handling without a dedicated Finance Head and records the real actor", async () => {
+    const { enquiry, award } = await financeAwardDraft();
+    await UserModel.updateOne({ _id: "finance" }, { $set: { active: false } });
+    await UserModel.updateOne({ _id: "super-admin" }, { $set: { active: false } });
+    await expect(awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "no-active-finance-actor" }))
+      .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_FINANCE_REVIEWER_REQUIRED" });
+    await UserModel.updateOne({ _id: "super-admin" }, { $set: { active: true } });
+    await addSecondAdmin();
+    const current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "admin-finance-submit" });
+    expect(current.proposal.requiredSlots).not.toContain("budget_override");
+    for (const actor of [adminFinanceActor, secondAdminActor]) {
+      expect(await awards.approvalQueue(actor)).toEqual([expect.objectContaining({ awardId: award.id, slot: "finance_head" })]);
+      expect((await awards.approvalDetail(actor, award.id)).id).toBe(award.id);
+    }
+    await expect(awards.approvalQueue({ id: "finance", role: "finance_head" } as PublicUser)).rejects.toMatchObject({ status: 403 });
+    for (const slot of ["procurement", "designer", "program_manager", "budget_override"] as const) {
+      await expect(awards.decide(adminFinanceActor, award.id, { expectedVersion: current.version,
+        proposalRevisionId: current.proposalRevisionId, idempotencyKey: `forbidden-admin-${slot}`,
+        slot, decision: "approve", reason: "A sufficient review reason" })).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(awards.decide(buyer, award.id, { expectedVersion: current.version,
+      proposalRevisionId: current.proposalRevisionId, idempotencyKey: "buyer-finance-denied",
+      slot: "finance_head", decision: "approve", reason: null })).rejects.toMatchObject({ status: 403 });
+    const input = { expectedVersion: current.version, proposalRevisionId: current.proposalRevisionId,
+      idempotencyKey: "admin-finance-decision", slot: "finance_head" as const, decision: "approve" as const, reason: null };
+    const decided = await awards.decide(adminFinanceActor, award.id, input);
+    expect(decided.approvals).toEqual([expect.objectContaining({ slot: "finance_head", actorId: adminFinanceActor.id })]);
+    expect(await awards.decide(adminFinanceActor, award.id, input)).toEqual(decided);
+    await expect(awards.decide(adminFinanceActor, award.id, { ...input, decision: "reject", reason: "changed" }))
+      .rejects.toMatchObject({ code: "PROCUREMENT_BASKET_IDEMPOTENCY_CONFLICT" });
+    expect(await ProcurementBasketAwardApprovalModel.countDocuments({ awardId: award.id, slot: "finance_head" })).toBe(1);
+    expect(vi.mocked(audit.appendInMongoTransaction).mock.calls.map(([entry]) => entry)).toContainEqual(expect.objectContaining({
+      actorId: adminFinanceActor.id, action: "procurement_basket_award_decided",
+      newValues: expect.objectContaining({ slot: "finance_head", decision: "approve" }) }));
+    expect(await awards.approvalQueue(adminFinanceActor)).toEqual([]);
+    expect(await awards.approvalQueue(secondAdminActor)).toEqual([]);
+    await UserModel.updateOne({ _id: "super-admin" }, { $set: { active: false } });
+    await expect(awards.approvalDetail(adminFinanceActor, award.id)).rejects.toMatchObject({ status: 403 });
+    await expect(awards.decide(adminFinanceActor, award.id, input)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it.each(["finance_head", "budget_override"] as const)("keeps Super Admin Finance and override separate when %s is decided first", async firstSlot => {
+    await addSecondAdmin();
+    const { enquiry, award } = await financeAwardDraft(1_100_000);
+    let current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "two-admin-submit" });
+    expect((await awards.approvalQueue(adminFinanceActor)).map(row => row.slot)).toEqual(["budget_override", "finance_head"]);
+    const secondSlot = firstSlot === "finance_head" ? "budget_override" : "finance_head";
+    const firstInput = { expectedVersion: current.version, proposalRevisionId: current.proposalRevisionId,
+      idempotencyKey: "first-admin-decision", slot: firstSlot, decision: "approve" as const, reason: "Reviewed the current award budget" };
+    current = await awards.decide(adminFinanceActor, award.id, firstInput);
+    expect(current.approvals).toHaveLength(1);
+    expect(await awards.approvalQueue(adminFinanceActor)).toEqual([]);
+    expect((await awards.approvalQueue(secondAdminActor)).map(row => row.slot)).toEqual([secondSlot]);
+    expect((await awards.approvalDetail(adminFinanceActor, award.id)).approvals).toHaveLength(1);
+    await expect(awards.decide(adminFinanceActor, award.id, { ...firstInput, expectedVersion: current.version,
+      idempotencyKey: "same-actor-second-slot", slot: secondSlot })).rejects.toMatchObject({ code: "PROCUREMENT_BASKET_APPROVAL_DUPLICATE" });
+    await expect(awards.decide(secondAdminActor, award.id, { ...firstInput, slot: secondSlot,
+      idempotencyKey: "stale-second-admin" })).rejects.toMatchObject({ code: "PROCUREMENT_BASKET_AWARD_VERSION_CONFLICT" });
+    current = await awards.decide(secondAdminActor, award.id, { ...firstInput, expectedVersion: current.version,
+      idempotencyKey: "second-admin-decision", slot: secondSlot });
+    expect(current.approvals).toHaveLength(2);
+    expect(new Set(current.approvals.map(row => row.actorId)).size).toBe(2);
+    expect(new Set(current.approvals.map(row => row.slot))).toEqual(new Set(["finance_head", "budget_override"]));
+    expect(current.status).toBe("pending_approvals");
+  });
+
+  it("requires the Finance workflow for Super Admin Finance visibility and direct decisions while preserving override access", async () => {
+    const { enquiry, award } = await financeAwardDraft(1_100_000);
+    const current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "scope-admin-submit" });
+    await ProjectWorkflowTaskModel.deleteOne({ _id: "finance-task-a" });
+    expect((await awards.approvalQueue(adminFinanceActor)).map(row => row.slot)).toEqual(["budget_override"]);
+    expect((await awards.approvalDetail(adminFinanceActor, award.id)).id).toBe(award.id);
+    await expect(awards.decide(adminFinanceActor, award.id, { expectedVersion: current.version,
+      proposalRevisionId: current.proposalRevisionId, idempotencyKey: "missing-task-admin-finance",
+      slot: "finance_head", decision: "approve", reason: null })).rejects.toMatchObject({ status: 404 });
+    const proposal = (await ProcurementBasketAwardRevisionModel.findById(current.proposalRevisionId).lean())!;
+    const sourceAward = (await ProcurementBasketAwardModel.findById(award.id).lean())!;
+    await ProjectModel.collection.insertOne({ _id: "project-b", status: "active", name: "Other project" } as never);
+    await ProcurementBasketAwardRevisionModel.collection.insertOne({ ...proposal, _id: "finance-only-foreign-proposal",
+      awardId: "finance-only-foreign-award", projectId: "project-b", requiredSlots: ["finance_head"] } as never);
+    await ProcurementBasketAwardModel.collection.insertOne({ ...sourceAward, _id: "finance-only-foreign-award", projectId: "project-b",
+      currentProposalRevisionId: "finance-only-foreign-proposal", enquiryId: "other-enquiry" } as never);
+    await expect(awards.approvalDetail(adminFinanceActor, "finance-only-foreign-award")).rejects.toMatchObject({ status: 404 });
+    await expect(awards.decide(adminFinanceActor, "finance-only-foreign-award", { expectedVersion: current.version,
+      proposalRevisionId: "finance-only-foreign-proposal", idempotencyKey: "foreign-admin-finance",
+      slot: "finance_head", decision: "approve", reason: null })).rejects.toMatchObject({ status: 404 });
+    expect((await awards.approvalQueue(adminFinanceActor)).map(row => row.awardId)).toEqual([award.id]);
+    pmcSourceKeys.add("line-a");
+    expect(await awards.approvalQueue(adminFinanceActor)).toEqual([]);
+    await expect(awards.approvalDetail(adminFinanceActor, award.id)).rejects.toMatchObject({ status: 403 });
+    pmcSourceKeys.clear();
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { status: "completed" } });
+    expect(await awards.approvalQueue(adminFinanceActor)).toEqual([]);
+    await expect(awards.approvalDetail(adminFinanceActor, award.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("serializes concurrent Finance Head and Super Admin decisions for the same Finance slot", async () => {
+    const { enquiry, award } = await financeAwardDraft();
+    const current = await awards.submit(buyer, "project-a", "basket-a", enquiry.id, award.id,
+      { expectedVersion: award.version, idempotencyKey: "concurrent-finance-submit" });
+    const actors = [adminFinanceActor, { id: "finance", role: "finance_head" } as PublicUser];
+    expect((await awards.approvalQueue(actors[1]!)).map(row => row.slot)).toEqual(["finance_head"]);
+    const results = await Promise.allSettled(actors.map(actor => awards.decide(actor, award.id, {
+      expectedVersion: current.version, proposalRevisionId: current.proposalRevisionId,
+      idempotencyKey: `concurrent-${actor.id}`, slot: "finance_head", decision: "approve", reason: null })));
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+    const records = await ProcurementBasketAwardApprovalModel.find({ awardId: award.id }).lean();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ slot: "finance_head", proposalRevisionId: current.proposalRevisionId });
+    expect(actors.map(actor => actor.id)).toContain(records[0]!.actorId);
+  });
+
   it("requires four distinct role approvals above ₹50,000 and separate reasoned budget override", async () => {
     const enquiry = await sentEnquiry(["vendor-a"]);
     const token = sent[0]!.rawToken;
@@ -1830,11 +2064,11 @@ describe("procurement basket tender transaction flow", () => {
       lines: [{ boqLineId: publicBoq.lines[0]!.id, unitPricePaise: 1_100_000, gstBasisPoints: 0 }] });
     const preview = await awards.preview(buyer, "project-a", "basket-a", enquiry.id,
       { bidId: bid.bidId, advanceBasisPoints: 2_000, designerId: "designer" });
-    expect(preview.requiredSlots).toEqual(["program_manager", "designer", "procurement", "finance_head", "budget_override"]);
+    expect(preview.requiredSlots).toEqual(["procurement", "finance_head", "budget_override"]);
     expect(preview.budgetOverrideRequired).toBe(true);
-    expect(preview.milestones.map(row => row.reviewerSlots)).toEqual([[], [], [], [], []]);
+    expect(preview.milestones.map(row => row.reviewerSlots)).toEqual(Array.from({ length: 5 }, () => ["procurement", "finance_head"]));
     const incompleteReviewers = preview.milestones.map(row => ({ id: row.id,
-      reviewerSlots: row.id === "advance" ? ["program_manager" as const] : [] }));
+      reviewerSlots: row.id === "advance" ? ["program_manager" as const, "designer" as const, "procurement" as const, "finance_head" as const] : [] }));
     const refreshed = await enquiries.get(buyer, "project-a", "basket-a", enquiry.id);
     const award = await awards.create(buyer, "project-a", "basket-a", enquiry.id,
       { expectedVersion: refreshed.version, idempotencyKey: "large-award-key", bidId: bid.bidId,
@@ -1847,7 +2081,7 @@ describe("procurement basket tender transaction flow", () => {
       .rejects.toMatchObject({ status: 409, code: "PROCUREMENT_BASKET_MILESTONE_REVIEWERS_REQUIRED" });
     const selectedReviewers = preview.milestones.map(row => ({ id: row.id,
       reviewerSlots: row.id === "advance" ? ["program_manager" as const, "designer" as const]
-        : row.id === "final" ? ["procurement" as const, "finance_head" as const] : [] }));
+        : row.id === "final" ? ["procurement" as const, "finance_head" as const] : ["program_manager" as const] }));
     const revised = await awards.update(buyer, "project-a", "basket-a", enquiry.id, award.id,
       { expectedVersion: award.version, idempotencyKey: "large-award-chips", bidId: bid.bidId,
         advanceBasisPoints: 2_000, terms: "Verified milestones only", designerId: "designer",
@@ -2102,6 +2336,12 @@ describe("Client-only PMC award approvals", () => {
     expect(visible[0]!.proposal).not.toHaveProperty("officialKpiAssessmentId");
     await expect(awards.decide(buyer, award.id, { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
       idempotencyKey: "pmc-buyer-denied", slot: "client", decision: "approve" })).rejects.toMatchObject({ status: 403 });
+    const admin = { id: "super-admin", role: "super_admin" } as PublicUser;
+    expect(await awards.approvalQueue(admin)).toEqual([]);
+    await expect(awards.approvalDetail(admin, award.id)).rejects.toMatchObject({ status: 403 });
+    await expect(awards.decide(admin, award.id, { expectedVersion: submitted.version,
+      proposalRevisionId: submitted.proposalRevisionId, idempotencyKey: "pmc-admin-finance-denied",
+      slot: "finance_head", decision: "approve" })).rejects.toMatchObject({ status: 403 });
     const decision = { expectedVersion: submitted.version, proposalRevisionId: submitted.proposalRevisionId,
       idempotencyKey: "pmc-client-approve", decision: "approve" as const };
     const approved = await awards.clientDecide(pmcClient, "project-a", award.id, decision);

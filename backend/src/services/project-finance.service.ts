@@ -1324,7 +1324,7 @@ async function financeWorkflowProjectIds(session?: ClientSession): Promise<strin
   return [...new Set(tasks.map((task) => String(task.projectId)))];
 }
 
-async function approvedFinanceEstimates(
+export async function approvedFinanceEstimates(
   projectIds: readonly string[] | null,
   session: ClientSession,
   purpose: "current" | "approved_money" = "current"

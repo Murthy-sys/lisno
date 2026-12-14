@@ -75,7 +75,15 @@ describe("Vendor KPI HTTP boundary", () => {
     expect(publicHeaders).toEqual([{ authorization: undefined, cookie: undefined }, { authorization: undefined, cookie: undefined }]);
     expect(auth.authenticate).not.toHaveBeenCalled();
   });
+  it("accepts combined onboarding version expectations without changing legacy request inputs", async () => {
+    const { app, service } = harness();
+    const body = { ...requestBody, expectedInductionRequestVersion: 2, expectedOnboardingRequestVersion: null };
+    await request(app).post(`${staffPath}/requests`).set("Authorization", "Bearer procurement").send(body).expect(200);
+    expect(service.request).toHaveBeenCalledWith(actor, "vendor-a", body);
+  });
   it.each([
+    { route: "request", body: { ...requestBody, expectedInductionRequestVersion: 0 } },
+    { route: "request", body: { ...requestBody, expectedOnboardingRequestVersion: -1 } },
     { route: "save", body: { ...saveBody, scores: [{ key: "timeline", score: 90 }] } },
     { route: "save", body: { ...saveBody, expectedRevision: -1 } },
     { route: "save", body: { ...saveBody, actorId: "forged" } },

@@ -1,3 +1,5 @@
+import { VendorKpiAssessmentModel } from "../src/models/VendorKpiAssessment.js";
+import { vendorActivation } from "../src/services/vendor-readiness.service.js";
 import { acknowledgementChecklist, fixtureApprovedExecutionTiming } from "./fixtures/execution-timing.js";
 import { executionLocalDate } from "../src/domain/vendor-execution.js";
 import { createHash } from "node:crypto";
@@ -29,7 +31,6 @@ import type { ExecutionCommand } from "../src/contracts/vendor-execution.js";
 import type { FileStorage } from "../src/storage/storage.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async (vendor: { status: string }) => ({ effectiveStatus: vendor.status === "active" ? "active" : "inactive" })) }));
 
 const now = new Date("2026-10-01T09:00:00.000Z");
 const vendorA: PublicUser = { id: "vendor-a-user", name: "Vendor A", email: "vendor-a@example.test", role: "vendor", vendorId: "vendor-a" };
@@ -71,6 +72,10 @@ beforeEach(async () => {
   await replica.clear(); storedFiles = new Map(); nextFile = 0; executionCommandNumber = 0;
   await UserModel.create([vendorA, vendorB, clientA, clientB, admin, site].map(actor => ({ _id: actor.id, name: actor.name, email: actor.email, emailNormalized: actor.email, passwordHash: "fixture-only", role: actor.role, vendorId: actor.vendorId ?? null, active: true })));
   await AiEstimatorKnowledgeVendorModel.collection.insertMany([{ _id: "vendor-a", status: "active" }, { _id: "vendor-b", status: "active" }] as any);
+  await AiEstimatorKnowledgeVendorModel.collection.updateMany({}, { $set: { procurementProfile: { vendorType: "execution" } } });
+  await VendorKpiAssessmentModel.collection.insertMany(["vendor-a", "vendor-b"].flatMap(vendorId => ["vendor_self", "procurement"].map(source => ({
+    _id: `${vendorId}-${source}`, vendorId, source, vendorType: "execution", rubricVersion: 1, rubricGeneration: 0, revision: 1, averageScoreBps: 5000
+  }))));
   for (const [projectId, clientId] of [["project-a", clientA.id], ["project-b", clientB.id]]) {
     await ProjectModel.create({ _id: projectId, name: projectId, clientId, clientName: clientId, clientEmail: `${clientId}@example.test`, clientEmailNormalized: `${clientId}@example.test`,
       programManagerId: projectId === "project-a" ? site.id : null, clientMobile: "9000000000", clientAddress: "Site", status: "active", location: "Bengaluru", plannedStartAt: now, plannedEndAt: new Date("2026-12-01T09:00:00Z") });
@@ -139,6 +144,16 @@ async function historicalClientSubmission(assignmentId: string, imageIds: string
 }
 
 describe("vendor work and Client review", () => {
+  it("preserves issued work while induction is missing but keeps new eligibility under review", async () => {
+    await approve();
+    await approve("order-b", "project-b", "vendor-b", [line("electric")]);
+    const vendor = (await AiEstimatorKnowledgeVendorModel.findById(vendorA.vendorId).lean())!;
+    expect(await vendorActivation(vendor)).toMatchObject({ effectiveStatus: "under_review", gates: { inductionApproved: false, vendorSelfKpiComplete: true, procurementKpiComplete: true } });
+    expect((await service.listMine(vendorA)).items.length).toBeGreaterThan(0);
+    await VendorKpiAssessmentModel.deleteOne({ vendorId: vendorA.vendorId, source: "procurement" });
+    await expect(service.listMine(vendorA)).rejects.toMatchObject({ code: "VENDOR_WORK_ACCESS_BLOCKED" });
+    expect((await service.listMine(vendorB)).items.length).toBeGreaterThan(0);
+  });
   it("shows Site Manager verified 100% without changing vendor-authored progress or unlocking vendor submission", async () => {
     await approve();
     await approve("order-b", "project-b", "vendor-b", [line("electric")]);

@@ -1,3 +1,4 @@
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -50,6 +51,138 @@ const assignedPreview: BasketAwardPreview = {
 };
 
 describe("basket bid comparison and award", () => {
+  it("revises old automatic approval requirements to the selected roles and requests fresh approvals", async () => {
+    const api = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one";
+    const selected: BasketMilestoneReviewers[] = milestones.map(({ id }) => ({ id, reviewerSlots: ["procurement", "finance_head"] }));
+    const preview: BasketAwardPreview = { ...assignedPreview, requiredSlots: ["procurement", "finance_head"],
+      assignedSiteManager: null, assignedDesigner: null, programManagerId: null, designerOptions: [] };
+    let saved: BasketAward = {
+      id: "award-one", enquiryId: enquiry.id, projectId: "project-one", mainBasketId: "basket-one", version: 4,
+      status: "pending_approvals", requiresRevision: false, withdrawal: null, vendorId: "vendor-two", bidId: "bid-two",
+      proposalRevisionId: "proposal-one", issuedPurchaseOrderId: null, lines: [line],
+      approvals: ["procurement", "finance_head"].map(slot => ({ slot: slot as "procurement" | "finance_head", actorId: slot,
+        decision: "approve", reason: null, decidedAt: "2026-12-14T10:00:00Z" })),
+      proposal: { revision: 1, proposalDigest: digest, boqRevisionId: "boq-revision-one", bidId: "bid-two", vendorId: "vendor-two",
+        vendorName: "Decor Masters", totals: assignedPreview.totals, approvedEstimatePaise: 7000000, committedNetPaise: 0,
+        terms: null, advanceBasisPoints: 2000, milestones: milestones.map(row => ({ ...row, reviewerSlots: ["procurement", "finance_head"] })),
+        requiredSlots: assignedPreview.requiredSlots, budgetOverrideRequired: false, recommendedBidId: "bid-one", nonRecommendedReason: null,
+        programManagerId: "site-manager-one", designerId: "designer-one", officialKpiAssessmentId: "kpi-one", officialKpiAssessmentRevision: 1 }
+    };
+    const updates: unknown[] = []; const submits: unknown[] = [];
+    server.use(
+      http.get(`${api}/comparison`, () => HttpResponse.json({ data: { rows: [rows[1]], awardId: saved.id } })),
+      http.get(`${api}/awards/award-one`, () => HttpResponse.json({ data: saved })),
+      http.post(`${api}/award-preview`, () => HttpResponse.json({ data: preview })),
+      http.put(`${api}/awards/award-one`, async ({ request }) => {
+        updates.push(await request.json());
+        saved = { ...saved, version: 5, status: "draft", proposalRevisionId: "proposal-two", approvals: [],
+          proposal: { ...saved.proposal, revision: 2, requiredSlots: preview.requiredSlots, programManagerId: null, designerId: null } };
+        return HttpResponse.json({ data: saved });
+      }),
+      http.post(`${api}/awards/award-one/submit`, async ({ request }) => {
+        submits.push(await request.json()); saved = { ...saved, version: 6, status: "pending_approvals" };
+        return HttpResponse.json({ data: saved });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<ProcurementBasketComparison projectId="project-one" basketId="basket-one" enquiry={enquiry} frozen={false}
+      collaborative afterChange={async () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Review saved award" }));
+    const drawer = await screen.findByRole("dialog", { name: "Award vendor" });
+    const revise = await within(drawer).findByRole("button", { name: "Revise and resubmit approvals" });
+    await waitFor(() => expect(revise).toBeEnabled());
+    expect(within(drawer).getByText(/selected roles must approve the new revision again/)).toBeVisible();
+    expect(within(drawer).getByText("Approvals after resubmission: Procurement, Finance.")).toBeVisible();
+    expect(within(drawer).queryByText(/Assigned project Designer/)).not.toBeInTheDocument();
+    expect(within(drawer).queryByText(/Assigned project Project Manager/)).not.toBeInTheDocument();
+    await user.click(revise);
+    await waitFor(() => expect(submits).toHaveLength(1));
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ expectedVersion: 4, milestoneReviewers: selected });
+    expect(submits[0]).toMatchObject({ expectedVersion: 5, autoIssueOnApproval: false });
+    expect(await within(drawer).findByText("Awaiting Procurement, Finance.")).toBeVisible();
+    expect(within(drawer).queryByText(/Current revision is awaiting/)).not.toBeInTheDocument();
+    expect(await axe.run(drawer)).toHaveProperty("violations", []);
+  });
+
+  it.each([false, true])("handles background reviewer revisions with local edits: %s", async (touched) => {
+    const api = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one";
+    let client: QueryClient;
+    function CaptureClient() { client = useQueryClient(); return null; }
+    let saved: BasketAward = {
+      id: "award-one", enquiryId: enquiry.id, projectId: "project-one", mainBasketId: "basket-one", version: 1,
+      status: "draft", requiresRevision: false, withdrawal: null, vendorId: "vendor-two", bidId: "bid-two",
+      proposalRevisionId: "proposal-one", issuedPurchaseOrderId: null, approvals: [], lines: [line],
+      proposal: { revision: 1, proposalDigest: digest, boqRevisionId: "boq-revision-one", bidId: "bid-two", vendorId: "vendor-two",
+        vendorName: "Decor Masters", totals: assignedPreview.totals, approvedEstimatePaise: 7000000, committedNetPaise: 0,
+        terms: null, advanceBasisPoints: 2000, milestones: milestones.map((milestone) => ({ ...milestone, reviewerSlots: ["procurement"] })),
+        requiredSlots: assignedPreview.requiredSlots, budgetOverrideRequired: false, recommendedBidId: "bid-one", nonRecommendedReason: null,
+        programManagerId: "site-manager-one", designerId: "designer-one", officialKpiAssessmentId: "kpi-one", officialKpiAssessmentRevision: 1 }
+    };
+    server.use(
+      http.get(`${api}/comparison`, () => HttpResponse.json({ data: { rows: [rows[1]], awardId: saved.id } })),
+      http.get(`${api}/awards/award-one`, () => HttpResponse.json({ data: saved })),
+      http.post(`${api}/award-preview`, () => HttpResponse.json({ data: assignedPreview }))
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<><CaptureClient /><ProcurementBasketComparison projectId="project-one" basketId="basket-one" enquiry={enquiry} frozen={false} afterChange={async () => {}} /></>);
+    await user.click(await screen.findByRole("button", { name: "Review current bid" }));
+    const drawer = await screen.findByRole("dialog", { name: "Award vendor" });
+    const finance = await within(drawer).findByRole("button", { name: "Final Finance approver" });
+    await waitFor(() => expect(finance).toHaveAttribute("aria-pressed", "false"));
+    if (touched) await user.click(within(drawer).getByRole("button", { name: "Final Designer approver" }));
+    saved = { ...saved, version: 2, proposalRevisionId: "proposal-two", proposal: { ...saved.proposal, revision: 2,
+      milestones: milestones.map((milestone) => ({ ...milestone, reviewerSlots: ["finance_head"] })) } };
+    await act(async () => { await client!.invalidateQueries(); });
+    if (touched) {
+      expect(within(drawer).getByRole("button", { name: "Final Designer approver" })).toHaveAttribute("aria-pressed", "true");
+      expect(finance).toHaveAttribute("aria-pressed", "false");
+      expect(await within(drawer).findByText(/This award changed while you were editing reviewers/u)).toBeVisible();
+      expect(within(drawer).getByRole("button", { name: "Send for approvals" })).toBeDisabled();
+    } else {
+      await waitFor(() => expect(finance).toHaveAttribute("aria-pressed", "true"));
+      expect(within(drawer).getByRole("button", { name: "Final Procurement approver" })).toHaveAttribute("aria-pressed", "false");
+      await waitFor(() => expect(within(drawer).getByRole("button", { name: "Send for approvals" })).toBeEnabled());
+    }
+  });
+
+  it.each([4_999_999, 5_000_000, 5_000_001])("defaults editable reviewers at %i paise and preserves edits through preview changes", async (gross) => {
+    const api = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one";
+    const previewInputs: Array<{ milestoneReviewers: BasketMilestoneReviewers[] }> = [];
+    server.use(
+      http.get(`${api}/comparison`, () => HttpResponse.json({ data: { rows: [{ ...rows[1], quoteGrossPaise: gross }], awardId: null } })),
+      http.post(`${api}/award-preview`, async ({ request }) => {
+        previewInputs.push(await request.json() as { milestoneReviewers: BasketMilestoneReviewers[] });
+        return HttpResponse.json({ data: { ...assignedPreview, totals: { netPaise: gross, gstPaise: 0, totalPaise: gross } } });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<ProcurementBasketComparison projectId="project-one" basketId="basket-one" enquiry={enquiry} frozen={false} afterChange={async () => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Award" }));
+    const drawer = await screen.findByRole("dialog", { name: "Award vendor" });
+    await within(drawer).findByRole("button", { name: "Advance Procurement approver" });
+    for (const milestone of milestones) {
+      expect(within(drawer).getByRole("button", { name: `${milestone.name} Procurement approver` })).toHaveAttribute("aria-pressed", "true");
+      expect(within(drawer).getByRole("button", { name: `${milestone.name} Finance approver` })).toHaveAttribute("aria-pressed", String(gross > 5_000_000));
+      for (const role of ["Project Manager", "Designer", "Procurement", "Finance"]) expect(within(drawer).getByRole("button", { name: `${milestone.name} ${role} approver` })).toBeEnabled();
+    }
+    await user.click(within(drawer).getByRole("button", { name: "Final Procurement approver" }));
+    if (gross > 5_000_000) await user.click(within(drawer).getByRole("button", { name: "Final Finance approver" }));
+    const submit = within(drawer).getByRole("button", { name: "Send for approvals" });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription("Select at least one reviewer for: Final before submitting.");
+    await waitFor(() => expect(previewInputs.at(-1)?.milestoneReviewers.at(-1)?.reviewerSlots).toEqual([]));
+    await user.click(within(drawer).getByRole("button", { name: "Final Designer approver" }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(previewInputs.at(-1)?.milestoneReviewers.at(-1)?.reviewerSlots).toEqual(["designer"]);
+    const advanceInput = within(drawer).getByLabelText("Advance payment percentage", { exact: false });
+    await user.clear(advanceInput);
+    await user.type(advanceInput, "25");
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(within(drawer).getByRole("button", { name: "Final Designer approver" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(drawer).getByRole("button", { name: "Final Procurement approver" })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("keeps the selected bidder status in the project panel after closing the award drawer and updates on a different bid", async () => {
     const api = "/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one";
     server.use(
@@ -173,7 +306,7 @@ describe("basket bid comparison and award", () => {
       proposal: { revision: 1, proposalDigest: digest, boqRevisionId: "boq-revision-one", bidId: "bid-two", vendorId: "vendor-two",
         vendorName: "Decor Masters", totals: assignedPreview.totals, approvedEstimatePaise: 7000000, committedNetPaise: 0,
         terms: null, advanceBasisPoints: 2000, milestones: milestones.map((milestone) => ({ ...milestone,
-          reviewerSlots: milestone.id === "advance" ? ["program_manager", "designer", "procurement", "finance_head"] : [] })),
+          reviewerSlots: milestone.id === "advance" ? ["program_manager", "designer", "procurement", "finance_head"] : ["procurement"] })),
         requiredSlots: assignedPreview.requiredSlots, budgetOverrideRequired: false, recommendedBidId: "bid-one", nonRecommendedReason: null,
         programManagerId: changedSlot === "program_manager" ? "old-manager" : "site-manager-one",
         designerId: changedSlot === "designer" ? "old-designer" : "designer-one", officialKpiAssessmentId: "kpi-one", officialKpiAssessmentRevision: 1 },
@@ -276,7 +409,7 @@ describe("basket bid comparison and award", () => {
     }
   });
 
-  it("sends an award in one action and retries a saved draft without creating another proposal", async () => {
+  it.each([false, true])("recovers a saved draft safely with concurrent reviewer revision: %s", async (concurrentRevision) => {
     const awardRequests: unknown[] = [];
     const previewRequests: unknown[] = [];
     const submitRequests: Array<{ expectedVersion: number; idempotencyKey: string; autoIssueOnApproval: boolean }> = [];
@@ -299,7 +432,11 @@ describe("basket bid comparison and award", () => {
       http.get("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/awards/award-one", () => HttpResponse.json({ data: savedAward })),
       http.post("/api/v1/procurement/projects/project-one/baskets/basket-one/enquiries/enquiry-one/awards/award-one/submit", async ({ request }) => {
         submitRequests.push(await request.json() as { expectedVersion: number; idempotencyKey: string; autoIssueOnApproval: boolean });
-        if (submissionFails) return HttpResponse.json({ error: { code: "REVIEWER_UNAVAILABLE", message: "No active Finance reviewer is assigned." } }, { status: 409 });
+        if (submissionFails) {
+          if (concurrentRevision) savedAward = { ...savedAward!, version: 2, proposalRevisionId: "other-proposal",
+            proposal: { ...savedAward!.proposal, revision: 2, milestones: milestones.map((milestone) => ({ ...milestone, reviewerSlots: ["designer"] })) } };
+          return HttpResponse.json({ error: { code: "REVIEWER_UNAVAILABLE", message: "No active Finance reviewer is assigned." } }, { status: 409 });
+        }
         savedAward = { ...savedAward!, version: 2, status: "pending_approvals", autoIssueOnApproval: true };
         return HttpResponse.json({ data: savedAward });
       })
@@ -321,16 +458,21 @@ describe("basket bid comparison and award", () => {
     expect(within(drawer).queryByLabelText("Work order terms")).not.toBeInTheDocument();
     expect(within(drawer).queryByText("Complete these details before preparing the award.")).not.toBeInTheDocument();
     expect(within(drawer).getByText("₹12,000.00")).toBeVisible();
-    expect(within(drawer).getByText(/Select Project Manager, Designer, Procurement, Finance on at least one payment row/u)).toBeVisible();
+    for (const milestone of milestones) {
+      expect(within(drawer).getByRole("button", { name: `${milestone.name} Procurement approver` })).toHaveAttribute("aria-pressed", "true");
+      expect(within(drawer).getByRole("button", { name: `${milestone.name} Finance approver` })).toHaveAttribute("aria-pressed", "true");
+      expect(within(drawer).getByRole("button", { name: `${milestone.name} Designer approver` })).toHaveAttribute("aria-pressed", "false");
+    }
     const advanceApprovers = within(drawer).getByRole("group", { name: "Advance approvers" });
     within(advanceApprovers).getByRole("button", { name: "Advance Project Manager approver" }).focus();
     await user.keyboard(" ");
-    await user.click(within(advanceApprovers).getByRole("button", { name: "Advance Designer approver" }));
     expect(within(advanceApprovers).getByRole("button", { name: "Advance Project Manager approver" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(advanceApprovers).getByRole("button", { name: "Advance Designer approver" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(within(within(drawer).getByRole("group", { name: "Mobilisation approvers" })).getByRole("button", { name: "Mobilisation Procurement approver" }));
+    await user.click(within(drawer).getByRole("button", { name: "Final Procurement approver" }));
     await user.click(within(drawer).getByRole("button", { name: "Final Finance approver" }));
-    expect(within(drawer).queryByText(/Select .* on at least one payment row/u)).not.toBeInTheDocument();
+    expect(within(drawer).getByText("Select at least one reviewer for: Final before submitting.")).toBeVisible();
+    expect(within(drawer).getByRole("button", { name: "Send for approvals" })).toBeDisabled();
+    await user.click(within(drawer).getByRole("button", { name: "Final Finance approver" }));
+    expect(within(drawer).queryByText(/Select at least one reviewer for:/u)).not.toBeInTheDocument();
     expect(within(drawer).queryByLabelText("Reason for awarding outside the recommendation")).not.toBeInTheDocument();
     expect(within(drawer).queryByText(/Frozen quotation/u)).not.toBeInTheDocument();
     expect(within(drawer).queryByRole("table")).not.toBeInTheDocument();
@@ -345,12 +487,12 @@ describe("basket bid comparison and award", () => {
     await user.click(within(drawer).getByRole("button", { name: "Send for approvals" }));
     await waitFor(() => expect(awardRequests).toHaveLength(1));
     expect(previewRequests.at(-1)).toMatchObject({ milestoneReviewers: [
-      { id: "advance", reviewerSlots: ["program_manager", "designer"] }, { id: "mobilisation", reviewerSlots: ["procurement"] },
-      { id: "progress_50", reviewerSlots: [] }, { id: "progress_85", reviewerSlots: [] }, { id: "final", reviewerSlots: ["finance_head"] }
+      { id: "advance", reviewerSlots: ["procurement", "finance_head", "program_manager"] }, { id: "mobilisation", reviewerSlots: ["procurement", "finance_head"] },
+      { id: "progress_50", reviewerSlots: ["procurement", "finance_head"] }, { id: "progress_85", reviewerSlots: ["procurement", "finance_head"] }, { id: "final", reviewerSlots: ["finance_head"] }
     ] });
     expect(awardRequests[0]).toMatchObject({ bidId: "bid-two", expectedVersion: 3, advanceBasisPoints: 2000, milestoneReviewers: [
-      { id: "advance", reviewerSlots: ["program_manager", "designer"] }, { id: "mobilisation", reviewerSlots: ["procurement"] },
-      { id: "progress_50", reviewerSlots: [] }, { id: "progress_85", reviewerSlots: [] }, { id: "final", reviewerSlots: ["finance_head"] }
+      { id: "advance", reviewerSlots: ["procurement", "finance_head", "program_manager"] }, { id: "mobilisation", reviewerSlots: ["procurement", "finance_head"] },
+      { id: "progress_50", reviewerSlots: ["procurement", "finance_head"] }, { id: "progress_85", reviewerSlots: ["procurement", "finance_head"] }, { id: "final", reviewerSlots: ["finance_head"] }
     ] });
     expect(awardRequests[0]).not.toHaveProperty("designerId");
     expect(previewRequests.at(-1)).not.toHaveProperty("designerId");
@@ -361,6 +503,15 @@ describe("basket bid comparison and award", () => {
     expect(submitRequests).toHaveLength(1);
     expect(submitRequests[0]).toMatchObject({ expectedVersion: 1, autoIssueOnApproval: true });
     expect(within(drawer).getByText("Not sent. Send this award to create approval tasks.")).toBeVisible();
+    if (concurrentRevision) {
+      expect(await within(drawer).findByText(/This award changed while you were editing reviewers/u)).toBeVisible();
+      expect(within(drawer).getByRole("button", { name: "Send for approvals" })).toBeDisabled();
+      expect(within(drawer).getByRole("button", { name: "Final Finance approver" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(drawer).getByRole("button", { name: "Final Designer approver" })).toHaveAttribute("aria-pressed", "false");
+      expect(awardRequests).toHaveLength(1);
+      expect(submitRequests).toHaveLength(1);
+      return;
+    }
     submissionFails = false;
     await user.click(within(drawer).getByRole("button", { name: "Send for approvals" }));
     await waitFor(() => expect(submitRequests).toHaveLength(2));
@@ -428,7 +579,7 @@ describe("basket bid comparison and award", () => {
     for (const milestone of milestones) {
       const chips = within(drawer).getByRole("group", { name: `${milestone.name} approvers` });
       expect(within(chips).getByRole("button", { name: `${milestone.name} Procurement approver` })).toHaveAttribute("aria-pressed", "true");
-      for (const role of ["Project Manager", "Designer", "Finance"]) expect(within(chips).getByRole("button", { name: `${milestone.name} ${role} approver` })).toBeDisabled();
+      for (const role of ["Project Manager", "Designer", "Finance"]) expect(within(chips).getByRole("button", { name: `${milestone.name} ${role} approver` })).toBeEnabled();
     }
     await waitFor(() => expect(within(drawer).getByRole("button", { name: "Send for approvals" })).toBeEnabled());
     await user.click(within(drawer).getByRole("button", { name: "Send for approvals" }));

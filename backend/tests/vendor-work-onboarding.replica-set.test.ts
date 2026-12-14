@@ -13,12 +13,12 @@ import { createUserAdministrationService } from "../src/services/user-administra
 import { createUserInvitationService } from "../src/services/user-invitation.service.js";
 import { createVendorWorkOnboardingService, type VendorAccessIssuedSource } from "../src/services/vendor-work-onboarding.service.js";
 import type { InvitationMailer } from "../src/services/invitation-mailer.js";
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 const NOW = new Date("2026-10-08T06:00:00Z");
 const source: VendorAccessIssuedSource = { projectId: "p-one", vendorId: "v-one", orderId: "o-one", revision: 1, approvedRevisionId: "revision-one", actorId: "issuer", occurredAt: NOW };
 beforeAll(async () => { replica = await startMongoReplicaSet(); await Promise.all([VendorAccessIntentModel.syncIndexes(), UserInvitationModel.syncIndexes(), UserModel.syncIndexes()]); }, 120_000);
-beforeEach(async () => { await replica.clear(); vi.mocked(vendorActivation).mockResolvedValue({ effectiveStatus: "active" } as any); });
+beforeEach(async () => { await replica.clear(); vi.mocked(vendorActivation).mockResolvedValue({ lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } } as any); });
 afterEach(() => { vi.restoreAllMocks(); });
 afterAll(async () => { await replica?.stop(); });
 async function fixture(disabled = false) {

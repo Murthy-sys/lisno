@@ -6,7 +6,7 @@ import { createProcurementPaymentsService } from "../src/services/procurement-pa
 import { createPmcClientPaymentsService } from "../src/services/pmc-client-payments.service.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
 import { createAuditService } from "../src/services/audit.service.js";
-import { buildIssuedPmcRouting } from "../src/services/pmc-client-payments/source.js";
+import { buildIssuedPmcRouting, resolvePmcOrderRouting } from "../src/services/pmc-client-payments/source.js";
 import { lcTransaction } from "../src/services/procurement-lifecycle/transaction.js";
 import { readPaymentCertificationSource } from "../src/services/project-manager/vendors.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
@@ -29,7 +29,7 @@ import { AiEstimatorKnowledgeVendorModel } from "../src/models/AiEstimatorKnowle
 import type { FileStorage } from "../src/storage/storage.js";
 import type { ValidatedUpload } from "../src/middleware/upload.js";
 
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 let serial = 0;
 const audit = createAuditService(createMemoryRepository());
@@ -89,6 +89,18 @@ async function input(f: Fixture, amountPaise = 4000) {
   const scope = order.scopes[0]!;
   expect(scope.nextPayments[0]?.canRequest, JSON.stringify(scope.nextPayments[0]?.blockers)).toBe(true);
   return { orderId: order.orderId, orderRevisionId: order.orderRevisionId, sourceDigest: order.sourceDigest, orderLineId: scope.orderLineId, milestoneId: "advance", amountPaise, dueDate: "2026-11-28", idempotencyKey: `request-key-${++serial}` };
+}
+// Historical requests are immutable fixtures, not new requests through the retired non-PMC vendor path.
+async function legacyRequest(f: Fixture, amountPaise = 4000, approvalStatus: "approved" | "pending" = "approved") {
+  const source = await lcTransaction(session => resolvePmcOrderRouting(f.projectId, f.orderId, session));
+  const id = `historical-request-${++serial}`;
+  await VendorPaymentRequestModel.create({ _id: id, projectId: f.projectId, orderId: f.orderId, orderNumber: source.orderNumber,
+    orderRevisionId: f.revisionId, orderLineId: source.lines[0]!.orderLineId, sourceLineItemKey: f.lines[0]!.id,
+    mainLineId: f.lines[0]!.mainLineId, mainLineName: f.lines[0]!.mainLineName, vendorId: f.vendorId, vendorName: "Synthetic vendor",
+    sourceDigest: source.sourceDigest, milestoneId: "advance", milestoneName: "Advance", amountPaise, dueDate: "2026-11-28",
+    version: 1, approvalStatus, createdById: f.vendor.id, createdAt: lifecycleAt, idempotencyKey: id, requestDigest: id,
+    decision: approvalStatus === "approved" ? { decision: "approve", actorId: f.finance.id, at: lifecycleAt } : null });
+  return (await requests.list(f.finance, f.projectId)).items.find(row => row.id === id)!;
 }
 async function record(f: Fixture, requestId: string | undefined, amount = 1000, actor = f.finance, extra: Record<string, unknown> = {}) {
   const transactionId = `payment-${++serial}`, evidenceId = `${transactionId}-evidence`;
@@ -186,15 +198,17 @@ describe("vendor awarded payment requests", () => {
     expect(workspace.orders[0]?.scopes[1]?.paidPaise).toBe(0);
     expect(await ProcurementPaymentTransactionModel.countDocuments()).toBe(0);
   });
-  it("routes non-PMC to Finance, preserves Procurement read-only and links partial settlements", async () => {
+  it("blocks new non-PMC vendor requests and preserves approved legacy Finance settlements", async () => {
     const f = await fixture("finance", "finance"); await ready(f);
-    const created = await requests.request(f.vendor, f.projectId, await input(f));
+    const created = await legacyRequest(f);
     expect(created.recipient).toBe("finance");
-    expect(await ChatNotificationModel.findOne({ type: "vendor.payment.updated", recipientId: f.finance.id }).lean()).toMatchObject({ vendorPayment: { requestId: created.id, recipientRole: "finance_head" }, email: { status: "disabled" } });
+    const source = await lcTransaction(session => resolvePmcOrderRouting(f.projectId, f.orderId, session));
+    expect((await requests.workspace(f.vendor)).orders[0]?.scopes[0]?.nextPayments[0]?.canRequest).toBe(false);
+    await expect(requests.request(f.vendor, f.projectId, { orderId: f.orderId, orderRevisionId: f.revisionId,
+      orderLineId: source.lines[0]!.orderLineId, milestoneId: "advance", sourceDigest: source.sourceDigest,
+      amountPaise: 1000, dueDate: "2026-11-28", idempotencyKey: "new-request-cannot-bypass" })).rejects.toMatchObject({ status: 409 });
     expect((await requests.list(f.buyer, f.projectId)).items[0]).toMatchObject({ id: created.id, canDecide: false, canRecord: false });
     await expect(requests.decide(f.buyer, f.projectId, created.id, { expectedVersion: created.version, decision: "approve", idempotencyKey: "buyer-decision-key" })).rejects.toMatchObject({ status: 404 });
-    await requests.decide(f.finance, f.projectId, created.id, { expectedVersion: created.version, decision: "approve", idempotencyKey: "finance-decision-key" });
-    expect(await ChatNotificationModel.findOne({ type: "vendor.payment.updated", recipientId: f.vendor.id }).lean()).toMatchObject({ vendorPayment: { requestId: created.id, recipientRole: "vendor" } });
     await expect(record(f, created.id, 1000, f.buyer)).rejects.toMatchObject({ status: 409 });
     // An old payment endpoint must not spend the reserved amount by omitting the request ID.
     await expect(record(f, undefined, 28000, f.buyer)).rejects.toMatchObject({ status: 409 });
@@ -208,8 +222,7 @@ describe("vendor awarded payment requests", () => {
   });
   it("preserves canonical paid history when the current issued source becomes unavailable", async () => {
     const f = await fixture("unavailable-history", "finance"); await ready(f);
-    const created = await requests.request(f.vendor, f.projectId, await input(f));
-    await requests.decide(f.finance, f.projectId, created.id, { expectedVersion: created.version, decision: "approve", idempotencyKey: "history-approve-key" });
+    const created = await legacyRequest(f);
     await record(f, created.id, 1000);
     await ProjectPurchaseOrderModel.collection.updateOne({ _id: f.orderId }, { $set: { cancelledAt: lifecycleAt } });
     const workspace = await requests.workspace(f.vendor);
@@ -219,8 +232,7 @@ describe("vendor awarded payment requests", () => {
   });
   it("keeps approved retained-request payments available after project signoff", async () => {
     const f = await fixture("retained", "finance"); await ready(f);
-    const created = await requests.request(f.vendor, f.projectId, await input(f));
-    await requests.decide(f.finance, f.projectId, created.id, { expectedVersion: created.version, decision: "approve", idempotencyKey: "retention-request-approved" });
+    const created = await legacyRequest(f);
     const retained = await command(f, { action: "approve_retention", milestoneId: "advance", amountPaise: 30000, dueDate: "2027-01-01", ownerId: f.finance.id, reason: "Agreed retained vendor balance" });
     const admin = lifecycleActor("retention-admin", "super_admin");
     await UserModel.collection.insertOne({ _id: admin.id, ...admin, active: true } as any);
@@ -233,9 +245,8 @@ describe("vendor awarded payment requests", () => {
   });
   it("revalidates approval and settlement after Finance changes source-level net attribution", async () => {
     const f = await fixture("changed-authorization", "finance"); await ready(f);
-    const approved = await requests.request(f.vendor, f.projectId, await input(f, 2000));
-    await requests.decide(f.finance, f.projectId, approved.id, { expectedVersion: approved.version, decision: "approve", idempotencyKey: "before-finance-change" });
-    const pending = await requests.request(f.vendor, f.projectId, await input(f, 2000));
+    const approved = await legacyRequest(f, 2000);
+    const pending = await legacyRequest(f, 2000, "pending");
     const oldAssessment = await ProcurementBasketInvoiceAssessmentRevisionModel.collection.findOne({ _id: f.assessmentRevisionId });
     f.assessmentRevisionId += "-withholding"; f.withholding = 6000;
     await ProcurementBasketInvoiceAssessmentRevisionModel.collection.insertOne({ ...oldAssessment, _id: f.assessmentRevisionId, tdsPaise: 6000, netPayablePaise: 54000 } as any);
@@ -251,8 +262,7 @@ describe("vendor awarded payment requests", () => {
   });
   it("preserves request linkage through a post-signoff reversed-payment replacement", async () => {
     const f = await fixture("replacement", "finance"); await ready(f);
-    const created = await requests.request(f.vendor, f.projectId, await input(f));
-    await requests.decide(f.finance, f.projectId, created.id, { expectedVersion: created.version, decision: "approve", idempotencyKey: "replacement-request-approve" });
+    const created = await legacyRequest(f);
     await record(f, created.id, 1000);
     const original = await ProcurementPaymentTransactionModel.findOne({ vendorPaymentRequestId: created.id }).lean();
     await ProjectModel.collection.updateOne({ _id: f.projectId }, { $set: { status: "completed" } });
@@ -263,14 +273,17 @@ describe("vendor awarded payment requests", () => {
     expect((await requests.workspace(f.vendor)).summary.paidPaise).toBe(1000);
     expect((await requests.list(f.finance, f.projectId)).items[0]?.paidPaise).toBe(1000);
   });
-  it("serializes competing requests and releases only rejected reservations", async () => {
+  it("rejects competing new non-PMC requests and releases a rejected historical reservation", async () => {
     const f = await fixture("race", "finance"); await ready(f);
-    const payload = await input(f, 4000);
-    const attempts = await Promise.allSettled([requests.request(f.vendor, f.projectId, payload), requests.request(f.vendor, f.projectId, { ...payload, idempotencyKey: "parallel-request-key" })]);
-    expect(attempts.filter(r => r.status === "fulfilled")).toHaveLength(1);
-    const row = (await requests.list(f.finance, f.projectId)).items[0]!;
-    await requests.decide(f.finance, f.projectId, row.id, { expectedVersion: row.version, decision: "reject", reason: "Not required yet", idempotencyKey: "reject-request-key" });
-    expect((await requests.workspace(f.vendor)).orders[0]?.scopes[0]?.nextPayments[0]?.availableToRequestPaise).toBe(5000);
+    const row = await legacyRequest(f, 4000, "pending");
+    const source = await lcTransaction(session => resolvePmcOrderRouting(f.projectId, f.orderId, session));
+    const payload = { orderId: f.orderId, orderRevisionId: f.revisionId, orderLineId: source.lines[0]!.orderLineId,
+      milestoneId: "advance", sourceDigest: source.sourceDigest, amountPaise: 4000, dueDate: "2026-11-28", idempotencyKey: "new-request-one" };
+    const attempts = await Promise.allSettled([requests.request(f.vendor, f.projectId, payload), requests.request(f.vendor, f.projectId, { ...payload, idempotencyKey: "new-request-two" })]);
+    expect(attempts.every(result => result.status === "rejected")).toBe(true);
+    expect(await VendorPaymentRequestModel.countDocuments({ projectId: f.projectId })).toBe(1);
+    await requests.decide(f.finance, f.projectId, row.id, { expectedVersion: row.version, decision: "reject", reason: "Use Procurement approval", idempotencyKey: "reject-request-key" });
+    expect((await requests.workspace(f.vendor)).orders[0]?.scopes[0]?.nextPayments[0]).toMatchObject({ canRequest: false, availableToRequestPaise: 5000 });
   });
   it("routes mixed-order Main Lines separately and does not leak PMC receipts into Finance scope", async () => {
     const f = await fixture("mixed", "mixed"); await ready(f);
@@ -302,7 +315,12 @@ describe("vendor awarded payment requests", () => {
     const workspace = await requests.workspace(f.vendor);
     expect(workspace.orders[0]).toMatchObject({ approvedTotalPaise: 60000, authorizedNetPaise: 54000, withholdingPaise: 6000 });
     expect(workspace.orders[0]?.scopes[0]?.nextPayments[0]).toMatchObject({ canRequest: false, availableToRequestPaise: null });
-    await record(f, undefined, 1000);
+    await expect(record(f, undefined, 1000)).rejects.toMatchObject({ status: 409 });
+    // Existing unattributed canonical payments remain visible; new unlinked payments are blocked.
+    await ProcurementPaymentTransactionModel.collection.insertOne({ _id: "historical-unallocated", projectId: f.projectId,
+      orderId: f.orderId, orderRevisionId: f.revisionId, vendorId: f.vendorId, amountPaise: 1000,
+      allocations: [{ milestoneId: "advance", amountPaise: 1000 }], paidAt: lifecycleAt, method: "bank_transfer",
+      reference: "Historical transfer", evidenceIds: [], actorId: f.finance.id, occurredAt: lifecycleAt } as any);
     const after = await requests.workspace(f.vendor);
     expect(after.summary.paidPaise).toBe(1000);
     expect(after.orders[0]?.unallocatedPaidPaise).toBe(1000);

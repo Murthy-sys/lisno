@@ -1,3 +1,4 @@
+import { SuperAdminMilestonePaymentRequests } from "./SuperAdminMilestonePaymentRequests";
 import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { WorkOrderReadiness } from "./ProcurementEstimateSource";
 import { refreshProcurementLifecycle } from "./procurementLifecycleQueries";
@@ -92,6 +93,7 @@ export function SuperAdminPurchaseOrdersPage() {
   }
   return <section className="purchase-orders purchase-orders--admin" aria-labelledby="super-admin-purchase-orders-title">
     <PageHeader id="super-admin-purchase-orders-title" eyebrow="Super Admin approval" title="Purchase order approvals" description="Review a full project request or an individual vendor order before releasing work." />
+    {auth.user?.role === "super_admin" && hasFrontendPermission(auth.authorization, "procurement.lifecycle.oversight") ? <SuperAdminMilestonePaymentRequests actorId={auth.user.id} canManage={hasFrontendPermission(auth.authorization, "procurement.lifecycle.admin_manage")} /> : null}
     {!canApprove ? <PageState state="error" message="You do not have permission to approve purchase orders." /> : <>
       {hasFrontendPermission(auth.authorization, "execution.tracker.read") ? <p><Link to="/execution">View project execution</Link></p> : null}
       <SuperAdminProjectRequestReview />

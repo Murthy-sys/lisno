@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import type { ClientSession } from "mongoose";
 import { vendorActivation } from "./vendor-readiness.service.js";
 import { AiEstimatorKnowledgeVendorModel } from "../models/AiEstimatorKnowledgeVendor.js";
@@ -11,7 +12,7 @@ export async function readVendorWorkInvitationSource(id: string, session?: Clien
   const source = await VendorAccessIntentModel.findById(id).session(session ?? null).lean();
   if (!source) return null;
   const vendor = await AiEstimatorKnowledgeVendorModel.findOne({ _id: source.vendorId, status: "active" }).session(session ?? null).lean();
-  if (!vendor?.procurementProfile || (await vendorActivation(vendor, session)).effectiveStatus !== "active") return null;
+  if (!vendor?.procurementProfile || !hasVendorIssuedWorkAccess(await vendorActivation(vendor, session))) return null;
   // A setup invitation remains useful if another currently issued order still authorizes this vendor.
   const order = await ProjectPurchaseOrderModel.findOne({ vendorId: source.vendorId, approvedRevisionId: { $type: "string" }, approvedRevision: { $gte: 1 }, cancelledAt: null, status: { $ne: "cancelled" } }).select("_id version approvedRevisionId").session(session ?? null).lean();
   if (!order) return null;

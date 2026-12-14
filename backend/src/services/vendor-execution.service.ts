@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { projectExecutionDeadline, reportDto, reportActions, reportReviewDto } from "./execution-report-reviews.js";
 import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
 import { notifyExecutionReport } from "./execution-report-notifications.js";
@@ -103,7 +104,7 @@ export async function initializeIssuedExecution(approval: { orderId: string; pro
   await enrollIssuedExecutionDeadlines(approval.projectId, approval.lines, at, session);
   const member = await UserModel.exists({ role: "vendor", vendorId: approval.vendorId, active: true }).session(session);
   const vendor = member ? await AiEstimatorKnowledgeVendorModel.findById(approval.vendorId).session(session).lean() : null;
-  const accessAvailableAt = vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active" ? at : null;
+  const accessAvailableAt = vendor && hasVendorIssuedWorkAccess(await vendorActivation(vendor, session)) ? at : null;
   for (const line of approval.lines) {
     const id = vendorWorkAssignmentId(approval.orderId, approval.revision, line.id);
     const assignment = await VendorWorkAssignmentModel.findOne({ _id: id, projectId: approval.projectId, vendorId: approval.vendorId, orderId: approval.orderId, orderRevision: approval.revision }).session(session).lean() as Row | null;

@@ -26,7 +26,7 @@ const self = { id: "self-one", vendorId: vendor.id, source: "vendor_self" as con
   { key: "rates_offered" as const, score: 90 }, { key: "service_communication" as const, score: 95 }, { key: "delivery_coordination" as const, score: 85 }, { key: "defect_liability_addressal" as const, score: 80 }, { key: "commitment_to_timelines" as const, score: 75 }
 ], averageScoreBps: 8500, revision: 1, comment: null, submittedAt: "2026-09-28T10:00:00.000Z" };
 const staff = { ...self, id: "staff-one", source: "procurement" as const, scores: self.scores.map(row => ({ ...row, score: 81 })), averageScoreBps: 8100, revision: 2, submittedAt: "2026-09-28T11:00:00.000Z" };
-const detail: VendorKpiStaffDetail = { vendor, rubricVersion: 1, selfAssessment: self, procurementAssessment: staff, officialScoreBps: 8100, request: null, requestEligibility: "self_submitted" };
+const detail: VendorKpiStaffDetail = { vendor, rubricVersion: 1, selfAssessment: self, procurementAssessment: staff, officialScoreBps: 8100, request: null, requestEligibility: "self_submitted", onboarding: { request: null, requestEligibility: "ready", kpiStatus: "submitted", inductionStatus: "required", expectedInductionRequestVersion: null, expectedOnboardingRequestVersion: null } };
 const question = { id: "question-one", key: "mobilization_days", section: "Capacity and delivery", prompt: "How many days do you need to mobilize?", helpText: null, type: "number" as const, required: true, enabled: true, options: [], unit: "days", min: 0, max: 90, showIf: null };
 const questionnaire = { id: "questionnaire-one", version: 2, vendorType: "supplier" as const, questions: [question], publishedAt: "2026-09-28T10:00:00.000Z" };
 const activation = { lifecycleStatus: "active" as const, effectiveStatus: "under_review" as const, gates: { inductionApproved: false, vendorSelfKpiComplete: true, procurementKpiComplete: true, profileComplete: true, physicalAddressVerified: true } };
@@ -53,6 +53,52 @@ function setup(currentDetail: VendorKpiStaffDetail = detail, currentInduction: V
 beforeEach(() => { jest.clearAllMocks(); setup(); });
 
 describe("native vendor KPI detail", () => {
+  it("fails closed without onboarding data and preserves submissions awaiting review", async () => {
+    const { onboarding: omitted, ...legacyDetail } = detail;
+    const missing = setup(legacyDetail);
+    const missingView = await missing.mount(session("procurement", inductionPermissions));
+    await missingView.findByText("Onboarding details unavailable");
+    expect(missingView.queryByRole("button", { name: "Request KPI and induction" })).toBeNull();
+    await missingView.unmount();
+    const waiting = setup({ ...detail, onboarding: { ...detail.onboarding!, requestEligibility: "awaiting_procurement", inductionStatus: "awaiting_review" } });
+    const waitingView = await waiting.mount(session("procurement", inductionPermissions));
+    await waitingView.findByText("Induction answers are awaiting Procurement verification.");
+    expect(waitingView.queryByRole("button", { name: "Request KPI and induction" })).toBeNull();
+    expect(waitingView.getByText("Vendor submissions are complete. Save the Procurement KPI and review the induction checklist to finish onboarding.")).toBeTruthy();
+  });
+
+  it("shows failed delivery and keeps the same identity when the request outcome is unknown", async () => {
+    const current = { ...detail, onboarding: { ...detail.onboarding!, kpiStatus: "required" as const } };
+    const { mount } = setup(current);
+    post.mockRejectedValueOnce(new ApiError(503, "MAIL_UNAVAILABLE", "Unavailable"));
+    const view = await mount(session("procurement", inductionPermissions));
+    await view.findByRole("button", { name: "Request KPI and induction" });
+    await fireEvent.press(view.getByRole("button", { name: "Request KPI and induction" }));
+    await view.findByText("The request could not be confirmed. Retry keeps the same request identity.");
+    const first = post.mock.calls[0][1];
+    post.mockResolvedValue({ ...current, onboarding: { ...current.onboarding, request: { version: 1, status: "failed", requestedAt: "2026-12-14T10:00:00Z", expiresAt: "2026-12-15T10:00:00Z", sentAt: null, canResendAt: null } } });
+    await fireEvent.press(view.getByRole("button", { name: "Request KPI and induction" }));
+    await waitFor(() => expect(post.mock.calls[1][1]).toEqual(first));
+    await view.findByText("Email delivery failed. Send a new request when delivery is available.");
+  });
+
+  it("requires each standard verification check before approving and refreshes KPI after review", async () => {
+    const submission = { id: "standard-submission", requestId: "request-one", questionnaireVersion: 2, questionnaire: { ...questionnaire, template: "general_vendor_v1" as const }, answers: [{ questionId: question.id, value: 5 }], submittedAt: "2026-12-14T10:00:00Z" };
+    const awaiting = { ...inductionDetail, submission, requestEligibility: "awaiting_review" as const, verificationQuestions: [{ key: "pan", label: "PAN verification", required: true, options: ["verified", "rejected", "requires_clarification"] }], history: { submissions: [submission], reviews: [] } };
+    const { mount, client } = setup(detail, awaiting);
+    const invalidateQueries = jest.spyOn(client, "invalidateQueries");
+    post.mockResolvedValue({ ...awaiting, review: { id: "review-standard", submissionId: submission.id, decision: "approved", reason: null, actorId: "procurement-one", reviewedAt: "2026-12-14T11:00:00Z", version: 1 } });
+    const view = await mount(session("procurement", inductionPermissions));
+    await view.findByRole("button", { name: "Induction" });
+    await fireEvent.press(view.getByRole("button", { name: "Induction" }));
+    expect(view.getByRole("button", { name: "Submit verification" })).toBeDisabled();
+    await fireEvent.press(view.getByRole("combobox", { name: /PAN verification/ }));
+    await fireEvent.press(view.getByRole("radio", { name: "Verified" }));
+    await fireEvent.press(view.getByRole("button", { name: "Submit verification" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/procurement/vendor-inductions/vendor-one/reviews", expect.objectContaining({ submissionId: submission.id, decision: "approved", verification: { pan: "verified" } })));
+    await waitFor(() => expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["env-one", "procurement-one", "vendors", "vendor-kpi", "vendor-one"] }));
+  });
+
   it("shows distinct self, Procurement, and official scores for the supplier rubric", async () => {
     const { mount } = setup();
     const view = await mount();
@@ -61,7 +107,7 @@ describe("native vendor KPI detail", () => {
     expect(view.getAllByText("85/100").length).toBeGreaterThan(0);
     expect(view.getByText("Rates offered rating (0–100)")).toBeTruthy();
     expect(view.getByText("Commitment to timelines rating (0–100)")).toBeTruthy();
-    expect(view.queryByRole("button", { name: "Request KPI from vendor" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Request KPI and induction" })).toBeNull();
     expect(view.getByText("Work profile: Materials")).toBeTruthy();
   });
 
@@ -84,18 +130,18 @@ describe("native vendor KPI detail", () => {
     expect(view.getByText("Procurement KPI saved.")).toBeTruthy();
   });
 
-  it("requests a vendor self rating only when eligible and preserves the request version", async () => {
+  it("requests outstanding induction even after KPI submission and preserves all request versions", async () => {
     const pending = { status: "sent" as const, version: 3, requestedAt: "2026-09-28T10:00:00.000Z", sentAt: "2026-09-28T10:00:01.000Z", expiresAt: "2026-09-29T10:00:00.000Z", canResendAt: "2026-09-28T10:15:00.000Z" };
-    const available = { ...detail, selfAssessment: null, request: pending, requestEligibility: "ready" as const };
-    const response = { ...available, request: { ...pending, version: 4 }, requestEligibility: "cooldown" as const };
+    const available = { ...detail, request: pending, onboarding: { ...detail.onboarding!, request: pending, expectedInductionRequestVersion: 2, expectedOnboardingRequestVersion: 3 } };
+    const response = { ...available, onboarding: { ...available.onboarding, request: { ...pending, version: 4 }, requestEligibility: "cooldown" as const } };
     const { mount } = setup(available);
     post.mockResolvedValue(response);
-    const view = await mount();
-    await view.findByRole("button", { name: "Resend KPI request" });
-    await fireEvent.press(view.getByRole("button", { name: "Resend KPI request" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/procurement/vendor-kpis/vendor-one/requests", expect.objectContaining({ expectedRequestVersion: 3, idempotencyKey: expect.any(String) })));
+    const view = await mount(session("procurement", inductionPermissions));
+    await view.findByRole("button", { name: "Resend KPI and induction request" });
+    await fireEvent.press(view.getByRole("button", { name: "Resend KPI and induction request" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/procurement/vendor-kpis/vendor-one/requests", expect.objectContaining({ expectedRequestVersion: 3, expectedInductionRequestVersion: 2, expectedOnboardingRequestVersion: 3, idempotencyKey: expect.any(String) })));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith("knowledge-changed"));
-    expect(view.queryByRole("button", { name: "Resend KPI request" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Resend KPI and induction request" })).toBeNull();
   });
 
   it("keeps read, rate, and request permissions separate and hides private detail on 403", async () => {
@@ -103,7 +149,7 @@ describe("native vendor KPI detail", () => {
     const limited = await mount(session("super_admin", ["procurement.vendor_kpi.read", "ai_estimator_knowledge.configuration.read"]));
     await limited.findByText("Supplier Co");
     expect(limited.queryByRole("button", { name: "Save Procurement KPI" })).toBeNull();
-    expect(limited.queryByRole("button", { name: "Request KPI from vendor" })).toBeNull();
+    expect(limited.queryByRole("button", { name: "Request KPI and induction" })).toBeNull();
     await limited.unmount();
     const deniedView = await mount(session("admin", permissions));
     expect(deniedView.getByText("Vendor KPI unavailable")).toBeTruthy();

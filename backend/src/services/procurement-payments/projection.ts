@@ -1,3 +1,7 @@
+import { VendorPaymentRequestModel } from "../../models/VendorPaymentRequest.js";
+import { PmcPaymentRequestModel } from "../../models/PmcPaymentRequest.js";
+import { ProcurementPaymentReconciliationModel } from "../../models/ProcurementPaymentReconciliation.js";
+import { milestoneRequestEligibility } from "../procurement-milestone-payment-requests/eligibility.js";
 import { readPmcOrderPaymentReadiness } from "../pmc-client-payments/readiness.js";
 import { resolvePmcOrderRouting } from "../pmc-client-payments/source.js";
 import type { ClientSession } from "mongoose";
@@ -58,10 +62,21 @@ export async function projectPaymentOrder(source: PaymentSource, rows: PaymentRo
   const projectId = String(source.order.projectId), orderId = String(source.order._id);
   const lifecycle = await ProcurementLifecycleStateModel.findOne({ projectId }).session(session).lean();
   const timezone = lifecycle?.policy?.timezone ?? "Asia/Kolkata", today = lcLocalDate(at, timezone);
-  const openingConfirmed = Boolean(rows.account?.openingConfirmed || lifecycle && source.order.approvedAt && new Date(source.order.approvedAt) >= new Date(lifecycle.activatedAt));
+  let openingConfirmed = Boolean(rows.account?.openingConfirmed || lifecycle && source.order.approvedAt && new Date(source.order.approvedAt) >= new Date(lifecycle.activatedAt));
+  if (source.paymentPolicy === "request_approval" && rows.account) openingConfirmed = Boolean(rows.account.openingConfirmed);
+  if (!lifecycle && !rows.account && source.available && source.nativeIssueProvenance && !(source.order.receipts?.length) && !rows.payments.length && !rows.dates.length && !rows.corrections.length && !rows.retentions.length) {
+    // Only an intact native issue with no pre-ledger request/history can start at zero.
+    const earlierHistory = await ProcurementPaymentAuthorizationModel.exists({ projectId, orderId }).session(session) ||
+      await VendorPaymentRequestModel.exists({ projectId, orderId }).session(session) ||
+      await PmcPaymentRequestModel.exists({ projectId, orderId }).session(session) ||
+      await ProcurementPaymentReconciliationModel.exists({ projectId, orderId }).session(session);
+    openingConfirmed = !earlierHistory;
+  }
   const currentAuth = authorizationCurrent(source, rows);
   const blockers = [...source.blockers];
-  if (!lifecycle) blockers.push(paymentBlocker("PAYMENT_LIFECYCLE_SETUP", "Set up this project's procurement lifecycle before recording payments.", orderId));
+  const requestEligibility = await milestoneRequestEligibility(projectId, orderId, session);
+  if (!requestEligibility.eligible && requestEligibility.blockers[0]?.code !== "PMC_FLOW_UNCHANGED") blockers.push(...requestEligibility.blockers.map(row => paymentBlocker(row.code, row.message, orderId)));
+  if (!lifecycle && source.paymentPolicy !== "request_approval") blockers.push(paymentBlocker("PAYMENT_LIFECYCLE_SETUP", "Set up this project's procurement lifecycle before recording payments.", orderId));
   if (!openingConfirmed) blockers.push(paymentBlocker("PAYMENT_OPENING_UNKNOWN", "Finance must confirm historical opening payments, including an explicit zero if none were made.", orderId));
   if (!currentAuth && source.milestones.some(row => row.amountPaise > 0)) blockers.push(paymentBlocker("PAYMENT_AUTHORIZATION_REQUIRED", rows.authorization ? "The payment authorization source changed. Finance must reconcile it." : "Finance payment authorization is required.", orderId));
   const unresolved = rows.corrections.filter(row => row.kind === "request" && !rows.corrections.some(decision => decision.requestId === row._id));
@@ -70,13 +85,14 @@ export async function projectPaymentOrder(source: PaymentSource, rows: PaymentRo
     const confirmed = rows.dates.find(row => row.milestoneId === milestone.id && row.kind === "confirmed");
     const proposed = rows.dates.find(row => row.milestoneId === milestone.id && row.kind === "proposed" && (!confirmed || row.accountVersion > confirmed.accountVersion));
     const allocation = currentAuth ? rows.authorization!.allocations.find((row: LifecycleRow) => row.milestoneId === milestone.id) as LifecycleRow | undefined : undefined;
-    const authorizationMatchesCertification = Boolean(allocation && (allocation.netPaise === 0 || milestone.certified && allocation.certificationId === milestone.certificationId && allocation.certificationToken === milestone.token));
+    const authorizationMatchesCertification = Boolean(allocation && (source.paymentPolicy === "request_approval" || allocation.netPaise === 0 || milestone.certified && allocation.certificationId === milestone.certificationId && allocation.certificationToken === milestone.token));
     const paidPaise = openingConfirmed ? effectivePaid(rows, milestone.id) : null;
     const net = allocation?.netPaise ?? null;
     const remainingPaise = net !== null && paidPaise !== null ? net - paidPaise : null;
+    const scheduledRemainingPaise = paidPaise === null || !source.available || rows.authorization && !currentAuth ? null : (net ?? milestone.amountPaise) - paidPaise;
     const rowBlockers: PaymentMilestone["blockers"] = [];
     if (milestone.amountPaise > 0 && !confirmed) rowBlockers.push(paymentBlocker("PAYMENT_DATE_REQUIRED", `${milestone.name}: confirm a due date.`, `${orderId}:${milestone.id}`));
-    if (milestone.amountPaise > 0 && !milestone.certified) rowBlockers.push(paymentBlocker("PAYMENT_CERTIFICATION_REQUIRED", milestone.issue ?? `${milestone.name}: required milestone certification is incomplete.`, `${orderId}:${milestone.id}`));
+    if (source.certificationRequired && milestone.amountPaise > 0 && !milestone.certified) rowBlockers.push(paymentBlocker("PAYMENT_CERTIFICATION_REQUIRED", milestone.issue ?? `${milestone.name}: required milestone certification is incomplete.`, `${orderId}:${milestone.id}`));
     if (allocation && allocation.netPaise > 0 && !authorizationMatchesCertification) rowBlockers.push(paymentBlocker("PAYMENT_CERTIFICATION_CHANGED", `${milestone.name}: certification changed after authorization.`, `${orderId}:${milestone.id}`));
     if (remainingPaise !== null && remainingPaise < 0) rowBlockers.push(paymentBlocker("PAYMENT_OVERPAID", `${milestone.name}: recorded payments exceed the current authorized payable.`, `${orderId}:${milestone.id}`));
     const approval = rows.retentions.find(row => row.kind === "approved" && row.milestoneId === milestone.id && row.authorizationId === rows.authorization?._id);
@@ -85,16 +101,16 @@ export async function projectPaymentOrder(source: PaymentSource, rows: PaymentRo
     const coveredByRetention = retention?.acknowledgedAt && remainingPaise !== null && remainingPaise >= 0 && remainingPaise <= retention.remainingPaise;
     const dueDate = coveredByRetention ? retention.dueDate : confirmed?.dueDate ?? null;
     if (retention && retention.remainingPaise < 0) rowBlockers.push(paymentBlocker("PAYMENT_RETENTION_OVERDRAWN", `${milestone.name}: recorded payments exceed the retained grant.`, `${orderId}:${milestone.id}`));
-    const readiness: PaymentMilestone["readiness"] = milestone.amountPaise === 0 ? "no_payment_required" : !openingConfirmed || !confirmed || !source.available ? "setup_required" : !milestone.certified ? "awaiting_certification" : !allocation || !authorizationMatchesCertification || remainingPaise !== null && remainingPaise < 0 ? "awaiting_finance" : "ready";
+    const readiness: PaymentMilestone["readiness"] = milestone.amountPaise === 0 ? "no_payment_required" : !openingConfirmed || !confirmed || !source.available ? "setup_required" : source.certificationRequired && !milestone.certified ? "awaiting_certification" : !allocation || !authorizationMatchesCertification || remainingPaise !== null && remainingPaise < 0 ? "awaiting_finance" : "ready";
     blockers.push(...rowBlockers);
-    return { id: milestone.id, name: milestone.name, contractGrossPaise: milestone.amountPaise, originalDueDate: confirmed?.originalDueDate ?? null, dueDate, proposedDueDate: proposed?.dueDate ?? null, authorizedGrossPaise: allocation?.grossPaise ?? null, withholdingPaise: allocation?.withholdingPaise ?? null, authorizedNetPaise: net, paidPaise, remainingPaise, readiness, timing: paymentTiming(dueDate, today, remainingPaise, milestone.amountPaise), certificationId: milestone.certificationId, certificationStatus: milestone.certificationStatus, certificationToken: milestone.token, retention, blockers: rowBlockers };
+    return { id: milestone.id, name: milestone.name, basisPoints: milestone.basisPoints, contractGrossPaise: milestone.amountPaise, originalDueDate: confirmed?.originalDueDate ?? null, dueDate, proposedDueDate: proposed?.dueDate ?? null, authorizedGrossPaise: allocation?.grossPaise ?? null, withholdingPaise: allocation?.withholdingPaise ?? null, authorizedNetPaise: net, paidPaise, remainingPaise, scheduledRemainingPaise, readiness, timing: paymentTiming(dueDate, today, remainingPaise, milestone.amountPaise), certificationId: milestone.certificationId, certificationStatus: milestone.certificationStatus, certificationToken: milestone.token, retention, blockers: rowBlockers };
   });
   const allocated = currentAuth ? rows.authorization!.allocations as LifecycleRow[] : null;
   const paidPaise = openingConfirmed ? lcSum([...new Set([...source.milestones.map(row => row.id), ...(rows.account?.openingBalances ?? []).map((row: LifecycleRow) => row.milestoneId), ...rows.payments.flatMap(row => row.allocations.map((part: LifecycleRow) => part.milestoneId))])].map(id => effectivePaid(rows, id))) : null;
   const net = allocated ? lcSum(allocated.map(row => row.netPaise)) : null;
   const knownMilestones = new Set(source.milestones.map(row => row.id));
   if (rows.payments.some(row => row.allocations.some((part: LifecycleRow) => !knownMilestones.has(part.milestoneId)))) blockers.push(paymentBlocker("PAYMENT_HISTORICAL_ALLOCATION", "A recorded payment refers to a superseded milestone. Finance reconciliation is required.", orderId));
-  return { id: orderId, projectId, vendorId: source.order.vendorId, vendorName: source.order.vendorName, orderNumber: source.order.orderNumber, orderRevisionId: source.order.approvedRevisionId ?? null, version: rows.account?.version ?? 0, sourceDigest: source.digest, sourceAvailable: source.available, openingConfirmed, openingReconciliation: rows.account?.openingReconciliationId ? { id: String(rows.account.openingReconciliationId), balances: (rows.account.openingBalances ?? []).map((row: LifecycleRow) => ({ milestoneId: row.milestoneId, amountPaise: row.amountPaise })) } : null, timezone, contractGrossPaise: source.routing.available ? source.routing.financeTotalPaise : Number(source.order.approvedTotalPaise ?? 0), authorizedGrossPaise: allocated ? lcSum(allocated.map(row => row.grossPaise)) : null, withholdingPaise: allocated ? lcSum(allocated.map(row => row.withholdingPaise)) : null, authorizedNetPaise: net, paidPaise, remainingPaise: net !== null && paidPaise !== null ? net - paidPaise : null, authorizationId: rows.authorization?._id ?? null, authorizationBasis: rows.authorization?.basis ?? null, assessment: source.assessment ? { revisionId: String(source.assessment._id), invoiceTotalPaise: source.assessment.invoiceTotalPaise, tdsPaise: source.assessment.tdsPaise, netPayablePaise: source.assessment.netPayablePaise } : null, milestones, blockers, corrections: rows.corrections.filter(row => row.kind === "request").map(row => {
+  return { paymentPolicy: source.paymentPolicy, certificationRequired: source.certificationRequired, procurementMilestoneRequestRequired: requestEligibility.eligible, id: orderId, projectId, vendorId: source.order.vendorId, vendorName: source.order.vendorName, orderNumber: source.order.orderNumber, orderRevisionId: source.order.approvedRevisionId ?? null, version: rows.account?.version ?? 0, sourceDigest: source.digest, sourceAvailable: source.available, openingConfirmed, openingReconciliation: rows.account?.openingReconciliationId ? { id: String(rows.account.openingReconciliationId), balances: (rows.account.openingBalances ?? []).map((row: LifecycleRow) => ({ milestoneId: row.milestoneId, amountPaise: row.amountPaise })) } : null, timezone, contractGrossPaise: source.routing.available ? source.routing.financeTotalPaise : Number(source.order.approvedTotalPaise ?? 0), authorizedGrossPaise: allocated ? lcSum(allocated.map(row => row.grossPaise)) : null, withholdingPaise: allocated ? lcSum(allocated.map(row => row.withholdingPaise)) : null, authorizedNetPaise: net, paidPaise, remainingPaise: net !== null && paidPaise !== null ? net - paidPaise : null, authorizationId: rows.authorization?._id ?? null, authorizationBasis: rows.authorization?.basis ?? null, assessment: source.assessment ? { revisionId: String(source.assessment._id), invoiceTotalPaise: source.assessment.invoiceTotalPaise, tdsPaise: source.assessment.tdsPaise, netPayablePaise: source.assessment.netPayablePaise } : null, milestones, blockers, corrections: rows.corrections.filter(row => row.kind === "request").map(row => {
     const decision = rows.corrections.find(item => item.requestId === row._id);
     return { id: String(row._id), transactionId: row.transactionId, reason: row.reason, requestedAt: new Date(row.occurredAt).toISOString(), requestedById: row.actorId, status: decision ? decision.kind as "resolved" | "rejected" : "pending" as const, resolution: decision ? { reason: decision.reason, actorId: decision.actorId, at: new Date(decision.occurredAt).toISOString() } : null };
   }), allowedActions: [] };

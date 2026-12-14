@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { projectManagerProjectIds, resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import type { ClientSession } from "mongoose";
 import { ApiError } from "../middleware/errors.js";
@@ -23,7 +24,7 @@ export async function requireExecutionActor(actor: PublicUser, session?: ClientS
     const bindings = await UserModel.find({ vendorId: actor.vendorId }).select({ _id: 1 }).limit(2).session(session ?? null).lean();
     if (bindings.length !== 1 || String(bindings[0]?._id) !== actor.id) executionNotFound();
     const vendor = await AiEstimatorKnowledgeVendorModel.findById(actor.vendorId).session(session ?? null).lean();
-    if (!vendor || (await vendorActivation(vendor, session)).effectiveStatus !== "active") executionNotFound();
+    if (!vendor || !hasVendorIssuedWorkAccess(await vendorActivation(vendor, session))) executionNotFound();
   }
 }
 

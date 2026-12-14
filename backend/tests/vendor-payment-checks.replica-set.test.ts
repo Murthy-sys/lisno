@@ -1,3 +1,5 @@
+import { ProcurementMilestonePaymentRequestSubmissionModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel } from "../src/models/ProcurementMilestonePaymentRequest.js";
+import { EstimateModel } from "../src/models/Estimate.js";
 import { readOrderPayments } from "../src/services/procurement-payments/projection.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from "vitest";
@@ -35,7 +37,7 @@ import { DesignPlanSignoffModel } from "../src/models/DesignPlanSignoff.js";
 let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 let key = 0;
 const service = createProcurementPaymentsService({ audit: createAuditService(createMemoryRepository()), now: () => lifecycleAt });
-const paymentModels = [ProcurementLifecycleCommandModel, ProcurementLifecycleEvidenceModel, ProcurementPaymentAccountModel, ProcurementPaymentAuthorizationModel, ProcurementPaymentObligationModel, ProcurementPaymentTransactionModel, ProcurementPaymentCorrectionModel, ProcurementPaymentReconciliationModel, ProcurementPaymentRetentionModel, AuditEventModel];
+const paymentModels = [ProcurementMilestonePaymentRequestSubmissionModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementLifecycleCommandModel, ProcurementLifecycleEvidenceModel, ProcurementPaymentAccountModel, ProcurementPaymentAuthorizationModel, ProcurementPaymentObligationModel, ProcurementPaymentTransactionModel, ProcurementPaymentCorrectionModel, ProcurementPaymentReconciliationModel, ProcurementPaymentRetentionModel, AuditEventModel];
 beforeAll(async () => { replica = await startMongoReplicaSet("vendor-payment-checks"); for (const model of paymentModels) await model.syncIndexes(); await VendorPaymentAcknowledgementModel.init(); }, 120000);
 beforeEach(async () => { await replica.clear(); key = 0; });
 afterAll(async () => { await replica?.stop(); });
@@ -44,6 +46,9 @@ async function fixture(suffix = "a", total = 60000, legacy = false) {
   const f = await seedLifecycleFixture(suffix);
   // This suite exercises the internal Finance route, with complete immutable issued lineage.
   await EstimateClientReviewRoundModel.collection.updateOne({ _id: `${f.projectId}-review` }, { $set: { "estimateSnapshot.lineItems.$[].pricingMode": "sub_vendor" } });
+  await EstimateModel.collection.updateOne({ _id: `${f.projectId}-estimate` }, { $set: { "lineItems.$[].pricingMode": "sub_vendor" } });
+  const admin = lifecycleActor(`${f.projectId}-milestone-admin`, "super_admin");
+  await UserModel.collection.insertOne({ _id: admin.id, ...admin, active: true } as any);
   const issued = await ProjectPurchaseOrderRevisionModel.collection.findOne({ _id: f.revisionId });
   await ProjectPurchaseOrderRevisionModel.collection.updateOne({ _id: f.revisionId }, { $set: { lines: issued!.lines.map((line: any, index: number) => ({ ...line, estimateId: `${f.projectId}-estimate`, estimateVersion: 1, estimateReviewRoundId: `${f.projectId}-review`, netPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)), gstPaise: 0, totalPaise: (index === 2 ? total - Math.floor(total / 6) - Math.floor(total / 3) : Math.floor(total * (index + 1) / 6)) })) } });
   const awardId = `${f.orderId}-award`, proposalId = `${awardId}-proposal`, assessmentId = `${f.orderId}-assessment`, assessmentRevisionId = `${assessmentId}-revision`;
@@ -59,13 +64,37 @@ async function fixture(suffix = "a", total = 60000, legacy = false) {
     const source = await lcTransaction(session => readPaymentCertificationSource(f.projectId, f.orderId, milestone.id, session));
     await ProjectPaymentCertificationModel.collection.insertOne({ _id: `${f.orderId}-cert-${milestone.id}`, projectId: f.projectId, orderId: f.orderId, orderRevisionId: f.revisionId, proposalRevisionId: proposalId, milestoneId: milestone.id, amountPaise: milestone.amountPaise, sourceToken: source.token, status: "certified" } as any);
   }
-  return { ...f, total, assessmentRevisionId, assessmentId, proposalId, milestones };
+  return { ...f, admin, total, assessmentRevisionId, assessmentId, proposalId, milestones };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function order(f: Fixture, actor = f.finance) { return (await service.list(actor, f.projectId)).items[0]!; }
 async function command(f: Fixture, input: Record<string, unknown>, actor = f.finance) {
   const current = await order(f, actor);
-  return service.command(actor, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: `payment-command-${++key}`, ...input });
+  const result = await service.command(actor, f.projectId, { orderId: f.orderId, expectedVersion: current.version, sourceDigest: current.sourceDigest, idempotencyKey: `payment-command-${++key}`, ...input });
+  if (input.action === "authorize") await seedApprovedRequests(f, result);
+  return result;
+}
+/** Approved snapshots isolate the ledger regressions; the request suite tests submission and decisions. */
+async function seedApprovedRequests(f: Fixture, current: Awaited<ReturnType<typeof order>>) {
+  for (const milestone of current.milestones.filter(row => (row.authorizedNetPaise ?? 0) > 0)) {
+    const requestId = `${f.orderId}-approved-${milestone.id}`;
+    const revisionId = `${requestId}-revision-${++key}`;
+    const previous = await ProcurementMilestonePaymentRequestModel.findById(requestId).lean();
+    await ProcurementMilestonePaymentRequestRevisionModel.create({ _id: revisionId, requestId, projectId: f.projectId, orderId: f.orderId,
+      orderRevisionId: f.revisionId, vendorId: f.vendorId, sourceDigest: current.sourceDigest, milestoneId: milestone.id,
+      milestoneName: milestone.name, orderNumber: current.orderNumber, vendorName: current.vendorName, basisPoints: milestone.basisPoints,
+      grossPaise: milestone.contractGrossPaise, amountPaise: milestone.authorizedNetPaise, dueDate: milestone.dueDate!,
+      reason: "Approved fixture milestone cash ceiling", createdById: f.buyer.id, createdAt: lifecycleAt });
+    await ProcurementMilestonePaymentRequestSubmissionModel.create({ _id: `${revisionId}-submission`, requestId, revisionId, projectId: f.projectId,
+      authorizationId: current.authorizationId, authorizedNetPaise: milestone.authorizedNetPaise,
+      paymentVersion: current.version, actorId: f.buyer.id, at: lifecycleAt });
+    await ProcurementMilestonePaymentRequestDecisionModel.create({ _id: `${revisionId}-decision`, requestId, revisionId, projectId: f.projectId,
+      decision: "approve", reason: "Reviewed fixture milestone payment", actorId: f.admin.id, at: lifecycleAt });
+    if (previous) await ProcurementMilestonePaymentRequestModel.updateOne({ _id: requestId }, { $set: { currentRevisionId: revisionId, approvalStatus: "approved" }, $inc: { version: 1 } });
+    else await ProcurementMilestonePaymentRequestModel.create({ _id: requestId, projectId: f.projectId, orderId: f.orderId, orderRevisionId: f.revisionId,
+      vendorId: f.vendorId, milestoneId: milestone.id, currentRevisionId: revisionId, approvalStatus: "approved", active: true, version: 1,
+      createdById: f.buyer.id, createdAt: lifecycleAt });
+  }
 }
 async function ready(f: Fixture) {
   await command(f, { action: "confirm_dates", dates: ["advance", "final"].map(milestoneId => ({ milestoneId, dueDate: "2026-11-26" })), reason: "Confirmed vendor terms" });
@@ -74,7 +103,8 @@ async function ready(f: Fixture) {
 async function recordInput(f: Fixture, id: string, amountPaise: number, milestoneId = "advance", extra: Record<string, unknown> = {}) {
   const evidenceId = `${id}-evidence`;
   await ProcurementLifecycleEvidenceModel.collection.insertOne({ _id: evidenceId, projectId: f.projectId, entityId: id, purpose: "payment", uploaderId: f.buyer.id, referenceEpoch: 0 } as any);
-  return { action: "record", transactionId: id, amountPaise, allocations: [{ milestoneId, amountPaise }], paidAt: lifecycleAt.toISOString(), method: "bank_transfer", reference: `Bank ${id}`, evidenceIds: [evidenceId], ...extra };
+  const request = await ProcurementMilestonePaymentRequestModel.findById(`${f.orderId}-approved-${milestoneId}`).lean();
+  return { ...(request ? { procurementMilestoneRequestId: String(request._id), procurementMilestoneRequestRevisionId: request.currentRevisionId } : {}), action: "record", transactionId: id, amountPaise, allocations: [{ milestoneId, amountPaise }], paidAt: lifecycleAt.toISOString(), method: "bank_transfer", reference: `Bank ${id}`, evidenceIds: [evidenceId], ...extra };
 }
 
 import { createVendorPaymentChecksService } from "../src/services/vendor-payment-checks.service.js";
@@ -82,7 +112,7 @@ import { VendorPaymentAcknowledgementModel } from "../src/models/VendorPaymentAc
 import { AiEstimatorKnowledgeVendorModel } from "../src/models/AiEstimatorKnowledgeVendor.js";
 import { createHash } from "node:crypto";
 import type { FileStorage } from "../src/storage/storage.js";
-vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ effectiveStatus: "active" })) }));
+vi.mock("../src/services/vendor-readiness.service.js", () => ({ vendorActivation: vi.fn(async () => ({ lifecycleStatus: "active", effectiveStatus: "active", gates: { vendorSelfKpiComplete: true, procurementKpiComplete: true } })) }));
 const bytes = Buffer.from("payment receipt");
 const storage = { read: async () => bytes } as FileStorage;
 const checks = createVendorPaymentChecksService({ storage, audit: createAuditService(createMemoryRepository()), now: () => lifecycleAt });

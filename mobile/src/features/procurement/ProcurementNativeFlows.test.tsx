@@ -289,3 +289,74 @@ it("keeps PMC rows free of Non-PMC bidding-reference placeholders", async () => 
  expect(view.queryByText("Bidding reference unavailable")).toBeNull();
  expect(view.queryByText("Saved bidding reference")).toBeNull();
 });
+
+const reviewerIds = ["advance", "mobilisation", "progress_50", "progress_85", "final"];
+const reviewerEnquiry = { id: "enquiry-a", projectId: "project-a", mainBasketId: "basket-a", version: 4, status: "sent" } as BasketEnquiry;
+const reviewerAward = (slots: string[] | undefined) => ({ id: "award-a", projectId: "project-a", mainBasketId: "basket-a", enquiryId: "enquiry-a", version: 1, status: "draft", bidId: "bid-a", approvals: [], lines: [], proposal: { revision: 1, advanceBasisPoints: 2000, totals: { netPaise: 5000000, gstPaise: 1, totalPaise: 5000001 }, approvedEstimatePaise: 6000000, committedNetPaise: 0, vendorName: "Vendor A", milestones: reviewerIds.map(id => ({ id, name: id, basisPoints: 2000, amountPaise: 1000000, ...(slots === undefined ? {} : { reviewerSlots: slots }) })), requiredSlots: ["program_manager", "designer", "procurement", "finance_head"] } });
+const mountReviewers = (total: number, awardId: string | null = null) => mount(<Context>{c => <ProcurementAwardPanel context={c} basket={basket as unknown as ProcurementBasketDetail} enquiry={reviewerEnquiry} bid={{ bidId: "bid-a", vendorName: "Vendor A", quoteGrossPaise: total, lines: [] } as unknown as BasketBidComparisonRow} awardId={awardId} refresh={refresh} />}</Context>);
+it.each([4999999, 5000000, 5000001])("defaults mobile reviewers from gross paise %i and allows replacing the last reviewer", async total => {
+ post.mockResolvedValue({ totals: { totalPaise: total }, milestones: [], designerOptions: [], approverBlockers: [], requiredSlots: ["program_manager"] });
+ const view = await mountReviewers(total);
+ for (const id of reviewerIds) {
+  expect(view.getByRole("checkbox", { name: new RegExp(`${id.replaceAll("_", " ")} · procurement$`) })).toBeChecked();
+  expect(view.getByRole("checkbox", { name: new RegExp(`${id.replaceAll("_", " ")} · finance head$`) }).props.accessibilityState.checked).toBe(total > 5000000);
+ }
+ await fireEvent.press(view.getByRole("checkbox", { name: /advance · procurement$/ }));
+ if (total > 5000000) await fireEvent.press(view.getByRole("checkbox", { name: /advance · finance head$/ }));
+ expect(view.getByText("Select at least one reviewer for Advance before submitting.")).toBeTruthy();
+ await fireEvent.press(view.getByRole("checkbox", { name: /advance · Project Manager$/ }));
+ expect(view.queryByText("Select at least one reviewer for Advance before submitting.")).toBeNull();
+ await fireEvent.press(view.getByRole("button", { name: "Preview award and payment schedule" }));
+ await waitFor(() => expect(post).toHaveBeenCalledWith(expect.stringContaining("award-preview"), expect.objectContaining({ milestoneReviewers: expect.arrayContaining([{ id: "advance", reviewerSlots: ["program_manager"] }]) }), expect.any(Object)));
+});
+it("hydrates saved Finance-only selections and submits without Designer", async () => {
+ const saved = reviewerAward(["finance_head"]); get.mockResolvedValue(saved); post.mockResolvedValue(saved);
+ const view = await mountReviewers(5000001, "award-a");
+ const submit = await view.findByRole("button", { name: "Submit award for approval" });
+ expect(submit).toBeEnabled();
+ expect(view.getByRole("checkbox", { name: /advance · procurement$/ })).not.toBeChecked();
+ expect(view.getByRole("checkbox", { name: /advance · finance head$/ })).toBeChecked();
+ await fireEvent.press(submit);
+ await waitFor(() => expect(post).toHaveBeenCalledWith(expect.stringContaining("award-a/submit"), expect.objectContaining({ expectedVersion: 1 })));
+});
+it("preserves saved empty zero-value rows and blocks submission with the row name", async () => {
+ const saved = reviewerAward(["procurement"]); saved.proposal.milestones[4] = { ...saved.proposal.milestones[4]!, amountPaise: 0, reviewerSlots: [] }; get.mockResolvedValue(saved);
+ const view = await mountReviewers(5000001, "award-a");
+ expect(await view.findByText("Select at least one reviewer for Final before submitting.")).toBeTruthy();
+ expect(view.getByRole("button", { name: "Submit award for approval" })).toBeDisabled();
+ expect(view.getByRole("checkbox", { name: /final · procurement$/ })).not.toBeChecked();
+});
+it.each(["legacy", "client"])("preserves the %s submission exemption", async route => {
+ const saved = reviewerAward(route === "legacy" ? undefined : []);
+ if (route === "client") saved.proposal.requiredSlots = ["client"];
+ get.mockResolvedValue(saved);
+ const view = await mountReviewers(5000001, "award-a");
+ expect(await view.findByRole("button", { name: "Submit award for approval" })).toBeEnabled();
+ expect(view.queryByText("Select at least one reviewer for Final before submitting.")).toBeNull();
+});
+
+it("retains touched reviewers and marks the form stale when its bid changes", async () => {
+ let bid = { bidId: "bid-a", vendorName: "Vendor A", quoteGrossPaise: 5000000, lines: [] } as unknown as BasketBidComparisonRow;
+ const renderPanel = (c: ProcurementContext) => <ProcurementAwardPanel context={c} basket={basket as unknown as ProcurementBasketDetail} enquiry={reviewerEnquiry} bid={bid} awardId={null} refresh={refresh} />;
+ const view = await mount(<Context>{renderPanel}</Context>);
+ await fireEvent.press(view.getByRole("checkbox", { name: /advance · procurement$/ }));
+ await fireEvent.press(view.getByRole("checkbox", { name: /advance · Project Manager$/ }));
+ bid = { ...bid, bidId: "bid-b", quoteGrossPaise: 5000001 };
+ await view.rerender(<QueryClientProvider client={view.client}><Context>{renderPanel}</Context></QueryClientProvider>);
+ expect(view.getByText("The award source changed. Load the current proposal and preview it before saving.")).toBeTruthy();
+ expect(view.getByRole("checkbox", { name: /advance · Project Manager$/ })).toBeChecked();
+ expect(view.getByRole("checkbox", { name: /advance · procurement$/ })).not.toBeChecked();
+ expect(view.getByRole("button", { name: "Preview award and payment schedule" })).toBeDisabled();
+});
+
+it("previews selected roles and explains fresh approvals for an existing pending award", async () => {
+ const saved = reviewerAward(["procurement", "finance_head"]); saved.status = "pending_approvals";
+ get.mockResolvedValue(saved);
+ post.mockResolvedValue({ bidId: "bid-a", totals: saved.proposal.totals, milestones: saved.proposal.milestones, designerOptions: [], approverBlockers: [], requiredSlots: ["procurement", "finance_head"] });
+ const view = await mountReviewers(5000001, "award-a");
+ await fireEvent.press(await view.findByRole("button", { name: "Preview award and payment schedule" }));
+ expect(await view.findByText("Required award approvals: procurement, finance head.")).toBeTruthy();
+ expect(view.getByText(/selected roles must approve the new revision again/)).toBeTruthy();
+ expect(view.queryByText("Assigned Designer")).toBeNull();
+ expect(view.getByRole("button", { name: "Save award revision" })).toBeEnabled();
+});

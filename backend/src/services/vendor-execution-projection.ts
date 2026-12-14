@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { verifiedProjectCommitment } from "../domain/project-deadlines.js";
 import { projectExecutionDeadline, reportReviewDto, reportActions } from "./execution-report-reviews.js";
 import { VendorExecutionReportReviewModel } from "../models/VendorExecutionReportReview.js";
@@ -134,7 +135,7 @@ export async function executionWorkDto(assignment: ExecutionRow, state: Executio
   const status: ExecutionWork["status"] = !currentOrder ? "superseded" : accepted ? "client_approved" : assignment.status === "submitted_for_client" ? "awaiting_client" : state?.status ?? "assigned";
   const accessActive = await executionCached(cache, `vendor-access:${assignment.vendorId}`, async () => {
     const accounts = await UserModel.find({ vendorId: assignment.vendorId }).select({ role: 1, active: 1 }).limit(2).session(session).lean();
-    return Boolean(accounts.length === 1 && accounts[0]?.role === "vendor" && accounts[0].active && vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active");
+    return Boolean(accounts.length === 1 && accounts[0]?.role === "vendor" && accounts[0].active && vendor && hasVendorIssuedWorkAccess(await vendorActivation(vendor, session)));
   });
   const paymentReadiness = await executionCached(cache, `payment:${assignment.orderId}:${assignment.sourceLineItemKey}`, () => readPmcExecutionPaymentReadiness(assignment.projectId, assignment.orderId, session, assignment.sourceLineItemKey));
   let daily = await readDaily(assignment, state, policy, at, session);

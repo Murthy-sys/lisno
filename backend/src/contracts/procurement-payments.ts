@@ -5,8 +5,8 @@ export type ProcurementPaymentAction = "propose_dates" | "confirm_dates" | "auth
 export interface PaymentAllocation { milestoneId: string; amountPaise: number; }
 export interface PaymentAuthorizationAllocation { milestoneId: string; grossPaise: number; withholdingPaise: number; netPaise: number; }
 export interface PaymentMilestone {
-  id: string; name: string; contractGrossPaise: number; originalDueDate: string | null; dueDate: string | null; proposedDueDate: string | null;
-  authorizedGrossPaise: number | null; withholdingPaise: number | null; authorizedNetPaise: number | null; paidPaise: number | null; remainingPaise: number | null;
+  id: string; name: string; basisPoints: number | null; contractGrossPaise: number; originalDueDate: string | null; dueDate: string | null; proposedDueDate: string | null;
+  authorizedGrossPaise: number | null; withholdingPaise: number | null; authorizedNetPaise: number | null; paidPaise: number | null; remainingPaise: number | null; scheduledRemainingPaise: number | null;
   readiness: "setup_required" | "awaiting_certification" | "awaiting_finance" | "ready" | "no_payment_required";
   timing: "unscheduled" | "upcoming" | "due_today" | "overdue" | "paid" | "no_payment_required";
   certificationId: string | null; certificationStatus: string; certificationToken: string | null;
@@ -14,12 +14,14 @@ export interface PaymentMilestone {
   blockers: LifecycleBlocker[];
 }
 export interface PaymentOrder {
+  paymentPolicy?: "request_approval" | "certification"; certificationRequired?: boolean;
+  procurementMilestoneRequestRequired: boolean;
   designSignoff?: DesignSignoffView;
   id: string; projectId: string; vendorId: string; vendorName: string; orderNumber: string; orderRevisionId: string | null;
   version: number; sourceDigest: string; sourceAvailable: boolean; openingConfirmed: boolean; timezone: string;
   openingReconciliation: { id: string; balances: PaymentAllocation[] } | null;
   contractGrossPaise: number; authorizedGrossPaise: number | null; withholdingPaise: number | null; authorizedNetPaise: number | null;
-  paidPaise: number | null; remainingPaise: number | null; authorizationId: string | null; authorizationBasis: "invoice" | "advance" | null;
+  paidPaise: number | null; remainingPaise: number | null; authorizationId: string | null; authorizationBasis: "invoice" | "advance" | "schedule" | null;
   assessment: { revisionId: string; invoiceTotalPaise: number; tdsPaise: number; netPayablePaise: number } | null;
   milestones: PaymentMilestone[]; blockers: LifecycleBlocker[]; allowedActions: ProcurementPaymentAction[];
   corrections: Array<{ id: string; transactionId: string; reason: string; requestedAt: string; requestedById: string; status: "pending" | "resolved" | "rejected"; resolution: { reason: string; actorId: string; at: string } | null }>;
@@ -31,6 +33,8 @@ export interface PaymentTransactionHistory {
   method: string | null; reference: string | null; note: string | null; evidenceIds: string[]; relatedTransactionId: string | null;
   reversed: boolean;
   vendorPaymentRequestId?: string | null;
+  procurementMilestoneRequestId?: string | null;
+  procurementMilestoneRequestRevisionId?: string | null;
   supersedesReconciliationId?: string | null;
 }
 export interface PaymentHistoryPage extends LifecyclePage<PaymentTransactionHistory> { projectId: string; }

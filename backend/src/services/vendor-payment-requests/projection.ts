@@ -1,3 +1,5 @@
+import { milestoneRequestEligibility } from "../procurement-milestone-payment-requests/eligibility.js";
+import { isGrandfatheredVendorRequest, reservedMilestoneCash } from "../procurement-milestone-payment-requests/reservations.js";
 import { readIssuedAward } from "./issued-award.js";
 import type { ClientSession } from "mongoose";
 import type { PublicUser } from "../auth.service.js";
@@ -40,8 +42,11 @@ export async function financeRequestDto(actor: PublicUser, row: Row, session: Cl
   const opportunity = currentOrder.scopes.find(s => s.orderLineId === row.orderLineId)?.nextPayments.find(m => m.milestoneId === row.milestoneId);
   const approvalBlockers = opportunity?.blockers ?? [blocker("VENDOR_REQUEST_SCOPE_UNAVAILABLE", "The requested source scope is unavailable.")];
   for (const item of approvalBlockers) if (!blockers.some(b => b.code === item.code)) blockers.push(item);
+  const eligibility = await milestoneRequestEligibility(row.projectId, row.orderId, session);
+  const existingFlow = !eligibility.eligible && eligibility.blockers[0]?.code === "PMC_FLOW_UNCHANGED";
+  if (!existingFlow && !(eligibility.eligible && await isGrandfatheredVendorRequest(row, session))) blockers.push(blocker("PROCUREMENT_MILESTONE_REQUEST_REQUIRED", "Procurement raises new non-PMC milestone requests for Super Admin approval."));
   const canReject = actor.role === "finance_head" && !closed && decision === "pending";
-  const canApprove = canReject && !blockers.length && opportunity?.availableToRequestPaise != null;
+  const canApprove = existingFlow && canReject && !blockers.length && opportunity?.availableToRequestPaise != null;
   // A request does not lock in an old authorization. Retention and source-specific
   // net attribution are re-evaluated before every linked settlement.
   const settlementBlockers = blockers.filter(b => !["VENDOR_REQUEST_PROJECT_CLOSED", "VENDOR_PAYMENT_RECONCILIATION_REQUIRED"].includes(b.code));
@@ -50,6 +55,7 @@ export async function financeRequestDto(actor: PublicUser, row: Row, session: Cl
   const reservations = await VendorPaymentRequestModel.find({ projectId: row.projectId, orderId: row.orderId, milestoneId: row.milestoneId, approvalStatus: { $ne: "rejected" }, _id: { $ne: row._id } }).session(session).lean() as Row[];
   let otherReserved = 0;
   for (const reservation of reservations) otherReserved += Math.max(0, reservation.amountPaise - await requestPaid(reservation, session));
+  if (eligibility.eligible) otherReserved = await reservedMilestoneCash(row.projectId, row.orderId, row.milestoneId, await paymentRows(row.projectId, row.orderId, session), session, undefined, row._id);
   const availableToRecordPaise = actor.role === "finance_head" && decision === "approved" && !settlementBlockers.length && milestone?.readiness === "ready"
     ? Math.max(0, Math.min(requestRemaining, (milestone.remainingPaise ?? 0) - otherReserved, closed ? retained : requestRemaining)) : 0;
   return { id: String(row._id), version: row.version, projectId: row.projectId, projectName: String(project?.name ?? "Project"),
@@ -74,6 +80,7 @@ export async function pmcVendorRequestDto(actor: PublicUser, row: Row, session: 
 }
 
 export async function projectVendorPaymentOrder(actor: PublicUser, projectId: string, orderId: string, session: ClientSession): Promise<VendorPaymentOrder> {
+  const requestEligibility = await milestoneRequestEligibility(projectId, orderId, session);
   const source = await resolvePmcOrderRouting(projectId, orderId, session);
   const project = await ProjectModel.findById(projectId).session(session).lean() as Row | null;
   const scope = { projectId, orderId };
@@ -141,7 +148,7 @@ export async function projectVendorPaymentOrder(actor: PublicUser, projectId: st
       if (available !== null && available < 0) nextBlockers.push(blocker("VENDOR_PAYMENT_RECONCILIATION_REQUIRED", "Existing payments or requests exceed the current payable. Review the history."));
       return { milestoneId: m.id, milestoneName: m.name, issuedBudgetPaise: issuedBudget, authorizedNetPaise: authorized,
         availableToRequestPaise: available === null ? null : Math.max(0, available), dueDate: due,
-        canRequest: source.available && !nextBlockers.length && (available ?? 0) > 0, blockers: nextBlockers };
+        canRequest: !requestEligibility.eligible && requestEligibility.blockers[0]?.code === "PMC_FLOW_UNCHANGED" && source.available && !nextBlockers.length && (available ?? 0) > 0, blockers: actor.role === "vendor" && requestEligibility.eligible ? [...nextBlockers, blocker("PROCUREMENT_MILESTONE_REQUEST_REQUIRED", "Procurement raises new non-PMC milestone payment requests.")] : nextBlockers };
     }).filter(m => m.issuedBudgetPaise > 0);
     scopes.push({ orderLineId: line.orderLineId, sourceLineItemKey: line.sourceLineItemKey, mainLineId: approved?.mainLineId ?? null,
       mainLineName: approved?.mainLineName ?? line.itemName, route: line.route, approvedTotalPaise: line.totalPaise, paidPaise: paid,

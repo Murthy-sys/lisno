@@ -1,3 +1,4 @@
+import { MILESTONE_REQUEST_SCHEMAS, MILESTONE_REQUEST_RESPONSES, MILESTONE_REQUEST_BODIES, MILESTONE_REQUEST_QUERIES } from "./openapi/procurement-milestone-payment-requests.js";
 import { VENDOR_PAYMENT_REQUEST_SCHEMAS, VENDOR_PAYMENT_REQUEST_BODIES, VENDOR_PAYMENT_REQUEST_RESPONSES } from "./openapi/vendor-payment-requests.js";
 import { SIGNOFF_PAYMENT_SCHEMAS } from "./openapi/signoff-payments.js";
 import { VENDOR_PAYMENT_CHECK_SCHEMAS, VENDOR_PAYMENT_CHECK_REQUESTS, VENDOR_PAYMENT_CHECK_RESPONSES, VENDOR_PAYMENT_CHECK_QUERIES } from "./openapi/vendor-payment-checks.js";
@@ -200,6 +201,7 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...PROJECT_COMPLETION_REQUESTS,
   ...PROCUREMENT_LIFECYCLE_REQUESTS,
   ...VENDOR_PAYMENT_REQUEST_BODIES,
+  ...MILESTONE_REQUEST_BODIES,
   ...VENDOR_PAYMENT_CHECK_REQUESTS,
   ...PMC_PAYMENT_REQUESTS,
   ...PMC_AWARD_REQUESTS,
@@ -359,6 +361,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   ...PROJECT_COMPLETION_RESPONSES,
   ...PROCUREMENT_LIFECYCLE_RESPONSES,
   ...VENDOR_PAYMENT_REQUEST_RESPONSES,
+  ...MILESTONE_REQUEST_RESPONSES,
   ...VENDOR_PAYMENT_CHECK_RESPONSES,
   ...PMC_PAYMENT_RESPONSES,
   ...PMC_AWARD_RESPONSES,
@@ -561,7 +564,7 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "GET /health": "Check API health",
   "GET /procurement/vendor-kpis/:vendorId": "Read vendor profile and KPI assessments",
   "PUT /procurement/vendor-kpis/:vendorId/procurement": "Save Procurement's official vendor assessment",
-  "POST /procurement/vendor-kpis/:vendorId/requests": "Email a one-time self-assessment request to the vendor",
+  "POST /procurement/vendor-kpis/:vendorId/requests": "Email the outstanding vendor KPI and induction forms together",
   "POST /vendor-kpi/inspect": "Inspect a vendor self-assessment link",
   "POST /vendor-kpi/submit": "Submit a vendor self-assessment",
   "GET /procurement/vendor-inductions/:vendorId": "Read vendor induction, activation gates, and review history",
@@ -812,6 +815,7 @@ function dashboardPaginationParameters(): readonly OpenApiParameter[] {
 const queryParametersByOperation: Readonly<
   Record<string, readonly OpenApiParameter[]>
 > = {
+  ...MILESTONE_REQUEST_QUERIES,
   ...ESTIMATE_REVISION_QUERIES,
   ...CUSTOM_COSTING_QUERIES,
   ...DESIGNER_ASSIGNMENT_QUERIES,
@@ -1637,6 +1641,7 @@ function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, O
       "503": { $ref: "#/components/responses/ServiceUnavailable" }
     };
   }
+  if (key === "GET /admin/projects/:projectId/milestone-payment-requests/:requestId/purchase-order.pdf" || key === "GET /finance/projects/:projectId/milestone-payment-requests/:requestId/purchase-order.pdf") return binaryResponses("application/pdf", "Private purchase-order PDF for the selected request revision.");
   if (pdfOperations.has(key)) {
     return { ...binaryResponses("application/pdf", "PDF attachment."),
       ...(key === "GET /estimates/:estimateId/revisions/:revisionId/pdf" ? { "503": { $ref: "#/components/responses/ServiceUnavailable" } } : {}) };
@@ -1824,7 +1829,9 @@ function protectedDescription(operation: HumanJwtOperation): string {
       : operation.superAdminBehavior === "global_read"
         ? " Super Admin receives the authorized global-read view."
         : "";
-  return `Requires the \`${operation.permission}\` permission.${superAdminNote}`;
+  const onboardingNote = operation.key === "POST /procurement/vendor-kpis/:vendorId/requests"
+    ? " Also requires the `procurement.vendor_induction.request` permission for combined onboarding delivery." : "";
+  return `Requires the \`${operation.permission}\` permission.${superAdminNote}${onboardingNote}`;
 }
 
 function tagFor(operation: HumanJwtOperation): string {
@@ -1966,6 +1973,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ...PROJECT_COMPLETION_SCHEMAS,
     ...PROCUREMENT_LIFECYCLE_SCHEMAS,
   ...VENDOR_PAYMENT_REQUEST_SCHEMAS,
+  ...MILESTONE_REQUEST_SCHEMAS,
   ...VENDOR_PAYMENT_CHECK_SCHEMAS,
   ...SIGNOFF_PAYMENT_SCHEMAS,
   ...PMC_PAYMENT_SCHEMAS,

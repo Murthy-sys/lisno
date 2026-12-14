@@ -1,3 +1,5 @@
+import { ProcurementRequestFinancialReviewModel } from "./ProcurementRequestFinancialReview.js";
+import { ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel } from "./ProcurementMilestonePaymentRequest.js";
 import { VendorExecutionReportReviewModel } from "./VendorExecutionReportReview.js";
 import { MaterialVendorPriceModel } from "./MaterialVendorPrice.js";
 import { ProjectClientInvitationModel, ProjectInitiationReceiptModel } from "./ProjectClientInvitation.js";
@@ -68,10 +70,12 @@ import { AiEstimatorKnowledgeTaxVersionModel } from "./AiEstimatorKnowledgeTaxVe
 import { AiEstimatorKnowledgeUomModel } from "./AiEstimatorKnowledgeUom.js";
 import { AiEstimatorKnowledgeVendorModel } from "./AiEstimatorKnowledgeVendor.js";
 import { VendorKpiAssessmentModel } from "./VendorKpiAssessment.js";
+import { VendorOnboardingRequestModel } from "./VendorOnboardingRequest.js";
 import { VendorKpiRequestModel } from "./VendorKpiRequest.js";
 import { VendorInductionDraftModel, VendorInductionQuestionnaireModel, VendorInductionRequestModel, VendorInductionSubmissionModel, VendorInductionReviewModel } from "./VendorInduction.js";
 
 export async function initializeApplicationIndexes(): Promise<void> {
+  for (const model of [ProcurementRequestFinancialReviewModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel]) await model.init();
   await ProcurementBasketSourceReconciliationModel.init();
   await ProjectProcurementItemModel.init();
   await ChatNotificationModel.init();
@@ -128,6 +132,7 @@ export async function initializeApplicationIndexes(): Promise<void> {
   await AiEstimatorKnowledgeVendorModel.init();
   await VendorKpiAssessmentModel.init();
   await VendorKpiRequestModel.init();
+  await VendorOnboardingRequestModel.init();
   await VendorInductionDraftModel.init();
   await VendorInductionQuestionnaireModel.init();
   await VendorInductionRequestModel.init();

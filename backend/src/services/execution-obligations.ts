@@ -1,3 +1,4 @@
+import { hasVendorIssuedWorkAccess } from "../domain/vendor-issued-work-access.js";
 import { readPmcExecutionPaymentReadiness } from "./pmc-client-payments/readiness.js";
 import type { ClientSession } from "mongoose";
 import type { ExecutionDailyStatus, ExecutionPolicy } from "../contracts/vendor-execution.js";
@@ -21,7 +22,7 @@ export async function reportingContext(assignment: ReportingRow, state: Reportin
   const order = await ProjectPurchaseOrderModel.findOne({ _id: assignment.orderId, projectId: assignment.projectId, vendorId: assignment.vendorId, approvedRevision: assignment.orderRevision, cancelledAt: null }).session(session ?? null).lean();
   const accounts = await UserModel.find({ vendorId: assignment.vendorId }).limit(2).session(session ?? null).lean() as ReportingRow[];
   const vendor = await AiEstimatorKnowledgeVendorModel.findById(assignment.vendorId).session(session ?? null).lean();
-  const account = accounts.length === 1 && accounts[0]!.role === "vendor" && accounts[0]!.active && vendor && (await vendorActivation(vendor, session)).effectiveStatus === "active" ? accounts[0]! : null;
+  const account = accounts.length === 1 && accounts[0]!.role === "vendor" && accounts[0]!.active && vendor && hasVendorIssuedWorkAccess(await vendorActivation(vendor, session)) ? accounts[0]! : null;
   const site = await SiteCompletionStateModel.findById(assignment.projectId).session(session ?? null).lean();
   const revision = order?.approvedRevisionId ? await ProjectPurchaseOrderRevisionModel.findOne({ _id: order.approvedRevisionId, orderId: assignment.orderId, projectId: assignment.projectId, vendorId: assignment.vendorId, revision: assignment.orderRevision }).session(session ?? null).lean() : null;
   const sourceLine = revision?.lines?.find((line: ReportingRow) => line.id === assignment.lineId && line.procurementItemId === assignment.procurementItemId && line.sourceLineItemKey === assignment.sourceLineItemKey);

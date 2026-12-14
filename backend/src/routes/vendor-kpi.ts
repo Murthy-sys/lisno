@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 
 import { authenticate } from "../middleware/auth.js";
-import { requireOperation } from "../middleware/authorization.js";
+import { requireOperation, requirePermission } from "../middleware/authorization.js";
 import { validateBody } from "../middleware/validate.js";
 import type { AuthService } from "../services/auth.service.js";
 import type { VendorKpiService } from "../services/vendor-kpi.service.js";
@@ -12,7 +12,12 @@ const score = z.object({ key: z.string().min(1).max(64), score: z.number().int()
 const scores = z.array(score).min(4).max(5);
 const comment = z.string().trim().max(2_000).nullable().optional();
 const save = z.object({ rubricVersion: z.number().int().positive(), expectedRevision: z.number().int().positive().nullable(), idempotencyKey, scores, comment }).strict();
-const requestInput = z.object({ idempotencyKey, expectedRequestVersion: z.number().int().positive().nullable() }).strict();
+const requestInput = z.object({
+  idempotencyKey,
+  expectedRequestVersion: z.number().int().positive().nullable(),
+  expectedInductionRequestVersion: z.number().int().positive().nullable().optional(),
+  expectedOnboardingRequestVersion: z.number().int().positive().nullable().optional()
+}).strict();
 const inspect = z.object({ token: z.string() }).strict();
 const submit = z.object({ token: z.string(), rubricVersion: z.number().int().positive(), idempotencyKey, scores, comment }).strict();
 const publicPolicy: RequestHandler = (request, response, next) => {
@@ -33,7 +38,7 @@ export function createVendorKpiRouter(auth: AuthService, service: VendorKpiServi
     try { response.set("Cache-Control", "private, no-store").json({ data: await service.save(request.authenticatedUser!, String(request.params.vendorId), request.body) }); }
     catch (error) { next(error); }
   });
-  router.post("/procurement/vendor-kpis/:vendorId/requests", authenticate(auth), requireOperation("POST /procurement/vendor-kpis/:vendorId/requests"), deliveryLimit, validateBody(requestInput), async (request, response, next) => {
+  router.post("/procurement/vendor-kpis/:vendorId/requests", authenticate(auth), requireOperation("POST /procurement/vendor-kpis/:vendorId/requests"), requirePermission("procurement.vendor_induction.request"), deliveryLimit, validateBody(requestInput), async (request, response, next) => {
     try { response.set("Cache-Control", "private, no-store").json({ data: await service.request(request.authenticatedUser!, String(request.params.vendorId), request.body) }); }
     catch (error) { next(error); }
   });

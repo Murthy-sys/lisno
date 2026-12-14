@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AiEstimatorKnowledgeVendorModel } from "../src/models/AiEstimatorKnowledgeVendor.js";
 import { VendorKpiAssessmentModel } from "../src/models/VendorKpiAssessment.js";
+import { VendorOnboardingRequestModel } from "../src/models/VendorOnboardingRequest.js";
+import { VendorInductionQuestionnaireModel, VendorInductionRequestModel } from "../src/models/VendorInduction.js";
+import type { VendorKpiMailMessage } from "../src/services/vendor-kpi-mailer.js";
 import { VendorKpiRequestModel } from "../src/models/VendorKpiRequest.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
@@ -15,7 +18,7 @@ import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 const buyer: PublicUser = { id: "buyer", name: "Synthetic buyer", email: "buyer@example.invalid", role: "procurement" };
 const superAdmin: PublicUser = { id: "super", name: "Synthetic admin", email: "super@example.invalid", role: "super_admin" };
 const outsider: PublicUser = { id: "outsider", name: "Synthetic outsider", email: "outsider@example.invalid", role: "admin" };
-const sent: { recipient: { name: string; email: string }; rawToken: string; expiresAt: string }[] = [];
+const sent: VendorKpiMailMessage[] = [];
 let instant = new Date("2026-09-28T00:00:00.000Z");
 const audit = createAuditService(createMemoryRepository());
 const service = createVendorKpiService({ audit, now: () => instant, mailer: { deliveryKind: "local_test", async sendRequest(message) { sent.push(message); } } });
@@ -27,7 +30,7 @@ let replica: Awaited<ReturnType<typeof startMongoReplicaSet>>;
 
 beforeAll(async () => {
   replica = await startMongoReplicaSet("vendor-kpi-tests");
-  await Promise.all([AiEstimatorKnowledgeVendorModel, VendorKpiAssessmentModel, VendorKpiRequestModel, AuditEventModel, AuthorizationCoordinationModel, UserModel].map(model => model.syncIndexes()));
+  await Promise.all([AiEstimatorKnowledgeVendorModel, VendorKpiAssessmentModel, VendorKpiRequestModel, VendorOnboardingRequestModel, VendorInductionQuestionnaireModel, VendorInductionRequestModel, AuditEventModel, AuthorizationCoordinationModel, UserModel].map(model => model.syncIndexes()));
 }, 120_000);
 beforeEach(async () => {
   await replica.clear(); sent.length = 0; instant = new Date("2026-09-28T00:00:00.000Z");
@@ -60,12 +63,12 @@ describe("vendor KPI persistence and one-time delivery", () => {
     expect(requested.request).toMatchObject({ status: "sent", version: 1 });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.recipient.email).toBe("vendor@example.invalid");
-    const publicView = await service.inspect(sent[0]!.rawToken);
+    const publicView = await service.inspect(sent[0]!.kpi!.rawToken);
     expect(publicView.vendor).toEqual({ name: "Synthetic vendor", vendorType: "execution", workProfile: "Interior installation",
       representativeName: "Synthetic Representative", representativePosition: "Owner" });
     const serialized = JSON.stringify(publicView);
     for (const sensitive of ["code", "mainBasket", "subBasket", "aadhar", "pan", "bankAccount", "phoneNumber", "email", "staff", "procurementAssessment"]) expect(serialized).not.toContain(sensitive);
-    const input = { token: sent[0]!.rawToken, rubricVersion: 1, idempotencyKey: "submit-001", scores: executionScores };
+    const input = { token: sent[0]!.kpi!.rawToken, rubricVersion: 1, idempotencyKey: "submit-001", scores: executionScores };
     const receipt = await service.submit(input);
     expect(receipt.averageScoreBps).toBe(9000);
     expect(await service.submit(input)).toEqual(receipt);
@@ -79,14 +82,14 @@ describe("vendor KPI persistence and one-time delivery", () => {
     await service.request(buyer, "vendor-a", { idempotencyKey: "request-legacy-001", expectedRequestVersion: null });
     await AiEstimatorKnowledgeVendorModel.collection.updateOne({ _id: "vendor-a" },
       { $unset: { "procurementProfile.nameOfRepresentative": "", "procurementProfile.position": "", "procurementProfile.workProfile": "" } });
-    expect((await service.inspect(sent[0]!.rawToken)).vendor).toEqual({ name: "Synthetic vendor", vendorType: "execution",
+    expect((await service.inspect(sent[0]!.kpi!.rawToken)).vendor).toEqual({ name: "Synthetic vendor", vendorType: "execution",
       workProfile: "", representativeName: "", representativePosition: "" });
-    const receipt = await service.submit({ token: sent[0]!.rawToken, rubricVersion: 1, idempotencyKey: "submit-legacy-001", scores: executionScores });
+    const receipt = await service.submit({ token: sent[0]!.kpi!.rawToken, rubricVersion: 1, idempotencyKey: "submit-legacy-001", scores: executionScores });
     expect(receipt.averageScoreBps).toBe(9000);
   });
   it("rejects expiry, changed email, and archive without exposing a summary", async () => {
     await service.request(buyer, "vendor-a", { idempotencyKey: "request-001", expectedRequestVersion: null });
-    const token = sent[0]!.rawToken;
+    const token = sent[0]!.kpi!.rawToken;
     await AiEstimatorKnowledgeVendorModel.updateOne({ _id: "vendor-a" }, { $set: { "procurementProfile.email": "changed@example.invalid" } });
     await expect(service.inspect(token)).rejects.toMatchObject({ code: "VENDOR_KPI_LINK_UNAVAILABLE" });
     await AiEstimatorKnowledgeVendorModel.updateOne({ _id: "vendor-a" }, { $set: { "procurementProfile.email": "vendor@example.invalid", status: "archived", archivedAt: instant, archivedById: buyer.id } });
@@ -96,15 +99,17 @@ describe("vendor KPI persistence and one-time delivery", () => {
     await service.request(buyer, "vendor-a", { idempotencyKey: "request-001", expectedRequestVersion: null });
     if (state === "archived") await AiEstimatorKnowledgeVendorModel.updateOne({ _id: "vendor-a" }, { $set: { status: "archived", archivedAt: instant, archivedById: buyer.id } });
     else await AiEstimatorKnowledgeVendorModel.deleteOne({ _id: "vendor-a" });
-    await expect(service.submit({ token: sent[0]!.rawToken, rubricVersion: 1, idempotencyKey: "submit-001", scores: executionScores }))
+    await expect(service.submit({ token: sent[0]!.kpi!.rawToken, rubricVersion: 1, idempotencyKey: "submit-001", scores: executionScores }))
       .rejects.toMatchObject({ status: 410, code: "VENDOR_KPI_LINK_UNAVAILABLE" });
-    await expect(service.inspect(sent[0]!.rawToken)).rejects.toMatchObject({ status: 410, code: "VENDOR_KPI_LINK_UNAVAILABLE" });
+    await expect(service.inspect(sent[0]!.kpi!.rawToken)).rejects.toMatchObject({ status: 410, code: "VENDOR_KPI_LINK_UNAVAILABLE" });
     expect(await VendorKpiAssessmentModel.countDocuments()).toBe(0);
   });
   it("marks an unconfirmed pending delivery failed on same-key replay and permits a controlled new request", async () => {
     await service.request(buyer, "vendor-a", { idempotencyKey: "request-001", expectedRequestVersion: null });
-    const oldToken = sent[0]!.rawToken;
+    const oldToken = sent[0]!.kpi!.rawToken;
     await VendorKpiRequestModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { status: "pending", sentAt: null, requestedAt: new Date(instant.getTime() - 3 * 60_000) } });
+    await VendorOnboardingRequestModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { status: "pending", sentAt: null, requestedAt: new Date(instant.getTime() - 3 * 60_000) } });
+    await VendorInductionRequestModel.collection.updateOne({ vendorId: "vendor-a" }, { $set: { status: "pending", sentAt: null, requestedAt: new Date(instant.getTime() - 3 * 60_000) } });
     const replay = await service.request(buyer, "vendor-a", { idempotencyKey: "request-001", expectedRequestVersion: null });
     expect(replay.request).toMatchObject({ status: "failed", version: 1 });
     expect(replay.requestEligibility).toBe("ready");

@@ -1,3 +1,5 @@
+import { milestoneRequestEligibility } from "./procurement-milestone-payment-requests/eligibility.js";
+import { activateMilestoneRequests } from "./procurement-milestone-payment-requests/reservations.js";
 import { vendorPaymentCoverage } from "../domain/vendor-payment-coverage.js";
 import { notifyVendorPaymentRequest } from "./vendor-payment-requests/notifications.js";
 import mongoose, { type ClientSession } from "mongoose";
@@ -72,6 +74,9 @@ export function createVendorPaymentRequestsService(deps: { audit: AuditService; 
           if (row.requestDigest !== digest || row.vendorId !== actor.vendorId) throw conflict("This request key was used for different details.");
           return replay ? financeRequestDto(actor, row, session) : pmcVendorRequestDto(actor, row, session);
         }
+        const eligibility = await milestoneRequestEligibility(projectId, input.orderId, session);
+        if (eligibility.eligible) throw conflict("Procurement raises new non-PMC milestone payment requests.");
+        if (eligibility.blockers[0]?.code !== "PMC_FLOW_UNCHANGED") throw conflict("The project payment classification is unavailable.");
         await assertDesignSignoffForProcurement(projectId, session);
         const source = await resolvePmcOrderRouting(projectId, input.orderId, session, { lock: true });
         if (!source.available || source.vendorId !== actor.vendorId || source.sourceDigest !== input.sourceDigest || source.orderRevisionId !== input.orderRevisionId) throw conflict("The issued scope changed. Refresh before requesting payment.");
@@ -110,6 +115,11 @@ export function createVendorPaymentRequestsService(deps: { audit: AuditService; 
           if (row.decision.actorId === actor.id && row.decision.idempotencyKey === input.idempotencyKey && row.decision.digest === digest) return financeRequestDto(actor, row, session);
           throw conflict("This request already has a Finance decision.");
         }
+        const eligibility = await milestoneRequestEligibility(projectId, row.orderId, session);
+        if (eligibility.eligible) {
+          await activateMilestoneRequests(projectId, session, now());
+          if (input.decision === "approve") throw conflict("Procurement must raise a new non-PMC milestone request for Super Admin approval.");
+        } else if (eligibility.blockers[0]?.code !== "PMC_FLOW_UNCHANGED" && input.decision === "approve") throw conflict("The project payment classification is unavailable.");
         await resolvePmcOrderRouting(projectId, row.orderId, session, { lock: true });
         const dto = await financeRequestDto(actor, row, session);
         if (!(input.decision === "approve" ? dto.canApprove : dto.canReject) || row.version !== input.expectedVersion) throw conflict(dto.blockers[0]?.message ?? "This request changed. Refresh before deciding.");

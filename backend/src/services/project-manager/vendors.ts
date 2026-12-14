@@ -1,3 +1,5 @@
+import { milestoneRequestEligibility } from "../procurement-milestone-payment-requests/eligibility.js";
+import { certificationSource, effectiveCertification, certificationDecisionUpdate, type CertificationSource } from "./certification-source.js";
 import { resolvePmcOrderRouting } from "../pmc-client-payments/source.js";
 import { assertDesignSignoffForProcurement } from "../design-signoff.service.js";
 import { readOrderPayments } from "../procurement-payments.service.js";
@@ -8,7 +10,6 @@ import { ApiError } from "../../middleware/errors.js";
 import { ProjectVendorNoticeModel } from "../../models/ProjectVendorNotice.js";
 import { ProjectPaymentCertificationModel } from "../../models/ProjectPaymentCertification.js";
 import { ProjectPurchaseOrderModel } from "../../models/ProjectPurchaseOrder.js";
-import { ProjectPurchaseOrderRevisionModel } from "../../models/ProjectPurchaseOrderRevision.js";
 import { ProcurementBasketAwardModel, ProcurementBasketAwardRevisionModel } from "../../models/ProcurementBasketTender.js";
 import { ProjectWorkflowTaskModel } from "../../models/ProjectWorkflowTask.js";
 import { FinanceLedgerEntryModel } from "../../models/FinanceLedgerEntry.js";
@@ -17,7 +18,6 @@ import { VendorWorkAssignmentModel } from "../../models/VendorWorkAssignment.js"
 import type { PublicUser } from "../auth.service.js";
 import type { VendorExecutionService } from "../vendor-execution.service.js";
 import { resolveProjectManagerAssignment } from "../project-manager-assignment.service.js";
-import { resolveBasketProjectApprovers } from "../procurement-basket-approvers.service.js";
 import { requireExecutionActor } from "../vendor-execution-access.js";
 import { assertPMEvidence } from "./evidence.js";
 import { pmConflict, pmDigest, pmHistory, pmMissing, pmPanel, pmRecord, pmReplay, pmTransaction, requirePMProject, type PMDependencies, type PMRow } from "./common.js";
@@ -51,42 +51,8 @@ async function noticeDto(row: PMRow, actor: PublicUser, session: ClientSession):
     history: await pmHistory(row.projectId, String(row._id), session) };
 }
 
-interface CertificationSource { order: PMRow; proposal: PMRow; milestone: PMRow; token: string; reviewerIds: Record<string, string>; }
-async function certificationSource(projectId: string, orderId: string, milestoneId: string, session: ClientSession, lock = false): Promise<CertificationSource> {
-  const order = await ProjectPurchaseOrderModel.findOne({ _id: orderId, projectId, cancelledAt: null, approvedRevisionId: { $type: "string" } }).session(session).lean();
-  if (!order?.tenderAwardId) pmConflict("This order has no issued payment milestone source.");
-  const revision = await ProjectPurchaseOrderRevisionModel.findOne({ _id: order.approvedRevisionId, orderId, projectId, tenderAwardId: order.tenderAwardId }).session(session).lean();
-  const award = await ProcurementBasketAwardModel.findOne({ _id: order.tenderAwardId, projectId, status: "issued", issuedPurchaseOrderId: orderId }).session(session).lean();
-  const proposal = award ? await ProcurementBasketAwardRevisionModel.findOne({ _id: award.currentProposalRevisionId, awardId: award._id, projectId }).session(session).lean() : null;
-  if (!revision || !proposal || proposal.vendorId !== order.vendorId) pmConflict("The issued milestone source is unavailable.");
-  const milestone = (proposal.milestones as PMRow[]).find(row => row.id === milestoneId);
-  if (!milestone || !Array.isArray(milestone.reviewerSlots) || !milestone.reviewerSlots.length) pmConflict("The milestone reviewer policy is not configured.");
-  const assigned = await resolveBasketProjectApprovers(projectId, String(order.estimateId), milestone.reviewerSlots, session, lock);
-  if (assigned.approverBlockers.length) pmConflict(assigned.approverBlockers[0]!.message);
-  const reviewerIds: Record<string, string> = {};
-  for (const slot of milestone.reviewerSlots as string[]) {
-    const role = certificationReviewerRole(slot); if (!role) pmConflict("The milestone reviewer policy is not supported.");
-    let id: string | null = null;
-    if (slot === "program_manager" || slot === "designer") {
-      id = slot === "program_manager" ? proposal.programManagerId : proposal.designerId;
-      const current = slot === "program_manager" ? assigned.assignedSiteManager?.id : assigned.assignedDesigner?.id;
-      if (!id || id !== current) pmConflict("The issued reviewer assignment changed. Reconcile the milestone before certification.");
-    }
-    else {
-      const tasks = await ProjectWorkflowTaskModel.find({ projectId, kind: slot === "procurement" ? "procurement" : "finance", assigneeRole: role, supersededAt: null }).session(session).lean();
-      if (tasks.length === 1) id = tasks[0]?.assigneeUserId ?? null;
-    }
-    if (!id || !await UserModel.exists({ _id: id, role, active: true }).session(session)) pmConflict("A required milestone reviewer is missing or inactive.");
-    reviewerIds[slot] = id;
-  }
-  if (lock) {
-    const fenced = await ProjectPurchaseOrderModel.updateOne({ _id: orderId, approvedRevisionId: order.approvedRevisionId, cancelledAt: null }, { $inc: { accessAuthorityEpoch: 1 } }, { session, timestamps: false });
-    if (!fenced.matchedCount) pmConflict();
-  }
-  return { order, proposal, milestone, reviewerIds, token: pmDigest({ orderId, revisionId: order.approvedRevisionId, proposalId: proposal._id, milestone, reviewerIds }) };
-}
 function allowedCertificationSlot(actor: PublicUser, row: PMRow, source: CertificationSource): string | undefined {
-  return (row.requiredSlots as string[]).find(slot => certificationReviewerRole(slot) === actor.role && row.reviewerIds[slot] === actor.id && source.reviewerIds[slot] === actor.id && !(row.decisions as PMRow[]).some(decision => decision.slot === slot));
+  return (row.requiredSlots as string[]).find(slot => certificationReviewerRole(slot) === actor.role && row.reviewerIds?.[slot] === actor.id && source.reviewerIds[slot] === actor.id && !(row.decisions as PMRow[]).some(decision => decision.slot === slot));
 }
 /** Lifecycle payments share the exact issued milestone and reviewer binding. */
 export { certificationSource as readPaymentCertificationSource };
@@ -100,11 +66,13 @@ async function paymentFact(actor: PublicUser, projectId: string, orderId: string
   const milestone = payment.milestones.find(row => row.id === milestoneId);
   return milestone?.paidPaise == null ? "Payment history needs reconciliation" : `INR ${(milestone.paidPaise / 100).toFixed(2)} paid${milestone.remainingPaise === null ? "; authorization pending" : `; INR ${(milestone.remainingPaise / 100).toFixed(2)} remaining`}`;
 }
-async function certificationDto(row: PMRow, actor: PublicUser, session: ClientSession): Promise<PMItem> {
+async function certificationDto(stored: PMRow, actor: PublicUser, session: ClientSession): Promise<PMItem> {
+  const row = effectiveCertification(stored);
   let source: CertificationSource | null = null;
   try { source = await certificationSource(row.projectId, row.orderId, row.milestoneId, session); } catch (error) { if (!(error instanceof ApiError && error.status === 409)) throw error; }
   const current = source?.token === row.sourceToken;
-  const slot = source && current ? allowedCertificationSlot(actor, row, source) : undefined;
+  const directPayment = (await milestoneRequestEligibility(row.projectId, row.orderId, session)).eligible;
+  const slot = !directPayment && source && current ? allowedCertificationSlot(actor, row, source) : undefined;
   return { id: String(row._id), kind: "certification", title: row.milestoneName, status: row.status, severity: row.status === "certified" ? "success" : row.status === "rejected" ? "warning" : "neutral", version: row.version,
     sourceId: row.orderId, orderId: row.orderId, milestoneId: row.milestoneId, sourceToken: row.sourceToken, sourceAvailable: current, vendorId: row.vendorId, ownerName: row.vendorName, amountPaise: row.amountPaise, description: row.reason,
     evidenceIds: [...new Set<string>([...(row.evidenceIds ?? []), ...(row.decisions as PMRow[]).flatMap(decision => decision.evidenceIds ?? [])])],
@@ -142,7 +110,7 @@ export function createProjectManagerVendorsService(deps: PMDependencies & { exec
             const total = valid ? cost.reduce((sum, row) => sum + BigInt(row.amountPaise), 0n) : null;
             item.facts.push({ label: `${order.orderNumber} recorded cost`, value: total === null || total > BigInt(Number.MAX_SAFE_INTEGER) ? "Source unavailable" : cost.length ? `INR ${(Number(total) / 100).toFixed(2)}` : "Not recorded" });
           }
-          if (order.tenderAwardId) {
+          if (order.tenderAwardId && !(await milestoneRequestEligibility(projectId, String(order._id), session)).eligible) {
             const award = await ProcurementBasketAwardModel.findById(order.tenderAwardId).session(session).lean();
             const proposal = award ? await ProcurementBasketAwardRevisionModel.findById(award.currentProposalRevisionId).session(session).lean() : null;
             for (const milestone of (proposal?.milestones ?? []) as PMRow[]) {
@@ -196,6 +164,7 @@ export function createProjectManagerVendorsService(deps: PMDependencies & { exec
       await requirePMProject(actor, projectId, session, true, ["procurement"]); const payload = { action: "request_certification", ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
       await assertDesignSignoffForProcurement(projectId, session);
+      if ((await milestoneRequestEligibility(projectId, input.orderId, session)).eligible) pmConflict("This purchase payment is reviewed directly by Finance or Super Admin; milestone certification is not required.");
       if (input.expectedVersion !== 0) pmConflict(); const source = await certificationSource(projectId, input.orderId, input.milestoneId, session, true); if (source.token !== input.sourceToken) pmConflict("The issued milestone or reviewers changed.");
       if (await ProjectPaymentCertificationModel.exists({ $or: [{ _id: input.recordId }, { projectId, orderRevisionId: source.order.approvedRevisionId, milestoneId: input.milestoneId }] }).session(session)) pmConflict("A certification request already exists for this issued milestone.");
       await assertPMEvidence(projectId, input.recordId, input.evidenceIds, session);
@@ -208,13 +177,15 @@ export function createProjectManagerVendorsService(deps: PMDependencies & { exec
       await requirePMProject(actor, projectId, session, true, ["site_manager", "designer", "procurement", "finance_head"]); const payload = { certificationId, ...input };
       const replay = await pmReplay(projectId, actor, input.idempotencyKey, payload, session); if (replay) return replay as PMItem;
       await assertDesignSignoffForProcurement(projectId, session);
-      const row = await ProjectPaymentCertificationModel.findOne({ _id: certificationId, projectId }).session(session).lean(); if (!row) pmMissing();
+      const stored = await ProjectPaymentCertificationModel.findOne({ _id: certificationId, projectId }).session(session).lean(); if (!stored) pmMissing();
+      const row = effectiveCertification(stored);
+      if ((await milestoneRequestEligibility(projectId, row.orderId, session)).eligible) pmConflict("This purchase payment is reviewed directly by Finance or Super Admin; milestone certification is not required.");
       const source = await certificationSource(projectId, row.orderId, row.milestoneId, session, true);
       if (source.token !== input.sourceToken || source.token !== row.sourceToken || row.version !== input.expectedVersion || ["certified", "rejected"].includes(row.status)) pmConflict();
       const slot = allowedCertificationSlot(actor, row, source); if (!slot) pmMissing();
       await assertPMEvidence(projectId, certificationId, input.evidenceIds, session);
       const decisions = [...row.decisions, { slot, actorId: actor.id, outcome: input.action, reason: input.reason, evidenceIds: input.evidenceIds, at: now() }];
-      const updated = await ProjectPaymentCertificationModel.findOneAndUpdate({ _id: certificationId, version: input.expectedVersion }, { $inc: { version: 1 }, $set: { decisions, status: certificationStatus(row.requiredSlots, decisions) } }, { session, returnDocument: "after", runValidators: true }).lean(); if (!updated) pmConflict();
+      const updated = await ProjectPaymentCertificationModel.findOneAndUpdate({ _id: certificationId, version: input.expectedVersion }, { $inc: { version: 1 }, $set: certificationDecisionUpdate(stored, decisions, certificationStatus(row.requiredSlots, decisions)) }, { session, returnDocument: "after", runValidators: true }).lean(); if (!updated) pmConflict();
       const result = await certificationDto(updated, actor, session); await pmRecord(deps, { projectId, entityId: certificationId, family: "certification", actor, key: input.idempotencyKey, payload, action: input.action, version: updated.version, reason: input.reason, result, recipientIds: Object.values(source.reviewerIds) }, session); return result;
     }); }
   };

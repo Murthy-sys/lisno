@@ -1,6 +1,6 @@
 import { DesignSignoffNotice, designSignoffAllowed } from "../workflow/DesignSignoffSection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ApiError } from "../../api/client";
 import { Button } from "../../components/ui/Button";
@@ -8,9 +8,11 @@ import { Field, Input, Textarea } from "../../components/ui/Field";
 import { PageState } from "../../components/ui/PageState";
 import { formatPaise } from "./ProjectFinancePanel";
 import { financeWorkOrderKeys, getFinanceWorkOrderAssessment, listFinanceWorkOrders,
-  saveFinanceWorkOrderAssessment, type FinanceWorkOrderAssessmentRead } from "./financeWorkOrdersApi";
+  saveFinanceWorkOrderAssessment, type FinanceWorkOrderAssessmentRead, type FinanceInvoiceAssessment, type FinanceInvoiceAssessmentInput } from "./financeWorkOrdersApi";
 import "./finance-work-orders.css";
 import { refreshProcurementLifecycle } from "../procurement/procurementLifecycleQueries";
+
+import { usePaymentFormState, type PaymentFormStateListener } from "../procurement/paymentFormState";
 
 const rupees = (paise: number) => (paise / 100).toFixed(2);
 const percent = (bps: number) => (bps / 100).toFixed(2);
@@ -29,7 +31,11 @@ function basisPointsFromPercent(value: string): number | null {
   return amount > 10_000n ? null : Number(amount);
 }
 
-function AssessmentEditor({ data, projectId, disabled }: { data: FinanceWorkOrderAssessmentRead; projectId: string; disabled: boolean }) {
+export function AssessmentEditor({ data, projectId, disabled, saveAssessment, onSaved, onSaveError, onFormStateChange }: {
+  data: FinanceWorkOrderAssessmentRead; projectId: string; disabled: boolean;
+  saveAssessment?: (input: FinanceInvoiceAssessmentInput) => Promise<FinanceInvoiceAssessment>;
+  onSaved?: (saved: FinanceInvoiceAssessment) => void; onSaveError?: (error: unknown) => Promise<unknown>; onFormStateChange?: PaymentFormStateListener;
+}) {
   const client = useQueryClient();
   const assessment = data.assessment;
   const [editingVersion, setEditingVersion] = useState(assessment?.version ?? 0);
@@ -43,6 +49,9 @@ function AssessmentEditor({ data, projectId, disabled }: { data: FinanceWorkOrde
   const [ruleReference, setRuleReference] = useState(assessment?.withholdingRuleReference ?? "");
   const [reason, setReason] = useState(assessment?.reason ?? "");
   const [localError, setLocalError] = useState("");
+  const fields = JSON.stringify([invoiceNumber, invoiceDate, evidence, invoiceTotal, tdsBasis, tdsRate, effectiveDate, ruleReference, reason]);
+  const [baseline, setBaseline] = useState(fields);
+  const commandKeys = useRef(new Map<string, string>());
   const designBlocked = disabled || !designSignoffAllowed(data.designSignoff, projectId);
   const staleDraft = editingVersion !== (assessment?.version ?? 0);
   function loadLatestReview() {
@@ -57,6 +66,7 @@ function AssessmentEditor({ data, projectId, disabled }: { data: FinanceWorkOrde
     setReason(assessment?.reason ?? "");
     setEditingVersion(assessment?.version ?? 0);
     setLocalError("");
+    setBaseline(JSON.stringify([assessment?.invoiceNumber ?? "", assessment?.invoiceDate ?? "", assessment?.invoiceEvidenceReference ?? "", assessment ? rupees(assessment.invoiceTotalPaise) : "", assessment ? rupees(assessment.tdsBasisPaise) : "", assessment ? percent(assessment.tdsRateBasisPoints) : "", assessment?.withholdingEffectiveDate ?? "", assessment?.withholdingRuleReference ?? "", assessment?.reason ?? ""]));
   }
   const save = useMutation({ mutationFn: () => {
     if (designBlocked) throw new Error("Designer signoff is required before recording this invoice review.");
@@ -71,22 +81,30 @@ function AssessmentEditor({ data, projectId, disabled }: { data: FinanceWorkOrde
       ruleReference.trim().length < 4 || reason.trim().length < 10) {
       throw new Error("Complete the invoice evidence, withholding reference, effective date and review reason.");
     }
-    return saveFinanceWorkOrderAssessment(data.order.id, {
-      expectedVersion: editingVersion, idempotencyKey: crypto.randomUUID(),
+    const signature = JSON.stringify([editingVersion, fields]);
+    let idempotencyKey = commandKeys.current.get(signature);
+    if (!idempotencyKey) { idempotencyKey = crypto.randomUUID(); commandKeys.current.set(signature, idempotencyKey); }
+    const input = {
+      expectedVersion: editingVersion, idempotencyKey,
       invoiceNumber: invoiceNumber.trim(), invoiceDate,
       invoiceEvidenceReference: evidence.trim(), invoiceTotalPaise: totalPaise,
       tdsBasisPaise: basisPaise, tdsRateBasisPoints: rateBasisPoints,
       withholdingEffectiveDate: effectiveDate, withholdingRuleReference: ruleReference.trim(), reason: reason.trim()
-    });
+    };
+    return saveAssessment ? saveAssessment(input) : saveFinanceWorkOrderAssessment(data.order.id, input);
   }, onSuccess: async (saved) => {
     setLocalError("");
     setEditingVersion(saved.version);
+    setBaseline(fields);
+    onSaved?.(saved);
     await Promise.all([
       client.invalidateQueries({ queryKey: financeWorkOrderKeys.assessment(data.order.id) }),
       client.invalidateQueries({ queryKey: ["finance", "work-orders", projectId] }),
       refreshProcurementLifecycle(client)
     ]);
-  }, onError: (error) => setLocalError(error instanceof ApiError ? error.message : error instanceof Error ? error.message : "The invoice review could not be saved.") });
+  }, onError: async (error) => { setLocalError(error instanceof ApiError ? error.message : error instanceof Error ? error.message : "The invoice review could not be saved."); await onSaveError?.(error); } });
+
+  usePaymentFormState(onFormStateChange, baseline !== fields, save.isPending);
 
   return <section className="finance-work-orders__editor" aria-label={`Invoice review for ${data.order.orderNumber}`}>
     <div className="finance-work-orders__contract"><div><strong>{data.order.vendorName}</strong><span>{data.order.orderNumber}</span></div>

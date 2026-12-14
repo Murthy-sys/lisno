@@ -19,6 +19,7 @@ describe("payment amounts, dates and command contracts", () => {
   });
   it("rejects duplicate allocations, impossible dates and client-injected authority", () => {
     const base = { orderId: "order", expectedVersion: 0, sourceDigest: "a".repeat(64), idempotencyKey: "payment-test-key" };
+    expect(paymentCommandSchema.safeParse({ ...base, action: "authorize", basis: "schedule", assessmentRevisionId: null, allocations: [{ milestoneId: "advance", grossPaise: 100, withholdingPaise: 0, netPaise: 100 }], reason: "External callers cannot invoke internal schedule authorization" }).success).toBe(false);
     expect(paymentCommandSchema.safeParse({ ...base, action: "confirm_dates", dates: [{ milestoneId: "advance", dueDate: "2026-02-30" }], reason: "Confirmed terms" }).success).toBe(false);
     expect(paymentCommandSchema.safeParse({ ...base, action: "record", transactionId: "payment", amountPaise: 2, allocations: [{ milestoneId: "advance", amountPaise: 1 }, { milestoneId: "advance", amountPaise: 1 }], paidAt: "2026-11-27T00:00:00Z", method: "upi", reference: "ref", evidenceIds: ["proof"] }).success).toBe(false);
     expect(paymentCommandSchema.safeParse({ ...base, action: "reverse", transactionId: "payment", reason: "Correction reason", actorId: "someone-else" }).success).toBe(false);
