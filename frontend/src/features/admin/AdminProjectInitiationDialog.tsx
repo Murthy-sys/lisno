@@ -173,7 +173,9 @@ export function AdminProjectInitiationDialog({
   const [returnToDefaults, setReturnToDefaults] = useState(false);
   const defaultsAction = useRef<HTMLButtonElement>(null);
   const defaultsQuery = useQuery({ ...projectInitiationDefaultsQuery(actorId), enabled: !salesInitiated });
-  const defaultReady = salesInitiated || (defaultsQuery.isSuccess && !defaultsQuery.isFetching && !defaultsQuery.isError && defaultsQuery.data.status === "ready");
+  const resolvedDefaults = defaultsQuery.isSuccess && !defaultsQuery.isFetching ? defaultsQuery.data : undefined;
+  const defaultReady = salesInitiated || Boolean(resolvedDefaults);
+  const managerDisplay = resolvedDefaults ? resolvedDefaults.projectManager?.name ?? "Unassigned" : "";
   const controlsLocked = Boolean(retryInput);
   const closeDefaults = () => {
     setReturnToDefaults(true);
@@ -268,7 +270,7 @@ export function AdminProjectInitiationDialog({
       mutation.mutate(retryInput);
       return;
     }
-    if (!resolvedDefaults || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
+    if (!defaultReady || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
     setSubmissionError(null);
     const errors = validate(form, selectedAssignee, assignmentField, assignmentLabel, !salesInitiated);
     setFieldErrors(errors);
@@ -276,14 +278,14 @@ export function AdminProjectInitiationDialog({
       focusFirst(errors);
       return;
     }
-    if (!salesInitiated && (!selectedAssignee || defaultsQuery.data?.status !== "ready")) return;
+    if (!salesInitiated && (!selectedAssignee || !resolvedDefaults)) return;
 
     const source = resolvedSource(form);
     initiationKey.current ??= crypto.randomUUID();
     const input: ProjectInitiationInput = {
       initiationKey: initiationKey.current,
-      ...(!salesInitiated && defaultsQuery.data?.status === "ready"
-        ? { projectManagerDefaultVersion: defaultsQuery.data.version } : {}),
+      ...(!salesInitiated && resolvedDefaults
+        ? { projectManagerDefaultVersion: resolvedDefaults.version } : {}),
       clientName: form.clientName.trim(),
       clientEmail: form.clientEmail.trim(),
       clientMobile: form.clientMobile.trim(),
@@ -302,7 +304,7 @@ export function AdminProjectInitiationDialog({
       nextActionAt: new Date(`${form.nextActionAt}T00:00:00`).toISOString(),
       ...(salesInitiated ? {} : { estimatorId: selectedAssignee!.id })
     };
-    attemptedManagerName.current = !salesInitiated && defaultsQuery.data?.status === "ready" ? defaultsQuery.data.projectManager.name : "";
+    attemptedManagerName.current = salesInitiated ? "" : managerDisplay;
     submissionStarted.current = true;
     mutation.mutate(input);
   };
@@ -313,7 +315,7 @@ export function AdminProjectInitiationDialog({
     : assigneesQuery.isError
       ? `We couldn't load ${assignmentLabel} options.`
       : undefined;
-  const submitDisabled = mutation.isPending || !retryInput && (!resolvedDefaults ||
+  const submitDisabled = mutation.isPending || !retryInput && (!defaultReady ||
     !salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError || !selectedAssignee));
   const defaultMessage = retryInput ? "Retrying will use the original request."
     : defaultsQuery.isError
@@ -414,7 +416,7 @@ export function AdminProjectInitiationDialog({
           </Fragment>
         ))}
         {!salesInitiated ? <>
-        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager"
+        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager (optional)"
           hint={<span role={defaultsQuery.isError ? "alert" : defaultsQuery.isPending || defaultsQuery.isFetching ? "status" : undefined}>{defaultMessage}</span>}>
           {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : managerDisplay} />}
         </Field>

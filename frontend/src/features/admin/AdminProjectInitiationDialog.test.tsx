@@ -899,12 +899,23 @@ describe("AdminProjectInitiationDialog", () => {
     );
     server.use(http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())));
     const user = userEvent.setup();
-    renderDialog();
-    await fillForm(user);
-    expect(screen.getByRole("button", { name: "Initiate project" })).toBeDisabled();
-    fireEvent.submit(document.getElementById("admin-project-initiation-form")!);
-    expect(write).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox", { name: "Project Manager" })).toBeDisabled();
+    const { onCreated } = renderDialog({ assignmentMode });
+    const admin = assignmentMode === "estimator";
+    await fillForm(user, admin);
+    if (admin) {
+      const manager = screen.getByRole("textbox", { name: "Project Manager (optional)" });
+      expect(manager).toBeDisabled();
+      expect(manager).toHaveValue("Unassigned");
+    } else {
+      expect(screen.queryByLabelText(/Project Manager/)).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("button", { name: "Initiate project" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(write).toHaveBeenCalledOnce();
+    const payload = write.mock.calls[0][0];
+    if (admin) expect(payload.projectManagerDefaultVersion).toBe(version);
+    else expect(payload).not.toHaveProperty("projectManagerDefaultVersion");
+    expect(payload).not.toHaveProperty("projectManagerId");
   });
 
   it("recovers a committed request with its exact payload even after the default becomes unavailable", async () => {
