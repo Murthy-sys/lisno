@@ -1,0 +1,89 @@
+.material-catalogue {
+  --material-olive: #526b32;
+  --material-olive-dark: #405326;
+  --material-border: #c6c9bb;
+  --material-surface: #f8f8f1;
+  --material-pale: #e2e8d4;
+  min-width: 0;
+  gap: 24px;
+}
+.material-catalogue > .ui-page-header { margin-bottom: 0; }
+.material-catalogue .ui-page-header__title { font-size: clamp(1.65rem, 2.3vw, 2.5rem); font-weight: 700; letter-spacing: -.035em; }
+.material-catalogue__groups { display: grid; gap: 12px; min-width: 0; }
+.material-catalogue-basket { min-width: 0; border: 1px solid var(--material-border); border-radius: 10px; background: var(--material-surface); overflow: clip; }
+.material-catalogue-basket__header { display: flex; align-items: center; gap: 24px; padding: 8px 24px; min-width: 0; }
+.material-catalogue-basket__header h2, .material-catalogue-basket__header h3 { min-width: 0; margin: 0; flex: 1; font-size: inherit; }
+.material-catalogue-basket__toggle { width: 100%; min-width: 0; display: flex; align-items: center; gap: 22px; padding: 0; min-height: 64px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.material-catalogue-basket__toggle > svg { flex-shrink: 0; color: var(--material-olive-dark); }
+.material-catalogue-basket__toggle:focus-visible, .material-catalogue__line-name:focus-visible, .material-catalogue__action:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.material-catalogue-basket__photo { display: flex; align-items: center; justify-content: center; width: 88px; height: 76px; flex: 0 0 88px; color: var(--material-olive-dark); background: #e8e9df; border-radius: 4px; overflow: hidden; }
+.material-catalogue-basket__photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.material-catalogue-basket__title { display: grid; gap: 4px; min-width: 0; font-weight: 700; font-size: clamp(1rem, 1.3vw, 1.4rem); line-height: 1.25; overflow-wrap: anywhere; }
+.material-catalogue-basket__eyebrow { text-transform: uppercase; font-size: .72rem; font-weight: 700; letter-spacing: .025em; }
+.material-catalogue-basket__count { display: inline-flex; align-items: center; justify-content: center; gap: 12px; flex-shrink: 0; min-width: 138px; padding: 5px 16px; border-radius: 22px; background: #dfe8c8; color: #29331e; font-weight: 650; font-size: .9rem; white-space: nowrap; }
+.material-catalogue-basket--main[data-expanded="true"] { background: #fcfcf9; }
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header { background: var(--material-olive); color: #fffef7; }
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header .material-catalogue-basket__toggle > svg { color: inherit; }
+.material-catalogue-basket--main > .material-catalogue-basket__header > .material-catalogue-basket__count { background: none; border: 1px solid currentColor; padding: 9px 20px; position: relative; margin-left: 24px; }
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header > .material-catalogue-basket__count { color: inherit; }
+.material-catalogue-basket--main > .material-catalogue-basket__header > .material-catalogue-basket__count::before { content: ""; position: absolute; left: -25px; top: -7px; bottom: -7px; border-left: 1px solid currentColor; opacity: .5; }
+.material-catalogue-basket--main[data-expanded="false"] > .material-catalogue-basket__header > .material-catalogue-basket__count { display: none; }
+.material-catalogue-basket--main > .material-catalogue-basket__body { padding: 18px 30px 22px; }
+.material-catalogue__sections { display: grid; gap: 10px; min-width: 0; }
+.material-catalogue-basket--sub .material-catalogue-basket__header, .material-catalogue-basket--direct .material-catalogue-basket__header { padding: 8px 20px; gap: 16px; }
+.material-catalogue-basket--sub .material-catalogue-basket__toggle, .material-catalogue-basket--direct .material-catalogue-basket__toggle { min-height: 40px; gap: 16px; }
+.material-catalogue-basket--sub[data-expanded="true"] > .material-catalogue-basket__header, .material-catalogue-basket--direct[data-expanded="true"] > .material-catalogue-basket__header { background: var(--material-pale); }
+.material-catalogue-basket--sub[data-expanded="true"] > .material-catalogue-basket__header > .material-catalogue-basket__count { color: #fffef7; background: var(--material-olive); border: 1px solid #fffef7; }
+.material-catalogue-basket__actions { display: flex; align-items: center; gap: 12px; }
+.material-catalogue-basket__actions .ui-button { white-space: nowrap; min-height: 36px; }
+.material-catalogue__table-scroll { max-width: 100%; overflow-x: auto; }
+.material-catalogue__table-scroll:focus-visible { outline: 2px solid var(--material-olive); outline-offset: -2px; }
+.material-catalogue__table { width: 100%; min-width: 790px; border-collapse: collapse; table-layout: fixed; background: #fcfcf9; font-size: .95rem; }
+.material-catalogue__table th { background: #f0f1e9; font-size: .85rem; font-weight: 650; text-align: left; padding: 12px 14px; }
+.material-catalogue__table th:first-child { width: 70px; text-align: center; }
+.material-catalogue__table th:nth-child(2) { width: 28%; }
+.material-catalogue__table th:nth-child(3) { width: 15%; }
+.material-catalogue__table th:nth-child(4) { width: 12%; }
+.material-catalogue__table th:last-child { width: 110px; text-align: center; }
+.material-catalogue__table td { border-top: 1px solid #d8dbd1; padding: 10px 14px; vertical-align: middle; overflow-wrap: anywhere; }
+.material-catalogue__table td:first-child { text-align: center; }
+.material-catalogue__number { display: inline-block; min-width: 34px; padding: 3px 5px; background: #e9ecdd; border-radius: 7px; color: #252b1f; font-weight: 700; font-variant-numeric: tabular-nums; }
+.material-catalogue__line-name { border: none; background: none; padding: 0; display: flex; align-items: center; gap: 18px; color: inherit; text-align: left; cursor: pointer; font: inherit; font-weight: 650; min-height: 30px; }
+.material-catalogue__line-name svg { color: var(--material-olive-dark); flex-shrink: 0; }
+.material-catalogue__missing { font-size: .82rem; color: #626756; }
+.material-catalogue__row-actions { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.material-catalogue__action { padding: 4px; min-width: 32px; min-height: 32px; border: none; background: none; color: var(--material-olive-dark); cursor: pointer; }
+.material-catalogue__status { margin: 12px 18px; }
+@media (max-width: 1000px) {
+  .material-catalogue-basket__header { padding-inline: 16px; gap: 14px; }
+  .material-catalogue-basket__toggle { gap: 14px; }
+  .material-catalogue-basket--main > .material-catalogue-basket__body { padding: 14px; }
+  .material-catalogue-basket--sub .material-catalogue-basket__header { flex-wrap: wrap; gap: 8px; }
+  .material-catalogue-basket--sub .material-catalogue-basket__header h3 { flex-basis: calc(100% - 180px); }
+}
+@media (max-width: 600px) {
+  .material-catalogue { gap: 16px; }
+  .material-catalogue-basket__header { padding: 10px; flex-wrap: wrap; gap: 8px; }
+  .material-catalogue-basket__header h2 { flex-basis: 100%; }
+  .material-catalogue-basket__toggle { gap: 10px; }
+  .material-catalogue-basket__photo { width: 54px; height: 54px; flex-basis: 54px; }
+  .material-catalogue-basket__title { font-size: 1rem; }
+  .material-catalogue-basket__eyebrow { font-size: .65rem; }
+  .material-catalogue-basket--main > .material-catalogue-basket__header > .material-catalogue-basket__count { margin: 0 0 0 34px; padding: 4px 12px; font-size: .78rem; }
+  .material-catalogue-basket--main > .material-catalogue-basket__header > .material-catalogue-basket__count::before { display: none; }
+  .material-catalogue-basket--main > .material-catalogue-basket__body { padding: 10px 7px; }
+  .material-catalogue-basket--sub .material-catalogue-basket__header, .material-catalogue-basket--direct .material-catalogue-basket__header { padding: 8px; flex-wrap: wrap; }
+  .material-catalogue-basket--sub .material-catalogue-basket__header h3, .material-catalogue-basket--direct .material-catalogue-basket__header h3 { flex-basis: 100%; }
+  .material-catalogue-basket--sub .material-catalogue-basket__toggle { gap: 9px; }
+  .material-catalogue-basket__count { min-width: 0; font-size: .78rem; padding: 3px 12px; }
+  .material-catalogue-basket__actions { margin-left: auto; }
+  .material-catalogue-basket__actions .ui-button { font-size: .78rem; }
+}
+.material-catalogue > .ui-page-header { border-bottom: 0; }
+.material-catalogue-basket--main .material-catalogue-basket__title { font-size: clamp(1.1rem, 1.7vw, 1.65rem); }
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header h2,
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header .material-catalogue-basket__toggle,
+.material-catalogue-basket--main[data-expanded="true"] > .material-catalogue-basket__header .material-catalogue-basket__title { color: #fffef7; }
+@media (max-width: 600px) { .material-catalogue-basket--main .material-catalogue-basket__title { font-size: 1rem; } }
+
+.material-catalogue__description { margin: 0 0 14px; color: #515946; font-size: .9rem; }

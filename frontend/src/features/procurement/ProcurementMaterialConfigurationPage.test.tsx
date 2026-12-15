@@ -1,3 +1,4 @@
+import axe from "axe-core";
 import { Workbook } from "exceljs";
 import { MATERIAL_WORKBOOK_TECHNICAL_HEADERS } from "../../../../shared/knowledge/materialConfigurationWorkbook";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,7 +19,7 @@ vi.mock("../../auth/AuthProvider", () => ({ useAuth: () => ({ user: { id: auth.r
 vi.mock("../../auth/authorization", () => ({ hasFrontendPermission: () => auth.canManage }));
 vi.mock("../../api/client", async importOriginal => {
   const original = await importOriginal<typeof import("../../api/client")>();
-  return { ...original, apiClient: { ...original.apiClient, get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn() } };
+  return { ...original, apiClient: { ...original.apiClient, get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } };
 });
 
 const apiPrefix = "/procurement/material-configuration";
@@ -931,4 +932,127 @@ it("downloads catalogue template XLSX with every technical field in the main wor
   } finally {
     anchor.mockRestore();
   }
+});
+
+
+describe("Material Configuration catalogue presentation", () => {
+  it.each(["procurement", "super_admin"] as const)("renders truthful columns and authorized actions for %s", async role => {
+    auth.role = role;
+    const user = setup(role === "super_admin" ? adminPage : apiPrefix);
+    const main = await screen.findByRole("button", { name: basket.name });
+    expect(main).toHaveAttribute("aria-expanded", "false");
+    await user.click(main);
+    expect(main).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("1 Sub Basket")).toBeVisible();
+    expect(await screen.findByText("2 Main Lines")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: subBasket.name }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader").map(node => node.textContent)).toEqual([
+      "#", "Main Line (Work Item)", "Code", "Type", "Technical Specification", "Actions"
+    ]);
+    expect(within(table).getAllByText("Not configured")).toHaveLength(6);
+    expect(within(table).getByText("01")).toBeVisible();
+    expect(screen.queryByText("ML-POP-001")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
+    if (role === "super_admin") {
+      expect(screen.getByRole("button", { name: "Add Main Line" })).toBeVisible();
+      expect(screen.getByRole("button", { name: `Delete ${line.name}` })).toBeVisible();
+    } else {
+      expect(screen.queryByRole("button", { name: "Add Main Line" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Delete / })).not.toBeInTheDocument();
+    }
+    expect((await axe.run(screen.getByRole("region", { name: "Material Configuration" }), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+    await user.click(screen.getByRole("button", { name: `Edit materials for ${line.name}` }));
+    await screen.findByRole("region", { name: "Material Mode" });
+    await user.click(screen.getByRole("button", { name: "Back to Main Lines" }));
+    expect(screen.getByRole("button", { name: `Edit materials for ${line.name}` })).toHaveFocus();
+  });
+
+  it("uses total counts instead of loaded rows and numbers subsequent pages continuously", async () => {
+    const original = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation((path, options) => {
+      const url = new URL(path, "http://test");
+      if (url.pathname === `${apiPrefix}/baskets/${basket.id}/main-lines` && url.searchParams.has("subBasketId")) {
+        const offset = Number(url.searchParams.get("offset"));
+        return Promise.resolve({ items: offset ? [other] : [line], pagination: { total: 35, offset, limit: 30, hasMore: offset === 0 } });
+      }
+      return original(path, options);
+    });
+    const user = setup();
+    await user.click(await screen.findByRole("button", { name: basket.name }));
+    expect(await screen.findByText("35 Main Lines")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: subBasket.name }));
+    await screen.findByRole("button", { name: line.name });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: other.name })).toBeVisible();
+    expect(screen.getByText("02")).toBeVisible();
+    expect(screen.getByText("35 Main Lines")).toBeVisible();
+    expect(vi.mocked(apiClient.get).mock.calls.some(([path]) => path.includes("limit=1"))).toBe(true);
+  });
+
+  it("does not turn a failed count into zero and recovers from the expanded list", async () => {
+    const original = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation((path, options) => {
+      const url = new URL(path, "http://test");
+      return url.searchParams.get("limit") === "1" ? Promise.reject(new Error("Unavailable")) : original(path, options);
+    });
+    const user = setup();
+    await user.click(await screen.findByRole("button", { name: basket.name }));
+    expect(await screen.findByText("Count unavailable")).toBeVisible();
+    expect(screen.queryByText("0 Main Lines")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: subBasket.name }));
+    expect(await screen.findByText("2 Main Lines")).toBeVisible();
+  });
+
+  it("retains direct Main Lines and read-only actions", async () => {
+    auth.canManage = false;
+    const original = vi.mocked(apiClient.get).getMockImplementation()!;
+    vi.mocked(apiClient.get).mockImplementation((path, options) => {
+      const url = new URL(path, "http://test");
+      return url.pathname.endsWith("/main-lines") && url.searchParams.get("ungrouped") === "true"
+        ? Promise.resolve(list({ ...other, name: "A long direct Main Line retained outside any Sub Basket" })) : original(path, options);
+    });
+    const user = setup();
+    await user.click(await screen.findByRole("button", { name: basket.name }));
+    await user.click(await screen.findByRole("button", { name: "Items directly under Main Basket" }));
+    expect(screen.getByRole("button", { name: "View materials for A long direct Main Line retained outside any Sub Basket" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Edit materials/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Delete / })).not.toBeInTheDocument();
+  });
+});
+
+
+it("keeps last-direct-row deletion mounted when catalogue refresh fails and retries without deleting again", async () => {
+  auth.role = "super_admin";
+  const original = vi.mocked(apiClient.get).getMockImplementation()!;
+  let deleted = false;
+  let refreshFails = true;
+  const current = { ...line, mainLineId: line.id, mainLineName: line.name, basketId: basket.id, basketName: basket.name,
+    subBasketId: null, subBasketName: null, version: 4, status: "draft", allowedActions: ["archive"], itemType: "main_line" };
+  vi.mocked(apiClient.get).mockImplementation((path, options) => {
+    const url = new URL(path, "http://test");
+    if (url.pathname === `/admin/ai-estimator-knowledge/main-lines/${line.id}`) return Promise.resolve(current);
+    if (url.pathname === `${apiPrefix}/baskets/${basket.id}/main-lines` && url.searchParams.get("ungrouped") === "true") {
+      return deleted && refreshFails ? Promise.reject(new Error("Catalogue unavailable"))
+        : Promise.resolve(deleted ? list() : list({ ...line, status: "draft" }));
+    }
+    return original(path, options);
+  });
+  vi.mocked(apiClient.delete).mockImplementation(async () => { deleted = true; return { mainLineId: line.id, deleted: true }; });
+  const user = setup(adminPage);
+  await user.click(await screen.findByRole("button", { name: basket.name }));
+  await user.click(await screen.findByRole("button", { name: "Items directly under Main Basket" }));
+  await user.click(screen.getByRole("button", { name: `Delete ${line.name}` }));
+  await user.type(await screen.findByRole("textbox", { name: "Reason" }), "Remove obsolete line");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete permanently" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Delete permanently" }));
+  expect(await screen.findByRole("button", { name: "Retry catalogue refresh" })).toBeVisible();
+  expect(apiClient.delete).toHaveBeenCalledOnce();
+  refreshFails = false;
+  await user.click(screen.getByRole("button", { name: "Retry catalogue refresh" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(apiClient.delete).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Items directly under Main Basket" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("No Main Lines are available.")).toBeVisible();
+  expect(document.activeElement).not.toBe(document.body);
 });

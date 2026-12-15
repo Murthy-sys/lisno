@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { InlineMessage } from "../../components/ui/InlineMessage";
 import { downloadMaterialCatalogue, downloadMaterialWorkbook, readMaterialCatalogue, readMaterialWorkbook } from "./materialWorkbook";
-import { MaterialWorkbookTypeFilter } from "./MaterialWorkbookTypeFilter";
+import { MaterialWorkbookTypeFilter, resolveMaterialWorkbookTemplateTypes, type MaterialWorkbookTypeSelection } from "./MaterialWorkbookTypeFilter";
 import { downloadMaterialWorkbookErrorReport, downloadMaterialWorkbookReference, downloadMaterialWorkbookReferencePdf } from "./materialWorkbookReference";
 import "./materialWorkbook.css";
 
@@ -29,6 +29,7 @@ type MaterialWorkbookPanelProps = ({
   expectedVersion?: undefined;
 }) & {
   compactPresentation?: boolean;
+  cataloguePresentation?: boolean;
   canExport: boolean;
   canImport: boolean;
   canPreview?: boolean;
@@ -46,13 +47,15 @@ interface ReviewedBatch {
 const messageOf = (error: unknown, message: string) => error instanceof Error ? error.message : message;
 export function MaterialWorkbookPanel({
   mainLineId, revisionId, expectedVersion, canExport, canImport, canPreview = canImport, canApply = canImport,
-  hasUnsavedChanges, onApplied, compactPresentation = false
+  hasUnsavedChanges, onApplied, compactPresentation = false, cataloguePresentation = false
 }: MaterialWorkbookPanelProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const previewRequest = useRef<AbortController | null>(null);
   const id = useId();
   const [showInstructions, setShowInstructions] = useState(false);
   const [showTypeFilter, setShowTypeFilter] = useState(false);
+  const [selectedTypes, setSelectedTypes] = useState<readonly MaterialWorkbookTypeSelection[]>([]);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState<"download" | "preview" | "apply" | null>(null);
   const [fileName, setFileName] = useState("");
   const [issues, setIssues] = useState<readonly MaterialWorkbookIssue[]>([]);
@@ -60,6 +63,9 @@ export function MaterialWorkbookPanel({
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const catalogue = !mainLineId;
+  const referenceToolbar = catalogue && cataloguePresentation;
+  const filterSummary = selectedTypes.length === 1 ? selectedTypes[0].type.name
+    : selectedTypes.length ? `${selectedTypes.length} Types` : "All Types";
   const path = catalogue ? "/procurement/material-configuration/workbook"
     : `/procurement/material-configuration/main-lines/${encodeURIComponent(mainLineId)}/workbook`;
   const stale = Boolean(reviewed && "revisionId" in reviewed.command && (reviewed.command.revisionId !== revisionId || reviewed.command.expectedVersion !== expectedVersion));
@@ -72,9 +78,11 @@ export function MaterialWorkbookPanel({
     setStatus("");
     setPending("download");
     try {
+      const resolvedTypes = templateTypes ?? (referenceToolbar && !includeItems && selectedTypes.length
+        ? await resolveMaterialWorkbookTemplateTypes(selectedTypes) : undefined);
       if (catalogue) {
         const catalogueSource = await apiClient.get<MaterialCatalogueExport>(path, { showGlobalLoader: false });
-        const source = includeItems ? catalogueSource : { ...catalogueSource, lines: [], ...(templateTypes && { templateTypes }) };
+        const source = includeItems ? catalogueSource : { ...catalogueSource, lines: [], ...(resolvedTypes && { templateTypes: resolvedTypes }) };
         await downloadMaterialCatalogue(source, includeItems);
       } else {
         const source = await apiClient.get<MaterialWorkbookExport>(path, { showGlobalLoader: false });
@@ -176,16 +184,16 @@ export function MaterialWorkbookPanel({
     }
   }
 
-  return <div className="material-workbook">
+  return <div className={`material-workbook${referenceToolbar ? " material-workbook--catalogue" : ""}`}>
     <div className="material-workbook__actions">
       {canExport && <>
-        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation ? <WorkbookActionIcon /> : undefined} onClick={() => void download(false)}>Download template</Button>
-        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation ? <WorkbookActionIcon exportItems /> : undefined} onClick={() => void download(true)}>Export saved items</Button>
+        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation || referenceToolbar ? <WorkbookActionIcon /> : undefined} onClick={() => void download(false)}>Download template</Button>
+        <Button type="button" variant="secondary" disabled={Boolean(pending)} leadingIcon={compactPresentation || referenceToolbar ? <WorkbookActionIcon exportItems /> : undefined} onClick={() => void download(true)}>Export saved items</Button>
       </>}
       {(canExport || canPreview) && <div className="material-workbook__upload">
         {canPreview && <>
-          <Button type="button" variant="secondary" aria-describedby={`${id}-operations`}
-            leadingIcon={compactPresentation ? <WorkbookActionIcon upload /> : undefined}
+          <Button type="button" variant="secondary" className={referenceToolbar ? "material-workbook__upload-button" : undefined} aria-describedby={`${id}-operations`}
+            leadingIcon={compactPresentation || referenceToolbar ? <WorkbookActionIcon upload /> : undefined}
             disabled={Boolean(pending)} onClick={() => fileInput.current?.click()}>
             Upload workbook
           </Button>
@@ -194,14 +202,33 @@ export function MaterialWorkbookPanel({
         </>}
         <IconButton type="button" variant="quiet" className="material-workbook__instructions-button"
           label="Workbook instructions" aria-expanded={showInstructions} aria-controls={`${id}-instructions`}
-          icon={<span aria-hidden="true">ⓘ</span>}
+          icon={referenceToolbar ? <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="9" /><path d="M12 10v7M12 6.5v1" /></svg> : <span aria-hidden="true">ⓘ</span>}
           title="Workbook instructions" onClick={() => setShowInstructions(open => !open)} />
       </div>}
-      {canExport && <Button type="button" variant="quiet" disabled={Boolean(pending)} aria-expanded={showTypeFilter}
-          aria-controls={`${id}-template-filter`} onClick={() => setShowTypeFilter(open => !open)}>Filter template by type</Button>}
+      {canExport && (referenceToolbar ? <div className="material-workbook__type-control">
+        <span id={`${id}-type-label`}>Filter template by type</span>
+        <Button ref={filterTrigger} type="button" variant="secondary" className="material-workbook__type-trigger"
+          disabled={Boolean(pending)} aria-expanded={showTypeFilter} aria-controls={`${id}-template-filter`}
+          aria-label={`Filter template by type: ${filterSummary}`} title={filterSummary}
+          trailingIcon={<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>}
+          onClick={() => setShowTypeFilter(open => !open)}>{filterSummary}</Button>
+      </div> : <Button type="button" variant="quiet" disabled={Boolean(pending)} aria-expanded={showTypeFilter}
+          aria-controls={`${id}-template-filter`} onClick={() => setShowTypeFilter(open => !open)}>Filter template by type</Button>)}
     </div>
-    {canExport && showTypeFilter && <section id={`${id}-template-filter`} aria-label="Filter material workbook template">
-      <MaterialWorkbookTypeFilter downloading={Boolean(pending)} onDownload={types => download(false, types)} />
+    {canExport && showTypeFilter && <section id={`${id}-template-filter`} className={referenceToolbar ? "material-workbook__filter-panel" : undefined}
+      aria-label="Filter material workbook template" onKeyDown={event => {
+        if (referenceToolbar && event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          setShowTypeFilter(false);
+          filterTrigger.current?.focus();
+        }
+      }}>
+      <MaterialWorkbookTypeFilter downloading={Boolean(pending)} onDownload={types => download(false, types)}
+        {...(referenceToolbar ? { selection: selectedTypes, onSelectionChange: setSelectedTypes } : {})} />
+      {referenceToolbar && <Button type="button" variant="quiet" onClick={() => {
+        setShowTypeFilter(false);
+        filterTrigger.current?.focus();
+      }}>Done choosing types</Button>}
     </section>}
     {(canExport || canPreview) && <section className="material-workbook__guide" id={`${id}-instructions`}
       aria-labelledby={`${id}-instructions-heading`} hidden={!showInstructions}>

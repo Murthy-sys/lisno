@@ -57,3 +57,136 @@
   margin-inline-start: 0;
   overflow-wrap: anywhere;
 }
+
+.material-workbook--catalogue {
+  gap: 1rem;
+  margin-block: 0.25rem 1.25rem;
+}
+
+.material-workbook--catalogue > .material-workbook__actions {
+  gap: 0.65rem 0.85rem;
+}
+
+.material-workbook--catalogue > .material-workbook__actions .ui-button {
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  border: 1px solid #b9bdb2;
+  border-radius: 6px;
+  background: #fafbf7;
+  color: #252b20;
+  box-shadow: none;
+  font-weight: 650;
+}
+
+.material-workbook--catalogue .ui-button__icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
+.material-workbook--catalogue .material-workbook__upload {
+  gap: 0.75rem;
+}
+
+.material-workbook--catalogue > .material-workbook__actions .material-workbook__upload-button {
+  background: #506b32;
+  color: #fafbf7;
+  border-color: #506b32;
+}
+
+.material-workbook--catalogue .material-workbook__instructions-button {
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid #e0e3d9;
+  border-radius: 6px;
+  color: #455b31;
+  background: #fafbf7;
+  box-shadow: none;
+}
+
+.material-workbook__type-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline-start: 1.25rem;
+  margin-inline-start: 0.25rem;
+  border-inline-start: 1px solid #d7dbd0;
+  min-width: 0;
+  font-weight: 650;
+  color: #252b20;
+}
+
+.material-workbook--catalogue .material-workbook__type-trigger {
+  min-width: 10rem;
+  max-width: 18rem;
+  text-align: start;
+}
+
+.material-workbook__type-trigger .ui-button__stack {
+  width: 100%;
+  min-width: 0;
+}
+
+.material-workbook__type-trigger .ui-button__content {
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.material-workbook__type-trigger .ui-button__content > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.material-workbook__filter-panel {
+  max-width: 46rem;
+  min-width: 0;
+  padding: 0.5rem;
+  background: #f5f6ee;
+  border: 1px solid #c8cebd;
+  border-radius: 6px;
+}
+
+.material-workbook__filter-panel .material-workbook__guide {
+  border: 0;
+}
+
+.material-workbook--catalogue :is(button, input):focus-visible {
+  outline: 2px solid #455b31;
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .material-workbook--catalogue > .material-workbook__actions {
+    align-items: stretch;
+    gap: 0.6rem;
+  }
+
+  .material-workbook--catalogue > .material-workbook__actions > .ui-button {
+    flex: 1 1 12rem;
+  }
+
+  .material-workbook--catalogue .material-workbook__upload {
+    flex: 1 1 100%;
+  }
+
+  .material-workbook--catalogue .material-workbook__upload-button {
+    flex: 1;
+  }
+
+  .material-workbook__type-control {
+    width: 100%;
+    margin: 0;
+    padding: 0.75rem 0 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid #d7dbd0;
+    justify-content: space-between;
+  }
+
+  .material-workbook--catalogue .material-workbook__type-trigger {
+    min-width: 8rem;
+    max-width: 100%;
+    flex: 1;
+  }
+}

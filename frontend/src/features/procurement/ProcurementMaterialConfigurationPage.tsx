@@ -2,14 +2,15 @@ import { materialMasterKeys } from "../ai-estimator-knowledge/materialMasterApi"
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ApiError } from "../../api/client";
+import { ApiError, apiClient } from "../../api/client";
 import { useAuth } from "../../auth/AuthProvider";
 import { hasFrontendPermission } from "../../auth/authorization";
 import { resolveMainBasketImage } from "../../components/baskets/mainBasketImages";
 import { Button } from "../../components/ui/Button";
 import { InlineMessage } from "../../components/ui/InlineMessage";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { KnowledgeBasketCard } from "../ai-estimator-knowledge/KnowledgeBasketCard";
+import { MaterialCatalogueBasket, MaterialCatalogueIcon } from "./MaterialCatalogueBasket";
+import { MaterialCatalogueCreateAction, MaterialCatalogueDeleteDialog } from "./MaterialCatalogueStructureActions";
 import { KnowledgeMaterialModePanel, type KnowledgeMaterialModePanelHandle } from "../ai-estimator-knowledge/KnowledgeMaterialModePanel";
 import { KnowledgeUnsavedChangesDialog } from "../ai-estimator-knowledge/KnowledgeUnsavedChangesDialog";
 import { knowledgeQueryKeys } from "../ai-estimator-knowledge/knowledgeQueryKeys";
@@ -23,11 +24,12 @@ import { invalidateMaterialDemandConsumers, procurementMaterialApi, procurementM
 import "../ai-estimator-knowledge/ai-estimator-knowledge.css";
 import "../ai-estimator-knowledge/knowledge-configuration-ui.css";
 import "../ai-estimator-knowledge/knowledge-index.css";
+import "./materialCatalogue.css";
 
-function useCataloguePages<T extends KnowledgePageEnvelope<unknown>>(queryKey: readonly unknown[], load: (offset: number) => Promise<T>) {
+function useCataloguePages<T extends KnowledgePageEnvelope<unknown>>(queryKey: readonly unknown[], load: (offset: number) => Promise<T>, enabled = true) {
   const { user } = useAuth();
   return useInfiniteQuery({
-    queryKey: [...queryKey, user?.id, user?.role], initialPageParam: 0, queryFn: ({ pageParam }) => load(pageParam),
+    enabled, queryKey: [...queryKey, user?.id, user?.role], initialPageParam: 0, queryFn: ({ pageParam }) => load(pageParam),
     getNextPageParam: ({ pagination }) => pagination.hasMore ? pagination.offset + pagination.limit : undefined
   });
 }
@@ -104,17 +106,14 @@ export function ProcurementMaterialConfigurationPage() {
 
   return <>
     <div hidden={Boolean(openLineId)}>
-      <section ref={catalogue} tabIndex={-1} className="knowledge-page knowledge-page--index" aria-labelledby="procurement-material-title">
+      <section ref={catalogue} tabIndex={-1} className="knowledge-page knowledge-page--index material-catalogue" aria-labelledby="procurement-material-title">
         <PageHeader id="procurement-material-title" title="Material Configuration" />
-        {query.data?.pages[0]?.materialWorkbookEnabled && <MaterialWorkbookPanel
+        {query.data?.pages[0]?.materialWorkbookEnabled && <MaterialWorkbookPanel cataloguePresentation
           canExport={canExportCatalogue} canImport={canImportCatalogue} onApplied={refreshCatalogueMaterials} />}
-        <div className="knowledge-basket-groups">
-          {baskets.map(basket => <KnowledgeBasketCard key={basket.id} variant="main" name={basket.name}
-            panelId={`procurement-material-basket-${basket.id}`} imageUrl={resolveMainBasketImage(basket.name)} countText=""
+        <div className="material-catalogue__groups">
+          {baskets.map(basket => <MainBasket key={basket.id} basket={basket}
             expanded={basketId === basket.id} onToggle={() => setBasketId(current => current === basket.id ? null : basket.id)}
-            description={basket.description ?? undefined}>
-            {basketId === basket.id && <BasketContents basketId={basket.id} openLine={openLine} />}
-          </KnowledgeBasketCard>)}
+            openLine={openLine} canManage={canManage} />)}
         </div>
         {!query.isPending && !query.isError && !baskets.length && <p>No Main Baskets are available.</p>}
         <CatalogueStatus {...query} />
@@ -128,65 +127,109 @@ export function ProcurementMaterialConfigurationPage() {
 
 type OpenLine = (line: KnowledgeMainLine, control: HTMLElement) => void;
 
-function BasketContents({ basketId, openLine }: { basketId: string; openLine: OpenLine }) {
-  const query = useCataloguePages(procurementMaterialKeys.subBaskets(basketId), offset => procurementMaterialApi.subBaskets(basketId, offset));
+function countText(total: number | undefined, label: string, failed = false) {
+  return failed ? "Count unavailable" : total === undefined ? `Loading ${label.toLowerCase()}…` : `${total} ${total === 1 ? label.replace(/s$/, "") : label}`;
+}
+
+function MainBasket({ basket, expanded, onToggle, openLine, canManage }: {
+  basket: { id: string; name: string; description?: string | null }; expanded: boolean; onToggle: () => void; openLine: OpenLine; canManage: boolean;
+}) {
+  const query = useCataloguePages(procurementMaterialKeys.subBaskets(basket.id), offset => procurementMaterialApi.subBaskets(basket.id, offset), expanded);
+  return <MaterialCatalogueBasket variant="main" name={basket.name} panelId={`procurement-material-basket-${basket.id}`}
+    imageUrl={resolveMainBasketImage(basket.name)} expanded={expanded} onToggle={onToggle}
+    countText={countText(query.data?.pages[0]?.pagination.total, "Sub Baskets", query.isError)}>
+    {expanded && basket.description && <p className="material-catalogue__description">{basket.description}</p>}
+    {expanded && <BasketContents basketId={basket.id} query={query} openLine={openLine} canManage={canManage} />}
+  </MaterialCatalogueBasket>;
+}
+
+function BasketContents({ basketId, query, openLine, canManage }: {
+  basketId: string; query: ReturnType<typeof useCataloguePages<Awaited<ReturnType<typeof procurementMaterialApi.subBaskets>>>>;
+  openLine: OpenLine; canManage: boolean;
+}) {
   const direct = useMainLines(basketId, null);
   const [selected, setSelected] = useState<string | null>(null);
   const subBaskets = query.data?.pages.flatMap(page => page.items) ?? [];
-
-  return <div className="knowledge-basket-sections">
-    {subBaskets.map(sub => <KnowledgeBasketCard key={sub.id} variant="sub" name={sub.name}
-      panelId={`procurement-material-sub-basket-${sub.id}`} imageUrl={null} countText="" expanded={selected === sub.id}
-      onToggle={() => setSelected(current => current === sub.id ? null : sub.id)}>
-      {selected === sub.id && <MainLines basketId={basketId} subBasketId={sub.id} openLine={openLine} />}
-    </KnowledgeBasketCard>)}
+  return <div className="material-catalogue__sections">
+    {subBaskets.map(sub => <SubBasket key={sub.id} basketId={basketId} sub={sub} expanded={selected === sub.id}
+      onToggle={() => setSelected(current => current === sub.id ? null : sub.id)} openLine={openLine} canManage={canManage} />)}
     <CatalogueStatus {...query} />
-    <DirectMainLines query={direct} openLine={openLine} />
+    <DirectMainLines basketId={basketId} query={direct} openLine={openLine} canManage={canManage} />
     {query.isSuccess && direct.isSuccess && !subBaskets.length && !direct.data.pages[0]?.items.length &&
       <p>No Sub Baskets or Main Lines are available.</p>}
   </div>;
 }
 
-function useMainLines(basketId: string, subBasketId: string | null) {
+function useMainLines(basketId: string, subBasketId: string | null, enabled = true) {
   return useCataloguePages(procurementMaterialKeys.mainLines(basketId, subBasketId),
-    offset => procurementMaterialApi.mainLines(basketId, subBasketId, offset));
+    offset => procurementMaterialApi.mainLines(basketId, subBasketId, offset), enabled);
 }
 
-function DirectMainLines({ query, openLine }: { query: ReturnType<typeof useMainLines>; openLine: OpenLine }) {
+function SubBasket({ basketId, sub, expanded, onToggle, openLine, canManage }: {
+  basketId: string; sub: { id: string; name: string }; expanded: boolean; onToggle: () => void; openLine: OpenLine; canManage: boolean;
+}) {
+  const { user } = useAuth();
+  const query = useMainLines(basketId, sub.id, expanded);
+  const count = useQuery({
+    queryKey: [...procurementMaterialKeys.mainLines(basketId, sub.id), "count", user?.id, user?.role],
+    queryFn: () => apiClient.get<KnowledgePageEnvelope<KnowledgeMainLine>>(
+      `/procurement/material-configuration/baskets/${encodeURIComponent(basketId)}/main-lines?${new URLSearchParams({ subBasketId: sub.id, limit: "1", offset: "0" })}`),
+    staleTime: 30_000
+  });
+  return <MaterialCatalogueBasket variant="sub" name={sub.name} panelId={`procurement-material-sub-basket-${sub.id}`}
+    expanded={expanded} onToggle={onToggle}
+    countText={countText(query.data?.pages[0]?.pagination.total ?? count.data?.pagination.total, "Main Lines", !query.data && count.isError)}
+    actions={expanded ? <MaterialCatalogueCreateAction basketId={basketId} subBasketId={sub.id} /> : undefined}>
+    {expanded && <MainLineResults basketId={basketId} subBasketId={sub.id} query={query} openLine={openLine} canManage={canManage} />}
+  </MaterialCatalogueBasket>;
+}
+
+function DirectMainLines({ basketId, query, openLine, canManage }: {
+  basketId: string; query: ReturnType<typeof useMainLines>; openLine: OpenLine; canManage: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
-  if (query.isPending || query.isError) return <CatalogueStatus {...query} />;
-  if (!query.data?.pages[0]?.items.length) return null;
-  return <KnowledgeBasketCard variant="direct" name="Items directly under Main Basket" panelId={id} imageUrl={null}
-    countText={`${query.data.pages[0].pagination.total} Main Lines`} expanded={expanded} onToggle={() => setExpanded(current => !current)}>
-    <MainLineResults query={query} openLine={openLine} />
-  </KnowledgeBasketCard>;
+  if (!query.data) return <CatalogueStatus {...query} />;
+  if (!expanded && !query.data.pages.some(page => page.items.length > 0)) return null;
+  return <MaterialCatalogueBasket variant="direct" name="Items directly under Main Basket" panelId={id}
+    countText={countText(query.data.pages[0].pagination.total, "Main Lines")} expanded={expanded} onToggle={() => setExpanded(current => !current)}>
+    <MainLineResults basketId={basketId} subBasketId={null} query={query} openLine={openLine} canManage={canManage} />
+  </MaterialCatalogueBasket>;
 }
 
-function MainLines({ basketId, subBasketId, openLine }: { basketId: string; subBasketId: string; openLine: OpenLine }) {
-  const query = useMainLines(basketId, subBasketId);
-  return <MainLineResults query={query} openLine={openLine} />;
-}
-
-function MainLineResults({ query, openLine }: { query: ReturnType<typeof useMainLines>; openLine: OpenLine }) {
+function MainLineResults({ basketId, subBasketId, query, openLine, canManage }: {
+  basketId: string; subBasketId: string | null; query: ReturnType<typeof useMainLines>; openLine: OpenLine; canManage: boolean;
+}) {
+  const { user, authorization } = useAuth();
+  const canDelete = user?.role === "super_admin" && hasFrontendPermission(authorization, "ai_estimator_knowledge.configuration.lifecycle");
+  const [deleteLine, setDeleteLine] = useState<KnowledgeMainLine | null>(null);
+  const deleteControl = useRef<HTMLElement | null>(null);
+  const results = useRef<HTMLDivElement | null>(null);
   const lines = query.data?.pages.flatMap(page => page.items) ?? [];
-  return <>
-    <div className="knowledge-item-grid">
-      {lines.map(line => <article key={line.id} className="knowledge-item-card knowledge-index-card">
-        <div className="knowledge-index-card__body">
-          <div className="knowledge-index-card__title">
-            <div className="knowledge-index-card__name">
-              <h3><Button variant="quiet" className="knowledge-item-link" onClick={event => openLine(line, event.currentTarget)}>
-                {line.name}
-              </Button></h3>
-            </div>
-          </div>
-        </div>
-      </article>)}
-    </div>
-    {!query.isPending && !query.isError && !lines.length && <p>No Main Lines are available.</p>}
+  return <div ref={results} tabIndex={-1}>
+    {lines.length > 0 && <div className="material-catalogue__table-scroll" role="region" aria-label="Main Lines table" tabIndex={0}>
+      <table className="material-catalogue__table">
+        <thead><tr><th scope="col">#</th><th scope="col">Main Line (Work Item)</th><th scope="col">Code</th><th scope="col">Type</th><th scope="col">Technical Specification</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{lines.map((line, index) => <tr key={line.id}>
+          <td><span className="material-catalogue__number">{String(index + 1).padStart(2, "0")}</span></td>
+          <td><button type="button" className="material-catalogue__line-name" onClick={event => openLine(line, event.currentTarget)}><MaterialCatalogueIcon /><span>{line.name}</span></button></td>
+          <td><span className="material-catalogue__missing">Not configured</span></td>
+          <td><span className="material-catalogue__missing">Not configured</span></td>
+          <td><span className="material-catalogue__missing">Not configured</span></td>
+          <td><div className="material-catalogue__row-actions">
+            <button type="button" className="material-catalogue__action" aria-label={`${canManage && line.status !== "archived" ? "Edit" : "View"} materials for ${line.name}`}
+              onClick={event => openLine(line, event.currentTarget)}><MaterialCatalogueIcon kind={canManage && line.status !== "archived" ? "edit" : "view"} /></button>
+            {canDelete && <button type="button" className="material-catalogue__action" aria-label={`Delete ${line.name}`}
+              onClick={event => { deleteControl.current = event.currentTarget; setDeleteLine(line); }}><MaterialCatalogueIcon kind="delete" /></button>}
+          </div></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {!query.isPending && !query.isError && !lines.length && <p className="material-catalogue__status">No Main Lines are available.</p>}
     <CatalogueStatus {...query} />
-  </>;
+    {canDelete && deleteLine && <MaterialCatalogueDeleteDialog line={deleteLine} basketId={basketId} subBasketId={subBasketId}
+      returnFocusRef={deleteControl} fallbackFocusRef={results} onClose={() => setDeleteLine(null)} />}
+  </div>;
 }
 
 function MaterialEditor({ lineId, lineName, canManage, canCreateOptions, linked, close }: {
