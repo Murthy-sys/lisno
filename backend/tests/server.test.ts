@@ -1,3 +1,7 @@
+import { ProcurementRequestFinancialReviewModel } from "../src/models/ProcurementRequestFinancialReview.js";
+import { ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel } from "../src/models/ProcurementMilestonePaymentRequest.js";
+import { VendorExecutionReportReviewModel } from "../src/models/VendorExecutionReportReview.js";
+import { VendorOnboardingRequestModel } from "../src/models/VendorOnboardingRequest.js";
 import { AiEstimatorKnowledgeMaterialSpecificationModel } from "../src/models/AiEstimatorKnowledgeMaterialSpecification.js";
 import { AiEstimatorKnowledgeSpecificationMasterModel } from "../src/models/AiEstimatorKnowledgeSpecificationMaster.js";
 import { AiEstimatorKnowledgeMaterialOptionModel } from "../src/models/AiEstimatorKnowledgeMaterialOption.js";
@@ -183,6 +187,33 @@ function fakeServer(onClose?: () => void) {
 }
 
 describe("production server bootstrap", () => {
+  it.each(["development", "production"].flatMap(nodeEnv =>
+    ["mongodb://127.0.0.1:27017/lisno", "mongodb://mongo.example:27017/lisno"].flatMap(mongoUri =>
+      [undefined, "true", "false"].map(legacyFlag => ({ nodeEnv, mongoUri, legacyFlag }))
+    )
+  ))("enables material configuration in $nodeEnv with $mongoUri and legacy flag $legacyFlag", async ({ nodeEnv, mongoUri, legacyFlag }) => {
+    const appFactory = vi.fn<NonNullable<ServerDependencies["appFactory"]>>(() => ({
+      listen: vi.fn((_port: number, callback: () => void) => { callback(); return fakeServer(); })
+    }));
+    const configuration = loadEnvironment({
+      NODE_ENV: nodeEnv, MONGODB_URI: mongoUri,
+      JWT_SECRET: env.JWT_SECRET, OCR_WORKER_TOKEN: env.OCR_WORKER_TOKEN,
+      CORS_ORIGIN: "https://lisno.example",
+      MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED: legacyFlag
+    });
+    expect(configuration).not.toHaveProperty("MATERIAL_CONFIGURATION_WORKSPACE_ISOLATED");
+    const runtime = await startServer({
+      loadEnvironment: () => configuration,
+      connect: async () => undefined, disconnect: async () => undefined,
+      prepareApplicationIndexes: async () => undefined,
+      repositoryFactory: () => ({} as AppRepository), appFactory,
+      writeOutput: () => undefined, registerSignalHandlers: false
+    });
+    try {
+      expect(appFactory.mock.calls[0]?.[0].materialEngineEnabled).toBe(true);
+    } finally { await runtime.stop(); }
+  });
+
   it.each([
     {name: "missing service", flag: "true", privateFlag: "true", url: undefined, token: undefined, enabled: true, privateEnabled: true, directOnly: true},
     {name: "short token", flag: "true", privateFlag: "true", url: "http://127.0.0.1:8090", token: "short", enabled: true, privateEnabled: true, directOnly: true},
@@ -562,12 +593,18 @@ describe("production server bootstrap", () => {
 
   it("initializes every application index before repository creation and listen", async () => {
     const events: string[] = [];
+    const paymentModels = [ProcurementRequestFinancialReviewModel, ProcurementMilestonePaymentRequestModel,
+      ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel,
+      ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel];
+    for (const model of paymentModels) vi.spyOn(model, "init").mockImplementation(async () => {
+      events.push(model.modelName + "-index"); return model as never;
+    });
     vi.spyOn(ProjectProcurementItemModel, "init").mockImplementation(async () => {
       events.push("project-procurement-index");
       return ProjectProcurementItemModel as never;
     });
     const executionModels = [ProcurementBasketSourceReconciliationModel, ProjectClientInvitationModel, ProjectInitiationReceiptModel, EstimateRequirementModel, EstimatePreparationSnapshotModel, ProjectFinanceBaselineRevisionModel, VendorAccessIntentModel, ProcurementVendorInvitationIntentModel, VendorExecutionStateModel, VendorExecutionEventModel,
-      VendorExecutionReviewModel, ExecutionChangeEventModel, ...executionDeliveryModels];
+      VendorExecutionReviewModel, VendorExecutionReportReviewModel, ExecutionChangeEventModel, ...executionDeliveryModels];
     for (const model of executionModels) vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
     const chatModels = [ChatNotificationModel, ProjectChatAttachmentModel, ProjectChatMessageModel, ProjectChatEventModel, ProjectChatStateModel, ProjectChatReadStateModel, ProjectChatParticipantAssignmentModel, ProjectChatOperationModel, ProjectChatIssueHistoryModel, ...projectAssistantModels];
     for (const model of chatModels) vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
@@ -672,7 +709,7 @@ describe("production server bootstrap", () => {
     for (const model of [AiEstimatorKnowledgeMaterialSpecificationModel, AiEstimatorKnowledgeSpecificationMasterModel, AiEstimatorKnowledgeMaterialOptionModel, AiEstimatorKnowledgeMaterialNameModel, MaterialConfigurationAttachmentModel, MaterialWorkbookImportModel, MaterialVendorPriceModel]) {
       vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
     }
-    const vendorOnboardingModels = [VendorKpiAssessmentModel, VendorKpiRequestModel, VendorInductionDraftModel,
+    const vendorOnboardingModels = [VendorKpiAssessmentModel, VendorKpiRequestModel, VendorOnboardingRequestModel, VendorInductionDraftModel,
       VendorInductionQuestionnaireModel, VendorInductionRequestModel, VendorInductionSubmissionModel, VendorInductionReviewModel];
     for (const model of vendorOnboardingModels) vi.spyOn(model, "init").mockImplementation(async () => {
       events.push(model.modelName + "-index"); return model as never;
@@ -738,6 +775,7 @@ describe("production server bootstrap", () => {
 
     expect(events).toEqual([
       "connect",
+      ...paymentModels.map(model => model.modelName + "-index"),
       "ProcurementBasketSourceReconciliation-index",
       "project-procurement-index",
       ...chatModels.map((model) => model.modelName + "-index"),

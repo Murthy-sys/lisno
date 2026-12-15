@@ -336,11 +336,13 @@ export interface AppDependencies {
   clientPortalUrl?: string;
   developmentDemoAuthorization?: DevelopmentDemoAuthorization;
   apiDocsEnabled?: boolean;
+  /** Internal compatibility override; normal deployments enable material configuration. */
   materialEngineEnabled?: boolean;
 }
 
 export function createApp(dependencies: AppDependencies) {
   const app = express();
+  const materialEngineEnabled = dependencies.materialEngineEnabled ?? true;
   const repository = dependencies.repository ?? createMemoryRepository();
   const clock = dependencies.clock ?? systemClock;
   const storage =
@@ -590,12 +592,12 @@ export function createApp(dependencies: AppDependencies) {
     onIssuedCommitted: () => vendorOnboarding.wake(),
     now: clock
   });
-  const procurementBasketService = createProcurementBasketService(dependencies.materialEngineEnabled);
+  const procurementBasketService = createProcurementBasketService(materialEngineEnabled);
   const procurementBasketBaseRateService = createProcurementBasketBaseRateService({ audit: auditService, now: clock });
   const procurementBasketEnquiryService = createProcurementBasketEnquiryService({ audit: auditService,
     mailer: dependencies.procurementBasketBoqMailer ?? { deliveryKind: "disabled" },
     vendorBoqPublicUrl: new URL("/vendor-boq", dependencies.vendorPortalUrl ?? "http://localhost:5173/vendor").toString(),
-    materialEngineEnabled: dependencies.materialEngineEnabled,
+    materialEngineEnabled,
     now: clock });
   const projectPurchaseOrderBasketIssueService = createProjectPurchaseOrderBasketIssueService({
     audit: auditService, onApproved: issuedVendorWork, onIssuedCommitted: () => vendorOnboarding.wake(), now: clock });
@@ -807,7 +809,7 @@ export function createApp(dependencies: AppDependencies) {
       context: aiEstimatorKnowledgeContextService,
       qualityControlOptions: aiEstimatorKnowledgeQualityControlOptionService,
       specificationItemNames: aiEstimatorKnowledgeSpecificationItemNameService,
-      materialEngineEnabled: dependencies.materialEngineEnabled ?? false,
+      materialEngineEnabled,
       materialAttachments: createMaterialConfigurationAttachments(storage, maxUploadBytes),
       materialAudit: auditService,
       materialVendorPricing: createMaterialVendorPricingService({ audit: auditService, now: clock }),
@@ -939,7 +941,7 @@ export function createApp(dependencies: AppDependencies) {
       estimateDecisionService,
       estimateClientReviewService,
       createEstimateRevisionsService({ leads: leadService, storage: estimateClientReviewStorage, renditions: quotationRenditions }),
-      dependencies.materialEngineEnabled
+      materialEngineEnabled
     )
   );
   app.use("/api/v1", createEstimatorCatalogueRouter(authService));

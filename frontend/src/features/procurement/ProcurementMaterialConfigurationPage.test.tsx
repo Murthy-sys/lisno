@@ -128,6 +128,20 @@ beforeEach(() => {
 });
 
 describe("Procurement Material Configuration", () => {
+  it.each([
+    { enabled: false, permitted: true },
+    { enabled: true, permitted: false }
+  ])("hides workbook actions when capability=$enabled and permission=$permitted", async ({ enabled, permitted }) => {
+    materialWorkbookEnabled = enabled;
+    auth.canManage = permitted;
+    setup();
+    await screen.findByRole("button", { name: basket.name });
+    for (const name of ["Download template", "Export saved items", "Upload workbook"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
   it("previews and applies the catalogue workbook above the Main Baskets for Procurement", async () => {
     materialWorkbookEnabled = true;
     vi.mocked(apiClient.post).mockResolvedValueOnce({ issues: [], previewToken: "reviewed",
