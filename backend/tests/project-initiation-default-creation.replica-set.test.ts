@@ -30,16 +30,16 @@ const input = {
   projectName: "Project A", propertyType: "Apartment", nextActionAt: "2026-11-20T00:00:00.000Z"
 };
 
-async function setup(configured = true, admin = false) {
+async function setup(configured = true, role: "estimator_sales" | "admin" | "super_admin" = "estimator_sales") {
   await UserModel.create({ _id: "sales-creator", name: "Sales creator", role: "estimator_sales", email: "sales@example.test",
     emailNormalized: "sales@example.test", passwordHash: "unused", active: true, accountKind: "standard" });
-  if (admin) await UserModel.create({ _id: "admin-creator", name: "Admin creator", role: "admin", email: "admin@example.test",
+  if (role !== "estimator_sales") await UserModel.create({ _id: "admin-creator", name: "Admin creator", role, email: "admin@example.test",
     emailNormalized: "admin@example.test", passwordHash: "unused", active: true, accountKind: "standard" });
   if (configured) await insertProjectInitiationDefault();
   const repository = createMongoRepository();
   const audit = createAuditService(repository);
   const service = createAdminProjectService(repository, audit, () => now);
-  const actor = (await repository.findUserById(admin ? "admin-creator" : "sales-creator"))!;
+  const actor = (await repository.findUserById(role !== "estimator_sales" ? "admin-creator" : "sales-creator"))!;
   return { repository, service, audit, actor };
 }
 
@@ -50,11 +50,8 @@ function signal() {
 }
 
 describe("Project creation default assignment in Mongo transactions", () => {
-  it.each([
-    { change: "replacement", code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" },
-    { change: "deactivation", code: "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" }
-  ])("revalidates creation after a coordinated concurrent default $change", async ({ change, code }) => {
-    const { repository, audit, actor } = await setup(true, true);
+  it.each(["replacement", "deactivation"])("creates unassigned during coordinated concurrent default %s", async change => {
+    const { repository, audit, actor } = await setup(true, "admin");
     const locked = signal();
     const release = signal();
     const attempted = signal();
@@ -83,35 +80,25 @@ describe("Project creation default assignment in Mongo transactions", () => {
     });
     await locked.promise;
     const creating = service.initiate(actor, { ...input, estimatorId: "sales-creator", initiationKey: `racing-${change}-intent`, projectManagerDefaultVersion: 1 });
-    const rejected = expect(creating).rejects.toMatchObject({ status: 409, code });
+    const outcome = expect(creating).resolves.toHaveProperty("id");
     await attempted.promise;
     release.resolve();
     await changing;
     await outcome;
 
-    if (change === "deactivation") {
-      const { id } = await creating;
-      expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
-      expect(await ProjectModel.findById(id).lean()).toMatchObject({ programManagerId: null });
-      expect(await LeadModel.countDocuments({ projectId: id })).toBe(1);
-      expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
-      expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-      expect(await AuditEventModel.findOne({ entityId: id, action: "project_created" }).lean()).toMatchObject({
-        actorId: actor.id, newValues: { programManagerId: null, projectManagerDefaultVersion: 1 }
-      });
-      return;
-    }
-
-    expect(await ProjectModel.countDocuments()).toBe(0);
-    expect(await LeadModel.countDocuments()).toBe(0);
-    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
-    expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(0);
-    expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
+    const { id } = await creating;
+    expect(await ProjectModel.findById(id).lean()).toMatchObject({ programManagerId: null });
+    expect(await LeadModel.countDocuments({ projectId: id })).toBe(1);
+    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
+    const event = await AuditEventModel.findOne({ entityId: id, action: "project_created" }).lean();
+    expect(event).toMatchObject({ actorId: actor.id, newValues: { programManagerId: null } });
+    expect(event?.newValues).not.toHaveProperty("projectManagerDefaultVersion");
+    if (change === "deactivation") expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
+    else expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
   }, 30_000);
 
-  it("creates without an implicit manager grant and preserves assignment on concurrent duplicate replay", async () => {
-    const { repository, service, actor } = await setup();
+  it.each(["admin", "super_admin", "estimator_sales"] as const)("preserves later assignment on concurrent %s duplicate replay", async role => {
+    const { repository, service, actor } = await setup(true, role);
     const request = { ...input, initiationKey: "mongo-shared-intent", projectManagerDefaultVersion: 1 };
     const [left, right] = await Promise.all([service.initiate(actor, request), service.initiate(actor, request)]);
     expect(left.id).toBe(right.id);
@@ -119,16 +106,17 @@ describe("Project creation default assignment in Mongo transactions", () => {
     expect(await ProjectModel.countDocuments()).toBe(1);
     expect(await LeadModel.countDocuments()).toBe(1);
     expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
-    expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(2);
+    expect(await ProjectAccessGrantModel.countDocuments({ userId: defaultProjectManagerId })).toBe(0);
+    const auditCount = await AuditEventModel.countDocuments();
     await ProjectModel.updateOne({ _id: left.id }, { $set: { programManagerId: defaultProjectManagerId } });
     await UserModel.updateOne({ _id: defaultProjectManagerId }, { $set: { active: false } });
     await expect(service.initiate(actor, request)).resolves.toMatchObject({ id: left.id });
     expect((await repository.findProjectById(left.id))?.programManagerId).toBe(defaultProjectManagerId);
+    expect(await AuditEventModel.countDocuments()).toBe(auditCount);
   });
 
-  it("assigns a changed default only to later projects and rejects an observed stale version without writes", async () => {
-    const { repository, service, actor } = await setup(true, true);
+  it("ignores a changed default and accepts an observed stale version", async () => {
+    const { repository, service, actor } = await setup(true, "admin");
     const first = await service.initiate(actor, { ...input, estimatorId: "sales-creator", projectManagerDefaultVersion: 1 });
     await UserModel.create({ _id: "second-pm", name: "Second PM", role: "site_manager", email: "second@example.test",
       emailNormalized: "second@example.test", passwordHash: "unused", active: true });
@@ -136,13 +124,13 @@ describe("Project creation default assignment in Mongo transactions", () => {
       await transaction.coordinateAuthorizationMutation();
       await transaction.saveProjectInitiationDefaults({ projectManagerId: "second-pm", version: 2, updatedById: "fixture-admin", updatedAt: now.toISOString() }, 1);
     });
-    await expect(service.initiate(actor, { ...input, estimatorId: "sales-creator", projectManagerDefaultVersion: 1, initiationKey: "stale-mongo-intent" }))
-      .rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" });
+    const stale = await service.initiate(actor, { ...input, estimatorId: "sales-creator", projectManagerDefaultVersion: 1, initiationKey: "stale-mongo-intent" });
+    expect((await repository.findProjectById(stale.id))?.programManagerId).toBeNull();
     const second = await service.initiate(actor, { ...input, estimatorId: "sales-creator", projectName: "Project B", projectManagerDefaultVersion: 2 });
-    expect((await repository.findProjectById(first.id))?.programManagerId).toBe(defaultProjectManagerId);
-    expect((await repository.findProjectById(second.id))?.programManagerId).toBe("second-pm");
-    expect(await ProjectModel.countDocuments()).toBe(2);
-    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
+    expect((await repository.findProjectById(first.id))?.programManagerId).toBeNull();
+    expect((await repository.findProjectById(second.id))?.programManagerId).toBeNull();
+    expect(await ProjectModel.countDocuments()).toBe(3);
+    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
   });
 
   it.each(["missing", "stale", "inactive"])("creates estimator projects with %s defaults without default resolution", async state => {
@@ -156,14 +144,13 @@ describe("Project creation default assignment in Mongo transactions", () => {
     expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
   });
 
-  it("rolls back new creation and leaves no audit or receipt when configuration is absent", async () => {
-    const { service, actor } = await setup(false, true);
-    await expect(service.initiate(actor, { ...input, estimatorId: "sales-creator", initiationKey: "missing-mongo-intent" }))
-      .rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" });
-    expect(await ProjectModel.countDocuments()).toBe(0);
-    expect(await LeadModel.countDocuments()).toBe(0);
-    expect(await AuditEventModel.countDocuments()).toBe(0);
-    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
+  it.each(["admin", "super_admin"] as const)("creates %s projects with missing configuration", async role => {
+    const { repository, service, actor } = await setup(false, role);
+    const created = await service.initiate(actor, { ...input, initiationKey: "missing-mongo-intent" });
+    expect((await repository.findProjectById(created.id))?.programManagerId).toBeNull();
+    expect(await ProjectModel.countDocuments()).toBe(1);
+    expect(await LeadModel.countDocuments()).toBe(1);
+    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
   });
 
   it.each(["ready", "missing", "inactive"])("audits unassigned legacy handoff with %s defaults and preserves later assignment", async state => {

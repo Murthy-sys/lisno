@@ -1,7 +1,7 @@
 import { insertProjectInitiationDefault, withProjectInitiationDefault } from "./helpers/project-initiation-defaults.js";
 import jwt from "jsonwebtoken";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
@@ -219,6 +219,56 @@ describe("Admin project collection Mongo selection", () => {
 });
 
 describe("Admin project Mongo transactions", () => {
+  it.each(["admin", "super_admin"] as const)("persists and replays unassigned %s initiation without granting Sales access", async role => {
+    await Promise.all([
+      insertUser("unassigned-actor", role), ...(role === "admin" ? [insertUser("unassigned-super", "super_admin")] : []),
+      insertUser("unassigned-other-admin", "admin"),
+      insertUser("unassigned-sales-a", "estimator_sales"), insertUser("unassigned-sales-b", "estimator_sales")
+    ]);
+    const repository = createMongoRepository();
+    const app = createApp({ repository, auth, clock });
+    const superId = role === "super_admin" ? "unassigned-actor" : "unassigned-super";
+    const { estimatorId: _, ...unassignedInput } = input;
+    const payload = { ...unassignedInput, initiationKey: `unassigned-${role}` };
+    const create = () => request(app).post("/api/v1/admin/projects")
+      .set("Authorization", bearer("unassigned-actor", role)).send(payload);
+    const created = await create().expect(201);
+    const { id: projectId, lead } = created.body.data;
+    expect(created.body.data.estimator).toBeNull();
+    expect(await ProjectModel.findById(projectId).lean()).toMatchObject({ assignedEstimatorId: null });
+    expect(await LeadModel.findById(lead.id).lean()).toMatchObject({ ownerId: null });
+    expect(await repository.findLeadById(lead.id)).toMatchObject({ ownerId: null });
+    await request(app).get(`/api/v1/admin/projects/${projectId}`)
+      .set("Authorization", bearer("unassigned-actor", role)).expect(200);
+    await request(app).get(`/api/v1/admin/projects/${projectId}`)
+      .set("Authorization", bearer("unassigned-other-admin", "admin")).expect(404);
+    const read = await request(app).get(`/api/v1/leads/${lead.id}`)
+      .set("Authorization", bearer(superId, "super_admin")).expect(200);
+    expect(read.body.data.ownerId).toBeNull();
+    const estimateBody = { propertyType: "Apartment", rooms: [], scopes: [], lineItems: [] };
+    await request(app).put(`/api/v1/leads/${lead.id}/estimate`)
+      .set("Authorization", bearer(superId, "super_admin")).send(estimateBody).expect(403);
+    for (const salesId of ["unassigned-sales-a", "unassigned-sales-b"]) {
+      await request(app).get(`/api/v1/leads/${lead.id}`)
+        .set("Authorization", bearer(salesId, "estimator_sales")).expect(404);
+      await request(app).put(`/api/v1/leads/${lead.id}/estimate`)
+        .set("Authorization", bearer(salesId, "estimator_sales")).send(estimateBody).expect(404);
+      expect((await repository.pageLeadsForOwner(salesId, {}, { limit: 20, offset: 0 })).items).toEqual([]);
+    }
+    const unassignedLead = (await repository.findLeadById(lead.id))!;
+    const staleRead = vi.spyOn(repository, "findLeadById").mockResolvedValueOnce({ ...unassignedLead, ownerId: "unassigned-sales-a" });
+    await request(app).put(`/api/v1/leads/${lead.id}/estimate`)
+      .set("Authorization", bearer("unassigned-sales-a", "estimator_sales")).send(estimateBody).expect(404);
+    staleRead.mockRestore();
+    expect(await EstimateModel.countDocuments()).toBe(0);
+    expect((await create().expect(201)).body.data).toMatchObject({ id: projectId, estimator: null });
+    const auditCount = await AuditEventModel.countDocuments();
+    await ProjectModel.updateOne({ _id: projectId }, { $set: { assignedEstimatorId: "unassigned-sales-b" } });
+    await LeadModel.updateOne({ _id: lead.id }, { $set: { ownerId: "unassigned-sales-b" } });
+    expect((await create().expect(201)).body.data).toMatchObject({ id: projectId, estimator: { id: "unassigned-sales-b" } });
+    expect(await LeadModel.countDocuments()).toBe(1);
+    expect(await AuditEventModel.countDocuments()).toBe(auditCount);
+  });
   it("shows the immutable configured fractional-paise baseline in project detail", async () => {
     await Promise.all([
       insertUser("mongo-super-admin", "super_admin"),

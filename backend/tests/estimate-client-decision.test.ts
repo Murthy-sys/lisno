@@ -505,6 +505,16 @@ afterEach(() => {
 });
 
 describe("EstimateDecisionService Client compatibility", () => {
+  it("rejects an owned estimate whose Lead is unassigned without fabricating an owner", async () => {
+    const state = setup();
+    state.leads[0].ownerId = null;
+    await expect(state.service.decide(portalInput({ decision: "approve" }))).rejects.toMatchObject({
+      status: 409, code: "PROJECT_LINK_CONFLICT"
+    });
+    expect(state.projects).toHaveLength(0);
+    expect(state.estimates[0].status).toBe("sent_to_client");
+    expect(state.finance.ensurePending).not.toHaveBeenCalled();
+  });
   it("records the Client decision against the viewed round token", async () => {
     const state = setup();
 

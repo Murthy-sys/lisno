@@ -530,6 +530,9 @@ async function approve(input: {
     reviewRound,
     assignedAdminId
   } = input;
+  if (lead.ownerId == null || String(lead.ownerId) !== String(estimate.ownerId)) {
+    throw new ApiError(409, "PROJECT_LINK_CONFLICT", "The estimate and lead no longer share the same owner and project.");
+  }
   if (isCollaborativeEstimate(estimate) && estimate.estimation.phase === "post") return approveFinal(input);
   const projectMembership = isCollaborativeEstimate(estimate) ? await ProjectModel.findById(estimate.projectId).session(session).lean() : null;
   const clientId = isCollaborativeEstimate(estimate) ? projectMembership?.clientId ?? null : context.source === "client_portal"

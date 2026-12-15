@@ -1742,6 +1742,7 @@ describe("commercial estimate approval handoff", () => {
     };
     const lead = {
       _id: "lead-no-drawings",
+      ownerId: "user-estimator-sales",
       clientEmail: "client@aurora.example",
       clientName: "Aurora",
       clientMobile: "9000000000",

@@ -205,7 +205,7 @@ export function createProjectStatusService(options: {
             await Promise.all(secondaryMeasurementDesignerIds(sources.project).map(id => tx.app.findUserById(id)))) } : {}),
           ...selected,
           designSignoff: await tx.app.findProjectDesignSignoff(projectId),
-          salesOwnerIds: [...sources.leads.filter(lead => lead.projectId === projectId).map(lead => lead.ownerId), ...(selected.estimate ? [selected.estimate.ownerId] : [])],
+          salesOwnerIds: [...sources.leads.filter(lead => lead.projectId === projectId).flatMap(lead => lead.ownerId ? [lead.ownerId] : []), ...(selected.estimate ? [selected.estimate.ownerId] : [])],
           designAssignmentOwnerIds: sources.grants.filter(grant => grant.projectId === projectId && grant.active && grant.source === "admin_initiator").map(grant => grant.userId),
           designerHandoff: projectDesignerHandoff(handoffSource, sources.project, handoffWorkflow, viewer, clock()),
           keyCollectionScheduleRequired: Boolean(handoffSource.evidence.acceptedRequest),

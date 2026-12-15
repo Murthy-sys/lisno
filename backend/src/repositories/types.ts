@@ -374,7 +374,7 @@ export interface LeadRecord extends ProjectInitiationMetadata {
   id: string;
   projectId: string | null;
   readonly projectNumber?: string | null;
-  ownerId: string;
+  ownerId: string | null;
   clientName: string;
   clientEmail: string;
   clientMobile: string;

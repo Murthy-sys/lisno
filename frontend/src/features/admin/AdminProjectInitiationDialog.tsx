@@ -1,7 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Fragment,
-  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -22,17 +21,14 @@ import { ProjectLanguageMultiSelect } from "./ProjectLanguageMultiSelect";
 import { ApiError } from "../../api/client";
 import { projectClientInvitationKeys } from "../../auth/projectClientInvitationsApi";
 import type {
-  EstimatorOption,
   InitiatedAdminProjectSummary
 } from "../../api/types";
 import { useFeedback } from "../../components/feedback/FeedbackProvider";
 import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
 import { Field, Input, Select } from "../../components/ui/Field";
-import { SearchCombobox } from "../../components/ui/SearchCombobox";
 import {
   adminProjectKeys,
-  getEstimatorOptions,
   initiateAdminProject,
   type ProjectInitiationInput
 } from "./adminProjectsApi";
@@ -40,8 +36,6 @@ import { leadKeys } from "../leads/leadsApi";
 import { dashboardKeys } from "./dashboard/superAdminDashboardApi";
 import { propertyTypes } from "../leads/propertyTypes";
 import { NextActionDateTime } from "./NextActionDateTime";
-import { projectInitiationDefaultsQuery } from "./projectInitiationDefaultsApi";
-import { ProjectInitiationDefaultsPanel } from "./ProjectInitiationDefaultsPanel";
 
 interface ProjectInitiationForm {
   clientName: string;
@@ -115,13 +109,7 @@ const requiredFields = new Set<keyof ProjectInitiationForm>([
 
 type TextFormKey = Exclude<keyof ProjectInitiationForm, "languagesKnown">;
 
-function validate(
-  form: ProjectInitiationForm,
-  selectedAssignee: EstimatorOption | null,
-  assignmentField: "estimatorId" | "salesManagerId",
-  assignmentLabel: string,
-  requiresAssignee: boolean
-): Record<string, string> {
+function validate(form: ProjectInitiationForm): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const [key, label] of fields) {
     if (!requiredFields.has(key) || key === "languagesKnown") continue;
@@ -134,69 +122,29 @@ function validate(
   if (form.tentativeBudget.trim().length > TENTATIVE_BUDGET_MAX_LENGTH) errors.tentativeBudget = `Tentative Budget must be ${TENTATIVE_BUDGET_MAX_LENGTH} characters or fewer.`;
   if (form.nextActionAt && !isProjectCalendarDate(form.nextActionAt)) errors.nextActionAt = "Next action date must be valid.";
   if (form.closureTentativeDate && !isProjectCalendarDate(form.closureTentativeDate)) errors.closureTentativeDate = "Closure Tentative Date must be valid.";
-  if (requiresAssignee && !selectedAssignee) {
-    errors[assignmentField] = `Select an active ${assignmentLabel} user.`;
-  }
   return errors;
 }
 
 export function AdminProjectInitiationDialog({
   onClose,
   onCreated,
-  actorId,
-  canManageDefaults = false,
   assignmentMode = "estimator"
 }: {
   onClose: () => void;
-  actorId: string;
-  canManageDefaults?: boolean;
   onCreated: (project: InitiatedAdminProjectSummary) => void;
   assignmentMode?: "estimator" | "sales-manager";
 }) {
   const salesInitiated = assignmentMode === "sales-manager";
-  const assignmentField = "estimatorId";
-  const assignmentLabel = "Sales";
   const queryClient = useQueryClient();
   const feedback = useFeedback();
   const [form, setForm] = useState<ProjectInitiationForm>(emptyForm);
-  const [assigneeSearch, setAssigneeSearch] = useState("");
-  const [debouncedAssigneeSearch, setDebouncedAssigneeSearch] = useState("");
-  const [selectedAssignee, setSelectedAssignee] = useState<EstimatorOption | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const refs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null>>({});
   const submissionStarted = useRef(false);
   const initiationKey = useRef<string | null>(null);
-  const attemptedManagerName = useRef("");
   const [retryInput, setRetryInput] = useState<ProjectInitiationInput | null>(null);
-  const [defaultsOpen, setDefaultsOpen] = useState(false);
-  const [returnToDefaults, setReturnToDefaults] = useState(false);
-  const defaultsAction = useRef<HTMLButtonElement>(null);
-  const defaultsQuery = useQuery({ ...projectInitiationDefaultsQuery(actorId), enabled: !salesInitiated });
-  const resolvedDefaults = defaultsQuery.isSuccess && !defaultsQuery.isFetching ? defaultsQuery.data : undefined;
-  const defaultReady = salesInitiated || Boolean(resolvedDefaults);
-  const managerDisplay = resolvedDefaults ? resolvedDefaults.projectManager?.name ?? "Unassigned" : "";
   const controlsLocked = Boolean(retryInput);
-  const closeDefaults = () => {
-    setReturnToDefaults(true);
-    setDefaultsOpen(false);
-  };
-
-  useEffect(() => {
-    const normalized = assigneeSearch.trim();
-    const timer = window.setTimeout(
-      () => setDebouncedAssigneeSearch(normalized),
-      normalized ? 300 : 0
-    );
-    return () => window.clearTimeout(timer);
-  }, [assigneeSearch]);
-
-  const assigneePagination = { limit: 20, offset: 0 } as const;
-  const assigneesQuery = useQuery({
-    queryKey: adminProjectKeys.estimators(debouncedAssigneeSearch, assigneePagination),
-    queryFn: () => getEstimatorOptions(debouncedAssigneeSearch, assigneePagination),
-    enabled: !salesInitiated
-  });
 
   const focusFirst = (errors: Record<string, string>) => {
     // Mutation errors arrive before pending controls have been enabled again.
@@ -227,7 +175,7 @@ export function AdminProjectInitiationDialog({
           ? "Your project is ready. Check the client invitation status to send or retry the invitation."
           : salesInitiated
           ? "Your lead is ready. Super Admin can assign its Project Manager."
-          : "The Sales handoff is ready."
+          : "Your project is ready. Sales is unassigned."
       });
       onClose();
       onCreated(project);
@@ -236,7 +184,6 @@ export function AdminProjectInitiationDialog({
       const uncertain = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500;
       setRetryInput(uncertain ? attemptedInput : null);
       if (!uncertain) initiationKey.current = null;
-      if (!salesInitiated && cause instanceof ApiError && cause.code.startsWith("PROJECT_INITIATION_DEFAULT_")) void defaultsQuery.refetch();
       submissionStarted.current = false;
       const errors = cause instanceof ApiError && cause.fields ? cause.fields : {};
       setFieldErrors(errors);
@@ -270,22 +217,18 @@ export function AdminProjectInitiationDialog({
       mutation.mutate(retryInput);
       return;
     }
-    if (!defaultReady || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
     setSubmissionError(null);
-    const errors = validate(form, selectedAssignee, assignmentField, assignmentLabel, !salesInitiated);
+    const errors = validate(form);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       focusFirst(errors);
       return;
     }
-    if (!salesInitiated && (!selectedAssignee || !resolvedDefaults)) return;
 
     const source = resolvedSource(form);
     initiationKey.current ??= crypto.randomUUID();
     const input: ProjectInitiationInput = {
       initiationKey: initiationKey.current,
-      ...(!salesInitiated && resolvedDefaults
-        ? { projectManagerDefaultVersion: resolvedDefaults.version } : {}),
       clientName: form.clientName.trim(),
       clientEmail: form.clientEmail.trim(),
       clientMobile: form.clientMobile.trim(),
@@ -301,48 +244,29 @@ export function AdminProjectInitiationDialog({
       preferredLanguage: form.preferredLanguage || null,
       nextAction: DEFAULT_PROJECT_NEXT_ACTION,
       // The initiation form collects a local calendar date; the API stores a timestamp.
-      nextActionAt: new Date(`${form.nextActionAt}T00:00:00`).toISOString(),
-      ...(salesInitiated ? {} : { estimatorId: selectedAssignee!.id })
+      nextActionAt: new Date(`${form.nextActionAt}T00:00:00`).toISOString()
     };
-    attemptedManagerName.current = salesInitiated ? "" : managerDisplay;
     submissionStarted.current = true;
     mutation.mutate(input);
   };
 
-  const assigneeErrorId = `admin-project-${assignmentField}-error`;
-  const assigneeLookupError = assigneesQuery.error instanceof ApiError
-    ? assigneesQuery.error.message
-    : assigneesQuery.isError
-      ? `We couldn't load ${assignmentLabel} options.`
-      : undefined;
-  const submitDisabled = mutation.isPending || !retryInput && (!defaultReady ||
-    !salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError || !selectedAssignee));
-  const defaultMessage = retryInput ? "Retrying will use the original request."
-    : defaultsQuery.isError
-    ? "We couldn't load the default Project Manager."
-    : defaultsQuery.isPending || defaultsQuery.isFetching ? "Loading the default Project Manager…"
-    : resolvedDefaults?.status === "ready" ? "Assigned automatically from project defaults."
-    : "A Project Manager can be assigned later.";
-
   return (
-    <>
     <ContextPanel
-      open={!defaultsOpen}
-      initialFocusRef={returnToDefaults ? defaultsAction : undefined}
+      open
       eyebrow="Project administration"
       title="Initiate project"
       description={salesInitiated
         ? "Create your project. Super Admin can assign its Project Manager. The six-stage design workflow is included."
-        : "Create the project now and hand its lead to Sales. The six-stage design workflow is included."}
+        : "Create the project with Sales unassigned. The six-stage design workflow is included."}
       onClose={onClose}
       busy={mutation.isPending}
       width="wide"
-      dirty={Object.entries(form).some(([key, value]) => Array.isArray(value) ? value.length > 0 : value !== emptyForm[key as keyof ProjectInitiationForm]) || selectedAssignee !== null || assigneeSearch.length > 0}
+      dirty={Object.entries(form).some(([key, value]) => Array.isArray(value) ? value.length > 0 : value !== emptyForm[key as keyof ProjectInitiationForm])}
       className="administration-context-panel"
       footer={({ requestClose }) => (
         <div className="modal-form__actions admin-project-form__actions">
           <Button variant="destructive-outline" onClick={requestClose} disabled={mutation.isPending}>Cancel</Button>
-          <Button type="submit" form="admin-project-initiation-form" busy={mutation.isPending} busyLabel="Initiating…" disabled={submitDisabled}>{retryInput ? "Retry initiation" : "Initiate project"}</Button>
+          <Button type="submit" form="admin-project-initiation-form" busy={mutation.isPending} busyLabel="Initiating…" disabled={mutation.isPending}>{retryInput ? "Retry initiation" : "Initiate project"}</Button>
         </div>
       )}
     >
@@ -415,59 +339,7 @@ export function AdminProjectInitiationDialog({
             ) : null}
           </Fragment>
         ))}
-        {!salesInitiated ? <>
-        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager (optional)"
-          hint={<span role={defaultsQuery.isError ? "alert" : defaultsQuery.isPending || defaultsQuery.isFetching ? "status" : undefined}>{defaultMessage}</span>}>
-          {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : managerDisplay} />}
-        </Field>
-        {defaultsQuery.isError ? <div className="admin-project-form__wide"><Button variant="secondary" onClick={() => void defaultsQuery.refetch()}>Retry Project Manager</Button></div> : null}
-        {canManageDefaults ? <div className="admin-project-form__wide"><Button ref={defaultsAction} variant="secondary" disabled={mutation.isPending || controlsLocked} onClick={() => setDefaultsOpen(true)}>Project defaults</Button></div> : null}
-        </> : null}
-        {!salesInitiated ? <fieldset className="admin-project-form__estimator" disabled={mutation.isPending || controlsLocked}>
-          <SearchCombobox
-            label={assignmentLabel}
-            name={assignmentField}
-            placeholder="Search and select Sales"
-            value={selectedAssignee}
-            onChange={(option) => {
-              setSelectedAssignee(option);
-              if (option) {
-                setFieldErrors((current) => {
-                  if (!current[assignmentField]) return current;
-                  const next = { ...current };
-                  delete next[assignmentField];
-                  return next;
-                });
-              }
-            }}
-            query={assigneeSearch}
-            onQueryChange={setAssigneeSearch}
-            items={assigneesQuery.data?.items ?? []}
-            itemKey={(option) => option.id}
-            itemLabel={(option) => option.name}
-            renderItem={(option) => (
-              <span className="admin-project-form__estimator-option">
-                <strong>{option.name}</strong>
-                <span>{option.email}{option.title ? ` · ${option.title}` : ""}</span>
-              </span>
-            )}
-            loading={assigneesQuery.isPending || assigneesQuery.isFetching}
-            error={assigneeLookupError}
-            onRetry={() => void assigneesQuery.refetch()}
-            required
-            invalid={Boolean(fieldErrors[assignmentField])}
-            describedBy={fieldErrors[assignmentField] ? assigneeErrorId : undefined}
-            inputRef={(node) => { refs.current[assignmentField] = node; }}
-          />
-          {fieldErrors[assignmentField] ? (
-            <p className="ui-field__error" id={assigneeErrorId}>{fieldErrors[assignmentField]}</p>
-          ) : !selectedAssignee ? (
-            <p className="ui-field__hint">Pick an option from the list. Initiate project stays disabled until a Sales user is selected.</p>
-          ) : null}
-        </fieldset> : null}
       </form>
     </ContextPanel>
-    {defaultsOpen ? <ProjectInitiationDefaultsPanel actorId={actorId} onClose={closeDefaults} /> : null}
-    </>
   );
 }

@@ -456,8 +456,6 @@ export function AdminProjectsPage() {
       {dialogOpen && auth.user ? (
         <AdminProjectInitiationDialog
           key={auth.user.id}
-          actorId={auth.user.id}
-          canManageDefaults={canManageDefaults}
           onClose={() => setDialogOpen(false)}
           onCreated={(project) => navigate(`/admin/projects/${encodeURIComponent(project.id)}`)}
         />

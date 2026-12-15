@@ -4,7 +4,7 @@ import { confirmedCity } from "../domain/procurement-city.js";
 import { parseProjectNumber } from "../domain/project-number.js";
 
 const leadSchema = new Schema({
-  _id: { type: String, required: true }, projectId: { type: String, ref: "Project", default: null }, ownerId: { type: String, ref: "User", required: true },
+  _id: { type: String, required: true }, projectId: { type: String, ref: "Project", default: null }, ownerId: { type: String, ref: "User", default: null },
   projectNumber: { type: String, default: null, immutable: true, validate: (value: string | null) => { parseProjectNumber(value); return true; } },
   clientName: { type: String, required: true }, clientEmail: { type: String, required: true }, clientMobile: { type: String, required: true },
   projectName: { type: String, required: true }, location: { type: String, default: "" },
