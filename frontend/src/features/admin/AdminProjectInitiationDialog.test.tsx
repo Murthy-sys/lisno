@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { QueryClient, focusManager } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
@@ -258,7 +259,8 @@ describe("AdminProjectInitiationDialog", () => {
     }));
     if (assignmentMode === "estimator") expect(body).toHaveProperty("estimatorId", option.id);
     else expect(body).not.toHaveProperty("salesManagerId");
-    expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    if (assignmentMode === "estimator") expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    else expect(body).not.toHaveProperty("projectManagerDefaultVersion");
   });
 
   it("preserves new values after a failed request and focuses the invalid language picker", async () => {
@@ -533,7 +535,8 @@ describe("AdminProjectInitiationDialog", () => {
     await waitFor(() => expect(body).toMatchObject({ source: "Existing customer" }));
     if (assignmentMode === "estimator") expect(body).toHaveProperty("estimatorId", option.id);
     else expect(body).not.toHaveProperty("salesManagerId");
-    expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    if (assignmentMode === "estimator") expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    else expect(body).not.toHaveProperty("projectManagerDefaultVersion");
   });
 
   it.each(assignmentFlows)("saves trimmed Other source text in the $label assignment flow", async ({ assignmentMode, label, endpoint, option }) => {
@@ -562,7 +565,8 @@ describe("AdminProjectInitiationDialog", () => {
     expect(body).not.toHaveProperty("otherSource");
     if (assignmentMode === "estimator") expect(body).toHaveProperty("estimatorId", option.id);
     else expect(body).not.toHaveProperty("salesManagerId");
-    expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    if (assignmentMode === "estimator") expect(body).toHaveProperty("projectManagerDefaultVersion", 1);
+    else expect(body).not.toHaveProperty("projectManagerDefaultVersion");
   });
 
   it.each([
@@ -793,11 +797,13 @@ describe("AdminProjectInitiationDialog", () => {
       expect(onCreated).toHaveBeenCalledWith(createdProject);
     });
   });
-  it("fills and disables Project Manager for Sales without requesting or submitting a Sales Manager", async () => {
+  it("creates for Sales without displaying, requesting or submitting a Project Manager", async () => {
     const managerLookup = vi.fn();
+    const defaultsLookup = vi.fn();
     let body: Record<string, unknown> | undefined;
     const onCreated = vi.fn();
     server.use(
+      http.get("/api/v1/admin/project-initiation-defaults", () => { defaultsLookup(); return HttpResponse.json({ data: readyDefault }); }),
       http.get("/api/v1/admin/sales-managers", () => { managerLookup(); return HttpResponse.json(estimatorPage([salesManager])); }),
       http.post("/api/v1/admin/projects", async ({ request }) => {
         body = await request.json() as Record<string, unknown>;
@@ -806,23 +812,49 @@ describe("AdminProjectInitiationDialog", () => {
     );
     const user = userEvent.setup();
     renderDialog({ assignmentMode: "sales-manager", onCreated });
-    const manager = screen.getByRole("textbox", { name: "Project Manager" });
-    await waitFor(() => expect(manager).toHaveValue(defaultManager.name));
-    expect(manager).toBeDisabled();
-    expect(manager).toHaveAccessibleDescription("Assigned automatically from project defaults.");
+    expect(screen.queryByRole("textbox", { name: "Project Manager" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project defaults" })).not.toBeInTheDocument();
+    expect((await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
     expect(screen.queryByRole("combobox", { name: "Sales Manager" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Sales" })).not.toBeInTheDocument();
     await fillForm(user, false);
     await user.click(screen.getByRole("button", { name: "Initiate project" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(createdProject));
-    expect(body).toMatchObject({ projectManagerDefaultVersion: 1, projectName: "Asha home" });
+    expect(body).toMatchObject({ projectName: "Asha home" });
+    expect(body).not.toHaveProperty("projectManagerDefaultVersion");
     expect(body).not.toHaveProperty("salesManagerId");
     expect(body).not.toHaveProperty("estimatorId");
     expect(body).not.toHaveProperty("projectManagerId");
     expect(managerLookup).not.toHaveBeenCalled();
+    expect(defaultsLookup).not.toHaveBeenCalled();
   });
 
-  it("refreshes a stale default while retaining Sales inputs for an explicit retry", async () => {
+  it.each(["unconfigured", "unavailable", "stale", "failed"])("Sales creation does not depend on a %s default", async status => {
+    const defaultsLookup = vi.fn();
+    const write = vi.fn();
+    server.use(
+      http.get("/api/v1/admin/project-initiation-defaults", () => {
+        defaultsLookup();
+        return status === "failed" ? HttpResponse.error() : HttpResponse.json({ data: {
+          version: 99, status: status === "stale" ? "ready" : status,
+          projectManager: status === "stale" ? defaultManager : null
+        } });
+      }),
+      http.post("/api/v1/admin/projects", () => { write(); return HttpResponse.json({ data: createdProject }); })
+    );
+    const user = userEvent.setup();
+    renderDialog({ assignmentMode: "sales-manager" });
+    await user.click(screen.getByRole("button", { name: "Initiate project" }));
+    expect(write).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Client name" })).toHaveFocus());
+    await fillForm(user, false);
+    await user.click(screen.getByRole("button", { name: "Initiate project" }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(defaultsLookup).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry Project Manager" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes a stale default while retaining admin inputs for an explicit retry", async () => {
     let version = 1;
     const requests: Array<Record<string, unknown>> = [];
     server.use(
@@ -836,9 +868,10 @@ describe("AdminProjectInitiationDialog", () => {
         return HttpResponse.json({ data: createdProject }, { status: 201 });
       })
     );
+    server.use(http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())));
     const user = userEvent.setup();
-    const { onCreated } = renderDialog({ assignmentMode: "sales-manager" });
-    await fillForm(user, false);
+    const { onCreated } = renderDialog();
+    await fillForm(user);
     await user.click(screen.getByRole("button", { name: "Initiate project" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Project Manager" })).toHaveValue("Project Manager 2"));
     expect(screen.getByRole("textbox", { name: "Project / property name" })).toHaveValue("Asha home");
@@ -855,9 +888,10 @@ describe("AdminProjectInitiationDialog", () => {
       http.get("/api/v1/admin/project-initiation-defaults", () => HttpResponse.json({ data: { version: status === "unconfigured" ? 0 : 1, status, projectManager: null } })),
       http.post("/api/v1/admin/projects", () => { write(); return HttpResponse.json({ data: createdProject }); })
     );
+    server.use(http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())));
     const user = userEvent.setup();
-    renderDialog({ assignmentMode: "sales-manager" });
-    await fillForm(user, false);
+    renderDialog();
+    await fillForm(user);
     expect(screen.getByRole("button", { name: "Initiate project" })).toBeDisabled();
     fireEvent.submit(document.getElementById("admin-project-initiation-form")!);
     expect(write).not.toHaveBeenCalled();
@@ -879,18 +913,19 @@ describe("AdminProjectInitiationDialog", () => {
     server.use(http.get("/api/v1/admin/project-initiation-defaults", () => { defaultRefresh(); return HttpResponse.json({ data: { version: 2, status: "unavailable", projectManager: null } }); }));
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    await waitFor(() => expect(defaultRefresh).toHaveBeenCalled());
-    expect(screen.getByRole("textbox", { name: "Project Manager" })).toHaveValue(defaultManager.name);
+    expect(screen.queryByRole("textbox", { name: "Project Manager" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Project / property name" })).toBeDisabled();
     await user.click(retry);
     await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
     expect(requests[1]).toEqual(requests[0]);
+    expect(requests[0]).not.toHaveProperty("projectManagerDefaultVersion");
+    expect(defaultRefresh).not.toHaveBeenCalled();
   });
 
-  it("keeps an automatically populated Sales form pristine", async () => {
+  it("keeps an untouched Sales form pristine", async () => {
     const user = userEvent.setup();
     const { onClose } = renderDialog({ assignmentMode: "sales-manager" });
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Project Manager" })).toHaveValue(defaultManager.name));
+    expect(screen.queryByRole("textbox", { name: "Project Manager" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -908,9 +943,10 @@ describe("AdminProjectInitiationDialog", () => {
       }),
       http.post("/api/v1/admin/projects", () => { write(); return HttpResponse.json({ data: createdProject }); })
     );
+    server.use(http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())));
     const user = userEvent.setup();
-    renderDialog({ assignmentMode: "sales-manager" });
-    await fillForm(user, false);
+    renderDialog();
+    await fillForm(user);
     const form = document.getElementById("admin-project-initiation-form")!;
     expect(screen.getByRole("button", { name: "Initiate project" })).toBeDisabled();
     fireEvent.submit(form);

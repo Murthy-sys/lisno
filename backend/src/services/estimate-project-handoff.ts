@@ -1,5 +1,4 @@
 import { createMongoRepository } from "../repositories/mongo.js";
-import { resolveProjectManagerDefault } from "./project-initiation-default-resolution.js";
 import type { AuditService } from "./audit.service.js";
 import { createProjectDesignWorkflow } from "../domain/design-workflow.js";
 import { randomUUID } from "node:crypto";
@@ -52,7 +51,6 @@ export async function resolveApprovalProject(
     if (lead.projectId !== null) throw projectLinkConflict();
     const transaction = createMongoRepository(session);
     await transaction.coordinateAuthorizationMutation();
-    const projectManagerDefault = await resolveProjectManagerDefault(transaction);
     const projectId = `project-${randomUUID()}`;
     await ProjectModel.create([{
       _id: projectId,
@@ -68,7 +66,7 @@ export async function resolveApprovalProject(
       assignedEstimatorId: estimate.ownerId,
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId: projectManagerDefault.projectManagerId,
+      programManagerId: null,
       status: "planning",
       location: lead.location,
       cityName: lead.cityName ?? null,
@@ -83,8 +81,7 @@ export async function resolveApprovalProject(
       entityId: projectId,
       occurredAt: occurredAt.toISOString(),
       newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimate.ownerId,
-        programManagerId: projectManagerDefault.projectManagerId,
-        projectManagerDefaultVersion: projectManagerDefault.version }
+        programManagerId: null }
     }, session);
     return projectId;
   }

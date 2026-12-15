@@ -27,11 +27,11 @@ function setup(configured = true) {
 }
 
 describe("Default Project Manager at project creation", () => {
-  it("creates a Sales-owned lead with the configured Project Manager and no Sales Manager grant", async () => {
+  it("creates a Sales-owned lead unassigned even with a configured default and no Sales Manager grant", async () => {
     const { repository, service, actor } = setup();
     const result = await service.initiate(actor, { ...base, projectManagerDefaultVersion: 1 });
     await expect(repository.findProjectById(result.id)).resolves.toMatchObject({
-      assignedEstimatorId: actor.id, programManagerId: defaultProjectManagerId, managerId: null
+      assignedEstimatorId: actor.id, programManagerId: null, managerId: null
     });
     await expect(repository.findLeadById(result.lead!.id)).resolves.toMatchObject({ ownerId: actor.id });
     for (const id of [defaultProjectManagerId, "user-admin", actor.id]) {
@@ -41,20 +41,22 @@ describe("Default Project Manager at project creation", () => {
     expect(events.items.map(event => event.action).sort()).toEqual(["lead_created", "project_created"]);
     expect(events.items).toContainEqual(expect.objectContaining({
       actorId: actor.id, action: "project_created",
-      newValues: expect.objectContaining({ programManagerId: defaultProjectManagerId, projectManagerDefaultVersion: 1 })
+      newValues: expect.objectContaining({ programManagerId: null })
     }));
+    expect(events.items.find(event => event.action === "project_created")?.newValues).not.toHaveProperty("projectManagerDefaultVersion");
   });
 
   it("uses a replacement only for future projects and replays the original request", async () => {
-    const { repository, service, actor } = setup();
-    const firstInput = { ...base, initiationKey: "default-first-intent", projectManagerDefaultVersion: 1 };
+    const { repository, service, seed } = setup();
+    const actor = seed.users.find(user => user.id === "user-admin")!;
+    const firstInput = { ...base, estimatorId: "user-estimator-sales", initiationKey: "default-first-intent", projectManagerDefaultVersion: 1 };
     const first = await service.initiate(actor, firstInput);
     const secondManager = await repository.createUser({ name: "Second Manager", email: "second-pm@example.test", role: "site_manager", passwordHash: "unused", active: true });
     await repository.runInTransaction(async transaction => {
       await transaction.coordinateAuthorizationMutation();
       await transaction.saveProjectInitiationDefaults({ projectManagerId: secondManager.id, version: 2, updatedById: "user-super-admin", updatedAt: now.toISOString() }, 1);
     });
-    const second = await service.initiate(actor, { ...base, projectName: "Second project", initiationKey: "default-second-intent", projectManagerDefaultVersion: 2 });
+    const second = await service.initiate(actor, { ...base, estimatorId: "user-estimator-sales", projectName: "Second project", initiationKey: "default-second-intent", projectManagerDefaultVersion: 2 });
     expect((await repository.findProjectById(first.id))?.programManagerId).toBe(defaultProjectManagerId);
     expect((await repository.findProjectById(second.id))?.programManagerId).toBe(secondManager.id);
     await repository.runInTransaction(async transaction => {
@@ -66,7 +68,8 @@ describe("Default Project Manager at project creation", () => {
   });
 
   it.each(["unconfigured", "stale", "inactive"])("rejects %s defaults without project, lead, receipt, or invitation writes", async state => {
-    const { repository, actor } = setup(state !== "unconfigured");
+    const { repository, seed } = setup(state !== "unconfigured");
+    const actor = seed.users.find(user => user.id === "user-admin")!;
     if (state === "inactive") {
       const manager = (await repository.findUserById(defaultProjectManagerId))!;
       await repository.updateUser(manager.id, manager.version, { active: false, updatedAt: now.toISOString() });
@@ -74,7 +77,7 @@ describe("Default Project Manager at project creation", () => {
     const invitations = { send: vi.fn(), get: vi.fn() };
     const service = createAdminProjectService(repository, createAuditService(repository), () => now, invitations as never);
     const initiationKey = "invalid-default-intent";
-    await expect(service.initiate(actor, { ...base, initiationKey, projectManagerDefaultVersion: state === "stale" ? 0 : undefined }))
+    await expect(service.initiate(actor, { ...base, estimatorId: "user-estimator-sales", initiationKey, projectManagerDefaultVersion: state === "stale" ? 0 : undefined }))
       .rejects.toMatchObject({ code: state === "stale" ? "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" : state === "inactive" ? "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" : "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" });
     expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(0);
     expect((await repository.pageAuditEvents({}, { limit: 20, offset: 0 })).total).toBe(0);
@@ -82,6 +85,17 @@ describe("Default Project Manager at project creation", () => {
     await expect(repository.findProjectInitiationReceipt(receiptId)).resolves.toBeNull();
     expect(invitations.send).not.toHaveBeenCalled();
     expect(invitations.get).not.toHaveBeenCalled();
+  });
+
+  it.each(["unconfigured", "stale", "inactive"])("creates estimator projects with %s defaults", async state => {
+    const { repository, actor, service } = setup(state !== "unconfigured");
+    if (state === "inactive") {
+      const manager = (await repository.findUserById(defaultProjectManagerId))!;
+      await repository.updateUser(manager.id, manager.version, { active: false, updatedAt: now.toISOString() });
+    }
+    const result = await service.initiate(actor, { ...base, projectManagerDefaultVersion: 0 });
+    expect((await repository.findProjectById(result.id))?.programManagerId).toBeNull();
+    expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(1);
   });
 
   it("deduplicates simultaneous attempts and rejects changed payloads with the same key", async () => {

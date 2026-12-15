@@ -554,7 +554,7 @@ async function assertSingleDecision(
     );
     if (fixture.projectId === null) {
       expect(committedProjectId).toMatch(/^project-/);
-      expect(projects[0]!.programManagerId).toBe(defaultProjectManagerId);
+      expect(projects[0]!.programManagerId).toBeNull();
       expect(projects[0]!.designWorkflowStages).toEqual(createProjectDesignWorkflow(committedProjectId));
       expect(lead).toMatchObject({
         _id: fixture.leadId,

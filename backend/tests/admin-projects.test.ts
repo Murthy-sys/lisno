@@ -861,6 +861,23 @@ describe("Admin-initiated projects", () => {
     ]));
   });
 
+  it("rejects estimator-supplied Project Manager IDs without creating a project", async () => {
+    const seed = structuredClone(demoSeedData);
+    seed.projects = [];
+    seed.leads = [];
+    const repository = createMemoryRepository(seed);
+    const app = createApp({ repository, auth, clock });
+    for (const field of ["programManagerId", "projectManagerId"]) {
+      const response = await request(app).post("/api/v1/admin/projects")
+        .set("Authorization", bearer("user-estimator-sales", "estimator_sales"))
+        .send({ clientName: "New client", clientEmail: "new@example.test", clientMobile: "9000000000",
+          projectName: "Unassigned project", propertyType: "Apartment", nextActionAt: "2026-08-25T10:30:00+05:30",
+          [field]: "user-site-manager" }).expect(400);
+      expect(response.body.error.fields).toHaveProperty(field);
+    }
+    expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(0);
+  });
+
   it("returns field-addressable errors for the strict initiation contract and safe estimator validation", async () => {
     const seed = withProjectInitiationDefault(demoSeedData);
     const estimator = seed.users.find((user) => user.id === "user-estimator-sales")!;

@@ -664,17 +664,14 @@ describe("EstimateDecisionService Client compatibility", () => {
     }, state.session);
   });
 
-  it.each(["missing", "inactive"] as const)("rolls back approval when the Project Manager default is %s", async defaultState => {
+  it.each(["missing", "inactive"] as const)("approves with an unassigned Project Manager when the default is %s", async defaultState => {
     const state = setup({ defaultState });
-    await expect(state.service.decide(portalInput({ decision: "approve" }))).rejects.toMatchObject({
-      code: defaultState === "missing" ? "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" : "PROJECT_INITIATION_DEFAULT_UNAVAILABLE"
-    });
-    expect(state.projects).toEqual([]);
-    expect(state.audits).toEqual([]);
-    expect(state.proofs).toEqual([]);
-    expect(state.estimates[0]).toMatchObject({ status: "sent_to_client", projectId: null, version: 7 });
-    expect(state.rounds[0]).toMatchObject({ status: "pending", version: 4 });
-    expect(state.leads[0].projectId).toBeNull();
+    await state.service.decide(portalInput({ decision: "approve" }));
+    expect(state.projects).toHaveLength(1);
+    expect(state.projects[0].programManagerId).toBeNull();
+    expect(state.estimates[0]).toMatchObject({ status: "client_approved", projectId: state.projects[0]._id, version: 8 });
+    expect(state.rounds[0]).toMatchObject({ status: "approved", version: 5 });
+    expect(ProjectInitiationDefaultsModel.findById).not.toHaveBeenCalled();
   });
 
   it("keeps a linked project's owner when the current default is missing", async () => {
@@ -711,11 +708,11 @@ describe("EstimateDecisionService Client compatibility", () => {
       assignedEstimatorId: "estimator-1",
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId: "default-project-manager",
+      programManagerId: null,
       status: "planning"
     });
     expect(state.audits[0]).toMatchObject({ actorId: CLIENT.id, action: "project_created", newValues: {
-      programManagerId: "default-project-manager", projectManagerDefaultVersion: 1
+      programManagerId: null
     } });
     expect(state.leads[0]).toMatchObject({
       stage: "won",

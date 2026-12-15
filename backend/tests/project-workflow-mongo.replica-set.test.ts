@@ -323,8 +323,8 @@ describe("Design review email retry", () => {
 describe("commercial approval handoff", () => {
   it.each([
     { defaultState: "ready", title: "opens unassigned Design work without drawings, a Designer team, freezing, or downstream queues" },
-    { defaultState: "missing", title: "rolls back the entire commercial approval when the Project Manager default is missing" },
-    { defaultState: "unavailable", title: "rolls back the entire commercial approval when the default Project Manager is inactive" }
+    { defaultState: "missing", title: "opens unassigned work when the Project Manager default is missing" },
+    { defaultState: "unavailable", title: "opens unassigned work when the default Project Manager is inactive" }
   ])("$title", async ({ defaultState }) => {
     if (defaultState !== "missing") await insertProjectInitiationDefault();
     if (defaultState === "unavailable") {
@@ -432,11 +432,6 @@ describe("commercial approval handoff", () => {
       now: () => NOW
     });
 
-    const before = await Promise.all([
-      EstimateModel.findById(ESTIMATE_ID).lean(),
-      LeadModel.findById(LEAD_ID).lean(),
-      EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()
-    ]);
     const deciding = service.decide({
       estimateId: ESTIMATE_ID,
       round: { id: "workflow-commercial-round", expectedVersion: 1 },
@@ -454,25 +449,7 @@ describe("commercial approval handoff", () => {
       }
     });
 
-    if (defaultState !== "ready") {
-      await expect(deciding).rejects.toMatchObject({ status: 409, code: defaultState === "missing"
-        ? "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" : "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" });
-      const after = await Promise.all([
-        EstimateModel.findById(ESTIMATE_ID).lean(),
-        LeadModel.findById(LEAD_ID).lean(),
-        EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()
-      ]);
-      expect(after).toEqual(before);
-      expect(await ProjectModel.countDocuments()).toBe(0);
-      expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
-      expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-      expect(await EstimateClientResponseProofModel.countDocuments()).toBe(0);
-      expect(await AuditEventModel.countDocuments()).toBe(0);
-      expect(await AuthorizationCoordinationModel.countDocuments()).toBe(0);
-      expect(appendInMongoTransaction).not.toHaveBeenCalled();
-      expect(drawingReadiness).not.toHaveBeenCalled();
-      return;
-    }
+
     const result = await deciding;
 
     expect(drawingReadiness).not.toHaveBeenCalled();
@@ -506,7 +483,7 @@ describe("commercial approval handoff", () => {
       assignedEstimatorId: "workflow-estimator",
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId: defaultProjectManagerId,
+      programManagerId: null,
       status: "planning"
     });
     expect(workflowTaskCount).toBe(0);

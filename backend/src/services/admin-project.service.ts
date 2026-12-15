@@ -40,6 +40,7 @@ export interface InitiateAdminProjectInput extends ProjectInitiationMetadata {
   nextActionAt: string;
   estimatorId?: string;
   salesManagerId?: string;
+  /** Observed default version for non-estimator creation; accepted but ignored for estimator creation. */
   projectManagerDefaultVersion?: number;
 }
 
@@ -166,7 +167,9 @@ export function createAdminProjectService(
           isReservedDevelopmentDemoIdentity(existingClient)
         )) validationError("clientEmail", "Use an active client account eligible for project access.");
 
-        const projectManagerDefault = await resolveProjectManagerDefault(transaction, input.projectManagerDefaultVersion);
+        const projectManagerDefault = salesInitiated
+          ? null
+          : await resolveProjectManagerDefault(transaction, input.projectManagerDefaultVersion);
         const occurredAt = clock();
         const city = confirmedCity(input.cityName);
         const timestamp = occurredAt.toISOString();
@@ -191,7 +194,7 @@ export function createAdminProjectService(
           assignedEstimatorId: estimator.id,
           assignedDesignerIds: [],
           managerId: null,
-          programManagerId: projectManagerDefault.projectManagerId,
+          programManagerId: projectManagerDefault?.projectManagerId ?? null,
           status: "planning",
           location: input.location ?? "",
           cityName: city?.name ?? null,
@@ -249,7 +252,7 @@ export function createAdminProjectService(
           entityType: "project",
           entityId: createdProject.id,
           occurredAt: timestamp,
-          newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimator.id, programManagerId: projectManagerDefault.projectManagerId, projectManagerDefaultVersion: projectManagerDefault.version, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
+          newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimator.id, programManagerId: projectManagerDefault?.projectManagerId ?? null, ...(projectManagerDefault ? { projectManagerDefaultVersion: projectManagerDefault.version } : {}), ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
         }, transaction);
         if (existingClient) await audit.append({
           actorId: initiator.id,
