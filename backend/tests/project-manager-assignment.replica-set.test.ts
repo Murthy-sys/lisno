@@ -51,6 +51,32 @@ describe("Project Manager transactional assignment", () => {
     await ProjectWorkflowTaskModel.collection.updateOne({ _id: "task-a" }, { $set: { designPlanVersion: 1 } });
     expect((await resolveProjectManagerAssignment("a")).reason).toBe("SITE_SOURCE_INVALID");
   });
+  it("assigns a previously unassigned project and site task without granting access to another project", async () => {
+    await ProjectModel.updateOne({ _id: "a" }, { $set: { programManagerId: null } });
+    await ProjectWorkflowTaskModel.updateOne({ _id: "task-a" }, { $set: { assigneeUserId: null } });
+    expect(await projectManagerProjectIds(manager.id)).toEqual([]);
+    expect(await identity.updateProject(admin, "a", { expectedVersion: 1, programManagerId: manager.id }))
+      .toMatchObject({ programManagerId: manager.id, version: 2 });
+    expect(await ProjectWorkflowTaskModel.findById("task-a").lean()).toMatchObject({ assigneeUserId: manager.id, version: 2 });
+    expect(await projectManagerProjectIds(manager.id)).toEqual(["a"]);
+    await expect(requireExecutionProject(manager, "b")).rejects.toMatchObject({ status: 404 });
+    expect(await AuditEventModel.findOne({ entityId: "a", action: "project_program_manager_assigned" }).lean())
+      .toMatchObject({ actorId: admin.id, oldValues: { programManagerId: null }, newValues: { programManagerId: manager.id } });
+  });
+  it("rejects estimator assignment and inactive targets without changing an unassigned project", async () => {
+    const estimator = { id: "estimator", name: "Estimator", email: "estimator@example.test", role: "estimator_sales" as const };
+    await UserModel.create({ _id: estimator.id, name: estimator.name, email: estimator.email, emailNormalized: estimator.email,
+      role: estimator.role, active: true, passwordHash: "fixture" });
+    await ProjectModel.updateOne({ _id: "a" }, { $set: { programManagerId: null } });
+    await ProjectWorkflowTaskModel.updateOne({ _id: "task-a" }, { $set: { assigneeUserId: null } });
+    await expect(identity.updateProject(estimator, "a", { expectedVersion: 1, programManagerId: manager.id }))
+      .rejects.toMatchObject({ status: 403 });
+    await UserModel.updateOne({ _id: manager.id }, { $set: { active: false } });
+    await expect(identity.updateProject(admin, "a", { expectedVersion: 1, programManagerId: manager.id }))
+      .rejects.toMatchObject({ code: "INVALID_PROGRAM_MANAGER" });
+    expect(await ProjectModel.findById("a").lean()).toMatchObject({ programManagerId: null, procurementIdentityVersion: 1 });
+    expect(await AuditEventModel.countDocuments()).toBe(0);
+  });
   it("synchronizes scalar and task from either editor and invalidates the other editor version", async () => {
     expect(await identity.updateProject(admin, "a", { expectedVersion: 1, programManagerId: "pm-b" })).toMatchObject({ programManagerId: "pm-b", version: 2 });
     expect(await ProjectWorkflowTaskModel.findById("task-a").lean()).toMatchObject({ assigneeUserId: "pm-b", version: 2, awardApprovalEpoch: 1 });

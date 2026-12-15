@@ -172,9 +172,8 @@ export function AdminProjectInitiationDialog({
   const [defaultsOpen, setDefaultsOpen] = useState(false);
   const [returnToDefaults, setReturnToDefaults] = useState(false);
   const defaultsAction = useRef<HTMLButtonElement>(null);
-  const defaultsQuery = useQuery(projectInitiationDefaultsQuery(actorId));
-  const resolvedDefaults = defaultsQuery.isSuccess && !defaultsQuery.isFetching ? defaultsQuery.data : undefined;
-  const managerDisplay = resolvedDefaults ? resolvedDefaults.projectManager?.name ?? "Unassigned" : "";
+  const defaultsQuery = useQuery({ ...projectInitiationDefaultsQuery(actorId), enabled: !salesInitiated });
+  const defaultReady = salesInitiated || (defaultsQuery.isSuccess && !defaultsQuery.isFetching && !defaultsQuery.isError && defaultsQuery.data.status === "ready");
   const controlsLocked = Boolean(retryInput);
   const closeDefaults = () => {
     setReturnToDefaults(true);
@@ -225,7 +224,7 @@ export function AdminProjectInitiationDialog({
           : project.clientInvitation && ["not_issued", "delivery_failed"].includes(project.clientInvitation.status)
           ? "Your project is ready. Check the client invitation status to send or retry the invitation."
           : salesInitiated
-          ? "Your lead is ready."
+          ? "Your lead is ready. Super Admin can assign its Project Manager."
           : "The Sales handoff is ready."
       });
       onClose();
@@ -235,7 +234,7 @@ export function AdminProjectInitiationDialog({
       const uncertain = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500;
       setRetryInput(uncertain ? attemptedInput : null);
       if (!uncertain) initiationKey.current = null;
-      if (cause instanceof ApiError && cause.code.startsWith("PROJECT_INITIATION_DEFAULT_")) void defaultsQuery.refetch();
+      if (!salesInitiated && cause instanceof ApiError && cause.code.startsWith("PROJECT_INITIATION_DEFAULT_")) void defaultsQuery.refetch();
       submissionStarted.current = false;
       const errors = cause instanceof ApiError && cause.fields ? cause.fields : {};
       setFieldErrors(errors);
@@ -277,13 +276,14 @@ export function AdminProjectInitiationDialog({
       focusFirst(errors);
       return;
     }
-    if (!salesInitiated && !selectedAssignee) return;
+    if (!salesInitiated && (!selectedAssignee || defaultsQuery.data?.status !== "ready")) return;
 
     const source = resolvedSource(form);
     initiationKey.current ??= crypto.randomUUID();
     const input: ProjectInitiationInput = {
       initiationKey: initiationKey.current,
-      projectManagerDefaultVersion: resolvedDefaults.version,
+      ...(!salesInitiated && defaultsQuery.data?.status === "ready"
+        ? { projectManagerDefaultVersion: defaultsQuery.data.version } : {}),
       clientName: form.clientName.trim(),
       clientEmail: form.clientEmail.trim(),
       clientMobile: form.clientMobile.trim(),
@@ -302,7 +302,7 @@ export function AdminProjectInitiationDialog({
       nextActionAt: new Date(`${form.nextActionAt}T00:00:00`).toISOString(),
       ...(salesInitiated ? {} : { estimatorId: selectedAssignee!.id })
     };
-    attemptedManagerName.current = managerDisplay;
+    attemptedManagerName.current = !salesInitiated && defaultsQuery.data?.status === "ready" ? defaultsQuery.data.projectManager.name : "";
     submissionStarted.current = true;
     mutation.mutate(input);
   };
@@ -330,7 +330,7 @@ export function AdminProjectInitiationDialog({
       eyebrow="Project administration"
       title="Initiate project"
       description={salesInitiated
-        ? "Create your project with the six-stage design workflow."
+        ? "Create your project. Super Admin can assign its Project Manager. The six-stage design workflow is included."
         : "Create the project now and hand its lead to Sales. The six-stage design workflow is included."}
       onClose={onClose}
       busy={mutation.isPending}
@@ -413,12 +413,14 @@ export function AdminProjectInitiationDialog({
             ) : null}
           </Fragment>
         ))}
-        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager (optional)"
+        {!salesInitiated ? <>
+        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager"
           hint={<span role={defaultsQuery.isError ? "alert" : defaultsQuery.isPending || defaultsQuery.isFetching ? "status" : undefined}>{defaultMessage}</span>}>
           {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : managerDisplay} />}
         </Field>
         {defaultsQuery.isError ? <div className="admin-project-form__wide"><Button variant="secondary" onClick={() => void defaultsQuery.refetch()}>Retry Project Manager</Button></div> : null}
         {canManageDefaults ? <div className="admin-project-form__wide"><Button ref={defaultsAction} variant="secondary" disabled={mutation.isPending || controlsLocked} onClick={() => setDefaultsOpen(true)}>Project defaults</Button></div> : null}
+        </> : null}
         {!salesInitiated ? <fieldset className="admin-project-form__estimator" disabled={mutation.isPending || controlsLocked}>
           <SearchCombobox
             label={assignmentLabel}

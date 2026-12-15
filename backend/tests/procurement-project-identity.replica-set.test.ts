@@ -95,7 +95,7 @@ describe("Procurement city and Program Manager authority", () => {
       clientId: null, occurredAt: time, session, actorId: buyer.id, audit: createAuditService(createMongoRepository(session))
     }));
     expect(await ProjectModel.findById(projectId).lean()).toMatchObject({
-      location: "Long address without a city key", cityName: "Pune", cityKey: "pune", programManagerId: manager.id
+      location: "Long address without a city key", cityName: "Pune", cityKey: "pune", programManagerId: null
     });
   });
 

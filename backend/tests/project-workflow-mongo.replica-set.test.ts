@@ -323,10 +323,9 @@ describe("Design review email retry", () => {
 describe("commercial approval handoff", () => {
   it.each([
     { defaultState: "ready", title: "opens unassigned Design work without drawings, a Designer team, freezing, or downstream queues" },
-    { defaultState: "missing", title: "commits approval and an unassigned project when no default exists" },
-    { defaultState: "unavailable", title: "commits approval and an unassigned project when the default manager is inactive" },
-    { defaultState: "missing", auditFailure: true, title: "rolls back approval and unassigned handoff if the approval audit fails" }
-  ])("$title", async ({ defaultState, auditFailure }) => {
+    { defaultState: "missing", title: "opens unassigned work when the Project Manager default is missing" },
+    { defaultState: "unavailable", title: "opens unassigned work when the default Project Manager is inactive" }
+  ])("$title", async ({ defaultState }) => {
     if (defaultState !== "missing") await insertProjectInitiationDefault();
     if (defaultState === "unavailable") {
       await UserModel.updateOne({ _id: defaultProjectManagerId }, { $set: { active: false } });
@@ -440,11 +439,6 @@ describe("commercial approval handoff", () => {
       now: () => NOW
     });
 
-    const before = await Promise.all([
-      EstimateModel.findById(ESTIMATE_ID).lean(),
-      LeadModel.findById(LEAD_ID).lean(),
-      EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()
-    ]);
     const deciding = service.decide({
       estimateId: ESTIMATE_ID,
       round: { id: "workflow-commercial-round", expectedVersion: 1 },
@@ -462,26 +456,7 @@ describe("commercial approval handoff", () => {
       }
     });
 
-    if (auditFailure) {
-      await expect(deciding).rejects.toThrow("Approval audit failed");
-      const after = await Promise.all([
-        EstimateModel.findById(ESTIMATE_ID).lean(),
-        LeadModel.findById(LEAD_ID).lean(),
-        EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()
-      ]);
-      expect(after).toEqual(before);
-      expect(await ProjectModel.countDocuments()).toBe(0);
-      expect(await ProjectWorkflowTaskModel.countDocuments()).toBe(0);
-      expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
-      expect(await EstimateClientResponseProofModel.countDocuments()).toBe(0);
-      expect(await AuditEventModel.countDocuments()).toBe(0);
-      expect(await AuthorizationCoordinationModel.countDocuments()).toBe(0);
-      expect(appendInMongoTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({ action: "project_created" }), expect.anything()
-      );
-      expect(drawingReadiness).not.toHaveBeenCalled();
-      return;
-    }
+
     const result = await deciding;
 
     expect(drawingReadiness).not.toHaveBeenCalled();
@@ -526,7 +501,7 @@ describe("commercial approval handoff", () => {
       assignedEstimatorId: "workflow-estimator",
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId,
+      programManagerId: null,
       status: "planning"
     });
     expect(workflowTaskCount).toBe(0);

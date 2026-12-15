@@ -147,8 +147,7 @@ async function fillSalesInitiation(dialog: HTMLElement, user: ReturnType<typeof 
   expect(within(dialog).getByRole("textbox", { name: "Next action" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "Next action date" }));
   await user.click(within(dialog).getByRole("button", { name: "Today" }));
-  await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Project Manager (optional)" })).toHaveValue("Default Project Manager"));
-  expect(within(dialog).getByRole("textbox", { name: "Project Manager (optional)" })).toBeDisabled();
+  expect(within(dialog).queryByRole("textbox", { name: "Project Manager" })).not.toBeInTheDocument();
 }
 
 function mockDashboardReads(getLeads: (url: URL) => Lead[]) {
@@ -539,7 +538,8 @@ describe("LeadDashboard", () => {
     for (const queryKey of [adminProjectKeys.all, dashboardKeys.all, leadKeys.all]) {
       expect(invalidate).toHaveBeenCalledWith({ queryKey });
     }
-    expect(payload).toMatchObject({ projectManagerDefaultVersion: 1, projectName: "Aurora Villa", cityName: "Bengaluru", propertyType: "3BHK", source: "Customer referral" });
+    expect(payload).toMatchObject({ projectName: "Aurora Villa", cityName: "Bengaluru", propertyType: "3BHK", source: "Customer referral" });
+    expect(payload).not.toHaveProperty("projectManagerDefaultVersion");
     expect(payload).not.toHaveProperty("location");
     expect(payload).not.toHaveProperty("budgetMin");
     expect(payload).not.toHaveProperty("budgetMax");

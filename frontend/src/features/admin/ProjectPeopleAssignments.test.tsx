@@ -26,8 +26,8 @@ function project(id = "project-a"): AdminProjectSummary {
         decisionAt: "2026-11-10T00:00:00Z", decisionSource: "client_portal"
       },
       initialEstimateApproval: { reviewRoundId: "initial-round", estimateVersion: 1, approvedAt: "2026-11-10T00:00:00Z" },
-      designPlanStatus: "assigned", designPlanVersion: 1, canAssignDesigner: true,
-      designPlanDesigner: { id: "designer-one", name: "First Designer", email: "designer@example.test" }
+      designPlanStatus: "pending_assignment", designPlanVersion: 1, canAssignDesigner: true,
+      designPlanDesigner: null
     }
   };
 }
@@ -39,7 +39,7 @@ function installApi() {
       reads.designers++;
       return HttpResponse.json({ data: {
         projectId: params.id, serverNow: "2026-11-25T09:00:00Z", sourceRevision: "source-one", projectPreferredLanguage: null, projectLocation: "Pune", projectCity: "Pune",
-        currentDesigner: { id: "designer-one", name: "First Designer" }, pendingRequests: [], pendingRequest: null, canRequest: true, blockedReason: null,
+        currentDesigner: null, pendingRequests: [], pendingRequest: null, canRequest: true, blockedReason: null,
         items: [{ id: "designer-two", name: "Second Designer", activeProjectCount: 2, languagesKnown: [], preferredLanguage: null, location: null, languageMatch: "unknown", locationMatch: "unknown", eligible: true, blockedReason: null }],
         pagination: { limit: 20, offset: 0, total: 1, hasMore: false }
       } });

@@ -2782,7 +2782,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         source: { type: "string", minLength: 1, maxLength: 200, description: "Optional free-text channel or referral describing how the client heard about Lisno. Trimmed before storage on the linked Lead; omission retains admin_project. Does not affect access-grant provenance." },
         nextAction: { type: "string", minLength: 1, default: DEFAULT_PROJECT_NEXT_ACTION, description: "The initiation screen submits Estimation. Existing API clients may supply another nonempty action." },
         nextActionAt: dateTime,
-        projectManagerDefaultVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Observed default version, always supplied by the web. Omission supports older clients. A stale value returns PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT; caller cannot override the Project Manager." },
+        projectManagerDefaultVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Observed default version for Admin/Super Admin initiation; a stale value returns PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT. Estimator/Sales initiation leaves the Project Manager unassigned and ignores this compatibility field. Callers cannot supply a Project Manager override." },
         estimatorId: { ...id, description: "Required for Sales Manager and Super Admin. For Sales, omit or supply only your own ID." },
         salesManagerId: { ...id, description: "Optional legacy Sales Manager oversight for Sales callers. Must identify an active Sales Manager (admin); not accepted for Sales Manager or Super Admin initiation. This is not the Project Manager assignment." }
       }

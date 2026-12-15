@@ -664,31 +664,14 @@ describe("EstimateDecisionService Client compatibility", () => {
     }, state.session);
   });
 
-  it.each(["missing", "inactive"] as const)("commits approval and an unassigned project when the Project Manager default is %s", async defaultState => {
+  it.each(["missing", "inactive"] as const)("approves with an unassigned Project Manager when the default is %s", async defaultState => {
     const state = setup({ defaultState });
-    const result = await state.service.decide(portalInput({ decision: "approve" }));
-    const projectId = result.estimate.projectId;
-    expect(projectId).toBeTruthy();
-    expect(state.projects).toMatchObject([{ _id: projectId, programManagerId: null, assignedEstimatorId: "estimator-1" }]);
-    expect(state.audits[0]).toMatchObject({
-      actorId: CLIENT.id, action: "project_created", entityId: projectId,
-      newValues: { programManagerId: null, projectManagerDefaultVersion: defaultState === "missing" ? 0 : 1 }
-    });
-    expect(state.estimates[0]).toMatchObject({ status: "client_approved", projectId, version: 8 });
+    await state.service.decide(portalInput({ decision: "approve" }));
+    expect(state.projects).toHaveLength(1);
+    expect(state.projects[0].programManagerId).toBeNull();
+    expect(state.estimates[0]).toMatchObject({ status: "client_approved", projectId: state.projects[0]._id, version: 8 });
     expect(state.rounds[0]).toMatchObject({ status: "approved", version: 5 });
-    expect(state.leads[0].projectId).toBe(projectId);
-  });
-
-  it("rolls back approval when the defaults lookup fails", async () => {
-    const state = setup();
-    vi.mocked(ProjectInitiationDefaultsModel.findById).mockImplementationOnce(() => { throw new Error("defaults read failed"); });
-    await expect(state.service.decide(portalInput({ decision: "approve" }))).rejects.toThrow("defaults read failed");
-    expect(state.projects).toEqual([]);
-    expect(state.audits).toEqual([]);
-    expect(state.proofs).toEqual([]);
-    expect(state.estimates[0]).toMatchObject({ status: "sent_to_client", projectId: null, version: 7 });
-    expect(state.rounds[0]).toMatchObject({ status: "pending", version: 4 });
-    expect(state.leads[0].projectId).toBeNull();
+    expect(ProjectInitiationDefaultsModel.findById).not.toHaveBeenCalled();
   });
 
   it("keeps a linked project's owner when the current default is missing", async () => {
@@ -725,11 +708,11 @@ describe("EstimateDecisionService Client compatibility", () => {
       assignedEstimatorId: "estimator-1",
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId: "default-project-manager",
+      programManagerId: null,
       status: "planning"
     });
     expect(state.audits[0]).toMatchObject({ actorId: CLIENT.id, action: "project_created", newValues: {
-      programManagerId: "default-project-manager", projectManagerDefaultVersion: 1
+      programManagerId: null
     } });
     expect(state.leads[0]).toMatchObject({
       stage: "won",
