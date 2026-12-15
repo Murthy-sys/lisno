@@ -48,10 +48,7 @@ function signal() {
 }
 
 describe("Project creation default assignment in Mongo transactions", () => {
-  it.each([
-    { change: "replacement", code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" },
-    { change: "deactivation", code: "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" }
-  ])("revalidates creation after a coordinated concurrent default $change", async ({ change, code }) => {
+  it.each(["replacement", "deactivation"])("revalidates creation after a coordinated concurrent default %s", async change => {
     const { repository, audit, actor } = await setup();
     const locked = signal();
     const release = signal();
@@ -81,22 +78,33 @@ describe("Project creation default assignment in Mongo transactions", () => {
     });
     await locked.promise;
     const creating = service.initiate(actor, { ...input, initiationKey: `racing-${change}-intent`, projectManagerDefaultVersion: 1 });
-    const rejected = expect(creating).rejects.toMatchObject({ status: 409, code });
+    const outcome = change === "replacement"
+      ? expect(creating).rejects.toMatchObject({ status: 409, code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" })
+      : expect(creating).resolves.toMatchObject({ id: expect.any(String) });
     await attempted.promise;
     release.resolve();
     await changing;
-    await rejected;
+    await outcome;
+
+    if (change === "deactivation") {
+      const { id } = await creating;
+      expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
+      expect(await ProjectModel.findById(id).lean()).toMatchObject({ programManagerId: null });
+      expect(await LeadModel.countDocuments({ projectId: id })).toBe(1);
+      expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
+      expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
+      expect(await AuditEventModel.findOne({ entityId: id, action: "project_created" }).lean()).toMatchObject({
+        actorId: actor.id, newValues: { programManagerId: null, projectManagerDefaultVersion: 1 }
+      });
+      return;
+    }
 
     expect(await ProjectModel.countDocuments()).toBe(0);
     expect(await LeadModel.countDocuments()).toBe(0);
     expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
     expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
-    if (change === "replacement") {
-      expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
-    } else {
-      expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
-    }
+    expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
   }, 30_000);
 
   it("creates without an implicit manager grant and preserves assignment on concurrent duplicate replay", async () => {
@@ -132,10 +140,31 @@ describe("Project creation default assignment in Mongo transactions", () => {
     expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
   });
 
-  it("rolls back new creation and leaves no audit or receipt when configuration is absent", async () => {
+  it("deduplicates unassigned creation at version zero and replays it after configuration", async () => {
     const { service, actor } = await setup(false);
-    await expect(service.initiate(actor, { ...input, initiationKey: "missing-mongo-intent" }))
-      .rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" });
+    const request = { ...input, initiationKey: "missing-mongo-intent", projectManagerDefaultVersion: 0 };
+    const [left, right] = await Promise.all([service.initiate(actor, request), service.initiate(actor, request)]);
+    expect(right.id).toBe(left.id);
+    await insertProjectInitiationDefault();
+    await expect(service.initiate(actor, request)).resolves.toMatchObject({ id: left.id });
+    expect(await ProjectModel.countDocuments()).toBe(1);
+    expect(await ProjectModel.findById(left.id).lean()).toMatchObject({ programManagerId: null, assignedEstimatorId: actor.id });
+    expect(await LeadModel.countDocuments({ projectId: left.id })).toBe(1);
+    expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
+    expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
+    expect(await AuditEventModel.countDocuments()).toBe(2);
+    expect(await AuditEventModel.findOne({ entityId: left.id, action: "project_created" }).lean()).toMatchObject({
+      actorId: actor.id, newValues: { programManagerId: null, projectManagerDefaultVersion: 0 }
+    });
+  });
+
+  it("rolls back unassigned creation if the audit write fails", async () => {
+    const { repository, actor, audit } = await setup(false);
+    const service = createAdminProjectService(repository, {
+      ...audit, append: async () => { throw new Error("Audit write failed"); }
+    }, () => now);
+    await expect(service.initiate(actor, { ...input, initiationKey: "audit-failure-intent", projectManagerDefaultVersion: 0 }))
+      .rejects.toThrow("Audit write failed");
     expect(await ProjectModel.countDocuments()).toBe(0);
     expect(await LeadModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);

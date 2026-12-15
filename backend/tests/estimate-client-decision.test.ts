@@ -664,11 +664,25 @@ describe("EstimateDecisionService Client compatibility", () => {
     }, state.session);
   });
 
-  it.each(["missing", "inactive"] as const)("rolls back approval when the Project Manager default is %s", async defaultState => {
+  it.each(["missing", "inactive"] as const)("commits approval and an unassigned project when the Project Manager default is %s", async defaultState => {
     const state = setup({ defaultState });
-    await expect(state.service.decide(portalInput({ decision: "approve" }))).rejects.toMatchObject({
-      code: defaultState === "missing" ? "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" : "PROJECT_INITIATION_DEFAULT_UNAVAILABLE"
+    const result = await state.service.decide(portalInput({ decision: "approve" }));
+    const projectId = result.estimate.projectId;
+    expect(projectId).toBeTruthy();
+    expect(state.projects).toMatchObject([{ _id: projectId, programManagerId: null, assignedEstimatorId: "estimator-1" }]);
+    expect(state.audits[0]).toMatchObject({
+      actorId: CLIENT.id, action: "project_created", entityId: projectId,
+      newValues: { programManagerId: null, projectManagerDefaultVersion: defaultState === "missing" ? 0 : 1 }
     });
+    expect(state.estimates[0]).toMatchObject({ status: "client_approved", projectId, version: 8 });
+    expect(state.rounds[0]).toMatchObject({ status: "approved", version: 5 });
+    expect(state.leads[0].projectId).toBe(projectId);
+  });
+
+  it("rolls back approval when the defaults lookup fails", async () => {
+    const state = setup();
+    vi.mocked(ProjectInitiationDefaultsModel.findById).mockImplementationOnce(() => { throw new Error("defaults read failed"); });
+    await expect(state.service.decide(portalInput({ decision: "approve" }))).rejects.toThrow("defaults read failed");
     expect(state.projects).toEqual([]);
     expect(state.audits).toEqual([]);
     expect(state.proofs).toEqual([]);

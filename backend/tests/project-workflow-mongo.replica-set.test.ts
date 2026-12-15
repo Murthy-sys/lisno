@@ -323,9 +323,10 @@ describe("Design review email retry", () => {
 describe("commercial approval handoff", () => {
   it.each([
     { defaultState: "ready", title: "opens unassigned Design work without drawings, a Designer team, freezing, or downstream queues" },
-    { defaultState: "missing", title: "rolls back the entire commercial approval when the Project Manager default is missing" },
-    { defaultState: "unavailable", title: "rolls back the entire commercial approval when the default Project Manager is inactive" }
-  ])("$title", async ({ defaultState }) => {
+    { defaultState: "missing", title: "commits approval and an unassigned project when no default exists" },
+    { defaultState: "unavailable", title: "commits approval and an unassigned project when the default manager is inactive" },
+    { defaultState: "missing", auditFailure: true, title: "rolls back approval and unassigned handoff if the approval audit fails" }
+  ])("$title", async ({ defaultState, auditFailure }) => {
     if (defaultState !== "missing") await insertProjectInitiationDefault();
     if (defaultState === "unavailable") {
       await UserModel.updateOne({ _id: defaultProjectManagerId }, { $set: { active: false } });
@@ -420,7 +421,14 @@ describe("commercial approval handoff", () => {
       throw new Error("Commercial approval must not inspect Design drawings.");
     });
     const audit = createAuditService(createMongoRepository());
+    const writeAudit = audit.appendInMongoTransaction;
     const appendInMongoTransaction = vi.spyOn(audit, "appendInMongoTransaction");
+    if (auditFailure) {
+      appendInMongoTransaction.mockImplementation(async (event, session) => {
+        if (event.action === "estimate_design_final_approved") throw new Error("Approval audit failed");
+        return writeAudit(event, session);
+      });
+    }
     const service = createEstimateDecisionService({
       audit,
       estimateDesigns: {
@@ -454,9 +462,8 @@ describe("commercial approval handoff", () => {
       }
     });
 
-    if (defaultState !== "ready") {
-      await expect(deciding).rejects.toMatchObject({ status: 409, code: defaultState === "missing"
-        ? "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" : "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" });
+    if (auditFailure) {
+      await expect(deciding).rejects.toThrow("Approval audit failed");
       const after = await Promise.all([
         EstimateModel.findById(ESTIMATE_ID).lean(),
         LeadModel.findById(LEAD_ID).lean(),
@@ -469,7 +476,9 @@ describe("commercial approval handoff", () => {
       expect(await EstimateClientResponseProofModel.countDocuments()).toBe(0);
       expect(await AuditEventModel.countDocuments()).toBe(0);
       expect(await AuthorizationCoordinationModel.countDocuments()).toBe(0);
-      expect(appendInMongoTransaction).not.toHaveBeenCalled();
+      expect(appendInMongoTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "project_created" }), expect.anything()
+      );
       expect(drawingReadiness).not.toHaveBeenCalled();
       return;
     }
@@ -498,15 +507,26 @@ describe("commercial approval handoff", () => {
       designPlanDesignerId: null,
       designFrozenAt: null
     });
-    expect(lead).toMatchObject({ stage: "won" });
     expect(projects).toHaveLength(1);
+    const projectId = projects[0]!._id;
+    const programManagerId = defaultState === "ready" ? defaultProjectManagerId : null;
+    expect(estimate?.projectId).toBe(projectId);
+    expect(lead).toMatchObject({ stage: "won", projectId });
+    expect(await EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()).toMatchObject({
+      status: "approved", decision: "approve"
+    });
+    expect(await ProjectAccessGrantModel.countDocuments({ projectId, userId: defaultProjectManagerId })).toBe(0);
+    expect(await AuditEventModel.findOne({ entityId: projectId, action: "project_created" }).lean()).toMatchObject({
+      actorId: "workflow-client",
+      newValues: { programManagerId, projectManagerDefaultVersion: defaultState === "missing" ? 0 : 1 }
+    });
     expect(projects[0]).toMatchObject({
       clientId: "workflow-client",
       initiatingDesignerId: null,
       assignedEstimatorId: "workflow-estimator",
       assignedDesignerIds: [],
       managerId: null,
-      programManagerId: defaultProjectManagerId,
+      programManagerId,
       status: "planning"
     });
     expect(workflowTaskCount).toBe(0);

@@ -147,8 +147,8 @@ async function fillSalesInitiation(dialog: HTMLElement, user: ReturnType<typeof 
   expect(within(dialog).getByRole("textbox", { name: "Next action" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "Next action date" }));
   await user.click(within(dialog).getByRole("button", { name: "Today" }));
-  await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Project Manager" })).toHaveValue("Default Project Manager"));
-  expect(within(dialog).getByRole("textbox", { name: "Project Manager" })).toBeDisabled();
+  await waitFor(() => expect(within(dialog).getByRole("textbox", { name: "Project Manager (optional)" })).toHaveValue("Default Project Manager"));
+  expect(within(dialog).getByRole("textbox", { name: "Project Manager (optional)" })).toBeDisabled();
 }
 
 function mockDashboardReads(getLeads: (url: URL) => Lead[]) {

@@ -20,14 +20,8 @@ export async function readProjectInitiationDefaults(repository: AppRepository): 
 export async function resolveProjectManagerDefault(
   repository: AppRepository,
   expectedVersion?: number
-): Promise<{ projectManagerId: string; version: number }> {
+): Promise<{ projectManagerId: string | null; version: number }> {
   const defaults = await readProjectInitiationDefaults(repository);
   if (expectedVersion !== undefined && defaults.version !== expectedVersion) throw projectInitiationDefaultVersionConflict();
-  if (defaults.status === "unconfigured") {
-    throw new ApiError(409, "PROJECT_INITIATION_DEFAULT_UNCONFIGURED", "Ask Super Admin to configure the default Project Manager before creating a project.");
-  }
-  if (defaults.status !== "ready") {
-    throw new ApiError(409, "PROJECT_INITIATION_DEFAULT_UNAVAILABLE", "The default Project Manager is unavailable. Ask Super Admin to update Project defaults.");
-  }
-  return { projectManagerId: defaults.projectManager.id, version: defaults.version };
+  return { projectManagerId: defaults.projectManager?.id ?? null, version: defaults.version };
 }

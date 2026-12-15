@@ -173,7 +173,8 @@ export function AdminProjectInitiationDialog({
   const [returnToDefaults, setReturnToDefaults] = useState(false);
   const defaultsAction = useRef<HTMLButtonElement>(null);
   const defaultsQuery = useQuery(projectInitiationDefaultsQuery(actorId));
-  const defaultReady = defaultsQuery.isSuccess && !defaultsQuery.isFetching && !defaultsQuery.isError && defaultsQuery.data.status === "ready";
+  const resolvedDefaults = defaultsQuery.isSuccess && !defaultsQuery.isFetching ? defaultsQuery.data : undefined;
+  const managerDisplay = resolvedDefaults ? resolvedDefaults.projectManager?.name ?? "Unassigned" : "";
   const controlsLocked = Boolean(retryInput);
   const closeDefaults = () => {
     setReturnToDefaults(true);
@@ -224,7 +225,7 @@ export function AdminProjectInitiationDialog({
           : project.clientInvitation && ["not_issued", "delivery_failed"].includes(project.clientInvitation.status)
           ? "Your project is ready. Check the client invitation status to send or retry the invitation."
           : salesInitiated
-          ? "Your lead is ready with the default Project Manager."
+          ? "Your lead is ready."
           : "The Sales handoff is ready."
       });
       onClose();
@@ -268,7 +269,7 @@ export function AdminProjectInitiationDialog({
       mutation.mutate(retryInput);
       return;
     }
-    if (!defaultReady || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
+    if (!resolvedDefaults || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
     setSubmissionError(null);
     const errors = validate(form, selectedAssignee, assignmentField, assignmentLabel, !salesInitiated);
     setFieldErrors(errors);
@@ -276,13 +277,13 @@ export function AdminProjectInitiationDialog({
       focusFirst(errors);
       return;
     }
-    if (!salesInitiated && !selectedAssignee || defaultsQuery.data?.status !== "ready") return;
+    if (!salesInitiated && !selectedAssignee) return;
 
     const source = resolvedSource(form);
     initiationKey.current ??= crypto.randomUUID();
     const input: ProjectInitiationInput = {
       initiationKey: initiationKey.current,
-      projectManagerDefaultVersion: defaultsQuery.data.version,
+      projectManagerDefaultVersion: resolvedDefaults.version,
       clientName: form.clientName.trim(),
       clientEmail: form.clientEmail.trim(),
       clientMobile: form.clientMobile.trim(),
@@ -301,7 +302,7 @@ export function AdminProjectInitiationDialog({
       nextActionAt: new Date(`${form.nextActionAt}T00:00:00`).toISOString(),
       ...(salesInitiated ? {} : { estimatorId: selectedAssignee!.id })
     };
-    attemptedManagerName.current = defaultsQuery.data.projectManager.name;
+    attemptedManagerName.current = managerDisplay;
     submissionStarted.current = true;
     mutation.mutate(input);
   };
@@ -312,15 +313,14 @@ export function AdminProjectInitiationDialog({
     : assigneesQuery.isError
       ? `We couldn't load ${assignmentLabel} options.`
       : undefined;
-  const submitDisabled = mutation.isPending || !retryInput && (!defaultReady ||
+  const submitDisabled = mutation.isPending || !retryInput && (!resolvedDefaults ||
     !salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError || !selectedAssignee));
-  const defaultMessage = retryInput ? "This is the Project Manager used by the previous request."
+  const defaultMessage = retryInput ? "Retrying will use the original request."
     : defaultsQuery.isError
     ? "We couldn't load the default Project Manager."
     : defaultsQuery.isPending || defaultsQuery.isFetching ? "Loading the default Project Manager…"
-    : defaultsQuery.data?.status === "unconfigured" ? "Ask Super Admin to configure the default Project Manager before creating a project."
-    : defaultsQuery.data?.status === "unavailable" ? "The default Project Manager is unavailable. Ask Super Admin to update Project defaults."
-    : "Assigned automatically from project defaults.";
+    : resolvedDefaults?.status === "ready" ? "Assigned automatically from project defaults."
+    : "A Project Manager can be assigned later.";
 
   return (
     <>
@@ -330,7 +330,7 @@ export function AdminProjectInitiationDialog({
       eyebrow="Project administration"
       title="Initiate project"
       description={salesInitiated
-        ? "Create your project with the default Project Manager. The six-stage design workflow is included."
+        ? "Create your project with the six-stage design workflow."
         : "Create the project now and hand its lead to Sales. The six-stage design workflow is included."}
       onClose={onClose}
       busy={mutation.isPending}
@@ -413,9 +413,9 @@ export function AdminProjectInitiationDialog({
             ) : null}
           </Fragment>
         ))}
-        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager"
+        <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager (optional)"
           hint={<span role={defaultsQuery.isError ? "alert" : defaultsQuery.isPending || defaultsQuery.isFetching ? "status" : undefined}>{defaultMessage}</span>}>
-          {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : defaultsQuery.isError ? "" : defaultsQuery.data?.status === "ready" ? defaultsQuery.data.projectManager.name : ""} placeholder="Project Manager unavailable" />}
+          {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : managerDisplay} />}
         </Field>
         {defaultsQuery.isError ? <div className="admin-project-form__wide"><Button variant="secondary" onClick={() => void defaultsQuery.refetch()}>Retry Project Manager</Button></div> : null}
         {canManageDefaults ? <div className="admin-project-form__wide"><Button ref={defaultsAction} variant="secondary" disabled={mutation.isPending || controlsLocked} onClick={() => setDefaultsOpen(true)}>Project defaults</Button></div> : null}

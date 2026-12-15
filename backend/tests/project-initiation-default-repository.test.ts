@@ -11,7 +11,15 @@ describe("Project initiation default repository and resolution", () => {
   it("does not invent a default even if an active Project Manager exists", async () => {
     const repository = createMemoryRepository(demoSeedData);
     await expect(readProjectInitiationDefaults(repository)).resolves.toEqual({ version: 0, status: "unconfigured", projectManager: null });
-    await expect(resolveProjectManagerDefault(repository)).rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_UNCONFIGURED" });
+    await expect(resolveProjectManagerDefault(repository, 0)).resolves.toEqual({ projectManagerId: null, version: 0 });
+    await expect(resolveProjectManagerDefault(repository, 1)).rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" });
+  });
+
+  it("propagates failed defaults and user reads", async () => {
+    const repository = createMemoryRepository(withProjectInitiationDefault(demoSeedData));
+    const failedRead = async () => { throw new Error("read failed"); };
+    await expect(resolveProjectManagerDefault({ ...repository, findProjectInitiationDefaults: failedRead })).rejects.toThrow("read failed");
+    await expect(resolveProjectManagerDefault({ ...repository, findUserById: failedRead })).rejects.toThrow("read failed");
   });
 
   it("returns only the configured stable identity and checks the observed version", async () => {
@@ -29,7 +37,8 @@ describe("Project initiation default repository and resolution", () => {
     if (reason === "missing") seed.users = seed.users.filter(user => user.id !== manager.id);
     const repository = createMemoryRepository(seed);
     await expect(readProjectInitiationDefaults(repository)).resolves.toEqual({ version: 1, status: "unavailable", projectManager: null });
-    await expect(resolveProjectManagerDefault(repository)).rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_UNAVAILABLE" });
+    await expect(resolveProjectManagerDefault(repository, 1)).resolves.toEqual({ projectManagerId: null, version: 1 });
+    await expect(resolveProjectManagerDefault(repository, 0)).rejects.toMatchObject({ code: "PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT" });
   });
 
   it("requires a transaction and rolls settings back with its transaction", async () => {
