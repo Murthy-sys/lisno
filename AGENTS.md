@@ -1,5 +1,12 @@
 # Lisno repository operating instructions
 
+## Local and production feature parity
+
+- Keep standard product defaults in the existing `backend/src/config/env.ts` and apply the same behavior in local, direct-app and production startup. Do not add a separate feature-policy layer. Do not introduce environment/hostname-based visibility or launcher-only enablement for ordinary features.
+- Avoid adding feature switches for ordinary changes. Test local/production defaults and existing explicit operational pauses, and update release readiness checks when capabilities change. Keep demo credentials, seed protections and API-documentation security exceptions separate.
+- Use the normal backend/frontend build commands; they fingerprint reviewed source inputs and stamp build metadata. Run `node scripts/release.mjs verify-local` before release, and the documented runtime readiness/deployed preflight afterward. Do not report production updated from a local build alone.
+- Preserve explicit delivery pauses, dependency validation and production data. Feature parity never authorizes copying local databases, secrets or files into production.
+
 ## Default spec-driven development workflow
 
 Apply this workflow to every user-requested change, build, fix, migration, redesign, or other implementation task unless the user explicitly says to skip, combine, or resume a stage. Direct questions, explanations, diagnoses, reviews, and other read-only requests are exempt. Do not silently advance past an approval gate.

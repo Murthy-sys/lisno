@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertPortAvailable, createLocalChatConfig, localChatOptions } from "./local-chat.mjs";
+import { createLaunchConfig } from "./render-start.mjs";
 
 test("normal backend npm dev selects the combined local Python and OCR startup", () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,8 +23,8 @@ test("normal backend npm dev selects the combined local Python and OCR startup",
     OPENAI_API_KEY: "synthetic-existing-key",
   }, root, undefined, options);
   assert.deepEqual(config.node.args, ["--import", "tsx", resolve(root, "scripts/local-chat-with-ocr.mts")]);
-  assert.equal(config.node.env.ASK_LISNO_ENABLED, "true");
-  assert.equal(config.node.env.PROJECT_CHAT_AI_ENABLED, "true");
+  assert.equal(Object.hasOwn(config.node.env, "ASK_LISNO_ENABLED"), false);
+  assert.equal(Object.hasOwn(config.node.env, "PROJECT_CHAT_AI_ENABLED"), false);
   assert.equal(config.node.env.ASSISTANT_SERVICE_URL, "http://127.0.0.1:8080");
   assert.equal(config.node.env.ASSISTANT_SERVICE_TOKEN, config.python.env.ASSISTANT_SERVICE_TOKEN);
   assert.match(config.token, /^[a-f0-9]{64}$/u);
@@ -37,8 +38,8 @@ test("local chat connects both surfaces to rules with temporary shared credentia
   const env = { PORT: "3000", MONGODB_URI: "synthetic-local-database", JWT_SECRET: "synthetic-secret", ASSISTANT_SERVICE_URL: "https://old.example", ASSISTANT_SERVICE_TOKEN: "old-token", GEMINI_API_KEY: "synthetic-cloud-secret" };
   const result = createLocalChatConfig(env, "/synthetic/repo");
   assert.equal(result.rulesEnabled, true);
-  assert.equal(result.node.env.ASK_LISNO_ENABLED, "true");
-  assert.equal(result.node.env.PROJECT_CHAT_AI_ENABLED, "true");
+  assert.equal(Object.hasOwn(result.node.env, "ASK_LISNO_ENABLED"), false);
+  assert.equal(Object.hasOwn(result.node.env, "PROJECT_CHAT_AI_ENABLED"), false);
   assert.equal(result.node.env.ASSISTANT_SERVICE_URL, "http://127.0.0.1:8080");
   assert.match(result.token, /^[a-f0-9]{64}$/u);
   assert.equal(result.python.env.ASSISTANT_SERVICE_TOKEN, result.token);
@@ -55,6 +56,22 @@ test("local chat connects both surfaces to rules with temporary shared credentia
 test("local configuration rejects production, invalid or colliding ports", () => {
   for (const env of [{NODE_ENV:"production"}, {PORT:"8080"}, {PORT:"bad"}, {PORT:"80"}, {ASSISTANT_RULES_PORT:"3000"}, {ASSISTANT_RULES_PORT:"bad"}]) {
     assert.throws(() => createLocalChatConfig(env));
+  }
+});
+
+test("local and production leave backend defaults alone and preserve explicit operational pauses", () => {
+  const keys = ["ASK_LISNO_ENABLED", "PROJECT_CHAT_AI_ENABLED", "CHAT_ATTACHMENTS_ENABLED",
+    "EXECUTION_REMINDERS_ENABLED", "KEY_COLLECTION_REMINDERS_ENABLED", "VENDOR_ACCESS_DELIVERY_ENABLED"];
+  for (const value of [undefined, "true", "false"]) {
+    const overrides = value === undefined ? {} : Object.fromEntries(keys.map(key => [key, value]));
+    const local = createLocalChatConfig(overrides);
+    const production = createLaunchConfig({ ...overrides, NODE_ENV: "production" });
+    for (const key of keys) {
+      assert.equal(local.node.env[key], value);
+      assert.equal(production.node.env[key], value);
+      assert.equal(Object.hasOwn(local.node.env, key), value !== undefined);
+      assert.equal(Object.hasOwn(production.node.env, key), value !== undefined);
+    }
   }
 });
 

@@ -5,8 +5,20 @@ import react from "@vitejs/plugin-react";
 
 import { developmentServer } from "./development-server";
 
+let releaseApiBaseUrl = "/api/v1";
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "lisno-release-api-target",
+    apply: "build",
+    configResolved(config) {
+      releaseApiBaseUrl = config.env.VITE_API_URL ?? "/api/v1";
+    },
+    generateBundle() {
+      // Public browser configuration only; release verification checks the actual build target.
+      this.emitFile({ type: "asset", fileName: "api-target.json", source: JSON.stringify({ apiBaseUrl: releaseApiBaseUrl }) });
+    }
+  }],
   server: developmentServer,
   optimizeDeps: {
     esbuildOptions: {

@@ -14,6 +14,7 @@ import mongoose from "mongoose";
 
 import { createApp } from "./app.js";
 import { loadEnvironment } from "./config/env.js";
+import { runtimeIdentity } from "./config/runtime-identity.js";
 import type { DevelopmentDemoAuthorization } from "./development/demo-account-authorization.js";
 import { initializeApplicationIndexes } from "./models/application-indexes.js";
 import { createMongoRepository } from "./repositories/mongo.js";
@@ -175,6 +176,7 @@ export async function startServer(
       }
     }
     app = appFactory({
+      runtimeIdentity: runtimeIdentity(env),
       repository: repositoryFactory(),
       chatRepository: createMongoProjectChatRepository(),
       projectChatAssistant: {
@@ -191,7 +193,7 @@ export async function startServer(
       vendorKpiMailer,
       vendorWorkMailer,
       executionDigestMailer,
-      enableVendorAccessDelivery: env.VENDOR_ACCESS_DELIVERY_ENABLED === undefined ? undefined : env.VENDOR_ACCESS_DELIVERY_ENABLED === "true",
+      enableVendorAccessDelivery: env.VENDOR_ACCESS_DELIVERY_ENABLED === "true",
       enableExecutionReminders: env.EXECUTION_REMINDERS_ENABLED === "true",
       enableKeyCollectionReminders: env.KEY_COLLECTION_REMINDERS_ENABLED === "true",
       vendorInductionMailer,

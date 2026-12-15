@@ -1,4 +1,7 @@
-# Render deployment for the Lisno monorepo.
+# Alternate multi-service Render blueprint for the Lisno monorepo.
+# Do not apply this blueprint to the existing Node-plus-Python service without
+# first verifying its actual topology. See assistant-service/deployment/RENDER_FREE_RULES.md.
+# This blueprint is not evidence of the live service settings or release revision.
 #
 # MongoDB is intentionally not defined here. Create a transaction-capable
 # MongoDB Atlas cluster and supply its connection URI when Render prompts for

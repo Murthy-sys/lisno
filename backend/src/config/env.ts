@@ -60,6 +60,8 @@ function isSingleMailbox(value: string): boolean {
 
 const environmentSchema = z.object({
   NODE_ENV: z.string().optional(),
+  RENDER_SERVICE_ID: z.string().optional(),
+  RENDER_EXTERNAL_URL: z.string().optional(),
   PORT: z.coerce.number().int().positive().default(3000),
   MONGODB_URI: z
     .string()
@@ -83,11 +85,11 @@ const environmentSchema = z.object({
     .pipe(z.array(z.string().url()).min(1)),
   UPLOADS_DIR: z.string().default("uploads"),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(25),
-  VENDOR_ACCESS_DELIVERY_ENABLED: z.enum(["true", "false"]).optional(),
-  EXECUTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("false"),
-  KEY_COLLECTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("false"),
-  PROJECT_CHAT_AI_ENABLED: z.enum(["true", "false"]).default("false"),
-  ASK_LISNO_ENABLED: z.enum(["true", "false"]).default("false"),
+  VENDOR_ACCESS_DELIVERY_ENABLED: z.enum(["true", "false"]).default("true"),
+  EXECUTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("true"),
+  KEY_COLLECTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("true"),
+  PROJECT_CHAT_AI_ENABLED: z.enum(["true", "false"]).default("true"),
+  ASK_LISNO_ENABLED: z.enum(["true", "false"]).default("true"),
   ASSISTANT_SERVICE_URL: z.string().optional(),
   ASSISTANT_SERVICE_TOKEN: z.string().optional(),
   PROJECT_CHAT_AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1).max(100_000_000).default(1_000_000),
@@ -300,3 +302,18 @@ export type LoadedEnvironment = z.infer<typeof environmentSchema>;
 export const loadEnvironment = (
   input: Record<string, string | undefined> = process.env
 ) => environmentSchema.parse(input);
+
+
+/** Effective feature intent from the normal validated runtime configuration. */
+export function resolveRuntimeFeatures(environment: LoadedEnvironment) {
+  return {
+    materialConfiguration: true,
+    askLisno: environment.ASK_LISNO_ENABLED === "true",
+    projectChatAI: environment.PROJECT_CHAT_AI_ENABLED === "true",
+    chatAttachments: environment.CHAT_ATTACHMENTS_ENABLED === "true",
+    executionReminders: environment.EXECUTION_REMINDERS_ENABLED === "true",
+    keyCollectionReminders: environment.KEY_COLLECTION_REMINDERS_ENABLED === "true",
+    vendorAccessDelivery: environment.VENDOR_ACCESS_DELIVERY_ENABLED === "true"
+  };
+}
+export type RuntimeFeatures = ReturnType<typeof resolveRuntimeFeatures>;

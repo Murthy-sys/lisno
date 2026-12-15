@@ -23,16 +23,16 @@ export function createLaunchConfig(env = process.env, repoRoot = REPO_ROOT) {
   const requestedDrain = drainText && /^\d{5,6}$/.test(drainText) ? Number(drainText) : 0;
   // Longer drain times require a separately extended platform shutdown grace.
   const validDrain = requestedDrain >= 25_000 && requestedDrain <= 295_000;
-  const valid = env.ASSISTANT_MODE === "rules"
-    && port >= 1024 && port <= 65535
-    && Number(env.PORT ?? 3000) !== port
-    && env.ASSISTANT_SERVICE_URL === `http://127.0.0.1:${port}`
-    && /^[\x21-\x7e]{32,512}$/.test(token);
+  const configurationFailure = env.ASSISTANT_MODE !== "rules" ? "RULES_MODE_REQUIRED"
+    : port < 1024 || port > 65535 || Number(env.PORT ?? 3000) === port ? "RULES_PORT_INVALID"
+    : env.ASSISTANT_SERVICE_URL !== `http://127.0.0.1:${port}` ? "RULES_ENDPOINT_INVALID"
+    : !/^[\x21-\x7e]{32,512}$/.test(token) ? "RULES_TOKEN_INVALID" : null;
+  const valid = configurationFailure === null;
 
   if (!valid) {
     // Do not forward a mistakenly configured remote destination to the backend.
-    backendEnv.ASK_LISNO_ENABLED = "false";
-    backendEnv.PROJECT_CHAT_AI_ENABLED = "false";
+    // Keep product intent visible. Node can provide built-in replies, but full
+    // project answers remain unavailable until the rules dependency is ready.
     backendEnv.ASSISTANT_SERVICE_URL = "";
     backendEnv.ASSISTANT_SERVICE_TOKEN = "";
   }
@@ -41,6 +41,7 @@ export function createLaunchConfig(env = process.env, repoRoot = REPO_ROOT) {
   const venv = join(serviceRoot, "dist", "rules-venv");
   return {
     rulesEnabled: valid,
+    rulesConfiguration: { state: valid ? "configured" : "unavailable", reasonCode: configurationFailure },
     modeRequested: env.ASSISTANT_MODE === "rules",
     port,
     token: valid ? token : "",
@@ -254,7 +255,7 @@ export function startSupervisor({
   log("backend-started");
   if (config.invalidDrainOverride) log("backend-drain-config-invalid-default");
   if (config.rulesEnabled) startPython();
-  else log(config.modeRequested ? "rules-invalid-config-disabled" : "rules-disabled");
+  else log("rules-configuration-unavailable");
 
   return { done, stop };
 }

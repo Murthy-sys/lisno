@@ -1195,7 +1195,20 @@ addOperation(paths, "/health", "GET", publicOperation("GET /health", {
               data: {
                 type: "object",
                 required: ["status"],
-                properties: { status: { type: "string", enum: ["ok"] } }
+                properties: {
+                  status: { type: "string", enum: ["ok"] },
+                  runtimeIdentity: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Opaque process configuration identity for administrative release verification." },
+                  release: {
+                    type: "object", additionalProperties: false,
+                    required: ["schemaVersion", "component", "releaseId", "artifactId"],
+                    properties: {
+                      schemaVersion: { type: "integer", enum: [1] },
+                      component: { type: "string", enum: ["backend"] },
+                      releaseId: { type: "string", pattern: "^[a-f0-9]{64}$" },
+                      artifactId: { type: "string", pattern: "^[a-f0-9]{64}$" }
+                    }
+                  }
+                }
               }
             }
           }

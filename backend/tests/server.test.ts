@@ -142,6 +142,11 @@ const env = {
   UPLOADS_DIR: "uploads",
   MAX_UPLOAD_MB: 25,
   CHAT_ATTACHMENTS_ENABLED: "true" as const,
+  ASK_LISNO_ENABLED: "true" as const,
+  PROJECT_CHAT_AI_ENABLED: "true" as const,
+  EXECUTION_REMINDERS_ENABLED: "true" as const,
+  KEY_COLLECTION_REMINDERS_ENABLED: "true" as const,
+  VENDOR_ACCESS_DELIVERY_ENABLED: "true" as const,
   CHAT_ATTACHMENT_MAX_FILE_MB: 50,
   CHAT_ATTACHMENT_MAX_MESSAGE_MB: 100,
   CHAT_ATTACHMENT_MAX_COUNT: 10,
@@ -210,7 +215,10 @@ describe("production server bootstrap", () => {
       writeOutput: () => undefined, registerSignalHandlers: false
     });
     try {
-      expect(appFactory.mock.calls[0]?.[0].materialEngineEnabled).toBe(true);
+      expect(appFactory.mock.calls[0]?.[0].runtimeIdentity).toMatch(/^[a-f0-9]{64}$/u);
+      expect(appFactory.mock.calls[0]?.[0]).toMatchObject({ materialEngineEnabled: true,
+        enableExecutionReminders: true, enableKeyCollectionReminders: true, enableVendorAccessDelivery: true,
+        projectChatAssistant: { enabled: true, askLisnoEnabled: true }, chatAttachmentPolicy: { enabled: true } });
     } finally { await runtime.stop(); }
   });
 
@@ -294,13 +302,13 @@ describe("production server bootstrap", () => {
       startExecutionDelivery: () => { events.push("delivery-start"); },
       closeExecutionDelivery: async () => { events.push("delivery-stop"); }
     }));
-    const runtime = await startServer({ loadEnvironment: () => ({ ...env, VENDOR_ACCESS_DELIVERY_ENABLED: override, KEY_COLLECTION_REMINDERS_ENABLED: override ?? "false" }),
+    const runtime = await startServer({ loadEnvironment: () => ({ ...env, VENDOR_ACCESS_DELIVERY_ENABLED: override ?? "true", KEY_COLLECTION_REMINDERS_ENABLED: override ?? "true" }),
       connect: async () => undefined, disconnect: async () => { events.push("disconnect"); },
       prepareIdentityIndexes: async () => undefined, repositoryFactory: () => ({} as AppRepository), appFactory,
       writeOutput: () => undefined, registerSignalHandlers: false });
     expect(appFactory).toHaveBeenCalledWith(expect.objectContaining({
-      enableVendorAccessDelivery: override === undefined ? undefined : override === "true", enableExecutionReminders: false,
-      enableKeyCollectionReminders: override === "true"
+      enableVendorAccessDelivery: override !== "false", enableExecutionReminders: true,
+      enableKeyCollectionReminders: override !== "false"
     }));
     expect(events).toEqual(["listen", "delivery-start"]);
     await runtime.stop();

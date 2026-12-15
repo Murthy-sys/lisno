@@ -56,7 +56,7 @@ import { createProjectChatAssistantService, type ProjectChatAssistantOptions } f
 import { createAskLisnoService } from "./services/ask-lisno.service.js";
 import { createAskLisnoRouter } from "./routes/ask-lisno.js";
 import type { AssistantProvider } from "./services/project-assistant-provider.js";
-import { AssistantFailure } from "./domain/project-chat-assistant.js";
+import { createPythonAssistantProvider } from "./services/project-assistant-python.js";
 import { createProcurementVendorCertificateService } from "./services/procurement-vendor-certificate.service.js";
 import { createProcurementVendorCertificateRouter } from "./routes/procurement-vendor-certificate.js";
 import { createProjectVendorSuggestionRouter } from "./routes/project-vendor-suggestions.js";
@@ -180,7 +180,7 @@ import { createEstimatePlanDocumentService } from "./services/estimate-plan-docu
 import { createEstimateClientResponsesRouter } from "./routes/estimate-client-responses.js";
 import { createEstimatesRouter } from "./routes/estimates.js";
 import { createEstimatorCatalogueRouter } from "./routes/estimator-catalogue.js";
-import { healthRouter } from "./routes/health.js";
+import { createHealthRouter } from "./routes/health.js";
 import { createKpisRouter } from "./routes/kpis.js";
 import { createLeadsRouter } from "./routes/leads.js";
 import { createOrganizationRouter } from "./routes/organization.js";
@@ -336,6 +336,7 @@ export interface AppDependencies {
   clientPortalUrl?: string;
   developmentDemoAuthorization?: DevelopmentDemoAuthorization;
   apiDocsEnabled?: boolean;
+  runtimeIdentity?: string;
   /** Internal compatibility override; normal deployments enable material configuration. */
   materialEngineEnabled?: boolean;
 }
@@ -343,6 +344,7 @@ export interface AppDependencies {
 export function createApp(dependencies: AppDependencies) {
   const app = express();
   const materialEngineEnabled = dependencies.materialEngineEnabled ?? true;
+  const assistantProvider = dependencies.projectChatAssistant?.provider ?? createPythonAssistantProvider();
   const repository = dependencies.repository ?? createMemoryRepository();
   const clock = dependencies.clock ?? systemClock;
   const storage =
@@ -474,15 +476,15 @@ export function createApp(dependencies: AppDependencies) {
   const userAdministrationService = createUserAdministrationService(
     repository, auditService, clock, projectStatusService.readUserResponsibilities
   );
-  const attachmentPolicy = dependencies.chatAttachmentPolicy ?? createProjectChatAttachmentPolicy();
+  const attachmentPolicy = dependencies.chatAttachmentPolicy ?? createProjectChatAttachmentPolicy({ enabled: true });
   const notificationHub = createNotificationEventsHub({watchChanges: chatRepository.kind === "mongo" && dependencies.chatEvents?.watchChanges !== false});
   const dailyCriticalTasks = createDailyCriticalTasksService({chatRepository, clock, audit: auditService, onDue: id => notificationHub.wake(id)});
   const notifications = createNotificationService({repository: chatRepository, clock, onChange: id => notificationHub.wake(id)});
   const notificationStream = createNotificationStreamService({auth: authService, service: notifications, hub: notificationHub, dailyCriticalSignal: actor => dailyCriticalTasks.signal(actor)});
   const notificationEmail = createNotificationEmailDispatcher({repository: chatRepository, clock, mailer: dependencies.chatMentionMailer ?? {deliveryKind: "disabled"}, allowDemoAccountExternalEmail: dependencies.allowDemoAccountExternalEmail});
   const projectChatAssistant = createProjectChatAssistantService({chatRepository, audit: auditService, clock,
-    enabled: dependencies.projectChatAssistant?.enabled === true && Boolean(dependencies.projectChatAssistant.provider),
-    provider: dependencies.projectChatAssistant?.provider ?? {async generate() { throw new AssistantFailure("ASSISTANT_UNAVAILABLE"); }},
+    enabled: (dependencies.projectChatAssistant?.enabled ?? true),
+    provider: assistantProvider,
     tokensPerDay: dependencies.projectChatAssistant?.tokensPerDay,
     readSources: dependencies.projectChatAssistant?.readSources,
     onNotificationsCommitted: ids => { for (const id of ids) notificationHub.wake(id); notificationEmail.wake(); }
@@ -491,8 +493,8 @@ export function createApp(dependencies: AppDependencies) {
     onNotificationsCommitted: ids => { for (const id of ids) notificationHub.wake(id); notificationEmail.wake(); }
   });
   const askLisno = createAskLisnoService({chatRepository, clock,
-    enabled: dependencies.projectChatAssistant?.askLisnoEnabled === true && Boolean(dependencies.projectChatAssistant.provider),
-    provider: dependencies.projectChatAssistant?.provider ?? {async generate() { throw new AssistantFailure("ASSISTANT_UNAVAILABLE"); }},
+    enabled: (dependencies.projectChatAssistant?.askLisnoEnabled ?? true),
+    provider: assistantProvider,
     tokensPerDay: dependencies.projectChatAssistant?.tokensPerDay,
     readSources: dependencies.projectChatAssistant?.readSources
   });
@@ -544,7 +546,7 @@ export function createApp(dependencies: AppDependencies) {
   const projectProcurementService = createProjectProcurementService({ audit: auditService, now: clock });
   const executionDelivery = createVendorExecutionDeliveryService({ audit: auditService, auth: authService,
     mailer: dependencies.executionDigestMailer ?? { deliveryKind: "disabled" }, now: clock,
-    enabled: dependencies.enableExecutionReminders ?? false, allowDemoAccountExternalEmail: dependencies.allowDemoAccountExternalEmail });
+    enabled: dependencies.enableExecutionReminders ?? true, allowDemoAccountExternalEmail: dependencies.allowDemoAccountExternalEmail });
   const executionService = createVendorExecutionService({ audit: auditService, now: clock,
     readPolicy: executionDelivery.policyForProject, readDaily: executionDelivery.dailyForAssignment,
     readDeliveryHealth: async () => {
@@ -567,7 +569,7 @@ export function createApp(dependencies: AppDependencies) {
   const procurementMainLineSuggestions = createProcurementMainLineSuggestionService();
   const pmEvidence = createPMEvidenceService(storage);
   const vendorOnboarding = createVendorWorkOnboardingService({ repository, audit: auditService, clock,
-    deliveryEnabled: dependencies.enableVendorAccessDelivery,
+    deliveryEnabled: dependencies.enableVendorAccessDelivery ?? true,
     invitationMailer: dependencies.invitationMailer ?? { deliveryKind: "disabled" },
     workMailer: dependencies.vendorWorkMailer ?? { deliveryKind: "disabled" },
     authorizeProject: requireExecutionProject, allowDemoAccountExternalEmail: dependencies.allowDemoAccountExternalEmail });
@@ -660,7 +662,7 @@ export function createApp(dependencies: AppDependencies) {
   const keyCollectionReminders = createKeyCollectionRemindersService(repository, clock);
   const keyCollectionScheduler = createKeyCollectionReminderScheduler({
     audit: auditService, now: clock,
-    enabled: dependencies.enableKeyCollectionReminders === true && chatRepository.kind === "mongo",
+    enabled: (dependencies.enableKeyCollectionReminders ?? true) && chatRepository.kind === "mongo",
     onReport: report => {
       // Reports contain only timestamps, counts, and safe failure codes.
       const summary = JSON.stringify({ event: "key_collection_reminder_tick", ...report });
@@ -750,7 +752,7 @@ export function createApp(dependencies: AppDependencies) {
   app.post(publicPasswordResetPaths, noStore, passwordResetRateLimit);
   // Annotation documents are capped at 256 KiB by their domain schema.
   app.use(express.json({ limit: "300kb" }));
-  app.use("/api/v1", healthRouter);
+  app.use("/api/v1", createHealthRouter(dependencies.runtimeIdentity));
   app.use("/api/v1", createAuthRouter(authService, authRateLimit, profilePhotoService));
   app.use("/api/v1", createProjectClientInvitationsRouter(authService, projectClientInvitations, (_req, _res, next) => next(), invitationDeliveryRateLimit));
   app.use("/api/v1", createEstimateRequirementsRouter(authService, auditService));
