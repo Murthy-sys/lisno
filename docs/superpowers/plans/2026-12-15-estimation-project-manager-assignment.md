@@ -92,6 +92,14 @@ Report changed files, behavior, exact checks/results, unrun checks and remaining
 
 ## Final verification evidence
 
+### Follow-up: Render frontend build after merge
+
+Merge `2bde69f3` combined the estimator-specific change with optional defaults for other initiation modes, leaving references to undefined `resolvedDefaults` and `managerDisplay`. Reconciled both behaviors in `AdminProjectInitiationDialog.tsx`: estimator mode skips defaults entirely, while other modes accept resolved unconfigured/unavailable defaults as unassigned and retain version checking. Restored the optional manager display and corrected the merged parameterized test so it actually exercises both modes instead of asserting a disabled admin form for every case.
+
+Follow-up verification: `cd frontend && npm test -- src/features/admin/AdminProjectInitiationDialog.test.tsx src/features/leads/LeadDashboard.test.tsx` passed 63 tests; `cd frontend && npm run build` passed, including TypeScript and Vite; `git diff --check` passed. Logs: `/tmp/lisno-frontend-merge-tests.log`, `/tmp/lisno-frontend-merge-build.log`. Existing large-chunk warning remains. No backend changes, dependencies, commit, push or deployment. Full suites and repeat browser QA were not run for this merge repair.
+
+### Original implementation checks
+
 All commands below exited 0 on the integrated implementation:
 
 ```sh
