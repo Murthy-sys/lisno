@@ -13,8 +13,9 @@ const base = {
   projectName: "First project", propertyType: "Apartment", nextActionAt: "2026-11-20T10:00:00.000Z"
 };
 
-function setup(configured = true) {
-  const seed = configured ? withProjectInitiationDefault(demoSeedData) : structuredClone(demoSeedData);
+function setup(state: "ready" | "unconfigured" | "inactive" = "ready") {
+  const seed = state === "unconfigured" ? structuredClone(demoSeedData) : withProjectInitiationDefault(demoSeedData);
+  if (state === "inactive") seed.users.find(user => user.id === defaultProjectManagerId)!.active = false;
   seed.projects = [];
   seed.leads = [];
   seed.projectAccessGrants = [];
@@ -98,17 +99,28 @@ describe("Default Project Manager at project creation", () => {
     expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(1);
   });
 
-  it("deduplicates simultaneous attempts and rejects changed payloads with the same key", async () => {
-    const { repository, service, actor } = setup();
-    const input = { ...base, initiationKey: "shared-creation-intent", projectManagerDefaultVersion: 1 };
+  it.each(["unconfigured", "stale", "inactive"])("creates estimator projects with %s defaults", async state => {
+    const { repository, actor, service } = setup(state !== "unconfigured");
+    if (state === "inactive") {
+      const manager = (await repository.findUserById(defaultProjectManagerId))!;
+      await repository.updateUser(manager.id, manager.version, { active: false, updatedAt: now.toISOString() });
+    }
+    const result = await service.initiate(actor, { ...base, projectManagerDefaultVersion: 0 });
+    expect((await repository.findProjectById(result.id))?.programManagerId).toBeNull();
+    expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(1);
+  });
+
+  it.each(["unconfigured", "ready"] as const)("deduplicates simultaneous attempts with a %s default and rejects changed payloads", async state => {
+    const { repository, service, actor } = setup(state);
+    const input = { ...base, initiationKey: "shared-creation-intent", projectManagerDefaultVersion: state === "ready" ? 1 : 0 };
     const [left, right] = await Promise.all([service.initiate(actor, input), service.initiate(actor, input)]);
     expect(left.id).toBe(right.id);
     expect((await repository.pageAllLeads({}, { limit: 20, offset: 0 })).total).toBe(1);
     await expect(service.initiate(actor, { ...input, projectName: "Changed intent" })).rejects.toMatchObject({ code: "INITIATION_KEY_REUSED" });
   });
 
-  it("applies the default to internal Designer creation and preserves Design Manager identity", async () => {
-    const { repository, audit, seed } = setup();
+  it.each(["ready", "unconfigured", "inactive"] as const)("preserves Design Manager identity on Designer creation with a %s default", async state => {
+    const { repository, audit, seed } = setup(state);
     const designer = seed.users.find(user => user.id === "user-designer-ananya")!;
     const manager = seed.users.find(user => user.role === "design_manager")!;
     const service = createProjectService(repository, audit, () => now);
@@ -117,6 +129,12 @@ describe("Default Project Manager at project creation", () => {
       clientAddress: "Pune", assignedDesignerIds: [designer.id], managerId: manager.id, location: "Pune",
       plannedStartAt: now.toISOString(), plannedEndAt: "2026-12-01T00:00:00.000Z"
     });
-    expect(created).toMatchObject({ programManagerId: defaultProjectManagerId, managerId: manager.id, initiatingDesignerId: designer.id });
+    const programManagerId = state === "ready" ? defaultProjectManagerId : null;
+    expect(created).toMatchObject({ programManagerId, managerId: manager.id, initiatingDesignerId: designer.id });
+    const events = await repository.pageAuditEvents({}, { limit: 20, offset: 0 });
+    expect(events.items).toContainEqual(expect.objectContaining({
+      actorId: designer.id, action: "project_created",
+      newValues: expect.objectContaining({ programManagerId, projectManagerDefaultVersion: state === "unconfigured" ? 0 : 1 })
+    }));
   });
 });

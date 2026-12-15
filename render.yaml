@@ -13,7 +13,7 @@ services:
     plan: starter
     region: singapore
     rootDir: backend
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci && NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=4096" npm run build
     startCommand: npm start
     healthCheckPath: /api/v1/health
     disk:
@@ -89,7 +89,7 @@ services:
     rootDir: frontend
     # Shared frontend types reference backend sources and their dependencies.
     # Use this same Build Command for a manually configured frontend service.
-    buildCommand: npm ci --prefix ../backend --include=dev && npm ci --include=dev && npm run build
+    buildCommand: npm ci --prefix ../backend --include=dev && npm ci --include=dev && NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=4096" npm run build
     staticPublishPath: dist
     envVars:
       # This is embedded in the Vite build. It is public and must be the API's

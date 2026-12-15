@@ -873,7 +873,7 @@ describe("AdminProjectInitiationDialog", () => {
     const { onCreated } = renderDialog();
     await fillForm(user);
     await user.click(screen.getByRole("button", { name: "Initiate project" }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Project Manager" })).toHaveValue("Project Manager 2"));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Project Manager (optional)" })).toHaveValue("Project Manager 2"));
     expect(screen.getByRole("textbox", { name: "Project / property name" })).toHaveValue("Asha home");
     expect(onCreated).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Initiate project" }));
@@ -882,11 +882,20 @@ describe("AdminProjectInitiationDialog", () => {
     expect(requests[1]?.initiationKey).not.toBe(requests[0]?.initiationKey);
   });
 
-  it.each(["unconfigured", "unavailable"])("blocks button and form submission when default is %s", async status => {
+  it.each([
+    { assignmentMode: "estimator", status: "unconfigured", version: 0 },
+    { assignmentMode: "estimator", status: "unavailable", version: 3 },
+    { assignmentMode: "sales-manager", status: "unconfigured", version: 0 },
+    { assignmentMode: "sales-manager", status: "unavailable", version: 3 }
+  ] as const)("initiates unassigned in $assignmentMode mode when the default is $status", async ({ assignmentMode, status, version }) => {
     const write = vi.fn();
     server.use(
-      http.get("/api/v1/admin/project-initiation-defaults", () => HttpResponse.json({ data: { version: status === "unconfigured" ? 0 : 1, status, projectManager: null } })),
-      http.post("/api/v1/admin/projects", () => { write(); return HttpResponse.json({ data: createdProject }); })
+      http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())),
+      http.get("/api/v1/admin/project-initiation-defaults", () => HttpResponse.json({ data: { version, status, projectManager: null } })),
+      http.post("/api/v1/admin/projects", async ({ request }) => {
+        write(await request.json());
+        return HttpResponse.json({ data: createdProject }, { status: 201 });
+      })
     );
     server.use(http.get("/api/v1/admin/estimators", () => HttpResponse.json(estimatorPage())));
     const user = userEvent.setup();

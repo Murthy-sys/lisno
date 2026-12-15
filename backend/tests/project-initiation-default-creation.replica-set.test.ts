@@ -87,18 +87,27 @@ describe("Project creation default assignment in Mongo transactions", () => {
     await attempted.promise;
     release.resolve();
     await changing;
-    await rejected;
+    await outcome;
+
+    if (change === "deactivation") {
+      const { id } = await creating;
+      expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
+      expect(await ProjectModel.findById(id).lean()).toMatchObject({ programManagerId: null });
+      expect(await LeadModel.countDocuments({ projectId: id })).toBe(1);
+      expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);
+      expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
+      expect(await AuditEventModel.findOne({ entityId: id, action: "project_created" }).lean()).toMatchObject({
+        actorId: actor.id, newValues: { programManagerId: null, projectManagerDefaultVersion: 1 }
+      });
+      return;
+    }
 
     expect(await ProjectModel.countDocuments()).toBe(0);
     expect(await LeadModel.countDocuments()).toBe(0);
     expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(0);
     expect(await ProjectAccessGrantModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
-    if (change === "replacement") {
-      expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
-    } else {
-      expect(await UserModel.findById(defaultProjectManagerId).lean()).toMatchObject({ active: false });
-    }
+    expect(await ProjectInitiationDefaultsModel.findById("organization").lean()).toMatchObject({ version: 2, projectManagerId: "replacement-pm" });
   }, 30_000);
 
   it("creates without an implicit manager grant and preserves assignment on concurrent duplicate replay", async () => {

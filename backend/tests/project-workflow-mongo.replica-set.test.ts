@@ -420,7 +420,14 @@ describe("commercial approval handoff", () => {
       throw new Error("Commercial approval must not inspect Design drawings.");
     });
     const audit = createAuditService(createMongoRepository());
+    const writeAudit = audit.appendInMongoTransaction;
     const appendInMongoTransaction = vi.spyOn(audit, "appendInMongoTransaction");
+    if (auditFailure) {
+      appendInMongoTransaction.mockImplementation(async (event, session) => {
+        if (event.action === "estimate_design_final_approved") throw new Error("Approval audit failed");
+        return writeAudit(event, session);
+      });
+    }
     const service = createEstimateDecisionService({
       audit,
       estimateDesigns: {
@@ -475,8 +482,19 @@ describe("commercial approval handoff", () => {
       designPlanDesignerId: null,
       designFrozenAt: null
     });
-    expect(lead).toMatchObject({ stage: "won" });
     expect(projects).toHaveLength(1);
+    const projectId = projects[0]!._id;
+    const programManagerId = defaultState === "ready" ? defaultProjectManagerId : null;
+    expect(estimate?.projectId).toBe(projectId);
+    expect(lead).toMatchObject({ stage: "won", projectId });
+    expect(await EstimateClientReviewRoundModel.findById("workflow-commercial-round").lean()).toMatchObject({
+      status: "approved", decision: "approve"
+    });
+    expect(await ProjectAccessGrantModel.countDocuments({ projectId, userId: defaultProjectManagerId })).toBe(0);
+    expect(await AuditEventModel.findOne({ entityId: projectId, action: "project_created" }).lean()).toMatchObject({
+      actorId: "workflow-client",
+      newValues: { programManagerId, projectManagerDefaultVersion: defaultState === "missing" ? 0 : 1 }
+    });
     expect(projects[0]).toMatchObject({
       clientId: "workflow-client",
       initiatingDesignerId: null,

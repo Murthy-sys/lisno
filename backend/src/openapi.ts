@@ -2762,7 +2762,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
           version: { type: "integer", minimum: 0 }, status: { type: "string", enum: ["unconfigured", "unavailable"] },
           projectManager: { type: "object", nullable: true, enum: [null] }
         } }
-      ], description: "Minimal default projection for authorized project initiators. Unconfigured is version 0; unavailable hides account details. Creation errors are PROJECT_INITIATION_DEFAULT_UNCONFIGURED, PROJECT_INITIATION_DEFAULT_UNAVAILABLE, or PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT."
+      ], description: "Project creation assigns a ready default Project Manager automatically. An unconfigured (version 0) or unavailable default leaves the project unassigned. Unavailable defaults hide account details. A stale supplied version returns PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT."
     },
     AdminProjectInitiationRequest: {
       type: "object",

@@ -268,7 +268,7 @@ export function AdminProjectInitiationDialog({
       mutation.mutate(retryInput);
       return;
     }
-    if (!defaultReady || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
+    if (!resolvedDefaults || (!salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError))) return;
     setSubmissionError(null);
     const errors = validate(form, selectedAssignee, assignmentField, assignmentLabel, !salesInitiated);
     setFieldErrors(errors);
@@ -313,15 +313,14 @@ export function AdminProjectInitiationDialog({
     : assigneesQuery.isError
       ? `We couldn't load ${assignmentLabel} options.`
       : undefined;
-  const submitDisabled = mutation.isPending || !retryInput && (!defaultReady ||
+  const submitDisabled = mutation.isPending || !retryInput && (!resolvedDefaults ||
     !salesInitiated && (assigneesQuery.isPending || assigneesQuery.isFetching || assigneesQuery.isError || !selectedAssignee));
-  const defaultMessage = retryInput ? "This is the Project Manager used by the previous request."
+  const defaultMessage = retryInput ? "Retrying will use the original request."
     : defaultsQuery.isError
     ? "We couldn't load the default Project Manager."
     : defaultsQuery.isPending || defaultsQuery.isFetching ? "Loading the default Project Manager…"
-    : defaultsQuery.data?.status === "unconfigured" ? "Ask Super Admin to configure the default Project Manager before creating a project."
-    : defaultsQuery.data?.status === "unavailable" ? "The default Project Manager is unavailable. Ask Super Admin to update Project defaults."
-    : "Assigned automatically from project defaults.";
+    : resolvedDefaults?.status === "ready" ? "Assigned automatically from project defaults."
+    : "A Project Manager can be assigned later.";
 
   return (
     <>
@@ -417,7 +416,7 @@ export function AdminProjectInitiationDialog({
         {!salesInitiated ? <>
         <Field className="admin-project-form__wide" id="admin-project-projectManager" label="Project Manager"
           hint={<span role={defaultsQuery.isError ? "alert" : defaultsQuery.isPending || defaultsQuery.isFetching ? "status" : undefined}>{defaultMessage}</span>}>
-          {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : defaultsQuery.isError ? "" : defaultsQuery.data?.status === "ready" ? defaultsQuery.data.projectManager.name : ""} placeholder="Project Manager unavailable" />}
+          {(controlProps) => <Input {...controlProps} disabled value={retryInput ? attemptedManagerName.current : managerDisplay} />}
         </Field>
         {defaultsQuery.isError ? <div className="admin-project-form__wide"><Button variant="secondary" onClick={() => void defaultsQuery.refetch()}>Retry Project Manager</Button></div> : null}
         {canManageDefaults ? <div className="admin-project-form__wide"><Button ref={defaultsAction} variant="secondary" disabled={mutation.isPending || controlsLocked} onClick={() => setDefaultsOpen(true)}>Project defaults</Button></div> : null}
