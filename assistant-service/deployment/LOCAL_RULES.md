@@ -28,7 +28,7 @@ Wait for `rules-ready`, `Backend ready at http://127.0.0.1:3000`, and `Backend i
 
 This command includes the backend, chat and OCR; run it in one terminal only. `npm run dev:backend` is the low-level backend-only command and does not start or connect Python chat. For an intentional chat-only session without extraction, run `node scripts/local-chat.mjs` from the repository root instead. The frontend dev server still runs separately as shown below.
 
-The launcher reads existing backend settings from `backend/.env`, enables both chat surfaces for this process, and supplies a private `http://127.0.0.1:8080` Python connection. An occupied port produces an instruction to stop the existing service; it never kills an unrelated process automatically. Optional `PORT` and `ASSISTANT_RULES_PORT` must be distinct ports between 1024 and 65535.
+The launcher reads existing backend settings from `backend/.env`, applies the same standard feature policy as production, and supplies a private `http://127.0.0.1:8080` Python connection. Both assistant surfaces and the other standard product features default on. Explicit `false` values remain operational pauses in both environments; local startup no longer overrides them. A paused feature or missing dependency must be reported by full-release readiness checks rather than mistaken for parity. An occupied port produces an instruction to stop the existing service; it never kills an unrelated process automatically. Optional `PORT` and `ASSISTANT_RULES_PORT` must be distinct ports between 1024 and 65535.
 
 Keep the existing frontend dev server, or start it in a separate terminal:
 
@@ -47,6 +47,6 @@ In Project Messages, use the existing Ask Lisno action as an eligible client. Th
 
 Press Ctrl+C in the backend terminal to stop its backend, Python chat and OCR worker together. Restart `npm run dev` after backend/Python source edits. This combined command replaces the old backend watcher with an explicitly supervised session and does not invoke bootstrap scripts. Frontend hot reload is unchanged. The combined wrapper reaps its owned children before the outer supervisor deadline, including forced cleanup if a child ignores termination. This preserves OCR's existing termination behavior and leased-job recovery; it does not add an extraction drain protocol. Normal system sleep is allowed after development work. This launcher is for local testing and is not an installed background or login service.
 
-## Move to Render later
+## Release the same application to Render
 
-Use [the Render Free guide](RENDER_FREE_RULES.md) with the same Python folder and rules entrypoint. Local changes do not deploy themselves. No commit, push or deployment has been performed. Existing OCR extraction remains separate.
+Use [the existing-service release guide](RENDER_FREE_RULES.md) with the same backend defaults, Python folder and rules entrypoint. Run `node scripts/release.mjs parity-check` from the repository root before release. Build and compare the complete reviewed frontend/backend release identifiers, then run runtime readiness on the target service. Local files do not deploy themselves, and a healthy Node API does not prove Python or mail readiness. Existing OCR extraction remains separate. Explicit demo/database security restrictions remain local-only and do not change product feature defaults.

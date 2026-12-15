@@ -6,6 +6,8 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 python_bin="${ASSISTANT_BUILD_PYTHON:-python3}"
 rules_venv="$repo_root/assistant-service/dist/rules-venv"
 
+node "$repo_root/scripts/release.mjs" parity-check
+
 if ! "$python_bin" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
   echo 'Render build requires Python 3.11 or newer for the rules assistant.' >&2
   exit 1

@@ -17,8 +17,6 @@ export function createLocalChatConfig(env, root = ROOT, token = randomBytes(32).
     ASSISTANT_MODE: "rules",
     ASSISTANT_SERVICE_URL: `http://127.0.0.1:${env.ASSISTANT_RULES_PORT ?? "8080"}`,
     ASSISTANT_SERVICE_TOKEN: token,
-    ASK_LISNO_ENABLED: "true",
-    PROJECT_CHAT_AI_ENABLED: "true",
   }, root);
   const backendPort = Number(config.node.env.PORT ?? 3000);
   if (!config.rulesEnabled || !Number.isSafeInteger(backendPort) || backendPort < 1024 || backendPort > 65535) {

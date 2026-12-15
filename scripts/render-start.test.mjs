@@ -56,6 +56,7 @@ test("production entrypoints and backend environment are preserved with independ
   const config = createLaunchConfig(input, "/synthetic/repository");
   assert.equal(config.rulesEnabled, true);
   assert.deepEqual(config.node.env, input);
+  assert.deepEqual(config.rulesConfiguration, { state: "configured", reasonCode: null });
   assert.deepEqual(config.node.args, ["dist/server.js"]);
   assert.equal(config.node.cwd, "/synthetic/repository/backend");
   assert.equal(config.python.command, "/synthetic/repository/assistant-service/dist/rules-venv/bin/python");
@@ -98,7 +99,7 @@ test("Python receives a strict environment allowlist with no parent secrets, pro
   assert.equal(input.ASSISTANT_SERVICE_TOKEN, TOKEN);
 });
 
-test("invalid rules configuration disables only assistant features in Node", async (t) => {
+test("invalid rules configuration preserves feature intent and strips unsafe connection settings", async (t) => {
   const cases = [
     { ASSISTANT_MODE: undefined }, { ASSISTANT_MODE: "model" },
     { ASSISTANT_SERVICE_URL: "https://cloud.example/" },
@@ -114,12 +115,35 @@ test("invalid rules configuration disables only assistant features in Node", asy
   for (const [index, invalid] of cases.entries()) await t.test(`invalid configuration ${index + 1}`, () => {
     const config = createLaunchConfig(environment({ MONGODB_URI: "preserved", ...invalid }));
     assert.equal(config.rulesEnabled, false);
-    assert.equal(config.node.env.ASK_LISNO_ENABLED, "false");
+    assert.equal(config.node.env.ASK_LISNO_ENABLED, "true");
     assert.equal(config.node.env.PROJECT_CHAT_AI_ENABLED, "false");
+    assert.equal(config.rulesConfiguration.state, "unavailable");
+    assert.match(config.rulesConfiguration.reasonCode, /^RULES_(MODE_REQUIRED|PORT_INVALID|ENDPOINT_INVALID|TOKEN_INVALID)$/u);
     assert.equal(config.node.env.ASSISTANT_SERVICE_URL, "");
     assert.equal(config.node.env.ASSISTANT_SERVICE_TOKEN, "");
     assert.equal(config.node.env.MONGODB_URI, "preserved");
   });
+});
+
+test("unconfigured production leaves backend feature defaults untouched without claiming rules readiness", () => {
+  const config = createLaunchConfig({ NODE_ENV: "production" });
+  assert.equal(config.rulesEnabled, false);
+  assert.deepEqual(config.rulesConfiguration, { state: "unavailable", reasonCode: "RULES_MODE_REQUIRED" });
+  for (const key of ["ASK_LISNO_ENABLED", "PROJECT_CHAT_AI_ENABLED", "CHAT_ATTACHMENTS_ENABLED",
+    "EXECUTION_REMINDERS_ENABLED", "KEY_COLLECTION_REMINDERS_ENABLED", "VENDOR_ACCESS_DELIVERY_ENABLED"]) {
+    assert.equal(Object.hasOwn(config.node.env, key), false);
+  }
+  assert.equal(config.node.env.ASSISTANT_SERVICE_URL, "");
+  assert.equal(config.node.env.ASSISTANT_SERVICE_TOKEN, "");
+});
+
+test("configuration failures expose reason codes without rejected credentials or endpoints", () => {
+  for (const invalid of [{ ASSISTANT_SERVICE_URL: "https://private.example/secret" }, { ASSISTANT_SERVICE_TOKEN: "private-secret" }]) {
+    const config = createLaunchConfig(environment(invalid));
+    assert.equal(JSON.stringify(config.rulesConfiguration).includes("private"), false);
+    assert.equal(config.node.env.ASSISTANT_SERVICE_URL, "");
+    assert.equal(config.node.env.ASSISTANT_SERVICE_TOKEN, "");
+  }
 });
 
 test("custom isolated test port remains literal loopback", () => {

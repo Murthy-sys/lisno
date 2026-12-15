@@ -20,10 +20,12 @@
     "migrate:client-linking": "tsx src/migrations/client-email-project-linking.ts",
     "migrate:estimate-design-mapping": "tsx src/migrations/estimate-design-mapping.ts",
     "migrate:project-finance-backfill": "tsx src/migrations/project-finance-backfill.ts",
-    "build": "tsc && node scripts/copy-static-assets.mjs",
+    "build": "node ../scripts/release.mjs prepare backend && tsc && node scripts/copy-static-assets.mjs && node ../scripts/release.mjs finalize backend",
     "verify:estimate-pdf-build": "npm run build && node scripts/verify-estimate-pdf-build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:release": "node ../scripts/release.mjs verify-local",
+    "verify:readiness": "node dist/operations/production-readiness.js"
   },
   "dependencies": {
     "@sendgrid/mail": "^8.1.6",
