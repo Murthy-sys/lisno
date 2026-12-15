@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { Workbook } from "exceljs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,7 +11,7 @@ import {
 } from "../../../../shared/knowledge/materialConfigurationWorkbook";
 import { apiClient } from "../../api/client";
 import { MaterialWorkbookPanel } from "./MaterialWorkbookPanel";
-import { downloadMaterialWorkbook, readMaterialCatalogue, readMaterialWorkbook } from "./materialWorkbook";
+import { downloadMaterialCatalogue, downloadMaterialWorkbook, readMaterialCatalogue, readMaterialWorkbook } from "./materialWorkbook";
 
 vi.mock("../../api/client", () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 vi.mock("./materialWorkbook", () => ({ readMaterialCatalogue: vi.fn(), readMaterialWorkbook: vi.fn(), downloadMaterialWorkbook: vi.fn(), downloadMaterialCatalogue: vi.fn() }));
@@ -37,6 +38,129 @@ beforeEach(() => {
 });
 
 describe("Material workbook panel", () => {
+  it("renders the catalogue toolbar with accessible icon actions and a keyboard type disclosure", async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ items: [], nextOffset: null });
+    const user = userEvent.setup();
+    const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MaterialWorkbookPanel cataloguePresentation canExport canImport onApplied={vi.fn()} />
+    </QueryClientProvider>);
+    const trigger = screen.getByRole("button", { name: "Filter template by type: All Types" });
+    const actions = Array.from(view.container.querySelectorAll(".material-workbook > .material-workbook__actions button"));
+    expect(actions.map(button => button.getAttribute("aria-label") ?? button.textContent?.replace("Working…", ""))).toEqual([
+      "Download template", "Export saved items", "Upload workbook", "Workbook instructions", "Filter template by type: All Types"
+    ]);
+    expect(screen.getByRole("button", { name: "Upload workbook" })).toHaveClass("material-workbook__upload-button");
+    expect(view.container.querySelector(".material-workbook--catalogue")).toBeInTheDocument();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Filter material workbook template" })).toBeVisible();
+    screen.getByRole("button", { name: "Done choosing types" }).focus();
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Filter material workbook template" })).not.toBeInTheDocument();
+    expect((await axe.run(view.container, { rules: { "color-contrast": { enabled: false }, region: { enabled: false } } })).violations).toEqual([]);
+  });
+
+  it("retains catalogue type selection across closing, applies it to templates only and clears it", async () => {
+    const category = { id: "timber", kind: "material_category", name: "Timber", active: true, displayOrder: 0, version: 1 };
+    const type = { id: "plywood", kind: "material_type", name: "Plywood", categoryId: "timber", active: true, displayOrder: 0, version: 1 };
+    const source = { lines: [{ mainLineId: "line-1" }], hierarchy: [] };
+    vi.mocked(apiClient.get).mockImplementation(async url => {
+      if (url.includes("/master-options?")) {
+        const query = new URL(url, "http://lisno.test").searchParams;
+        const option = query.get("kind") === "material_category" ? category : type;
+        return query.has("selectedId") ? { items: [], selected: option, nextOffset: null } : { items: [option], nextOffset: null };
+      }
+      if (url.endsWith("/specifications")) return { items: [] };
+      return source;
+    });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MaterialWorkbookPanel cataloguePresentation canExport canImport onApplied={vi.fn()} />
+    </QueryClientProvider>);
+    await user.click(screen.getByRole("button", { name: "Filter template by type: All Types" }));
+    await user.click(screen.getByRole("combobox", { name: "Template Material Category" }));
+    await user.click(await screen.findByRole("option", { name: "Timber" }));
+    await user.click(screen.getByRole("combobox", { name: "Template Material Type" }));
+    await user.click(await screen.findByRole("option", { name: "Plywood" }));
+    await user.click(screen.getByRole("button", { name: "Add type to template" }));
+    await user.click(screen.getByRole("button", { name: "Done choosing types" }));
+    expect(screen.getByRole("button", { name: "Filter template by type: Plywood" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Download template" }));
+    await waitFor(() => expect(downloadMaterialCatalogue).toHaveBeenCalledWith(expect.objectContaining({ lines: [], templateTypes: [expect.objectContaining({ materialTypeId: "plywood" })] }), false));
+    await user.click(screen.getByRole("button", { name: "Export saved items" }));
+    await waitFor(() => expect(downloadMaterialCatalogue).toHaveBeenLastCalledWith(source, true));
+    await user.click(screen.getByRole("button", { name: "Filter template by type: Plywood" }));
+    expect(screen.getByRole("list", { name: "Types selected for template" })).toHaveTextContent("Timber / Plywood");
+    await user.click(screen.getByRole("button", { name: "Clear type filter" }));
+    expect(screen.getByRole("button", { name: "Filter template by type: All Types" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done choosing types" }));
+    await user.click(screen.getByRole("button", { name: "Download template" }));
+    await waitFor(() => expect(downloadMaterialCatalogue).toHaveBeenLastCalledWith({ ...source, lines: [] }, false));
+  });
+
+  it.each(["inactive category", "deleted type", "moved type"])("rejects a selected template with an %s and recovers after current data resolves", async condition => {
+    const category = { id: "timber", kind: "material_category", name: "Timber", active: true, displayOrder: 0, version: 1 };
+    const type = { id: "plywood", kind: "material_type", name: "Plywood", categoryId: "timber", active: true, displayOrder: 0, version: 1 };
+    let changed = false;
+    const catalogueRead = vi.fn();
+    vi.mocked(apiClient.get).mockImplementation(async url => {
+      if (url.includes("/master-options?")) {
+        const query = new URL(url, "http://lisno.test").searchParams;
+        const isCategory = query.get("kind") === "material_category";
+        const option = isCategory ? category : type;
+        if (!query.has("selectedId")) return { items: [option], nextOffset: null };
+        const selected = !changed ? option : isCategory
+          ? { ...category, active: condition !== "inactive category" }
+          : condition === "deleted type" ? null : { ...type, categoryId: condition === "moved type" ? "other-category" : type.categoryId };
+        return { items: [], selected, nextOffset: null };
+      }
+      if (url.endsWith("/specifications")) return { items: [] };
+      catalogueRead();
+      return { lines: [], hierarchy: [] };
+    });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MaterialWorkbookPanel cataloguePresentation canExport canImport onApplied={vi.fn()} />
+    </QueryClientProvider>);
+    await user.click(screen.getByRole("button", { name: "Filter template by type: All Types" }));
+    await user.click(screen.getByRole("combobox", { name: "Template Material Category" }));
+    await user.click(await screen.findByRole("option", { name: "Timber" }));
+    await user.click(screen.getByRole("combobox", { name: "Template Material Type" }));
+    await user.click(await screen.findByRole("option", { name: "Plywood" }));
+    await user.click(screen.getByRole("button", { name: "Add type to template" }));
+    await user.click(screen.getByRole("button", { name: "Done choosing types" }));
+    changed = true;
+    await user.click(screen.getByRole("button", { name: "Download template" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The category or type for Plywood changed. Remove it and select the current type.");
+    expect(catalogueRead).not.toHaveBeenCalled();
+    expect(downloadMaterialCatalogue).not.toHaveBeenCalled();
+    expect(downloadMaterialWorkbook).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Download template" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Export saved items" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Filter template by type: Plywood" })).toBeEnabled();
+    changed = false;
+    await user.click(screen.getByRole("button", { name: "Download template" }));
+    await waitFor(() => expect(downloadMaterialCatalogue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      templateTypes: [expect.objectContaining({ materialCategoryId: "timber", materialTypeId: "plywood" })]
+    }), false));
+    expect(catalogueRead).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download template" })).toBeEnabled();
+  });
+
+  it("keeps catalogue controls permission scoped and compact editor presentation unchanged", () => {
+    const view = render(<MaterialWorkbookPanel cataloguePresentation canExport={false} canImport onApplied={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Download template" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Filter template by type/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload workbook" })).toBeVisible();
+    view.rerender(<MaterialWorkbookPanel {...props} compactPresentation cataloguePresentation />);
+    expect(view.container.querySelector(".material-workbook--catalogue")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filter template by type" })).toBeVisible();
+  });
+
   it("opens the Excel file picker with the upload button by click or keyboard", async () => {
     const { user } = setup();
     const picker = screen.getByLabelText("Choose material workbook");
