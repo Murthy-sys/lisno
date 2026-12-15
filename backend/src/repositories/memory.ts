@@ -1705,7 +1705,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         .filter((lead) => !search || [lead.clientName, lead.clientEmail, lead.clientMobile, lead.projectName]
           .some((value) => value.toLowerCase().includes(search)))
         .sort((left, right) => byDateThenId("updatedAt", right, left));
-      return paginate(clone(leads.map(lead => ({ ...lead, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
+      return paginate(clone(leads.map(lead => ({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
     },
 
     async pageLeadsForOwner(ownerId, filters, pagination) {
@@ -1716,12 +1716,12 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         .filter((lead) => !search || [lead.clientName, lead.clientEmail, lead.clientMobile, lead.projectName]
           .some((value) => value.toLowerCase().includes(search)))
         .sort((left, right) => byDateThenId("updatedAt", right, left));
-      return paginate(clone(leads.map(lead => ({ ...lead, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
+      return paginate(clone(leads.map(lead => ({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
     },
 
     async findLeadById(id) {
       const lead = state.leads.find((lead) => lead.id === id);
-      return lead ? clone({ ...lead, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }) : null;
+      return lead ? clone({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }) : null;
     },
 
     async createLead(input) {
@@ -1743,7 +1743,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       const lead = state.leads.find((candidate) => candidate.id === id);
       if (!lead) throw new RepositoryNotFoundError(`Lead ${id} was not found.`);
       Object.assign(lead, clone(change));
-      return clone({ ...lead, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) });
+      return clone({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) });
     },
 
     async appendLeadActivity(input) {

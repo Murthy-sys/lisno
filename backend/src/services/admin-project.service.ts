@@ -1,4 +1,3 @@
-import { resolveProjectManagerDefault } from "./project-initiation-default-resolution.js";
 import type { ProjectInitiationMetadata } from "../contracts/project-initiation.js";
 import { validateProjectInitiationIntake } from "../domain/project-initiation-metadata.js";
 import type { ProjectClientInvitationService } from "./project-client-invitation.service.js";
@@ -40,7 +39,7 @@ export interface InitiateAdminProjectInput extends ProjectInitiationMetadata {
   nextActionAt: string;
   estimatorId?: string;
   salesManagerId?: string;
-  /** Observed default version for non-estimator creation; accepted but ignored for estimator creation. */
+  /** Legacy compatibility field; initiation leaves the Project Manager unassigned. */
   projectManagerDefaultVersion?: number;
 }
 
@@ -150,7 +149,7 @@ export function createAdminProjectService(
         }
         const estimator = salesInitiated ? initiator : input.estimatorId
           ? await transaction.findUserById(input.estimatorId) : null;
-        if (!estimator || !estimator.active || estimator.role !== "estimator_sales") {
+        if ((salesInitiated || input.estimatorId !== undefined) && (!estimator || !estimator.active || estimator.deletedAt || estimator.role !== "estimator_sales")) {
           validationError("estimatorId", "Select an active Sales user.");
         }
 
@@ -167,9 +166,6 @@ export function createAdminProjectService(
           isReservedDevelopmentDemoIdentity(existingClient)
         )) validationError("clientEmail", "Use an active client account eligible for project access.");
 
-        const projectManagerDefault = salesInitiated
-          ? null
-          : await resolveProjectManagerDefault(transaction, input.projectManagerDefaultVersion);
         const occurredAt = clock();
         const city = confirmedCity(input.cityName);
         const timestamp = occurredAt.toISOString();
@@ -191,10 +187,10 @@ export function createAdminProjectService(
           clientMobile: input.clientMobile,
           clientAddress: input.location ?? "",
           initiatingDesignerId: null,
-          assignedEstimatorId: estimator.id,
+          assignedEstimatorId: estimator?.id ?? null,
           assignedDesignerIds: [],
           managerId: null,
-          programManagerId: projectManagerDefault?.projectManagerId ?? null,
+          programManagerId: null,
           status: "planning",
           location: input.location ?? "",
           cityName: city?.name ?? null,
@@ -222,7 +218,7 @@ export function createAdminProjectService(
           ...metadata,
           id: `lead-${randomUUID()}`,
           projectId: createdProject.id,
-          ownerId: estimator.id,
+          ownerId: estimator?.id ?? null,
           clientName: input.clientName,
           clientEmail: input.clientEmail,
           clientMobile: input.clientMobile,
@@ -252,7 +248,7 @@ export function createAdminProjectService(
           entityType: "project",
           entityId: createdProject.id,
           occurredAt: timestamp,
-          newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimator.id, programManagerId: projectManagerDefault?.projectManagerId ?? null, ...(projectManagerDefault ? { projectManagerDefaultVersion: projectManagerDefault.version } : {}), ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
+          newValues: { plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: estimator?.id ?? null, programManagerId: null, ...(city ? { cityName: city.name, cityKey: city.key } : {}) }
         }, transaction);
         if (existingClient) await audit.append({
           actorId: initiator.id,
@@ -285,7 +281,7 @@ export function createAdminProjectService(
           newValues: {
             stage: "new_lead",
             projectId: createdProject.id,
-            ownerId: estimator.id
+            ownerId: estimator?.id ?? null
           }
         }, transaction);
 

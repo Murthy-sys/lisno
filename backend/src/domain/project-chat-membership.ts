@@ -70,10 +70,11 @@ export function resolveChatMembership(sources: ChatSources, selections: readonly
         return true;
     });
     if (!project.assignedEstimatorId) {
-        const salesIds = new Set([...linkedLeads.map((lead) => lead.ownerId), ...estimates.map((estimate) => estimate.ownerId)]);
-        if (salesIds.size === 1)
+        const salesIds = new Set([...linkedLeads.flatMap((lead) => lead.ownerId ? [lead.ownerId] : []), ...estimates.map((estimate) => estimate.ownerId)]);
+        const unassignedEstimateLead = estimates.some((estimate) => leadById.get(estimate.leadId)?.ownerId == null);
+        if (salesIds.size === 1 && !unassignedEstimateLead)
             add([...salesIds][0], "estimator_sales", "estimate_assignment", estimates[0]?.id ?? linkedLeads[0]!.id);
-        if (salesIds.size > 1)
+        if (salesIds.size > 1 || unassignedEstimateLead)
             warnings.add("The Sales assignment needs administrative review.");
     }
     const approved = estimates.filter((estimate) => estimate.status === "client_approved");

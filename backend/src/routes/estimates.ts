@@ -419,7 +419,7 @@ export function createEstimatesRouter(
   const estimatorEstimate = async (
     actor: Parameters<EstimateClientReviewService["currentSummaryForEstimate"]>[0],
     value: Record<string, unknown> | null,
-    knownLead?: { projectNumber?: unknown; projectId?: string | null; ownerId?: string } | null,
+    knownLead?: { projectNumber?: unknown; projectId?: string | null; ownerId?: string | null } | null,
     includeDesignerRemovalEligibility = false
   ) => {
     const wasPrivate = value !== null && hasUnreleasedDesignerDraft(value);
@@ -744,6 +744,11 @@ export function createEstimatesRouter(
     try { savedEstimate = await withMongoTransaction(async (session) => {
       const storedLead = await LeadModel.findById(authorizedLead.id).session(session).lean();
       if (!storedLead) throw estimateNotFound();
+      if (storedLead.ownerId == null) {
+        const currentActor = await UserModel.findOne({ _id: req.authenticatedUser!.id, active: true, role: req.authenticatedUser!.role }).session(session).lean();
+        if (!currentActor || currentActor.role !== "super_admin") throw estimateNotFound();
+        throw new ApiError(409, "SALES_ASSIGNMENT_REQUIRED", "Assign a Sales user before creating an estimate.");
+      }
       const lead = { ...storedLead, id: String(storedLead._id) };
       let estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+lineItems.pmcMarginSnapshot +designerDraftContext +salesRevisionRequest +pendingDesignerAddition").session(session);
       if (estimate && (estimate.ownerId !== lead.ownerId || estimate.projectId != null && estimate.projectId !== (lead.projectId ?? null))) {

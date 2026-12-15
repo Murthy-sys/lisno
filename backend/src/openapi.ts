@@ -2601,7 +2601,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       items: { type: "array", items: { $ref: "#/components/schemas/NumberedProjectRead" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
     } },
-    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, projectNumber }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
+    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, projectNumber, ownerId: { ...id, nullable: true, description: "Sales owner of a Lead; null for an unassigned Admin-initiated Lead." } }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
     ProjectLeadPage: { type: "object", required: ["items", "pagination"], properties: {
       items: { type: "array", items: { $ref: "#/components/schemas/ProjectIntakeRecord" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
@@ -2782,8 +2782,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         source: { type: "string", minLength: 1, maxLength: 200, description: "Optional free-text channel or referral describing how the client heard about Lisno. Trimmed before storage on the linked Lead; omission retains admin_project. Does not affect access-grant provenance." },
         nextAction: { type: "string", minLength: 1, default: DEFAULT_PROJECT_NEXT_ACTION, description: "The initiation screen submits Estimation. Existing API clients may supply another nonempty action." },
         nextActionAt: dateTime,
-        projectManagerDefaultVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Observed default version for Admin/Super Admin initiation; a stale value returns PROJECT_INITIATION_DEFAULT_VERSION_CONFLICT. Estimator/Sales initiation leaves the Project Manager unassigned and ignores this compatibility field. Callers cannot supply a Project Manager override." },
-        estimatorId: { ...id, description: "Required for Sales Manager and Super Admin. For Sales, omit or supply only your own ID." },
+        projectManagerDefaultVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Legacy compatibility field accepted but not used for assignment or default-version validation. All initiation roles leave the Project Manager unassigned for later authorized assignment. Callers cannot supply a Project Manager override." },
+        estimatorId: { ...id, description: "Optional for Sales Manager and Super Admin; omission creates an unassigned project and Lead. For Sales, omit or supply only your own ID." },
         salesManagerId: { ...id, description: "Optional legacy Sales Manager oversight for Sales callers. Must identify an active Sales Manager (admin); not accepted for Sales Manager or Super Admin initiation. This is not the Project Manager assignment." }
       }
     },

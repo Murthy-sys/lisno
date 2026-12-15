@@ -1,4 +1,4 @@
-import { withProjectInitiationDefault, defaultProjectManagerId } from "./helpers/project-initiation-defaults.js";
+import { withProjectInitiationDefault } from "./helpers/project-initiation-defaults.js";
 import jwt from "jsonwebtoken";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
@@ -680,7 +680,7 @@ describe("Admin-initiated projects", () => {
     expect(initiationAudits).toEqual(expect.arrayContaining([
         expect.objectContaining({ action: "project_created", newValues: {
           plannedEndAt: null, commitmentSource: "none", status: "planning", assignedEstimatorId: "user-estimator-sales",
-          programManagerId: defaultProjectManagerId, projectManagerDefaultVersion: 1
+          programManagerId: null
         }}),
         expect.objectContaining({ action: "project_access.granted", newValues: {
           projectId: projects[0]!.id,
@@ -893,7 +893,6 @@ describe("Admin-initiated projects", () => {
       nextActionAt: "2026-08-25T10:30:00+05:30", estimatorId: estimator.id
     };
     const invalidCases: Array<[Record<string, unknown>, string]> = [
-      [Object.fromEntries(Object.entries(valid).filter(([key]) => key !== "estimatorId")), "estimatorId"],
       [{ ...valid, unknownField: "forged" }, "unknownField"],
       [{ ...valid, budgetMin: -1 }, "budgetMin"],
       [{ ...valid, budgetMin: -1, budgetMax: undefined }, "budgetMin"],

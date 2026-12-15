@@ -4,6 +4,29 @@ import type { ChatSelection } from "../src/repositories/project-chat.js";
 import { chatUser, membershipSources, CHAT_NOW } from "./helpers/project-chat.js";
 const ids = (sources: ReturnType<typeof membershipSources>, selections: ChatSelection[] = []) => resolveChatMembership(sources, selections).participants.map((row) => row.id);
 describe("project chat current membership", () => {
+    it("keeps a genuinely unassigned Lead out of Sales membership without inventing ambiguity", () => {
+        const source = membershipSources();
+        source.project.assignedEstimatorId = null;
+        source.leads[0]!.ownerId = null;
+        source.estimates = [];
+        source.workflowTasks = [];
+        source.users.push(chatUser("sales-b", "estimator_sales"));
+        const membership = resolveChatMembership(source, []);
+        expect(membership.participants.filter(person => person.role === "estimator_sales")).toEqual([]);
+        expect(membership.participants.map(person => person.id)).toEqual(expect.arrayContaining(["super", "admin-a", "client-a"]));
+        expect(membership.warnings).not.toContain("The Sales assignment needs administrative review.");
+    });
+    it("does not infer Sales access from an owned estimate whose Lead is now unassigned", () => {
+        const source = membershipSources();
+        source.project.assignedEstimatorId = null;
+        source.users.push(chatUser("sales-b", "estimator_sales"));
+        expect(ids(source)).toContain("sales-a");
+        source.leads[0]!.ownerId = null;
+        const membership = resolveChatMembership(source, []);
+        expect(membership.participants.filter(person => person.role === "estimator_sales")).toEqual([]);
+        expect(membership.warnings).toContain("The Sales assignment needs administrative review.");
+        expect(membership.participants.map(person => person.id)).toContain("client-a");
+    });
     it("limits v3 Designer access to the current team despite historical task ownership", () => {
         const source = membershipSources();
         source.project.estimationWorkflowVersion = 3;

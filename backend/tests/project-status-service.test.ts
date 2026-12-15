@@ -33,6 +33,29 @@ function collaborativeStatusFixture(corrupt?: (data: Parameters<NonNullable<Para
 }
 
 describe("project status participant-safe source projection", () => {
+  it("projects null Sales ownership as unassigned without borrowing another project's owner", async () => {
+    const f = statusFixture((data, evidence) => {
+      data.seed.projects[0]!.assignedEstimatorId = null;
+      data.seed.leads[0]!.ownerId = null;
+      data.estimates = [];
+      data.workflowTasks = [];
+      evidence.estimates = [];
+      evidence.rounds = [];
+      data.seed.users.push(chatUser("sales-b", "estimator_sales"));
+      data.seed.projects[1]!.assignedEstimatorId = "sales-b";
+      data.seed.leads.push({ ...data.seed.leads[0]!, id: "lead-b", projectId: "b", ownerId: "sales-b" });
+    });
+    const result = await f.service.get(f.actor("admin-a"), "a");
+    expect(result).toMatchObject({ projectId: "a", currentStage: { key: "estimate_preparation" },
+      pendingActions: [{ responsibleRole: "estimator_sales", state: "unassigned", people: [] }] });
+    expect(await f.service.get(f.actor("super"), "a")).toEqual(result);
+    for (const sales of ["sales-a", "sales-b"]) {
+      await expect(f.service.get(f.actor(sales), "a")).rejects.toMatchObject({ status: 404 });
+    }
+    expect(await f.service.get(f.actor("sales-b"), "b")).toMatchObject({ projectId: "b",
+      pendingActions: [{ responsibleRole: "estimator_sales", people: [{ id: "sales-b" }] }] });
+    expect(result.pendingActions.flatMap(action => action.people)).toEqual([]);
+  });
   it.each([null, "invalid-optional-date"])("loads vendor completion after approvals with optional receipt %s", async initialPaymentAt => {
     const f = collaborativeStatusFixture((data, evidence) => {
       const project = data.seed.projects[0]!;
