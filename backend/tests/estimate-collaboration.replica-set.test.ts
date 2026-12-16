@@ -10,6 +10,7 @@ import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientRevi
 import { EstimatePreparationSnapshotModel } from "../src/models/EstimatePreparationSnapshot.js";
 import { DesignPlanReviewRoundModel } from "../src/models/DesignPlanReviewRound.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
@@ -149,8 +150,23 @@ describe("collaborative estimate lifecycle on a replica set", () => {
     await expect(publish()).rejects.toMatchObject({ code: "ESTIMATE_DESIGN_RECONCILIATION_REQUIRED" });
     expect(await EstimateClientReviewRoundModel.countDocuments()).toBe(1);
     await approveDesign();
+    const stageHistory = () => LeadStageTransitionModel.find({ leadId: "collab-lead" }).sort({ toStage: 1 }).lean();
+    const preHistory = await stageHistory();
+    expect(preHistory).toMatchObject([
+      { fromStage: "new_lead", toStage: "estimate_sent", actorId: sales.id, source: "estimate_published", occurredAt: now, activityId: null },
+      { fromStage: "estimate_sent", toStage: "won", actorId: client.id, source: "estimate_decision", occurredAt: now, activityId: null }
+    ]);
+    expect(preHistory).toHaveLength(2);
+    // The final round republishes and decides on a lead that is already won: no history, stage date untouched.
+    const wonAt = new Date("2026-10-01T00:00:00Z");
+    await LeadModel.collection.updateOne({ _id: "collab-lead" } as never, { $set: { stageEnteredAt: wonAt } });
     const final = await publish();
+    expect(await LeadModel.findById("collab-lead").lean()).toMatchObject({ stage: "won", stageEnteredAt: wonAt,
+      nextAction: "Final estimate decision", nextActionSource: "workflow" });
+    expect(await stageHistory()).toEqual(preHistory);
     await decide(final.clientReview);
+    expect(await LeadModel.findById("collab-lead").lean()).toMatchObject({ stage: "won", stageEnteredAt: wonAt });
+    expect(await stageHistory()).toEqual(preHistory);
     const result = await EstimateModel.findById("collab-estimate").lean();
     expect(result).toMatchObject({ designPlanDesignerId: designer.id, designPlanVersion: 3, designFrozenAt: now,
       estimation: { phase: "post", status: "client_approved", finalApproval: { reviewRoundId: final.clientReview.id,

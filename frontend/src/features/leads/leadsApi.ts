@@ -5,6 +5,8 @@ import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shar
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
+import type { LeadFollowUpInput } from "../../../../shared/leads/leadFollowUp";
+import type { LeadBudgetBand, LeadRoom, LeadTemperature } from "../../../../shared/projects/projectInitiation";
 import { apiClient, type PaginatedData } from "../../api/client";
 import type {
   DesignPlanStatus,
@@ -16,23 +18,40 @@ import type {
   QuotationApprovalState,
   Lead,
   LeadActivity,
-  LeadActivityType,
   LeadStage
 } from "../../api/types";
 
+/** "health": lowest score first, then unscored, Nurture and closed leads. "updated": most recently updated first. */
+export type LeadSort = "health" | "updated";
+
 export const leadKeys = {
   all: ["leads"] as const,
-  page: (search: string, stage: LeadStage | "all") => ["leads", "page", search.trim().toLowerCase(), stage] as const,
+  page: (search: string, stage: LeadStage | "all", sort: LeadSort = "health") => ["leads", "page", search.trim().toLowerCase(), stage, sort] as const,
   detail: (id: string) => ["leads", id] as const,
   estimate: (id: string) => ["leads", id, "estimate"] as const,
   activities: (id: string) => ["leads", id, "activities"] as const
 };
-export function getLeadPage(search = "", stage: LeadStage | "all" = "all") { const query = new URLSearchParams({ limit: "20", offset: "0" }); if (search.trim()) query.set("search", search.trim()); if (stage !== "all") query.set("stage", stage); return apiClient.get<PaginatedData<Lead>>(`/leads?${query}`); }
+export function getLeadPage(search = "", stage: LeadStage | "all" = "all", sort: LeadSort = "health") { const query = new URLSearchParams({ limit: "20", offset: "0", sort }); if (search.trim()) query.set("search", search.trim()); if (stage !== "all") query.set("stage", stage); return apiClient.get<PaginatedData<Lead>>(`/leads?${query}`); }
 export const getLead = (id: string) => apiClient.get<Lead>(`/leads/${encodeURIComponent(id)}`);
-export const createLead = (input: Omit<Lead, "id" | "projectId" | "projectNumber" | "ownerId" | "stage" | "latestActivityAt" | "createdAt" | "updatedAt" | "builder" | "areaSqft" | "targetHandoverAt" | "notes">) => apiClient.post<Lead>("/leads", input);
+export const createLead = (input: Omit<Lead, "id" | "projectId" | "projectNumber" | "ownerId" | "stage" | "latestActivityAt" | "createdAt" | "updatedAt" | "builder" | "areaSqft" | "targetHandoverAt" | "notes" | "stageEnteredAt" | "lostReason" | "competitorName" | "nextActionSource" | "stageHistory" | "health" | "benchmark">) => apiClient.post<Lead>("/leads", input);
 export const updateLead = (id: string, input: Partial<Omit<Lead, "projectNumber">>) => apiClient.patch<Lead>(`/leads/${encodeURIComponent(id)}`, input);
+/** The values edited in "Site and scope". Null clears a value; rooms are cleared with an empty list; temperature cannot be cleared. */
+export interface LeadSiteScopeInput {
+  siteAddress?: string | null;
+  builder?: string | null;
+  areaSqft?: number | null;
+  possessionDate?: string | null;
+  roomsInScope?: LeadRoom[];
+  decisionMakers?: string | null;
+  referredByName?: string | null;
+  leadTemperature?: LeadTemperature;
+  budgetBand?: LeadBudgetBand | null;
+}
+/** Never carries stage or next action: those change only through a follow-up. */
+export const updateLeadSiteScope = (id: string, input: LeadSiteScopeInput) => apiClient.patch<Lead>(`/leads/${encodeURIComponent(id)}`, input);
 export const getLeadActivities = (id: string) => apiClient.get<PaginatedData<LeadActivity>>(`/leads/${encodeURIComponent(id)}/activities?limit=50&offset=0`);
-export const addLeadActivity = (id: string, input: { type: LeadActivityType; note: string; occurredAt: string }) => apiClient.post<LeadActivity>(`/leads/${encodeURIComponent(id)}/activities`, input);
+/** Logs a follow-up; a stage change, when requested, is saved in the same write. */
+export const addLeadActivity = (id: string, input: LeadFollowUpInput) => apiClient.post<{ activity: LeadActivity; lead: Lead }>(`/leads/${encodeURIComponent(id)}/activities`, input);
 export interface LegacyEstimateLineInput {
   id?: string;
   source?: "legacy";

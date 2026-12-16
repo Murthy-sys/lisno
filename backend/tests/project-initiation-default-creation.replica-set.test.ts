@@ -27,7 +27,7 @@ beforeEach(async () => { await replica.clear(); });
 
 const input = {
   clientName: "New client", clientEmail: "new-client@example.test", clientMobile: "9000000000",
-  projectName: "Project A", propertyType: "Apartment", nextActionAt: "2026-11-20T00:00:00.000Z"
+  projectName: "Project A", propertyType: "Apartment", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-11-20T00:00:00.000Z"
 };
 
 async function setup(configured = true, role: "estimator_sales" | "admin" | "super_admin" = "estimator_sales") {

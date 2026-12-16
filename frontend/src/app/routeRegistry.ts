@@ -11,6 +11,7 @@ import {
   Palette,
   Settings2,
   ShoppingCart,
+  TrendingUp,
   UsersRound,
   WalletCards,
   type LucideIcon
@@ -111,6 +112,7 @@ export const ROUTE_REGISTRY = [
   { path: "/admin/client-responses", permission: "estimation.client_response_tasks.read", presentationRoles: ["admin", "super_admin"], navigation: { roles: ["admin", "super_admin"], item: { label: "Client responses", to: "/admin/client-responses", end: true, icon: MailCheck } } },
   { path: "/admin/client-responses/:roundId", permission: "estimation.client_response_tasks.read", presentationRoles: ["admin", "super_admin"], navigation: null },
   { path: "/admin/design-approvals", permission: "design.plan_response_tasks.read", presentationRoles: ["admin", "super_admin"], navigation: { roles: ["admin", "super_admin"], item: { label: "Design approvals", to: "/admin/design-approvals", end: true, icon: Palette } } },
+  { path: "/admin/sales-benchmarks", permission: "sales.benchmarks.read", presentationRoles: ["admin", "super_admin"], navigation: { roles: ["admin", "super_admin"], item: { label: "Sales benchmarks", to: "/admin/sales-benchmarks", end: true, icon: TrendingUp } } },
   { path: "/admin/access-requests", permission: "access_request.review.read", presentationRoles: ["admin", "super_admin"], navigation: { roles: ["admin", "super_admin"], item: { label: "Access requests", to: "/admin/access-requests", end: true, icon: ClipboardCheck } } },
   { path: "/procurement/projects/:projectId", permission: "procurement.workspace.read", presentationRoles: ["procurement"], navigation: null },
   { path: "/finance", permission: "finance.bucket.read", presentationRoles: ["finance_head", "super_admin"], navigation: { roles: ["finance_head", "super_admin"], item: { label: "Finance", to: "/finance", end: true, icon: WalletCards } } },

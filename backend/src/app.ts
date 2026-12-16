@@ -183,6 +183,10 @@ import { createEstimatorCatalogueRouter } from "./routes/estimator-catalogue.js"
 import { createHealthRouter } from "./routes/health.js";
 import { createKpisRouter } from "./routes/kpis.js";
 import { createLeadsRouter } from "./routes/leads.js";
+import { createLeadFloorPlanRouter } from "./routes/lead-floor-plan.js";
+import { createLeadFloorPlanService } from "./services/lead-floor-plan.service.js";
+import { createSalesBenchmarksRouter } from "./routes/sales-benchmarks.js";
+import { createSalesBenchmarksService } from "./services/sales-benchmarks.service.js";
 import { createOrganizationRouter } from "./routes/organization.js";
 import { createProjectsRouter } from "./routes/projects.js";
 import { createProjectWorkflowRouter } from "./routes/project-workflow.js";
@@ -240,6 +244,7 @@ import { createEstimatePublicationService } from "./services/estimate-publicatio
 import { createHierarchyService } from "./services/hierarchy.service.js";
 import { createKpiService } from "./services/kpi.service.js";
 import { createLeadService } from "./services/lead.service.js";
+import { createLeadHealthService } from "./services/lead-health.service.js";
 import { createProjectActivityService } from "./services/project-activity.service.js";
 import { createProjectService } from "./services/project.service.js";
 import { createProjectStatusService } from "./services/project-status.service.js";
@@ -513,6 +518,7 @@ export function createApp(dependencies: AppDependencies) {
   });
   const projectService = createProjectService(repository, auditService, clock);
   const leadService = createLeadService(repository, auditService, clock);
+  const leadHealth = createLeadHealthService({ repository, audit: auditService, clock });
   const estimatePdfService =
     dependencies.estimatePdfService ?? createEstimatePdfService();
   const taskService = createTaskService(repository, auditService, clock);
@@ -931,6 +937,8 @@ export function createApp(dependencies: AppDependencies) {
       leadService
     )
   );
+  app.use("/api/v1", createLeadFloorPlanRouter({ authService, floorPlans: createLeadFloorPlanService({ repository, audit: auditService, storage, clock }), maxUploadBytes }));
+  app.use("/api/v1", createSalesBenchmarksRouter({ authService, salesBenchmarks: createSalesBenchmarksService({ repository, audit: auditService, clock }) }));
   app.use(
     "/api/v1",
     createEstimatesRouter(
@@ -983,8 +991,8 @@ export function createApp(dependencies: AppDependencies) {
     procurementLifecycleHealth: () => lifecycleScheduler.health(),
     runProcurementLifecycleOnce: () => lifecycleScheduler.runOnce(),
     cleanupProcurementLifecycleEvidence: () => lifecycleEvidence.cleanupBatch(),
-    startNotificationDelivery: () => { notificationEmail.start(); dailyCriticalTasks.start(); projectChatAssistant.runtime.start(); keyCollectionScheduler.start(); },
-    closeProjectChat: async () => { dailyCriticalTasks.stop(); await Promise.all([projectChatAssistant.runtime.stop(), projectChatStream.close(), notificationStream.close(), notificationEmail.stop(), keyCollectionScheduler.stop()]); },
+    startNotificationDelivery: () => { notificationEmail.start(); dailyCriticalTasks.start(); leadHealth.start(); projectChatAssistant.runtime.start(); keyCollectionScheduler.start(); },
+    closeProjectChat: async () => { dailyCriticalTasks.stop(); leadHealth.stop(); await Promise.all([projectChatAssistant.runtime.stop(), projectChatStream.close(), notificationStream.close(), notificationEmail.stop(), keyCollectionScheduler.stop()]); },
     keyCollectionReminderHealth: () => keyCollectionScheduler.health(),
     projectChatAssistantHealth: () => projectChatAssistant.runtime.health(),
     runProjectChatAssistantOnce: () => projectChatAssistant.runtime.runOnce(),

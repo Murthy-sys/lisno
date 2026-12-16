@@ -9,7 +9,7 @@ import { defaultProjectManagerId, withProjectInitiationDefault } from "./helpers
 const now = new Date("2026-11-15T10:00:00.000Z");
 const base = {
   clientName: "Default test client", clientEmail: "default-client@example.test", clientMobile: "9000000000",
-  projectName: "First project", propertyType: "Apartment", nextActionAt: "2026-11-20T10:00:00.000Z"
+  projectName: "First project", propertyType: "Apartment", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-11-20T10:00:00.000Z"
 };
 
 function setup(state: "ready" | "unconfigured" | "inactive" = "ready") {

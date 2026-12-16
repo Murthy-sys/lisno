@@ -7,6 +7,10 @@ import { PMC_PAYMENT_SCHEMAS, PMC_PAYMENT_REQUESTS, PMC_PAYMENT_RESPONSES, PMC_P
 import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONSES, CUSTOM_COSTING_QUERIES } from "./openapi/estimate-custom-costing.js";
 import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
 import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
+import { LEAD_FOLLOW_UP_LEAD_PROPERTIES, LEAD_FOLLOW_UP_RESPONSES, LEAD_FOLLOW_UP_SCHEMAS, LEAD_LIST_QUERY_PARAMETERS } from "./openapi/lead-follow-up.js";
+import { LEAD_FLOOR_PLAN_READ_PROPERTY, LEAD_INITIATION_REQUEST_PROPERTIES, LEAD_INTAKE_METADATA_PROPERTIES, LEAD_SITE_COLUMN_PROPERTIES } from "./openapi/lead-intake.js";
+import { LEAD_FLOOR_PLAN_OPERATIONS_WITHOUT_BODIES, LEAD_FLOOR_PLAN_REQUESTS, LEAD_FLOOR_PLAN_SCHEMAS, LEAD_FLOOR_PLAN_SUMMARIES, leadFloorPlanResponsesFor } from "./openapi/lead-floor-plan.js";
+import { SALES_BENCHMARK_OPERATIONS_WITHOUT_BODIES, SALES_BENCHMARK_REQUESTS, SALES_BENCHMARK_SCHEMAS, SALES_BENCHMARK_SUMMARIES, salesBenchmarkResponsesFor } from "./openapi/sales-benchmarks.js";
 import { WORKFLOW_TIMELINE_SCHEMAS } from "./openapi/workflow-timelines.js";
 import { PM_WORKFLOW_SCHEMAS, PM_WORKFLOW_REQUESTS, PM_WORKFLOW_RESPONSES } from "./openapi/project-manager-workflow.js";
 import { USER_LOCATION_MAX_LENGTH } from "./domain/user-location.js";
@@ -14,7 +18,7 @@ import { DESIGNER_ASSIGNMENT_SCHEMAS, DESIGNER_ASSIGNMENT_REQUESTS, DESIGNER_ASS
 import { ROOM_CATEGORIES } from "./domain/estimate-room-options.js";
 import { PROJECT_NUMBER_SCHEMA } from "./openapi/project-number.js";
 import { USER_RESPONSIBILITY_SCHEMAS } from "./openapi/user-responsibilities.js";
-import { DEFAULT_PROJECT_NEXT_ACTION, NATIVE_PLACE_MAX_LENGTH, TENTATIVE_BUDGET_MAX_LENGTH, PROJECT_LANGUAGES, PROJECT_CATEGORIES } from "./contracts/project-initiation.js";
+import { NATIVE_PLACE_MAX_LENGTH, TENTATIVE_BUDGET_MAX_LENGTH, PROJECT_LANGUAGES, PROJECT_CATEGORIES } from "./contracts/project-initiation.js";
 import { PM_ESTIMATE_SCHEMAS, PM_ESTIMATE_REQUESTS, PM_ESTIMATE_RESPONSES, PM_ESTIMATE_QUERIES, PM_ESTIMATE_SUMMARIES } from "./openapi/project-manager-estimates.js";
 import { ESTIMATE_DIMENSION_INPUT_UNITS, ESTIMATE_DIMENSION_QUANTITY_UNITS } from "./domain/estimate-dimensions.js";
 import { ESTIMATE_TIER_SCHEMAS, ESTIMATE_TIER_REQUESTS, ESTIMATE_TIER_RESPONSES } from "./openapi/estimate-tiers.js";
@@ -229,6 +233,8 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   "PUT /material-signoff/templates": genericJsonRequestBody,
   "POST /material-signoff/templates/publish": genericJsonRequestBody,
   "POST /projects/:projectId/design-requirements/actions": jsonRequest("DesignRequirementAction"),
+  "PATCH /leads/:leadId": jsonRequest("LeadUpdateInput"),
+  "POST /leads/:leadId/activities": jsonRequest("LeadFollowUpInput"),
   "POST /leads/:leadId/estimate/submit": jsonRequest("EstimateSubmitInput"),
   "POST /leads/:leadId/estimate/sales-revision-request": jsonRequest("SalesEstimateRevisionRequest"),
   "DELETE /leads/:leadId/estimate/sales-revision-request": jsonRequest("SalesEstimateRevisionWithdrawal"),
@@ -266,6 +272,8 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ),
   "PUT /leads/:leadId/estimate": jsonRequest("EstimateInput"),
   "PUT /auth/me/profile-photo": multipartRequest("ProfilePhotoUploadRequest"),
+  ...LEAD_FLOOR_PLAN_REQUESTS,
+  ...SALES_BENCHMARK_REQUESTS,
   "POST /estimates/:estimateId/design-uploads": multipartRequest("DesignLayoutUploadRequest"),
   "POST /estimates/:estimateId/design-renders/start": jsonRequest("StartDesignRendersRequest"),
   "POST /estimates/:estimateId/design-renders/send": jsonRequest("SendDesignRenderRequest"),
@@ -320,6 +328,8 @@ const operationsWithoutBodies = new Set<string>([
   "PUT /daily-critical-tasks/:localDate/acknowledgment",
   "DELETE /auth/me/profile-photo",
   "PUT /notifications/:notificationId/read",
+  ...LEAD_FLOOR_PLAN_OPERATIONS_WITHOUT_BODIES,
+  ...SALES_BENCHMARK_OPERATIONS_WITHOUT_BODIES,
   "POST /estimate-design-uploads/:uploadId/retry",
   "POST /estimates/:estimateId/design-drawings/submit",
   "POST /design-versions/:versionId/retry-extraction",
@@ -411,7 +421,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "GET /admin/projects": "AdminProjectPage",
   "POST /admin/projects": "ProjectIntakeRecord",
   "GET /admin/projects/:projectId": "AdminProjectSummary",
-  "GET /leads/:leadId": "ProjectIntakeRecord",
+  ...LEAD_FOLLOW_UP_RESPONSES,
   "GET /leads": "ProjectLeadPage",
   "POST /leads": "ProjectIntakeRecord",
   "PATCH /leads/:leadId": "ProjectIntakeRecord",
@@ -583,6 +593,8 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "GET /auth/me": "Read the current user",
   "PUT /auth/me/profile-photo": "Upload or replace the current user's profile photo",
   "DELETE /auth/me/profile-photo": "Remove the current user's profile photo",
+  ...LEAD_FLOOR_PLAN_SUMMARIES,
+  ...SALES_BENCHMARK_SUMMARIES,
   "GET /users/:userId/profile-photo": "Read a visible user's profile photo",
   "GET /auth/authorization": "Read the current authorization snapshot",
   "POST /auth/user-invitations/inspect": "Inspect a staff invitation",
@@ -1070,23 +1082,7 @@ const queryParametersByOperation: Readonly<
       schema: { type: "string", enum: ["queued", "sent", "failed"] }
     }
   ],
-  "GET /leads": [
-    {
-      name: "search",
-      in: "query",
-      required: false,
-      schema: { type: "string" }
-    },
-    {
-      name: "stage",
-      in: "query",
-      required: false,
-      schema: {
-        type: "string",
-        enum: ["new_lead", "contacted", "site_visit", "design_meeting", "estimate_in_progress", "estimate_sent", "negotiation", "won", "lost"]
-      }
-    }
-  ],
+  "GET /leads": LEAD_LIST_QUERY_PARAMETERS,
   "GET /estimate-plan-change-requests": [
     {
       name: "estimateId",
@@ -1551,6 +1547,10 @@ function requestBodyFor(
 }
 
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
+  const leadFloorPlanResponses = leadFloorPlanResponsesFor(key);
+  if (leadFloorPlanResponses) return leadFloorPlanResponses;
+  const salesBenchmarkResponses = salesBenchmarkResponsesFor(key);
+  if (salesBenchmarkResponses) return salesBenchmarkResponses;
   if (key === "GET /projects/:projectId/pm/workflow/queries/:queryId/evidence/:evidenceId") return binaryResponses(storedAttachmentContentTypes, "Query evidence available only to its current recipient, raiser or assigned Project Manager.");
   if (key === "GET /projects/:projectId/pm/workflow/handover/documents/:documentId") return binaryResponses(storedAttachmentContentTypes, "Authenticated submitted handover or approved design document. Draft evidence is excluded.");
   if (key === "GET /procurement/material-configuration/workbook/reference.pdf")
@@ -1859,7 +1859,7 @@ function tagFor(operation: HumanJwtOperation): string {
   if (operation.availability === "identity_provisioning") return "Invitations";
   if (path.startsWith("/auth")) return "Authentication";
   if (path.startsWith("/access-requests") || path.startsWith("/project-access-grants") || path.startsWith("/admin/users")) return "Administration";
-  if (path.startsWith("/leads")) return "Leads";
+  if (path.startsWith("/leads") || path.startsWith("/sales-benchmarks") || path.startsWith("/historical-deals")) return "Leads";
   if (path.includes("estimate-design") || path.includes("estimate-plan") || path.includes("design-drawings")) return "Estimate design";
   if (path.startsWith("/estimates") || path.startsWith("/client/estimates") || operation.availability === "estimate_client_response") return "Estimates";
   if (path.includes("design-version") || path.includes("design-section") || path.includes("design-source")) return "Design delivery";
@@ -1945,7 +1945,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     closureTentativeDate: { type: "string", format: "date", nullable: true, description: "Valid YYYY-MM-DD calendar date, stored without a timezone." },
     category: { type: "string", enum: [...PROJECT_CATEGORIES, null], nullable: true },
     languagesKnown: { type: "array", items: { type: "string", enum: [...PROJECT_LANGUAGES] }, uniqueItems: true, maxItems: PROJECT_LANGUAGES.length, description: "Supported known languages; omission reads back as an empty array." },
-    preferredLanguage: { type: "string", enum: [...PROJECT_LANGUAGES, null], nullable: true, description: "Independent most preferred language." }
+    preferredLanguage: { type: "string", enum: [...PROJECT_LANGUAGES, null], nullable: true, description: "Independent most preferred language." },
+    ...LEAD_INTAKE_METADATA_PROPERTIES
   };
   return {
     ...ESTIMATE_COLLABORATION_SCHEMAS,
@@ -2601,7 +2602,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       items: { type: "array", items: { $ref: "#/components/schemas/NumberedProjectRead" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
     } },
-    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, projectNumber, ownerId: { ...id, nullable: true, description: "Sales owner of a Lead; null for an unassigned Admin-initiated Lead." } }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
+    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, ...LEAD_SITE_COLUMN_PROPERTIES, ...LEAD_FLOOR_PLAN_READ_PROPERTY, ...LEAD_FOLLOW_UP_LEAD_PROPERTIES, projectNumber, ownerId: { ...id, nullable: true, description: "Sales owner of a Lead; null for an unassigned Admin-initiated Lead." } }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
     ProjectLeadPage: { type: "object", required: ["items", "pagination"], properties: {
       items: { type: "array", items: { $ref: "#/components/schemas/ProjectIntakeRecord" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
@@ -2730,7 +2731,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     },
     AdminProjectSummary: {
       type: "object", additionalProperties: true, required: ["id", "estimate"],
-      properties: { ...projectIntakeProperties, id, projectNumber,
+      properties: { ...projectIntakeProperties, ...LEAD_SITE_COLUMN_PROPERTIES, ...LEAD_FLOOR_PLAN_READ_PROPERTY, id, projectNumber,
         estimate: { $ref: "#/components/schemas/AdminProjectEstimateSummary" } }
     },
     AdminProjectPage: {
@@ -2767,8 +2768,8 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     AdminProjectInitiationRequest: {
       type: "object",
       additionalProperties: false,
-      required: ["clientName", "clientEmail", "clientMobile", "projectName", "propertyType", "nextActionAt"],
-      description: "All newly created projects receive the configured active Project Manager. Sales owns its lead; optional legacy salesManagerId retains Sales Manager oversight. Sales Manager and Super Admin must select estimatorId and cannot supply salesManagerId. Unconfigured/unavailable defaults and stale observed versions return 409 without writes. Idempotent replay retains the original project.",
+      required: ["clientName", "clientEmail", "clientMobile", "projectName", "propertyType", "leadTemperature", "nextActionType", "nextActionAt"],
+      description: "All newly created projects receive the configured active Project Manager. Sales owns its lead; optional legacy salesManagerId retains Sales Manager oversight. Sales Manager and Super Admin must select estimatorId and cannot supply salesManagerId. Unconfigured/unavailable defaults and stale observed versions return 409 without writes. Idempotent replay retains the original project: every accepted value is part of the request fingerprint, so the same initiationKey with any changed value returns 409 INITIATION_KEY_REUSED. The floor plan is uploaded separately after creation.",
       properties: {
         ...projectIntakeProperties,
         clientName: { type: "string", minLength: 1 },
@@ -2780,8 +2781,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         budgetMin: { type: "number", minimum: 0, description: "Optional legacy budget bound. Stored as null when omitted." },
         budgetMax: { type: "number", minimum: 0, description: "Optional legacy budget bound. Stored as null when omitted. Must be greater than or equal to budgetMin when both are supplied." },
         source: { type: "string", minLength: 1, maxLength: 200, description: "Optional free-text channel or referral describing how the client heard about Lisno. Trimmed before storage on the linked Lead; omission retains admin_project. Does not affect access-grant provenance." },
-        nextAction: { type: "string", minLength: 1, default: DEFAULT_PROJECT_NEXT_ACTION, description: "The initiation screen submits Estimation. Existing API clients may supply another nonempty action." },
-        nextActionAt: dateTime,
+        ...LEAD_INITIATION_REQUEST_PROPERTIES,
         projectManagerDefaultVersion: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Legacy compatibility field accepted but not used for assignment or default-version validation. All initiation roles leave the Project Manager unassigned for later authorized assignment. Callers cannot supply a Project Manager override." },
         estimatorId: { ...id, description: "Optional for Sales Manager and Super Admin; omission creates an unassigned project and Lead. For Sales, omit or supply only your own ID." },
         salesManagerId: { ...id, description: "Optional legacy Sales Manager oversight for Sales callers. Must identify an active Sales Manager (admin); not accepted for Sales Manager or Super Admin initiation. This is not the Project Manager assignment." }
@@ -3716,6 +3716,9 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ...DESIGN_REQUIREMENTS_SCHEMAS,
     ...MATERIAL_SELECTION_SCHEMAS,
     ...EXECUTION_CHOICE_SCHEMAS,
+    ...LEAD_FOLLOW_UP_SCHEMAS,
+    ...LEAD_FLOOR_PLAN_SCHEMAS,
+    ...SALES_BENCHMARK_SCHEMAS,
     DesignWorkflowActionRequest: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "action", "idempotencyKey"],
       description: "execution_path_select is personal to the active linked Client only, without representative or Super Admin override. It requires the saved key-collection stageId, initial estimate approval, expectedVersion, idempotencyKey, and exact ExecutionChoiceData. Client kickoff request, scheduling and completion require a saved execution choice. In workflow version 3 the linked Client records furniture_choice during kickoff with hasFurniture and, for Yes, needsAssistance and applicable approved roomIds. Confirmed Lisno assistance records one server-priced furniture measurement visit of 300000 paise before GST as an immediate adjustment to the approved quote. The same transaction records the choice and fee acceptance. An existing assisted request with no recorded fee may use furniture_fee_confirm with empty data. Existing review rounds remain immutable and unrelated working quotation changes require their ordinary approval. New furniture_request writes are retired. Kickoff completion requires a recorded No or confirmed measurements for every selected room. Choice/history/audit commit atomically; same-command retries replay, new saves after selection conflict, and unrelated workflow writes preserve the choice. Evidence uploads are rejected. It does not advance stages, synchronize design tasks, activate Production, or change deadlines. key_collection_schedule is personal to the linked Client; data must match KeyCollectionScheduleData. Confirmation creates an immutable project appointment; actual keys actions still require both kickoffs. For estimation workflow version 3, On Site Actual Measurement is one shared task owned by the current active, non-deleted Secondary Designers. Any eligible secondary may perform measurement_complete once its existing prerequisites permit it; the Primary Designer and administrative roles gain no completion override. New measurement_assign writes are rejected for version 3. Earlier workflows retain their separate measurement-assignee behavior. Team changes affect pending ownership, never historical completion actors or evidence. New space_planning_complete commands are retired. The current submitted Design review round records Designer completion of space planning. Prior exact completion retries are supported. operational.spacePlanning exposes the current reviewStatus and the submitted completion time. Client render approval and Client signoff remain separate. For internal_kickoff_complete, data must contain designHandoverAcknowledged: true and meetingAt. The assigned Designer acknowledges receiving the design flow after initial-payment confirmation. Both Sales-to-Design handoff acknowledgements are required. A proofless completion records the acknowledged handoff version. Previously uploaded checklists remain available. The server records the acknowledging Designer and receipt time; manager handover and supplied acknowledgement identities are not accepted. After Internal Kick off is completed, its submitted document is available to the linked Client through the authenticated workflow proof endpoint. Client Kick off is mandatory. client_kickoff_not_required is retired and rejected for new requests, including retries of historical exemptions. Historical exemption records remain readable; normal document-bound completion clears the active exemption without resetting established deadlines. For client_kickoff_checklist_save, the assigned primary Designer submits data {answers, acknowledge} for the current digital Internal Kick off. Acknowledgement validates and locks the saved checklist answers. For client_kickoff_complete, the linked Client supplies confirmedHandoffEventId matching operational.digitalHandoff.eventId and checklistVersion matching the Designer-signed checklist for a handoff-backed completion, or reviewedDocumentEventId matching operational.submittedDocument.eventId for a document-backed completion to acknowledge reviewing that document, close Client Kick off and open Key Collection. Missing or mismatched completion confirmations are rejected. For legacy document-backed completion an authorized Sales Manager or Super Admin acting on behalf of the Client must also attach representation proof. The existing Client Kick off countdown starts at Internal Kick off completion.",

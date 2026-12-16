@@ -2,7 +2,9 @@ import type { CustomCostApprovalReference } from "../../../shared/estimation/est
 import type { DesignSignoffView } from "../../../shared/projects/designSignoff";
 import type { EstimatePmcPaymentSplit, EstimatePmcPaymentSummary } from "../../../shared/estimation/estimatePmcPaymentSplit";
 import type { DesignLayoutRequirements, DesignLayoutType } from "../../../shared/projects/designLayoutRequirements";
-import type { ProjectInitiationMetadata, ProjectLanguage } from "../../../shared/projects/projectInitiation";
+import type { LeadFloorPlanSummary, ProjectInitiationMetadata, ProjectLanguage } from "../../../shared/projects/projectInitiation";
+import type { LeadActivityTypeKey, LeadFollowUpOutcome, LeadLostReason, LeadNextActionSource, LeadNextActionType, LeadStageHistoryEntry, LeadStageKey } from "../../../shared/leads/leadFollowUp";
+import type { LeadBenchmarkComparison, LeadHealth } from "../../../shared/leads/leadHealth";
 import type { EstimateProposalMetadata } from "../../../shared/estimation/estimateProposal";
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../shared/estimation/estimateComponentPricing";
 import type { EstimateAggregatePricing } from "../../../shared/estimation/estimateAggregatePricing";
@@ -41,10 +43,23 @@ export interface AuthPayload {
   user: PublicUser;
 }
 
-export type LeadStage = "new_lead" | "contacted" | "site_visit" | "design_meeting" | "estimate_in_progress" | "estimate_sent" | "negotiation" | "won" | "lost";
-export type LeadActivityType = "call" | "whatsapp" | "meeting" | "email" | "note";
-export interface Lead extends ProjectInitiationMetadata { estimationWorkflowVersion?: 2 | 3; readonly projectNumber?: string | null; id: string; projectId: string | null; ownerId: string | null; clientName: string; clientEmail: string; clientMobile: string; projectName: string; location: string; cityName?: string | null; cityKey?: string | null; propertyType: string; budgetMin: number | null; budgetMax: number | null; source: string; stage: LeadStage; nextAction: string; nextActionAt: string; builder: string | null; areaSqft: number | null; targetHandoverAt: string | null; notes: string | null; latestActivityAt: string | null; createdAt: string; updatedAt: string; }
-export interface LeadActivity { id: string; leadId: string; actorId: string; type: LeadActivityType; note: string; occurredAt: string; createdAt: string; }
+/** Follows the backend stage list, so a new stage cannot be missed here. */
+export type LeadStage = LeadStageKey;
+export type LeadActivityType = LeadActivityTypeKey;
+export interface Lead extends ProjectInitiationMetadata { estimationWorkflowVersion?: 2 | 3; readonly projectNumber?: string | null; id: string; projectId: string | null; ownerId: string | null; clientName: string; clientEmail: string; clientMobile: string; projectName: string; location: string; cityName?: string | null; cityKey?: string | null; propertyType: string; budgetMin: number | null; budgetMax: number | null; source: string; stage: LeadStage; nextAction: string; nextActionAt: string; builder: string | null; areaSqft: number | null; targetHandoverAt: string | null; notes: string | null; latestActivityAt: string | null; createdAt: string; updatedAt: string;
+  /** When the lead entered its current stage; null for leads last moved before stage dates were recorded. */
+  stageEnteredAt: string | null; lostReason: LeadLostReason | null; competitorName: string | null; nextActionSource: LeadNextActionSource | null;
+  /** Detail responses only, oldest first. */
+  stageHistory?: LeadStageHistoryEntry[];
+  /** Calculated by the backend. Null or absent when the lead has no score: Won, Lost, Nurture, or nothing recorded yet. */
+  health?: LeadHealth | null;
+  /** Detail responses only. Null or absent for Won, Lost and Nurture leads, and for a designer. */
+  benchmark?: LeadBenchmarkComparison | null;
+  /** The stored floor plan, without its storage reference; absent or null when none is stored. */
+  floorPlan?: LeadFloorPlanSummary | null; }
+/** Fields added with the follow-up log are absent or null on rows recorded before it. */
+export interface LeadActivity { id: string; leadId: string; actorId: string; actorName?: string | null; type: LeadActivityType; note: string | null; occurredAt: string; createdAt: string;
+  outcome?: LeadFollowUpOutcome | null; nextActionType?: LeadNextActionType | null; nextActionAt?: string | null; stageBefore?: LeadStage | null; stageAfter?: LeadStage | null; lostReason?: LeadLostReason | null; competitorName?: string | null; }
 
 export interface ClientSignupInput {
   name: string;
@@ -464,6 +479,10 @@ export interface AdminProjectSummary extends ProjectInitiationMetadata {
   budgetMin: number | null;
   budgetMax: number | null;
   estimator: { id: string; name: string; email: string } | null;
+  /** Site values captured on the lead; absent on responses from before they were recorded. */
+  builder?: string | null;
+  areaSqft?: number | null;
+  floorPlan?: LeadFloorPlanSummary | null;
   lead: {
     id: string;
     stage: LeadStage;

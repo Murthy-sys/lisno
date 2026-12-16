@@ -25,7 +25,7 @@ beforeEach(async () => replica.clear());
 afterAll(async () => replica.stop());
 
 const password = "SyntheticProjectPassword!23";
-const input = { initiationKey: "mongo-project-retry", clientName: "Synthetic Client", clientEmail: "client@project-invitation.test", clientMobile: "9000000000", projectName: "Synthetic project", propertyType: "2BHK", nextAction: "Estimate", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: "sales-invitation" };
+const input = { initiationKey: "mongo-project-retry", clientName: "Synthetic Client", clientEmail: "client@project-invitation.test", clientMobile: "9000000000", projectName: "Synthetic project", propertyType: "2BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: "sales-invitation" };
 async function setup() {
   await insertProjectInitiationDefault();
   const repository = createMongoRepository();
@@ -192,13 +192,13 @@ describe("initiation intake Mongo persistence", () => {
 
   it("deduplicates concurrent normalized intake retries and rejects a changed value", async () => {
     const f = await setup();
-    const { nextAction: _removed, ...command } = input;
+    const command = input;
     const results = await Promise.all([
       f.projects.initiate(f.actor, command),
-      f.projects.initiate(f.actor, { ...command, nextAction: "Estimation", nativePlace: null, tentativeBudget: " ", category: null, closureTentativeDate: null, languagesKnown: [], preferredLanguage: null })
+      f.projects.initiate(f.actor, { ...command, roomsInScope: [], siteAddress: " ", nativePlace: null, tentativeBudget: " ", category: null, closureTentativeDate: null, languagesKnown: [], preferredLanguage: null })
     ]);
     expect(results[0]!.id).toBe(results[1]!.id);
-    expect(results[0]).toMatchObject({ nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null, lead: { nextAction: "Estimation" } });
+    expect(results[0]).toMatchObject({ nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null, lead: { nextAction: "Site visit" } });
     expect(await ProjectModel.countDocuments()).toBe(1);
     expect(await LeadModel.countDocuments()).toBe(1);
     expect(await ProjectInitiationReceiptModel.countDocuments()).toBe(1);

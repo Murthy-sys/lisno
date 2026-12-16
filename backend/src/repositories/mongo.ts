@@ -1,4 +1,5 @@
 import { deletedUserEmailKey } from "./deleted-user-email.js";
+import { CLOSED_LEAD_STAGES, SALES_NEXT_ACTION_SOURCES } from "../contracts/lead-follow-up.js";
 import { designTimezoneAt } from "./design-timezone.js";
 import { collectMongoHeadlineObservation, listMongoHeadlineObservations } from "./dashboard-headline-history.js";
 import { handoffTaskState, type SalesDesignHandoff } from "../domain/sales-design-handoff.js";
@@ -76,8 +77,11 @@ import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { EstimateClientResponseProofModel } from "../models/EstimateClientResponseProof.js";
 import { FloorModel } from "../models/Floor.js";
-import { LeadModel } from "../models/Lead.js";
+import { LEAD_FLOOR_PLAN_INTERNAL_SELECT, LeadModel } from "../models/Lead.js";
 import { LeadActivityModel } from "../models/LeadActivity.js";
+import { LeadStageTransitionModel } from "../models/LeadStageTransition.js";
+import { HistoricalDealModel } from "../models/HistoricalDeal.js";
+import { SCORED_LEAD_STAGES, type LeadHealth } from "../contracts/lead-health.js";
 import { ProjectModel } from "../models/Project.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
 import {
@@ -119,7 +123,10 @@ import {
   type EstimatorOption,
   type FloorRecord,
   type LeadActivityRecord,
+  type HistoricalDealRecord,
+  type LeadFloorPlanRecord,
   type LeadRecord,
+  type LeadStageTransitionRecord,
   type ManagerTreeNode,
   type NewUser,
   type NewAccessRequest,
@@ -253,7 +260,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
   ) => {
     if (projectDocuments.length === 0) return [];
     const projectIds = projectDocuments.map((document) => idOf(document));
-    const leadQuery = LeadModel.find({ projectId: { $in: projectIds } }).lean();
+    const leadQuery = LeadModel.find({ projectId: { $in: projectIds } }).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).lean();
     if (session) leadQuery.session(session);
     const leadDocuments = await leadQuery.exec();
     const leadIds = leadDocuments.map((document) => idOf(document));
@@ -322,7 +329,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     if (lineageLeadIds.length > 0) {
       const lineageLeadQuery = LeadModel.find({
         _id: { $in: lineageLeadIds }
-      }).lean();
+      }).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).lean();
       if (session) lineageLeadQuery.session(session);
       lineageLeadDocuments = await lineageLeadQuery.exec();
     }
@@ -2147,7 +2154,7 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         filter.$or = [{ clientName: search }, { clientEmail: search }, { clientMobile: search }, { projectName: search }];
       }
       const [documents, total] = await Promise.all([
-        LeadModel.find(filter).sort({ updatedAt: -1, _id: -1 }).skip(pagination.offset).limit(pagination.limit).lean().exec(),
+        pageLeadDocuments(filter, filters.sort, pagination),
         LeadModel.countDocuments(filter).exec()
       ]);
       return { items: documents.map(mapLead), total };
@@ -2161,15 +2168,25 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         filter.$or = [{ clientName: search }, { clientEmail: search }, { clientMobile: search }, { projectName: search }];
       }
       const [documents, total] = await Promise.all([
-        LeadModel.find(filter).sort({ updatedAt: -1, _id: -1 }).skip(pagination.offset).limit(pagination.limit).lean().exec(),
+        pageLeadDocuments(filter, filters.sort, pagination),
         LeadModel.countDocuments(filter).exec()
       ]);
       return { items: documents.map(mapLead), total };
     },
 
     async findLeadById(id) {
-      const document = await LeadModel.findById(id).lean().exec();
+      const document = await LeadModel.findById(id).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).lean().exec();
       return document ? mapLead(document) : null;
+    },
+
+    async listOpenLeadsWithSalesNextAction(filter) {
+      const query = LeadModel.find({
+        ...(filter.ownerId === undefined ? {} : { ownerId: filter.ownerId }),
+        stage: { $nin: [...CLOSED_LEAD_STAGES] },
+        nextActionSource: { $in: [...SALES_NEXT_ACTION_SOURCES] }
+      }).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).sort({ nextActionAt: 1, _id: 1 }).lean();
+      if (session) query.session(session);
+      return (await query.exec()).map(mapLead);
     },
 
     async createLead(input) {
@@ -2180,8 +2197,11 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
 
     async updateLead(id, change) {
       if (Object.prototype.hasOwnProperty.call(change, "projectNumber")) throw new RepositoryConflictError("Project numbers cannot be changed through Lead updates.");
-      const update: PlainDocument = { ...leadChangeForMongo(change), updatedAt: new Date() };
-      const query = LeadModel.findByIdAndUpdate(id, { $set: update }, { new: true, runValidators: true }).lean();
+      // A health-only (or empty, read-and-hold) write is a derived recalculation, not an edit: it must not
+      // make the lead look recently updated.
+      const derivedOnly = Object.keys(change).every((key) => key === "health");
+      const update: PlainDocument = { ...leadChangeForMongo(change), ...(derivedOnly ? {} : { updatedAt: new Date() }) };
+      const query = LeadModel.findByIdAndUpdate(id, Object.keys(update).length ? { $set: update } : {}, { new: true, runValidators: true, ...(derivedOnly ? { timestamps: false } : {}) }).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).lean();
       if (session) query.session(session);
       const document = await query.exec();
       if (!document) throw new RepositoryNotFoundError(`Lead ${id} was not found.`);
@@ -2196,6 +2216,94 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
     async listLeadActivities(leadId) {
       const documents = await LeadActivityModel.find({ leadId }).sort({ occurredAt: -1, _id: -1 }).lean().exec();
       return documents.map(mapLeadActivity);
+    },
+
+    async appendLeadStageTransition(input) {
+      const document = await createMongoDocument("Lead stage transition", () => createDocument(LeadStageTransitionModel, { ...leadStageTransitionForMongo(input), _id: input.id }, session));
+      return mapLeadStageTransition(document.toObject());
+    },
+
+    async listLeadStageTransitions(leadId) {
+      const query = LeadStageTransitionModel.find({ leadId }).sort({ occurredAt: 1, _id: 1 }).lean();
+      if (session) query.session(session);
+      return (await query.exec()).map(mapLeadStageTransition);
+    },
+
+    async listClosedLeadsWithTransitions() {
+      const leadQuery = LeadModel.find({ stage: { $in: [...CLOSED_LEAD_STAGES] } }).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).sort({ _id: 1 }).lean();
+      if (session) leadQuery.session(session);
+      const leads = (await leadQuery.exec()).map(mapLead);
+      if (leads.length === 0) return [];
+      const transitionQuery = LeadStageTransitionModel.find({ leadId: { $in: leads.map((lead) => lead.id) } }).sort({ occurredAt: 1, _id: 1 }).lean();
+      if (session) transitionQuery.session(session);
+      const byLead = new Map<string, LeadStageTransitionRecord[]>();
+      for (const transition of (await transitionQuery.exec()).map(mapLeadStageTransition)) {
+        byLead.set(transition.leadId, [...(byLead.get(transition.leadId) ?? []), transition]);
+      }
+      return leads.map((lead) => ({ lead, transitions: byLead.get(lead.id) ?? [] })).filter((entry) => entry.transitions.length > 0);
+    },
+
+    async listApprovedContractTotalPaiseByProject(projectIds) {
+      const totals = new Map<string, number>();
+      if (projectIds.length === 0) return totals;
+      const query = ProjectFinanceBucketModel.find({ projectId: { $in: [...new Set(projectIds)] } })
+        .select({ projectId: 1, approvedContractTotalPaise: 1, "effectiveBaseline.approvedContractTotalPaise": 1 }).lean();
+      if (session) query.session(session);
+      for (const bucket of await query.exec()) {
+        // Same rule as Finance's effective bucket: the final approved revision when one exists, else the original approval.
+        const paise = bucket.effectiveBaseline?.approvedContractTotalPaise ?? bucket.approvedContractTotalPaise;
+        if (Number.isSafeInteger(paise) && paise >= 0) totals.set(String(bucket.projectId), paise);
+      }
+      return totals;
+    },
+
+    async listScoredStageLeadIds() {
+      const query = LeadModel.find({ stage: { $in: [...SCORED_LEAD_STAGES] } }).select({ _id: 1 }).sort({ _id: 1 }).lean();
+      if (session) query.session(session);
+      return (await query.exec()).map((document) => String(document._id));
+    },
+
+    async listRedHealthLeads(filter) {
+      const query = LeadModel.find({ "health.band": "red", ...(filter.ownerId === undefined ? {} : { ownerId: filter.ownerId }) })
+        .select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).sort({ "health.score": 1, _id: 1 }).lean();
+      if (session) query.session(session);
+      return (await query.exec()).map(mapLead);
+    },
+
+    async listHistoricalDeals() {
+      const query = HistoricalDealModel.find({}).sort({ closedDate: -1, _id: 1 }).lean();
+      if (session) query.session(session);
+      return (await query.exec()).map(mapHistoricalDeal);
+    },
+
+    async findHistoricalDealById(id) {
+      const query = HistoricalDealModel.findById(id).lean();
+      if (session) query.session(session);
+      const document = await query.exec();
+      return document ? mapHistoricalDeal(document) : null;
+    },
+
+    async createHistoricalDeal(input) {
+      const document = await createMongoDocument("Historical deal", () => createDocument(HistoricalDealModel,
+        { ...input, id: undefined, _id: input.id, createdAt: date(input.createdAt), updatedAt: date(input.updatedAt) }, session));
+      return mapHistoricalDeal(document.toObject());
+    },
+
+    async updateHistoricalDeal(id, change) {
+      // Replace stageDates whole so a stage removed in the form is removed in storage.
+      const query = HistoricalDealModel.findByIdAndUpdate(id, { $set: { ...change, updatedAt: change.updatedAt ? date(change.updatedAt) : new Date() } },
+        // The service supplies updatedAt from its clock; Mongoose must not overwrite it.
+        { new: true, runValidators: true, timestamps: false }).lean();
+      if (session) query.session(session);
+      const document = await query.exec();
+      if (!document) throw new RepositoryNotFoundError(`Historical deal ${id} was not found.`);
+      return mapHistoricalDeal(document);
+    },
+
+    async deleteHistoricalDeal(id) {
+      const query = HistoricalDealModel.deleteOne({ _id: id });
+      if (session) query.session(session);
+      if ((await query.exec()).deletedCount !== 1) throw new RepositoryNotFoundError(`Historical deal ${id} was not found.`);
     },
 
     async listProjectsForUserInModule(user, module) {
@@ -4602,20 +4710,68 @@ function mapProject(document: PlainDocument): ProjectRecord {
 }
 
 function leadForMongo(input: LeadRecord): PlainDocument {
-  return { ...input, id: undefined, nextActionAt: date(input.nextActionAt), targetHandoverAt: input.targetHandoverAt ? date(input.targetHandoverAt) : null, latestActivityAt: input.latestActivityAt ? date(input.latestActivityAt) : null, createdAt: date(input.createdAt), updatedAt: date(input.updatedAt) };
+  return { ...input, id: undefined, health: leadHealthForMongo(input.health), floorPlan: leadFloorPlanForMongo(input.floorPlan), stageEnteredAt: input.stageEnteredAt ? date(input.stageEnteredAt) : null, nextActionAt: date(input.nextActionAt), targetHandoverAt: input.targetHandoverAt ? date(input.targetHandoverAt) : null, latestActivityAt: input.latestActivityAt ? date(input.latestActivityAt) : null, createdAt: date(input.createdAt), updatedAt: date(input.updatedAt) };
 }
 function leadChangeForMongo(change: Record<string, unknown>): PlainDocument {
-  return { ...change, nextActionAt: change.nextActionAt ? date(change.nextActionAt as string) : undefined, targetHandoverAt: change.targetHandoverAt ? date(change.targetHandoverAt as string) : change.targetHandoverAt, latestActivityAt: change.latestActivityAt ? date(change.latestActivityAt as string) : change.latestActivityAt };
+  return { ...change, ...(change.health !== undefined ? { health: leadHealthForMongo(change.health as LeadHealth | null) } : {}), ...(change.floorPlan !== undefined ? { floorPlan: leadFloorPlanForMongo(change.floorPlan as LeadFloorPlanRecord | null) } : {}), ...(change.stageEnteredAt ? { stageEnteredAt: date(change.stageEnteredAt as string) } : {}), nextActionAt: change.nextActionAt ? date(change.nextActionAt as string) : undefined, targetHandoverAt: change.targetHandoverAt ? date(change.targetHandoverAt as string) : change.targetHandoverAt, latestActivityAt: change.latestActivityAt ? date(change.latestActivityAt as string) : change.latestActivityAt };
+}
+/** One page of lead documents, by last update or by health (scored first, lowest score first; then unscored, Nurture, closed). */
+async function pageLeadDocuments(filter: PlainDocument, sort: "health" | "updated" | undefined, pagination: { offset: number; limit: number }): Promise<PlainDocument[]> {
+  if (sort !== "health") {
+    return LeadModel.find(filter).select(LEAD_FLOOR_PLAN_INTERNAL_SELECT).sort({ updatedAt: -1, _id: -1 }).skip(pagination.offset).limit(pagination.limit).lean().exec();
+  }
+  return LeadModel.aggregate([
+    { $match: filter },
+    { $addFields: { healthOrderRank: { $switch: { branches: [
+      { case: { $in: ["$stage", [...CLOSED_LEAD_STAGES]] }, then: 3 },
+      { case: { $eq: ["$stage", "nurture"] }, then: 2 },
+      { case: { $ne: [{ $ifNull: ["$health.score", null] }, null] }, then: 0 }
+    ], default: 1 } }, healthOrderScore: { $ifNull: ["$health.score", 0] } } },
+    { $sort: { healthOrderRank: 1, healthOrderScore: 1, updatedAt: -1, _id: -1 } },
+    { $skip: pagination.offset }, { $limit: pagination.limit },
+    { $project: { healthOrderRank: 0, healthOrderScore: 0 } }
+  ]).exec();
+}
+function leadHealthForMongo(input: LeadHealth | null | undefined): PlainDocument | null {
+  return input ? { ...input, bandSince: date(input.bandSince), calculatedAt: date(input.calculatedAt) } : null;
+}
+function mapLeadHealth(document: PlainDocument | null | undefined): LeadHealth | null {
+  return document ? { score: document.score, band: document.band,
+    factors: { sla: document.factors.sla, frequency: document.factors.frequency, interactionType: document.factors.interactionType, progress: document.factors.progress },
+    bandSince: iso(document.bandSince), progressBasis: document.progressBasis, calculatedAt: iso(document.calculatedAt) } : null;
+}
+function mapHistoricalDeal(document: PlainDocument): HistoricalDealRecord {
+  return { id: idOf(document), outcome: document.outcome, source: document.source, budgetBand: document.budgetBand ?? null, propertyType: document.propertyType,
+    stageDates: Object.fromEntries(Object.entries(document.stageDates ?? {}).filter(([, value]) => typeof value === "string")) as HistoricalDealRecord["stageDates"],
+    closedDate: document.closedDate, lostReason: document.lostReason ?? null, dealValuePaise: document.dealValuePaise ?? null,
+    enteredById: document.enteredById, createdAt: iso(document.createdAt), updatedAt: iso(document.updatedAt) };
+}
+function leadFloorPlanForMongo(input: LeadFloorPlanRecord | null | undefined): PlainDocument | null {
+  return input ? { ...input, uploadedAt: date(input.uploadedAt) } : null;
+}
+function mapLeadFloorPlan(document: PlainDocument | null | undefined): LeadFloorPlanRecord | null {
+  return document ? { storageKey: document.storageKey, fileName: document.fileName, mimeType: document.mimeType, sizeBytes: document.sizeBytes, uploadedById: document.uploadedById, uploadedAt: iso(document.uploadedAt) } : null;
 }
 function leadActivityForMongo(input: LeadActivityRecord): PlainDocument {
+  return { ...input, id: undefined, nextActionAt: input.nextActionAt ? date(input.nextActionAt) : null, occurredAt: date(input.occurredAt), createdAt: date(input.createdAt) };
+}
+function leadStageTransitionForMongo(input: LeadStageTransitionRecord): PlainDocument {
   return { ...input, id: undefined, occurredAt: date(input.occurredAt), createdAt: date(input.createdAt) };
+}
+function mapLeadStageTransition(document: PlainDocument): LeadStageTransitionRecord {
+  return { id: idOf(document), leadId: document.leadId, fromStage: document.fromStage ?? null, toStage: document.toStage, occurredAt: iso(document.occurredAt), actorId: document.actorId, source: document.source, activityId: document.activityId ?? null, createdAt: iso(document.createdAt) };
 }
 function mapLead(document: PlainDocument): LeadRecord {
   return { ...readProjectInitiationMetadata(document), projectNumber: readProjectNumber(document.projectNumber), id: idOf(document), projectId: document.projectId == null ? null : String(document.projectId), ownerId: document.ownerId == null ? null : String(document.ownerId), clientName: document.clientName, clientEmail: document.clientEmail, clientMobile: document.clientMobile, projectName: document.projectName, location: document.location,
-    cityName: document.cityName ?? null, cityKey: document.cityKey ?? null, propertyType: document.propertyType, budgetMin: document.budgetMin ?? null, budgetMax: document.budgetMax ?? null, source: document.source, stage: document.stage, nextAction: document.nextAction, nextActionAt: iso(document.nextActionAt), builder: document.builder ?? null, areaSqft: document.areaSqft ?? null, targetHandoverAt: nullableIso(document.targetHandoverAt), notes: document.notes ?? null, latestActivityAt: nullableIso(document.latestActivityAt), createdAt: iso(document.createdAt), updatedAt: iso(document.updatedAt) };
+    cityName: document.cityName ?? null, cityKey: document.cityKey ?? null, propertyType: document.propertyType, budgetMin: document.budgetMin ?? null, budgetMax: document.budgetMax ?? null, source: document.source, stage: document.stage, nextAction: document.nextAction, nextActionAt: iso(document.nextActionAt), builder: document.builder ?? null, areaSqft: document.areaSqft ?? null, targetHandoverAt: nullableIso(document.targetHandoverAt), notes: document.notes ?? null, latestActivityAt: nullableIso(document.latestActivityAt),
+    floorPlan: mapLeadFloorPlan(document.floorPlan),
+    health: mapLeadHealth(document.health),
+    stageEnteredAt: nullableIso(document.stageEnteredAt), lostReason: document.lostReason ?? null, competitorName: document.competitorName ?? null, nextActionSource: document.nextActionSource ?? null,
+    createdAt: iso(document.createdAt), updatedAt: iso(document.updatedAt) };
 }
 function mapLeadActivity(document: PlainDocument): LeadActivityRecord {
-  return { id: idOf(document), leadId: document.leadId, actorId: document.actorId, type: document.type, note: document.note, occurredAt: iso(document.occurredAt), createdAt: iso(document.createdAt) };
+  return { id: idOf(document), leadId: document.leadId, actorId: document.actorId, type: document.type, note: document.note ?? null, occurredAt: iso(document.occurredAt), createdAt: iso(document.createdAt),
+    outcome: document.outcome ?? null, nextActionType: document.nextActionType ?? null, nextActionAt: nullableIso(document.nextActionAt), stageBefore: document.stageBefore ?? null, stageAfter: document.stageAfter ?? null, lostReason: document.lostReason ?? null, competitorName: document.competitorName ?? null };
 }
 
 function mapFloor(document: PlainDocument): FloorRecord {

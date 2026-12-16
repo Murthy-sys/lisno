@@ -7,7 +7,7 @@ import { createAuditService } from "../src/services/audit.service.js";
 
 const clock = () => new Date("2026-12-16T00:00:00.000Z");
 const input = { clientName: "Synthetic client", clientEmail: "unassigned@example.test", clientMobile: "9000000000",
-  projectName: "Unassigned project", propertyType: "Apartment", nextActionAt: "2026-12-20T00:00:00.000Z" };
+  projectName: "Unassigned project", propertyType: "Apartment", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-12-20T00:00:00.000Z" };
 function setup(configure?: (seed: typeof demoSeedData) => void) {
   const seed = structuredClone(demoSeedData);
   seed.projects = []; seed.leads = []; seed.projectAccessGrants = []; seed.auditEvents = [];

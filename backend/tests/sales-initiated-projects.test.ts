@@ -14,7 +14,7 @@ const clock = () => new Date("2026-09-09T10:00:00.000Z");
 const input = {
   clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
   projectName: "Asha home", location: "Pune", propertyType: "3BHK",
-  budgetMin: 800000, budgetMax: 1200000, nextAction: "Visit",
+  budgetMin: 800000, budgetMax: 1200000, leadTemperature: "warm", nextActionType: "site_visit",
   nextActionAt: "2026-09-12T10:30:00+05:30", salesManagerId: "selected-manager"
 };
 
@@ -125,7 +125,7 @@ describe("Sales-initiated projects", () => {
       const audits = await repository.pageAuditEvents({ entityId: lead.id }, { limit: 20, offset: 0 });
       expect(audits.items).toHaveLength(1);
       expect(audits.items[0]!.newValues).toEqual({
-        stage: "new_lead", projectId, ownerId: "user-estimator-sales"
+        stage: "new_lead", projectId, ownerId: "user-estimator-sales", capturedFields: ["leadTemperature"]
       });
     }
   );

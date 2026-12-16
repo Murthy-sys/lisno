@@ -16,6 +16,7 @@ import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../src/models/EstimateClientResponseProof.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { PROJECT_NUMBER_SEQUENCE_ID, ProjectNumberSequenceModel } from "../src/models/ProjectNumberSequence.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { ProjectAccessGrantModel } from "../src/models/ProjectAccessGrant.js";
@@ -61,6 +62,7 @@ beforeAll(async () => {
     ProjectModel.syncIndexes(),
     ProjectAccessGrantModel.syncIndexes(),
     LeadModel.syncIndexes(),
+    LeadStageTransitionModel.syncIndexes(),
     EstimateModel.syncIndexes(),
     EstimateClientReviewRoundModel.syncIndexes(),
     EstimateClientResponseProofModel.syncIndexes(),
@@ -732,7 +734,16 @@ describe("Estimate decision races on a Mongo replica set", () => {
     const harness = createDecisionHarness({ storage: createProofStorage().storage });
     await clientDecision(harness.decisions, fixture, "approve");
     const approved = await EstimateClientReviewRoundModel.findById(fixture.roundId).lean();
+    const wonLead = await LeadModel.findById(fixture.leadId).lean();
+    expect(wonLead).toMatchObject({ stage: "won", stageEnteredAt: wonLead!.nextActionAt, nextActionSource: "workflow" });
+    const wonHistory = await LeadStageTransitionModel.find().lean();
+    expect(wonHistory).toMatchObject([{
+      _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: "estimate_sent", toStage: "won",
+      occurredAt: wonLead!.nextActionAt, actorId: ACTORS.client.id, source: "estimate_decision", activityId: null
+    }]);
+    expect(wonHistory).toHaveLength(1);
     await clientDecision(harness.decisions, { ...fixture, roundVersion: approved!.version }, "request_changes");
+    expect(await LeadStageTransitionModel.find().lean()).toEqual(wonHistory);
     const read = async () => (await harness.reviews.listClientEstimates(ACTORS.client, fixture.estimateId))[0];
     expect(await read()).toMatchObject({ changeRequest: { recipientRole: "designer", status: "awaiting_designer" } });
     await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: { designPlanDesignerId: ACTORS.designer.id, designPlanStatus: "assigned" } });
@@ -950,6 +961,13 @@ describe("Estimate decision races on a Mongo replica set", () => {
         "Second unlinked signed approval."
       ]
     });
+    // The losing approval's transaction leaves no stage history behind.
+    const raceHistory = await LeadStageTransitionModel.find().lean();
+    expect(raceHistory).toMatchObject([{
+      leadId: fixture.leadId, fromStage: "estimate_sent", toStage: "won",
+      actorId: winningAdmin.id, source: "estimate_decision"
+    }]);
+    expect(raceHistory).toHaveLength(1);
     for (const administrator of administrators) {
       expect(await harness.reviews.list(administrator, { status: "pending" }, { offset: 0, limit: 10 })).toMatchObject({ total: 0 });
       expect(await harness.reviews.detail(administrator, fixture.roundId)).toMatchObject({ id: fixture.roundId, status: "approved" });
@@ -1106,6 +1124,7 @@ describe("Estimate decision races on a Mongo replica set", () => {
     expect(await LeadModel.findById(fixture.leadId).lean()).toMatchObject({
       stage: "estimate_sent"
     });
+    expect(await LeadStageTransitionModel.countDocuments()).toBe(0);
     expect(await EstimateClientResponseProofModel.countDocuments()).toBe(0);
     expect(await AuditEventModel.countDocuments()).toBe(0);
     expect(storage.saved).toHaveLength(1);

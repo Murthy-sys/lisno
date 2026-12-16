@@ -1,5 +1,9 @@
-import type { ProjectInitiationMetadata } from "../contracts/project-initiation.js";
-import { validateProjectInitiationIntake } from "../domain/project-initiation-metadata.js";
+import { INITIATION_NEXT_ACTION_LABELS, type InitiationNextActionType, type LeadTemperature, type ProjectInitiationMetadata } from "../contracts/project-initiation.js";
+import { LEAD_NEXT_ACTION_MAX_DAYS_AHEAD } from "../contracts/lead-follow-up.js";
+import { indiaLocalDate } from "../domain/chat-hours.js";
+import { addIndiaDays } from "../domain/lead-follow-up.js";
+import { initiationNextActionTypeSchema, leadSiteColumnsShape, validateProjectInitiationIntake } from "../domain/project-initiation-metadata.js";
+import { z } from "zod";
 import type { ProjectClientInvitationService } from "./project-client-invitation.service.js";
 import type { ProjectClientInvitationSummary } from "../domain/project-client-invitations.js";
 import { createProjectDesignWorkflow } from "../domain/design-workflow.js";
@@ -20,6 +24,8 @@ import type {
   ProjectRecord
 } from "../repositories/types.js";
 import type { AuditService } from "./audit.service.js";
+import { newLeadStageTransition } from "./lead.service.js";
+import { recalculateLeadHealth } from "./lead-health.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { forbidden, requireActor, type Clock } from "./workflow.js";
 
@@ -35,7 +41,15 @@ export interface InitiateAdminProjectInput extends ProjectInitiationMetadata {
   source?: string;
   budgetMin?: number;
   budgetMax?: number;
-  nextAction?: string;
+  /** Required at creation; null exists only on leads saved before temperature was captured. */
+  leadTemperature: LeadTemperature;
+  /** Builder / project name, stored in the lead's existing `builder` column. */
+  builder?: string | null;
+  /** Carpet area in square feet, stored in the lead's existing `areaSqft` column. */
+  areaSqft?: number | null;
+  /** The lead's first next action; its label is stored on the lead. */
+  nextActionType: InitiationNextActionType;
+  /** ISO instant whose Asia/Kolkata date is today to today + 7 days. */
   nextActionAt: string;
   estimatorId?: string;
   salesManagerId?: string;
@@ -102,21 +116,32 @@ export function createAdminProjectService(
 
     async initiate(actor, input) {
       const { initiationKey, ...projectInput } = input;
-      const { metadata, nextAction } = validateProjectInitiationIntake(input);
+      const { metadata, site, nextActionType } = validateInitiationIntake(input);
+      const nextAction = INITIATION_NEXT_ACTION_LABELS[nextActionType];
       if (initiationKey !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(initiationKey)) validationError("initiationKey", "Use a valid initiation key.");
       const receiptId = initiationKey ? createHash("sha256").update(`${actor.id}:${initiationKey}`).digest("hex") : null;
-      const effectiveInput = { ...projectInput, ...metadata, nextAction,
+      const effectiveInput = { ...projectInput, ...metadata, ...site, nextActionType,
         location: input.location ?? "", cityName: input.cityName ?? null,
         source: input.source ?? "admin_project", budgetMin: input.budgetMin ?? null, budgetMax: input.budgetMax ?? null,
-        languagesKnown: [...metadata.languagesKnown].sort()
+        languagesKnown: [...metadata.languagesKnown].sort(), roomsInScope: [...metadata.roomsInScope].sort()
       };
       const fingerprint = initiationFingerprint(effectiveInput);
-      // Historical receipts predate intake metadata. Only an empty intake may
-      // retry that exact legacy request; metadata changes must still conflict.
-      const emptyMetadata = Object.values(metadata).every(value => value === null || (Array.isArray(value) && value.length === 0));
-      const legacyInput: Record<string, unknown> = { ...projectInput, nextAction: projectInput.nextAction ?? nextAction };
-      for (const key of Object.keys(metadata)) delete legacyInput[key];
-      const legacyFingerprint = emptyMetadata ? initiationFingerprint(legacyInput) : null;
+      // Receipts written before the site and scope values used one of two older
+      // fingerprints. A request can replay one only when it adds nothing those
+      // requests could not carry: every site and scope value is empty apart from
+      // the now-required temperature, and its next action reads as the stored
+      // text. Any other difference still conflicts.
+      const siteScopeEmpty = site.builder === null && site.areaSqft === null &&
+        SITE_SCOPE_METADATA_KEYS.every(key => isEmptyValue(metadata[key]));
+      const priorInput: Record<string, unknown> = { ...effectiveInput, nextAction };
+      for (const key of [...SITE_SCOPE_METADATA_KEYS, "leadTemperature", "builder", "areaSqft", "nextActionType"]) delete priorInput[key];
+      // Oldest receipts predate all intake metadata and hashed the request as sent.
+      const legacyInput: Record<string, unknown> = { ...projectInput, nextAction };
+      for (const key of [...Object.keys(metadata), "builder", "areaSqft", "nextActionType"]) delete legacyInput[key];
+      const earlierIntakeEmpty = EARLIER_METADATA_KEYS.every(key => isEmptyValue(metadata[key]));
+      const priorFingerprints = siteScopeEmpty
+        ? [initiationFingerprint(priorInput), ...(earlierIntakeEmpty ? [initiationFingerprint(legacyInput)] : [])]
+        : [];
       const summary = await repository.runInTransaction(async (transaction) => {
         await transaction.coordinateAuthorizationMutation();
         const initiator = await requireActor(transaction, actor);
@@ -124,7 +149,7 @@ export function createAdminProjectService(
         if (receiptId) {
           const receipt = await transaction.findProjectInitiationReceipt(receiptId);
           if (receipt) {
-            if (receipt.actorId !== initiator.id || (receipt.fingerprint !== fingerprint && receipt.fingerprint !== legacyFingerprint)) throw new ApiError(409, "INITIATION_KEY_REUSED", "This initiation key belongs to a different project request.");
+            if (receipt.actorId !== initiator.id || (receipt.fingerprint !== fingerprint && !priorFingerprints.includes(receipt.fingerprint))) throw new ApiError(409, "INITIATION_KEY_REUSED", "This initiation key belongs to a different project request.");
             const existing = initiator.role === "estimator_sales"
               ? await transaction.findSalesInitiatedProject(initiator, receipt.projectId)
               : await transaction.findAdminProject(initiator, receipt.projectId);
@@ -132,6 +157,9 @@ export function createAdminProjectService(
             return existing!;
           }
         }
+        const occurredAt = clock();
+        // Checked after the replay so a retry on a later day still returns its project.
+        assertNextActionDateWindow(input.nextActionAt, occurredAt);
         const salesInitiated = initiator.role === "estimator_sales";
         if (salesInitiated && input.estimatorId !== undefined && input.estimatorId !== initiator.id) {
           validationError("estimatorId", "You can initiate a project only for yourself.");
@@ -166,7 +194,6 @@ export function createAdminProjectService(
           isReservedDevelopmentDemoIdentity(existingClient)
         )) validationError("clientEmail", "Use an active client account eligible for project access.");
 
-        const occurredAt = clock();
         const city = confirmedCity(input.cityName);
         const timestamp = occurredAt.toISOString();
         const projectId = `project-${randomUUID()}`;
@@ -233,14 +260,27 @@ export function createAdminProjectService(
           stage: "new_lead",
           nextAction,
           nextActionAt: input.nextActionAt,
-          builder: null,
-          areaSqft: null,
+          builder: site.builder,
+          areaSqft: site.areaSqft,
           targetHandoverAt: null,
           notes: null,
           latestActivityAt: null,
+          stageEnteredAt: timestamp,
+          lostReason: null,
+          competitorName: null,
+          nextActionSource: "initiation",
           createdAt: timestamp,
           updatedAt: timestamp
         });
+        await transaction.appendLeadStageTransition(newLeadStageTransition({
+          leadId: lead.id,
+          fromStage: null,
+          toStage: lead.stage,
+          actorId: initiator.id,
+          source: "initiation",
+          activityId: null
+        }, timestamp));
+        await recalculateLeadHealth({ tx: transaction, audit, leadId: lead.id, actorId: initiator.id, now: occurredAt, lead, created: true });
 
         await audit.append({
           actorId: initiator.id,
@@ -281,7 +321,9 @@ export function createAdminProjectService(
           newValues: {
             stage: "new_lead",
             projectId: createdProject.id,
-            ownerId: estimator?.id ?? null
+            ownerId: estimator?.id ?? null,
+            // Field names only: site and scope text never enters the audit trail.
+            capturedFields: capturedSiteScopeFields(metadata, site)
           }
         }, transaction);
 
@@ -304,6 +346,59 @@ export function createAdminProjectService(
       }
     }
   };
+}
+
+const SITE_SCOPE_METADATA_KEYS = ["siteAddress", "possessionDate", "roomsInScope", "decisionMakers", "referredByName", "budgetBand"] as const;
+const EARLIER_METADATA_KEYS = ["nativePlace", "tentativeBudget", "closureTentativeDate", "category", "languagesKnown", "preferredLanguage"] as const;
+const isEmptyValue = (value: unknown) => value == null || (Array.isArray(value) && value.length === 0);
+const siteColumnsSchema = z.object(leadSiteColumnsShape);
+
+/** Names of the site and scope values a new lead was created with. */
+function capturedSiteScopeFields(metadata: Record<string, unknown>, site: Record<string, unknown>): string[] {
+  return [...SITE_SCOPE_METADATA_KEYS, "leadTemperature", "builder", "areaSqft"]
+    .filter(key => !isEmptyValue(key in site ? site[key] : metadata[key]));
+}
+
+/** Validate again at the service boundary for callers that do not use HTTP. */
+function validateInitiationIntake(input: InitiateAdminProjectInput) {
+  const fields: Record<string, string> = {};
+  const raw = input as unknown as Record<string, unknown>;
+  // The free-text next action was replaced by the nextActionType choice.
+  const { nextAction: legacyNextAction, ...intake } = raw;
+  // Null means "no rooms selected", as an empty array does.
+  if (intake.roomsInScope === null) delete intake.roomsInScope;
+  if (legacyNextAction !== undefined) fields.nextAction = "Unrecognized field: nextAction.";
+  let metadata: ReturnType<typeof validateProjectInitiationIntake>["metadata"] | null = null;
+  try { metadata = validateProjectInitiationIntake(intake).metadata; }
+  catch (error) {
+    if (!(error instanceof ApiError) || !error.fields) throw error;
+    Object.assign(fields, error.fields);
+  }
+  const site = siteColumnsSchema.safeParse({ builder: raw.builder, areaSqft: raw.areaSqft });
+  if (!site.success) for (const issue of site.error.issues) fields[String(issue.path[0])] ??= issue.message;
+  if (raw.leadTemperature == null) fields.leadTemperature = "Choose the lead temperature.";
+  const nextActionType = initiationNextActionTypeSchema.safeParse(raw.nextActionType);
+  if (!nextActionType.success) fields.nextActionType = "Choose the next action.";
+  if (Object.keys(fields).length > 0 || !metadata || !site.success || !nextActionType.success) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Request validation failed.", fields);
+  }
+  return {
+    metadata,
+    site: { builder: site.data.builder ?? null, areaSqft: site.data.areaSqft ?? null },
+    nextActionType: nextActionType.data
+  };
+}
+
+/** The first next action follows the follow-up window: today to today + 7 days in Asia/Kolkata. */
+function assertNextActionDateWindow(nextActionAt: string, now: Date): void {
+  const instant = new Date(nextActionAt);
+  if (Number.isNaN(instant.getTime())) validationError("nextActionAt", "Enter a valid next action date.");
+  const date = indiaLocalDate(instant);
+  const today = indiaLocalDate(now);
+  if (date < today) validationError("nextActionAt", "The next action date cannot be in the past.");
+  if (date > addIndiaDays(today, LEAD_NEXT_ACTION_MAX_DAYS_AHEAD)) {
+    validationError("nextActionAt", `The next action date must be within ${LEAD_NEXT_ACTION_MAX_DAYS_AHEAD} days.`);
+  }
 }
 
 function validationError(field: string, message: string): never {

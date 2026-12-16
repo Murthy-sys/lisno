@@ -34,6 +34,38 @@ export type DailyCriticalTaskItem =
       readonly title: string;
       readonly dueAt: string;
       readonly status: string;
+    }
+  | {
+      /** A Sales-entered lead next action whose date has passed. */
+      readonly kind: "lead_next_action";
+      readonly id: string;
+      readonly leadId: string;
+      readonly projectId: string | null;
+      readonly projectName: string;
+      readonly title: string;
+      readonly dueAt: string;
+    }
+  | {
+      /** A lead whose health band is Red, shown to a Super Admin. `redSince` is when it entered the Red band. */
+      readonly kind: "lead_health_red";
+      readonly id: string;
+      readonly leadId: string;
+      readonly projectId: string | null;
+      readonly projectName: string;
+      readonly title: string;
+      readonly score: number;
+      readonly redSince: string;
+    }
+  | {
+      /** A lead Red for 14 days or more, shown to its owning Sales user: move it to Nurture or Lost. */
+      readonly kind: "lead_health_red_14d";
+      readonly id: string;
+      readonly leadId: string;
+      readonly projectId: string | null;
+      readonly projectName: string;
+      readonly title: string;
+      readonly score: number;
+      readonly redSince: string;
     };
 
 export interface DailyCriticalTasks {

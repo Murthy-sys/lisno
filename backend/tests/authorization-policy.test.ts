@@ -299,6 +299,8 @@ describe("authorization policy", () => {
           permission !== "projects.design_workflow.act" &&
           permission !== "projects.design_workflow.payments.read" &&
           permission !== "identity.self.profile_photo.manage" &&
+          !permission.startsWith("estimation.lead_floor_plan.") &&
+          !permission.startsWith("sales.") &&
           !(role === "estimator_sales" && permission === "projects.initiate") &&
           !ESTIMATE_CLIENT_RESPONSE_PERMISSIONS.includes(permission as never) &&
           !PROJECT_WORKFLOW_PERMISSIONS.includes(permission as never) &&
@@ -324,8 +326,8 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(288);
-    expect(new Set(PERMISSION_CODES).size).toBe(288);
+    expect(PERMISSION_CODES).toHaveLength(292);
+    expect(new Set(PERMISSION_CODES).size).toBe(292);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
   });
 

@@ -1,4 +1,6 @@
+import { isScoredLeadStage, leadHealthOrderRank } from "../domain/lead-health.js";
 import { deletedUserEmailKey } from "./deleted-user-email.js";
+import { CLOSED_LEAD_STAGES, SALES_NEXT_ACTION_SOURCES } from "../contracts/lead-follow-up.js";
 import { defaultExecutionPolicy } from "../domain/vendor-execution.js";
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import { HEADLINE_DEFINITION_VERSION, headlineObservationSlot } from "../domain/dashboard-headline-history.js";
@@ -83,6 +85,7 @@ import {
   type FloorRecord,
   type LeadActivityRecord,
   type LeadRecord,
+  type LeadStageTransitionRecord,
   type ManagerTreeNode,
   type NewAccessRequest,
   type NewProjectAccessGrant,
@@ -172,6 +175,10 @@ const mutationMethods = new Set<keyof AppRepository>([
   "createLead",
   "updateLead",
   "appendLeadActivity",
+  "appendLeadStageTransition",
+  "createHistoricalDeal",
+  "updateHistoricalDeal",
+  "deleteHistoricalDeal",
   "createUser",
   "updateUser",
   "deleteUser",
@@ -1704,7 +1711,7 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         .filter((lead) => !filters.stage || lead.stage === filters.stage)
         .filter((lead) => !search || [lead.clientName, lead.clientEmail, lead.clientMobile, lead.projectName]
           .some((value) => value.toLowerCase().includes(search)))
-        .sort((left, right) => byDateThenId("updatedAt", right, left));
+        .sort(leadOrder(filters.sort));
       return paginate(clone(leads.map(lead => ({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
     },
 
@@ -1715,13 +1722,22 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
         .filter((lead) => !filters.stage || lead.stage === filters.stage)
         .filter((lead) => !search || [lead.clientName, lead.clientEmail, lead.clientMobile, lead.projectName]
           .some((value) => value.toLowerCase().includes(search)))
-        .sort((left, right) => byDateThenId("updatedAt", right, left));
+        .sort(leadOrder(filters.sort));
       return paginate(clone(leads.map(lead => ({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }))), pagination);
     },
 
     async findLeadById(id) {
       const lead = state.leads.find((lead) => lead.id === id);
       return lead ? clone({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) }) : null;
+    },
+
+    async listOpenLeadsWithSalesNextAction(filter) {
+      const leads = state.leads
+        .filter((lead) => filter.ownerId === undefined || lead.ownerId === filter.ownerId)
+        .filter((lead) => !CLOSED_LEAD_STAGES.includes(lead.stage))
+        .filter((lead) => lead.nextActionSource != null && SALES_NEXT_ACTION_SOURCES.includes(lead.nextActionSource))
+        .sort((left, right) => byDateThenId("nextActionAt", left, right));
+      return clone(leads.map(lead => ({ ...lead, ownerId: lead.ownerId ?? null, projectNumber: readProjectNumber(lead.projectNumber), ...readProjectInitiationMetadata(lead) })));
     },
 
     async createLead(input) {
@@ -1757,6 +1773,74 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       return clone(state.leadActivities
         .filter((activity) => activity.leadId === leadId)
         .sort((left, right) => byDateThenId("occurredAt", right, left)));
+    },
+
+    async appendLeadStageTransition(input) {
+      const transitions = (state.leadStageTransitions ??= []);
+      ensureUniqueId(transitions, input.id, "Lead stage transition");
+      const record: LeadStageTransitionRecord = clone(input);
+      transitions.push(record);
+      return clone(record);
+    },
+
+    async listLeadStageTransitions(leadId) {
+      return clone((state.leadStageTransitions ?? [])
+        .filter((transition) => transition.leadId === leadId)
+        .sort((left, right) => byDateThenId("occurredAt", left, right)));
+    },
+
+    async listClosedLeadsWithTransitions() {
+      const transitions = state.leadStageTransitions ?? [];
+      return clone(state.leads.filter((lead) => lead.stage === "won" || lead.stage === "lost")
+        .map((lead) => ({ lead, transitions: transitions.filter((transition) => transition.leadId === lead.id)
+          .sort((left, right) => byDateThenId("occurredAt", left, right)) }))
+        .filter((entry) => entry.transitions.length > 0)
+        .sort((left, right) => left.lead.id.localeCompare(right.lead.id)));
+    },
+
+    async listApprovedContractTotalPaiseByProject() {
+      // The memory repository holds no finance buckets, so no approved contract value is known here.
+      return new Map<string, number>();
+    },
+
+    async listScoredStageLeadIds() {
+      return state.leads.filter((lead) => isScoredLeadStage(lead.stage)).map((lead) => lead.id).sort();
+    },
+
+    async listRedHealthLeads(filter) {
+      return clone(state.leads
+        .filter((lead) => lead.health?.band === "red" && (filter.ownerId === undefined || lead.ownerId === filter.ownerId))
+        .sort((left, right) => (left.health!.score - right.health!.score) || left.id.localeCompare(right.id)));
+    },
+
+    async listHistoricalDeals() {
+      return clone([...(state.historicalDeals ?? [])].sort((left, right) => right.closedDate.localeCompare(left.closedDate) || left.id.localeCompare(right.id)));
+    },
+
+    async findHistoricalDealById(id) {
+      const deal = (state.historicalDeals ?? []).find((candidate) => candidate.id === id);
+      return deal ? clone(deal) : null;
+    },
+
+    async createHistoricalDeal(input) {
+      const deals = (state.historicalDeals ??= []);
+      ensureUniqueId(deals, input.id, "Historical deal");
+      deals.push(clone(input));
+      return clone(input);
+    },
+
+    async updateHistoricalDeal(id, change) {
+      const deal = (state.historicalDeals ?? []).find((candidate) => candidate.id === id);
+      if (!deal) throw new RepositoryNotFoundError(`Historical deal ${id} was not found.`);
+      Object.assign(deal, clone(change));
+      return clone(deal);
+    },
+
+    async deleteHistoricalDeal(id) {
+      const deals = state.historicalDeals ?? [];
+      const index = deals.findIndex((candidate) => candidate.id === id);
+      if (index < 0) throw new RepositoryNotFoundError(`Historical deal ${id} was not found.`);
+      deals.splice(index, 1);
     },
 
     async listProjectsForUserInModule(user, module) {
@@ -3761,4 +3845,17 @@ function latestTimestamp(seed: SeedData): number {
 function memoryManagerOwnsProject(state: SeedData, project: ProjectRecord, userId: string): boolean {
   const ownership = projectManagerAssignmentFromProjection(project, state.projectWorkflowAssignments ?? [], memoryAdminEstimateSummaries(state), state.users);
   return ownership.state === "assigned" && ownership.ownerId === userId;
+}
+
+/** Lead list order: by last update, or by health with a stable tie-break. */
+function leadOrder(sort: "health" | "updated" | undefined) {
+  return (left: LeadRecord, right: LeadRecord): number => {
+    if (sort === "health") {
+      const rank = leadHealthOrderRank(left) - leadHealthOrderRank(right);
+      if (rank !== 0) return rank;
+      const score = (left.health?.score ?? 0) - (right.health?.score ?? 0);
+      if (score !== 0) return score;
+    }
+    return byDateThenId("updatedAt", right, left);
+  };
 }

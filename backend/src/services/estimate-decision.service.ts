@@ -22,6 +22,7 @@ import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../models/EstimateClientResponseProof.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { LeadModel } from "../models/Lead.js";
+import { recordWorkflowLeadStage } from "./lead-stage-history.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
 import { UserModel } from "../models/User.js";
 import type { AuditService } from "./audit.service.js";
@@ -670,7 +671,11 @@ async function approve(input: {
         projectId,
         stage: "won",
         nextAction: "Assign Designer for design plan",
-        nextActionAt: occurredAt
+        nextActionAt: occurredAt,
+        ...await recordWorkflowLeadStage({
+          leadId: String(lead._id), previousStage: lead.stage, toStage: "won",
+          occurredAt, actorId: context.actor.id, source: "estimate_decision", session
+        })
       }
     },
     { session }

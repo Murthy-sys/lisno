@@ -68,7 +68,7 @@ describe("project-owned Excel design workflow", () => {
     const user = seed.users.find((user) => user.role === role)!;
     const admin = createAdminProjectService(repository, createAuditService(repository), () => NOW);
     const result = await admin.initiate(actor(user.id), {
-      projectName: "Initiated workflow", clientName: "Client", clientEmail: "new-initiation@example.test", clientMobile: "9000000000", location: "Pune", propertyType: "3BHK", budgetMin: 0, budgetMax: 1000, nextAction: "Site visit", nextActionAt: NOW.toISOString(),
+      projectName: "Initiated workflow", clientName: "Client", clientEmail: "new-initiation@example.test", clientMobile: "9000000000", location: "Pune", propertyType: "3BHK", budgetMin: 0, budgetMax: 1000, leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: NOW.toISOString(),
       ...(role === "admin" ? { estimatorId: "user-estimator-sales" } : { salesManagerId: "user-admin" })
     });
     expect((await repository.findProjectById(result.id))?.designWorkflowStages?.map((stage) => stage.name)).toEqual(names);

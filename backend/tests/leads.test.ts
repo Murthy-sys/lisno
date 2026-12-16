@@ -11,6 +11,7 @@ import { EstimateDesignDrawingModel } from "../src/models/EstimateDesignDrawing.
 import { EstimateDesignRevisionModel } from "../src/models/EstimateDesignRevision.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../src/models/Estimate.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { LeadModel } from "../src/models/Lead.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { ProjectInitiationDefaultsModel } from "../src/models/ProjectInitiationDefaults.js";
@@ -44,7 +45,8 @@ async function salesToken() {
 const lead = { clientName: "Ramesh Nair", clientEmail: "ramesh@example.com", clientMobile: "9876500000", projectName: "Prestige Lakeside", location: "Bengaluru", propertyType: "3BHK", budgetMin: 1000000, budgetMax: 1400000, source: "Referral", nextAction: "Call client", nextActionAt: "2026-08-01T10:00:00.000Z" };
 
 const CHARACTERIZATION_NOW = "2026-08-17T12:00:00.000Z";
-const CHARACTERIZATION_INTAKE = { projectNumber: null, nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null };
+const CHARACTERIZATION_INTAKE = { projectNumber: null, nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null,
+  siteAddress: null, possessionDate: null, roomsInScope: [], decisionMakers: null, referredByName: null, leadTemperature: null, budgetBand: null, floorPlan: null };
 const CHARACTERIZATION_LEAD = {
   ...CHARACTERIZATION_INTAKE,
   id: "lead-aurora",
@@ -67,9 +69,20 @@ const CHARACTERIZATION_LEAD = {
   targetHandoverAt: null,
   notes: null,
   latestActivityAt: null,
+  stageEnteredAt: null,
+  lostReason: null,
+  competitorName: null,
+  nextActionSource: null,
+  // No stage date and no follow-up: the lead carries no score yet.
+  health: null,
   createdAt: "2026-07-30T12:00:00.000Z",
   updatedAt: "2026-07-30T12:00:00.000Z"
 };
+/** The comparison card before any closed deal exists. */
+const CHARACTERIZATION_BENCHMARK = { stage: "new_lead", daysInStage: null, wonMedianDays: null, wonSample: 0,
+  lostMedianDays: null, lostSample: 0, minimumSample: 5, suggestion: null };
+const characterizationHealth = (score: number, band: string, factors: object) =>
+  ({ score, band, factors, bandSince: CHARACTERIZATION_NOW, progressBasis: "default", calculatedAt: CHARACTERIZATION_NOW });
 const CHARACTERIZATION_LEAD_BODY = {
   clientName: "Asha Rao",
   clientEmail: "asha@example.com",
@@ -268,8 +281,8 @@ describe("lead API", () => {
     const id = created.body.data.id as string;
     const fetched = await request(app).get(`/api/v1/leads/${id}`).set("Authorization", `Bearer ${token}`).expect(200);
     expect(fetched.body.data).toMatchObject({ id, ownerId: "user-estimator-sales", clientName: "Ramesh Nair" });
-    await request(app).patch(`/api/v1/leads/${id}`).set("Authorization", `Bearer ${token}`).send({ stage: "negotiation" }).expect(200);
-    await request(app).post(`/api/v1/leads/${id}/activities`).set("Authorization", `Bearer ${token}`).send({ type: "call", note: "Confirmed site visit", occurredAt: "2026-07-29T10:00:00.000Z" }).expect(201);
+    const nextActionDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    await request(app).post(`/api/v1/leads/${id}/activities`).set("Authorization", `Bearer ${token}`).send({ type: "call", outcome: "reached", note: "Confirmed site visit", nextActionType: "meeting", nextActionDate, stage: "negotiation", expectedStage: "new_lead" }).expect(201);
     const listed = await request(app).get("/api/v1/leads?search=nair&stage=negotiation&limit=20&offset=0").set("Authorization", `Bearer ${token}`).expect(200);
     expect(listed.body.data.items).toHaveLength(1);
     const activities = await request(app).get(`/api/v1/leads/${id}/activities`).set("Authorization", `Bearer ${token}`).expect(200);
@@ -650,9 +663,7 @@ describe("lead and owner-estimate route characterizations", () => {
         propertyType: "4BHK",
         budgetMin: 1_000_000,
         budgetMax: 1_500_000,
-        stage: "contacted",
-        nextAction: "Confirm site visit",
-        nextActionAt: "2026-08-27T10:00:00+05:30"
+        notes: "Prefers weekend visits"
       })
       .expect(200);
 
@@ -661,9 +672,8 @@ describe("lead and owner-estimate route characterizations", () => {
       propertyType: "4BHK",
       budgetMin: 1_000_000,
       budgetMax: 1_500_000,
-      stage: "contacted",
-      nextAction: "Confirm site visit",
-      nextActionAt: "2026-08-27T10:00:00+05:30"
+      notes: "Prefers weekend visits",
+      stage: "new_lead"
     });
   });
 
@@ -734,7 +744,7 @@ describe("lead and owner-estimate route characterizations", () => {
     await request(app)
       .get("/api/v1/leads/lead-aurora")
       .set("Authorization", superAdminAuthorization)
-      .expect(200, { data: CHARACTERIZATION_LEAD });
+      .expect(200, { data: { ...CHARACTERIZATION_LEAD, stageHistory: [], benchmark: CHARACTERIZATION_BENCHMARK } });
     await request(app)
       .get("/api/v1/leads/lead-aurora/activities?limit=20&offset=0")
       .set("Authorization", superAdminAuthorization)
@@ -792,6 +802,12 @@ describe("lead and owner-estimate route characterizations", () => {
         notes: null,
         stage: "new_lead",
         latestActivityAt: null,
+        stageEnteredAt: CHARACTERIZATION_NOW,
+        lostReason: null,
+        competitorName: null,
+        nextActionSource: "initiation",
+        // A lead created this minute: first-call window open, nothing due, no contact yet.
+        health: characterizationHealth(80, "green", { sla: 30, frequency: 25, interactionType: 0, progress: 25 }),
         createdAt: CHARACTERIZATION_NOW,
         updatedAt: CHARACTERIZATION_NOW
       }
@@ -801,9 +817,10 @@ describe("lead and owner-estimate route characterizations", () => {
       {},
       { limit: 20, offset: 0 }
     );
-    expect(page.items.filter((item) => item.id === createdId)).toEqual([
-      response.body.data
-    ]);
+    // The response adds the floor plan summary; the stored record has no floor plan yet.
+    const { floorPlan: createdFloorPlan, ...storedLead } = response.body.data;
+    expect(createdFloorPlan).toBeNull();
+    expect(page.items.filter((item) => item.id === createdId)).toEqual([storedLead]);
     expect(page.total).toBe(2);
     expect(runInTransaction).toHaveBeenCalledOnce();
   });
@@ -816,21 +833,24 @@ describe("lead and owner-estimate route characterizations", () => {
       .set("Authorization", authorization)
       .expect(200);
 
-    expect(response.body).toEqual({ data: CHARACTERIZATION_LEAD });
+    expect(response.body).toEqual({ data: { ...CHARACTERIZATION_LEAD, stageHistory: [], benchmark: CHARACTERIZATION_BENCHMARK } });
     expect(runInTransaction).not.toHaveBeenCalled();
   });
 
-  it("row 69 changes the stage exactly once and returns the exact DTO", async () => {
+  it("row 69 starts the estimate stage exactly once and returns the exact DTO", async () => {
     const { app, authorization, repository, runInTransaction } = setupLeadCharacterization();
 
     const response = await request(app)
       .patch("/api/v1/leads/lead-aurora")
       .set("Authorization", authorization)
-      .send({ stage: "negotiation" })
+      .send({ stage: "estimate_in_progress" })
       .expect(200);
     const expected = {
       ...CHARACTERIZATION_LEAD,
-      stage: "negotiation",
+      stage: "estimate_in_progress",
+      stageEnteredAt: CHARACTERIZATION_NOW,
+      // An 18-day-old lead with no follow-up, entering the stage now.
+      health: characterizationHealth(45, "amber", { sla: 20, frequency: 0, interactionType: 0, progress: 25 }),
       updatedAt: CHARACTERIZATION_NOW
     };
 
@@ -856,37 +876,47 @@ describe("lead and owner-estimate route characterizations", () => {
     expect(runInTransaction).not.toHaveBeenCalled();
   });
 
-  it("row 71 appends one exact activity and updates the lead once", async () => {
+  it("row 71 appends one exact follow-up and updates the lead once", async () => {
     const { app, authorization, repository, runInTransaction } = setupLeadCharacterization();
-    const activityInput = {
-      type: "call",
-      note: "Confirmed site visit",
-      occurredAt: "2026-07-29T10:00:00.000Z"
-    };
 
     const response = await request(app)
       .post("/api/v1/leads/lead-aurora/activities")
       .set("Authorization", authorization)
-      .send(activityInput)
+      .send({ type: "call", outcome: "reached", note: " Confirmed site visit ", nextActionType: "site_visit", nextActionDate: "2026-08-18", expectedStage: "new_lead" })
       .expect(201);
+    const activity = {
+      id: expect.stringMatching(/^lead-activity-/),
+      leadId: "lead-aurora",
+      actorId: "user-estimator-sales",
+      type: "call",
+      note: "Confirmed site visit",
+      occurredAt: CHARACTERIZATION_NOW,
+      createdAt: CHARACTERIZATION_NOW,
+      outcome: "reached",
+      nextActionType: "site_visit",
+      nextActionAt: "2026-08-17T18:30:00.000Z",
+      stageBefore: null,
+      stageAfter: null,
+      lostReason: null,
+      competitorName: null
+    };
+    const expectedLead = {
+      ...CHARACTERIZATION_LEAD,
+      nextAction: "Site visit",
+      nextActionAt: "2026-08-17T18:30:00.000Z",
+      nextActionSource: "follow_up",
+      latestActivityAt: CHARACTERIZATION_NOW,
+      // One reached call this week on a lead that needs two; 20 + 12.5 + 14 + 25 rounds to 72.
+      health: characterizationHealth(72, "green", { sla: 20, frequency: 12.5, interactionType: 14, progress: 25 }),
+      updatedAt: CHARACTERIZATION_NOW
+    };
 
     expect(response.body).toEqual({
-      data: {
-        id: expect.stringMatching(/^lead-activity-/),
-        leadId: "lead-aurora",
-        actorId: "user-estimator-sales",
-        ...activityInput,
-        createdAt: CHARACTERIZATION_NOW
-      }
+      data: { activity: { ...activity, actorName: expect.any(String) }, lead: expectedLead }
     });
-    expect(await repository.listLeadActivities("lead-aurora")).toEqual([
-      response.body.data
-    ]);
-    expect(await repository.findLeadById("lead-aurora")).toEqual({
-      ...CHARACTERIZATION_LEAD,
-      latestActivityAt: activityInput.occurredAt,
-      updatedAt: CHARACTERIZATION_NOW
-    });
+    expect(await repository.listLeadActivities("lead-aurora")).toEqual([activity]);
+    expect(await repository.listLeadStageTransitions("lead-aurora")).toEqual([]);
+    expect(await repository.findLeadById("lead-aurora")).toEqual(expectedLead);
     expect(runInTransaction).toHaveBeenCalledOnce();
   });
 
@@ -1665,6 +1695,7 @@ describe("commercial estimate approval handoff", () => {
     );
     const projectCreate = vi.spyOn(ProjectModel, "create").mockResolvedValue({} as never);
     vi.spyOn(LeadModel, "updateOne").mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as never);
+    vi.spyOn(LeadStageTransitionModel, "create").mockImplementation(async (input) => input as never);
     const estimateUpdate = vi.spyOn(EstimateModel, "updateOne")
       .mockImplementation(async (_filter, update) => {
         const operation = update as Record<string, any>;
@@ -1777,6 +1808,7 @@ describe("commercial estimate approval handoff", () => {
     );
     const projectCreate = vi.spyOn(ProjectModel, "create").mockResolvedValue({} as never);
     vi.spyOn(LeadModel, "updateOne").mockResolvedValue({ matchedCount: 1, modifiedCount: 1 } as never);
+    vi.spyOn(LeadStageTransitionModel, "create").mockImplementation(async (input) => input as never);
     vi.spyOn(EstimateModel, "updateOne").mockImplementation(async (_filter, update) => {
       const operation = update as Record<string, any>;
       Object.assign(estimate, operation.$set);

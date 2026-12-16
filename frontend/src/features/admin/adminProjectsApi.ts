@@ -11,6 +11,7 @@ import type {
   PaginationInput,
   SalesManagerOption
 } from "../../api/types";
+import type { InitiationNextActionType, LeadTemperature } from "../../../../shared/projects/projectInitiation";
 
 export const adminProjectKeys = {
   all: ["admin-projects"] as const,
@@ -81,7 +82,19 @@ export const getSalesManagerOptions = (
     salesManagerOptionsPath(search, pagination)
   );
 
-export type ProjectInitiationInput = InitiateAdminProjectInput & { initiationKey?: string };
+/**
+ * What the Initiate project panel sends. The panel no longer sends the free-text
+ * `nextAction` or `tentativeBudget`; the server derives the next action from its type.
+ */
+export type ProjectInitiationInput = InitiateAdminProjectInput & {
+  initiationKey?: string;
+  /** "Builder / project". */
+  builder?: string | null;
+  /** Carpet area in whole square feet. */
+  areaSqft?: number | null;
+  leadTemperature: LeadTemperature;
+  nextActionType: InitiationNextActionType;
+};
 export type ProjectInitiationResult = InitiatedAdminProjectSummary & {
   clientInvitation?: ProjectClientInvitationStatus;
 };

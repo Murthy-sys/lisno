@@ -531,8 +531,8 @@ describe("AdminProjectsPage", () => {
       fireEvent.change(within(dialog).getByLabelText(requiredLabel(label)), { target: { value } });
     }
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Property type" }), "3BHK");
-    expect(within(dialog).getByRole("textbox", { name: "Next action" })).toHaveValue("Estimation");
-    expect(within(dialog).getByRole("textbox", { name: "Next action" })).toBeDisabled();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Lead temperature" }), "warm");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Next action" }), "site_visit");
     await user.click(within(dialog).getByRole("button", { name: "Next action date" }));
     await user.click(within(dialog).getByRole("button", { name: "Today" }));
     const estimatorInput = within(dialog).getByRole("combobox", { name: "Sales" });

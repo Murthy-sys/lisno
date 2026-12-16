@@ -21,6 +21,9 @@ const DEFAULT_PERMISSIONS_BY_ROLE = {
     "projects.list",
     "projects.read",
     "projects.initiate",
+    "estimation.lead_floor_plan.read",
+    "sales.benchmarks.read",
+    "sales.historical_deals.manage",
     "organization.estimators.read",
     "design.plan_assignment.manage",
     "design.plan_response_tasks.read",
@@ -72,6 +75,8 @@ const DEFAULT_PERMISSIONS_BY_ROLE = {
     "projects.list",
     "projects.read",
     "projects.initiate",
+    "estimation.lead_floor_plan.read",
+    "sales.benchmarks.read",
     "organization.estimators.read",
     "access_request.review.read",
     "access_request.review.decide",
@@ -86,6 +91,8 @@ const DEFAULT_PERMISSIONS_BY_ROLE = {
     "projects.initiate",
     "estimation.lead.list",
     "estimation.lead.read",
+    "estimation.lead_floor_plan.read",
+    "estimation.lead_floor_plan.manage",
     "estimation.estimate.read"
   ],
   designer: [

@@ -9,6 +9,8 @@ import { systemClock, type Clock } from "./workflow.js";
 import type { AuditService, AuditWrite } from "./audit.service.js";
 import type { UserRecord } from "../repositories/types.js";
 import { projectDesignRequirements } from "../domain/design-requirements.js";
+import { isLeadNextActionEscalated, leadNextActionCountsAsCritical } from "../domain/lead-follow-up.js";
+import { isLeadRedDecisionDue, isScoredLeadStage } from "../domain/lead-health.js";
 
 const nextDate = (date: string) => new Date(Date.parse(`${date}T00:00:00.000Z`) + 86_400_000).toISOString().slice(0, 10);
 const previousDate = (date: string) => new Date(Date.parse(`${date}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10);
@@ -115,7 +117,40 @@ export function createDailyCriticalTasksService(options: {
         if (offset + projects.items.length >= projects.total || projects.items.length === 0) break;
       }
     }
-    return result.sort((a, b) => (a.kind === "chat_action" ? a.dueDate : a.dueAt ?? "9999").localeCompare(b.kind === "chat_action" ? b.dueDate : b.dueAt ?? "9999") || a.projectId.localeCompare(b.projectId) || a.id.localeCompare(b.id));
+    // Sales-chosen lead next actions: the owner sees them once overdue, a Super Admin
+    // sees every owner's once the escalation window has also passed. Leads are not
+    // project-chat scoped, so they are read directly and never depend on chat membership.
+    if (actor.role === "estimator_sales" || actor.role === "super_admin") {
+      const escalatedOnly = actor.role === "super_admin";
+      for (const lead of await tx.app.listOpenLeadsWithSalesNextAction(escalatedOnly ? {} : { ownerId: actor.id })) {
+        if (!escalatedOnly && lead.ownerId !== actor.id) continue;
+        if (!leadNextActionCountsAsCritical(lead, at)) continue;
+        if (escalatedOnly && !isLeadNextActionEscalated(lead.nextActionAt, at)) continue;
+        result.push({ kind: "lead_next_action", id: lead.id, leadId: lead.id, projectId: lead.projectId, projectName: lead.projectName,
+          title: lead.nextAction, dueAt: lead.nextActionAt });
+      }
+    }
+    // Lead health: a Super Admin sees every Red lead; the owning Sales user sees a lead only
+    // once it has been Red long enough to need a Nurture-or-Lost decision. Stages that carry
+    // no score (Won, Lost, Nurture) raise nothing even if an old health value is still stored.
+    if (actor.role === "super_admin") {
+      for (const lead of await tx.app.listRedHealthLeads({})) {
+        if (!isScoredLeadStage(lead.stage) || lead.health?.band !== "red") continue;
+        result.push({ kind: "lead_health_red", id: lead.id, leadId: lead.id, projectId: lead.projectId, projectName: lead.projectName,
+          title: "Lead health is Red", score: lead.health.score, redSince: lead.health.bandSince });
+      }
+    } else if (actor.role === "estimator_sales") {
+      for (const lead of await tx.app.listRedHealthLeads({ ownerId: actor.id })) {
+        if (lead.ownerId !== actor.id || !isScoredLeadStage(lead.stage) || !lead.health || !isLeadRedDecisionDue(lead.health, at)) continue;
+        result.push({ kind: "lead_health_red_14d", id: lead.id, leadId: lead.id, projectId: lead.projectId, projectName: lead.projectName,
+          title: "Move to Nurture or Lost", score: lead.health.score, redSince: lead.health.bandSince });
+      }
+    }
+    // Health items have no due date; they take their place by when the lead turned Red.
+    const due = (item: DailyCriticalTaskItem) => item.kind === "chat_action" ? item.dueDate
+      : item.kind === "lead_health_red" || item.kind === "lead_health_red_14d" ? item.redSince : item.dueAt ?? "9999";
+    return result.sort((a, b) => due(a).localeCompare(due(b)) || (a.projectId ?? "").localeCompare(b.projectId ?? "")
+      || a.id.localeCompare(b.id) || a.kind.localeCompare(b.kind));
   }
 
   const pickReceipt = (receipts: DailyCriticalTaskReceipt[]) => receipts.find(row => !row.acknowledgedAt) ?? receipts.at(-1) ?? null;

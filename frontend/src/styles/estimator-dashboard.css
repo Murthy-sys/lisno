@@ -941,6 +941,7 @@
 .ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--estimate_in_progress { background: #FAEEDA; color: #854F0B; border-color: #FAEEDA; }
 .ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--estimate_sent { background: #E6F1FB; color: #0C447C; border-color: #E6F1FB; }
 .ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--negotiation { background: #FDEBDD; color: #8A3B12; border-color: #FDEBDD; }
+.ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--nurture { background: #ECEFF2; color: #3F4A56; border-color: #ECEFF2; }
 .ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--won { background: #EAF3DE; color: #27500A; border-color: #EAF3DE; }
 .ui-app-shell[data-role] .estimator-dashboard .lead-stage-badge--lost { background: #FCEBEB; color: #791F1F; border-color: #FCEBEB; }
 .ui-app-shell[data-role] .estimator-dashboard .lead-row__open { border-width: 1px; border-radius: var(--radius-card); border-color: var(--button-secondary-border); background: var(--button-secondary-bg); }
@@ -2872,3 +2873,86 @@
     grid-template-columns: 130px 120px minmax(128px, max-content) 44px;
   }
 }
+
+/* Lead follow-up log: form, timeline and time in stage. */
+.lead-follow-ups { display: grid; gap: var(--space-3); min-inline-size: 0; padding: var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-field); }
+.lead-follow-ups p { margin: 0; }
+.lead-follow-ups__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.lead-follow-ups__header :is(h2, h3) { margin: 0; }
+.lead-follow-ups__more { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-follow-ups .lead-timeline { margin: 0; }
+.lead-timeline__entry { min-inline-size: 0; overflow-wrap: anywhere; }
+.lead-timeline__title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.lead-timeline__outcome { padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); font: var(--type-metadata); }
+.lead-timeline__meta { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--color-text-muted); }
+.lead-timeline__meta > * + *::before { content: "· "; }
+.lead-timeline__label { color: var(--color-text-muted); }
+.lead-timeline__entry--stage { padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--color-border); }
+.estimation-progress__stage-age, .lead-quick-review__stage-age { margin: 0; color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-row__stage-value { display: grid; justify-items: start; gap: var(--space-1); min-inline-size: 0; }
+.lead-row__stage-age { display: block; color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-lost-summary { display: grid; gap: var(--space-1); margin: 0; min-inline-size: 0; }
+.lead-lost-summary > div { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.lead-lost-summary dt { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-lost-summary dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.lead-follow-up-form { display: grid; gap: var(--space-4); min-inline-size: 0; }
+.lead-follow-up-form__stage { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-field); color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-follow-up-form__stage[data-changes] { color: var(--color-text-strong); font-weight: 600; }
+
+/* Lead "Site and scope": captured values, edit form and floor plan */
+.lead-site-scope { display: grid; gap: var(--space-3); min-inline-size: 0; padding: var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-field); }
+.lead-site-scope__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.lead-site-scope__header h2 { margin: 0; }
+.lead-site-scope__values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 var(--space-6); margin: 0; }
+.lead-site-scope__values > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-2); border-block-end: 1px solid var(--color-border); min-inline-size: 0; }
+.lead-site-scope__values dt { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-site-scope__values dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.lead-floor-plan { display: grid; gap: var(--space-2); min-inline-size: 0; white-space: normal; }
+.lead-floor-plan p { margin: 0; }
+.lead-floor-plan__file small, .lead-floor-plan__hint { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-floor-plan__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
+.lead-floor-plan__error { display: grid; justify-items: start; gap: var(--space-2); color: var(--color-danger, #b3261e); }
+.lead-site-scope-form { display: grid; gap: var(--space-4); min-inline-size: 0; }
+.lead-site-scope-form__rooms { display: grid; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.lead-site-scope-form__rooms legend { padding: 0; }
+.lead-site-scope-form__room-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--space-2) var(--space-3); }
+.lead-site-scope-form__room { display: flex; align-items: center; gap: var(--space-2); min-block-size: 2.75rem; }
+.lead-row__stage-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.lead-temperature { padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-field); color: var(--color-text-strong); font: var(--type-metadata); white-space: nowrap; }
+@media (max-width: 520px) {
+  .lead-site-scope__values > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}
+
+/* Lead health: band and score, factor panel, comparison card and the Red decision prompt.
+   The band is always written out; color only reinforces it. */
+.lead-health { display: inline-flex; align-items: center; gap: var(--space-1); inline-size: max-content; max-inline-size: 100%; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-field); color: var(--color-text-strong); font: var(--type-metadata); font-weight: 600; white-space: nowrap; }
+.lead-health::before { content: ""; flex: none; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: currentColor; }
+.lead-health--green { border-color: color-mix(in srgb, var(--color-success) 40%, transparent); background: color-mix(in srgb, var(--color-success) 10%, var(--color-surface)); color: var(--color-success-strong); }
+.lead-health--amber { border-color: color-mix(in srgb, var(--color-warning) 40%, transparent); background: color-mix(in srgb, var(--color-warning) 10%, var(--color-surface)); color: var(--color-warning); }
+.lead-health--red { border-color: color-mix(in srgb, var(--color-danger) 40%, transparent); background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface)); color: var(--color-danger-strong); }
+.lead-health--none { color: var(--color-text-muted); font-weight: 400; }
+.lead-health--none::before { content: none; }
+.lead-health-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--space-4); min-inline-size: 0; }
+.lead-health-panel, .lead-benchmark { display: grid; align-content: start; gap: var(--space-3); min-inline-size: 0; padding: var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-field); }
+.lead-health-panel :is(h2, h3), .lead-benchmark :is(h2, h3), .lead-health-panel p, .lead-benchmark p { margin: 0; }
+.lead-health-panel__score { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.lead-health-panel__score .lead-health { font-size: 1rem; padding: var(--space-1) var(--space-3); }
+.lead-health-panel__scale, .lead-health-panel__note, .lead-health-panel__calculated, .lead-benchmark__stage, .lead-benchmark__missing { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-health-panel__factors, .lead-benchmark__rows { display: grid; margin: 0; }
+.lead-health-panel__factors > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); padding-block: var(--space-2); border-block-end: 1px solid var(--color-border); }
+.lead-health-panel__factors dt { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-health-panel__factors dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lead-benchmark__rows { gap: var(--space-3); }
+.lead-benchmark__row { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.lead-benchmark__row dt { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-benchmark__row dd { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: var(--space-3); margin: 0; }
+.lead-benchmark__row dd > .lead-benchmark__missing { grid-column: 1 / -1; }
+.lead-benchmark__track { display: block; block-size: .5rem; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-border) 60%, transparent); overflow: hidden; }
+.lead-benchmark__bar { display: block; block-size: 100%; min-inline-size: 2px; border-radius: inherit; background: var(--color-info); }
+.lead-benchmark__row--won .lead-benchmark__bar { background: var(--color-success); }
+.lead-benchmark__row--lost .lead-benchmark__bar { background: var(--color-danger); }
+.lead-benchmark__value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lead-benchmark__suggestion { display: grid; gap: var(--space-1); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
+.lead-benchmark__suggestion h3 { color: var(--color-text-muted); font: var(--type-metadata); }
+.lead-red-prompt { margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid color-mix(in srgb, var(--color-danger) 40%, transparent); border-radius: var(--radius-field); background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface)); color: var(--color-danger-strong); font: var(--type-metadata); font-weight: 600; }
+.lead-quick-review .lead-health-panel { padding: var(--space-3); }

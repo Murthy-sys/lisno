@@ -808,7 +808,7 @@ describe("accessibility smoke coverage", () => {
       projectName: "Accessible Courtyard", propertyType: "3BHK", location: "Bengaluru", stage,
       budgetMin: 1000000, budgetMax: 1500000, source: "Referral", nextAction: "Review room dimensions",
       nextActionAt: "2026-10-14T10:00:00.000Z", createdAt: "2026-10-13T10:00:00.000Z", updatedAt: "2026-10-13T10:00:00.000Z",
-      builder: null, areaSqft: null, targetHandoverAt: null, notes: null, latestActivityAt: null
+      builder: null, areaSqft: null, targetHandoverAt: null, notes: null, latestActivityAt: null, stageEnteredAt: null, lostReason: null, competitorName: null, nextActionSource: null
     };
     const writes: string[] = [];
     tokenStorage.set("sales-token");
@@ -816,8 +816,11 @@ describe("accessibility smoke coverage", () => {
       const url = String(input);
       if (init?.method && init.method !== "GET") writes.push(url);
       if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
-      if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role) });
+      if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role, [
+        ...authorizationFor(salesUser.role).permissions, "estimation.lead_activity.read", "estimation.lead_activity.create"
+      ]) });
       if (url === `/api/v1/leads/${lead.id}`) return Response.json({ data: lead });
+      if (url === `/api/v1/leads/${lead.id}/activities?limit=50&offset=0`) return Response.json({ data: { items: [], pagination: { limit: 50, offset: 0, total: 0, hasMore: false } } });
       if (url === `/api/v1/projects/${lead.projectId}/design-workflow`) return Response.json({ data: {
         projectId: lead.projectId, projectName: lead.projectName, serverNow: "2026-10-13T10:00:00.000Z",
         floors: [], estimateApprovalStatus: "awaiting_approval",
@@ -858,7 +861,9 @@ describe("accessibility smoke coverage", () => {
     const action = within(estimate).getByRole("button", { name: actionLabel });
     expect(action).toBeEnabled();
     expect(within(estimate).getAllByRole("button")).toHaveLength(1);
-    expect(screen.queryByRole("heading", { name: "Follow-ups" })).not.toBeInTheDocument();
+    const followUps = screen.getByRole("region", { name: "Follow-ups" });
+    const logFollowUp = within(followUps).getByRole("button", { name: "Log follow-up" });
+    expect(screen.getByText("Stage date not recorded")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Initial payment status" })).not.toBeInTheDocument();
 
     screen.getByRole("link", { name: "All leads" }).focus();
@@ -866,12 +871,24 @@ describe("accessibility smoke coverage", () => {
     expect(phone).toHaveFocus();
     await user.tab();
     expect(email).toHaveFocus();
+    // The status chip precedes the stage control in the header once it has loaded.
+    const status = await screen.findByRole("button", { name: "Project status" });
+    await user.tab();
+    expect(status).toHaveFocus();
     await user.tab();
     expect(stageControl).toHaveFocus();
     await user.tab();
-    expect(await screen.findByRole("button", { name: "Project status" })).toHaveFocus();
-    await user.tab();
     expect(action).toHaveFocus();
+    await user.tab();
+    expect(logFollowUp).toHaveFocus();
+    expect(await within(followUps).findByText("No follow-ups recorded.")).toBeVisible();
+    await user.keyboard("{Enter}");
+    const followUpForm = await screen.findByRole("dialog", { name: "Log follow-up" });
+    expectEveryControlHasAnAccessibleName(followUpForm);
+    await expectNoAxeViolations();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Log follow-up" })).not.toBeInTheDocument());
+    expect(logFollowUp).toHaveFocus();
     expectEveryControlHasAnAccessibleName(screen.getByRole("main"));
     await expectNoAxeViolations();
     expect(writes).toEqual([]);
@@ -1025,8 +1042,8 @@ describe("accessibility smoke coverage", () => {
     fireEvent.change(within(dialog).getByLabelText(/^Project city/), { target: { value: values.cityName } });
     fireEvent.change(within(dialog).getByLabelText(/^Property type/), { target: { value: values.propertyType } });
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Source" }), { target: { value: values.source } });
-    expect(within(dialog).getByRole("textbox", { name: "Next action" })).toHaveValue("Estimation");
-    expect(within(dialog).getByRole("textbox", { name: "Next action" })).toBeDisabled();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Lead temperature" }), "warm");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Next action" }), "site_visit");
     await user.click(within(dialog).getByRole("button", { name: "Next action date" }));
     await user.click(within(dialog).getByRole("button", { name: "Today" }));
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Initiate project" })).toBeEnabled());

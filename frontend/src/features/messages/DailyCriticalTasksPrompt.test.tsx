@@ -60,6 +60,95 @@ beforeEach(() => {
 });
 
 describe("critical task review once per login", () => {
+  it.each([
+    ["estimator_sales", "project-a", "Open lead", "/estimator-sales/leads/lead%2Fa"],
+    ["estimator_sales", null, "Open lead", "/estimator-sales/leads/lead%2Fa"],
+    ["super_admin", "project-a", "Open project", "/admin/projects/project-a"]
+  ] as const)("links a %s to an overdue lead next action (project %s)", async (role, projectId, name, href) => {
+    auth.user.role = role;
+    vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [
+      list.items[1]!,
+      { kind: "lead_next_action", id: "lead-next-action:lead/a", leadId: "lead/a", projectId, projectName: "Project A", title: "Site visit", dueAt: "2026-10-05T18:30:00.000Z" }
+    ] });
+    renderPrompt();
+    const link = await screen.findByRole("link", { name });
+    expect(link).toHaveAttribute("href", href);
+    const item = link.closest("li")!;
+    expect(item).toHaveTextContent("Overdue lead next action");
+    expect(item).toHaveTextContent("Site visit");
+    expect(item).toHaveTextContent("Project A");
+    // A next action is due on a calendar day in India, not at a time.
+    expect(item).toHaveTextContent("Due 06 Oct 2026");
+    expect(item).not.toHaveTextContent("Overdue workflow task");
+    expect(screen.getAllByText("Overdue workflow task")).toHaveLength(1);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it.each([["super_admin", null], ["design_manager", "project-a"]] as const)("shows a %s the overdue lead next action without a link when there is nowhere to open (project %s)", async (role, projectId) => {
+    auth.user.role = role;
+    vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [
+      { kind: "lead_next_action", id: "lead-next-action:lead-a", leadId: "lead-a", projectId, projectName: "Project A", title: "Call", dueAt: "2026-10-05T18:30:00.000Z" }
+    ] });
+    renderPrompt();
+    expect(await screen.findByText("Overdue lead next action")).toBeVisible();
+    expect(screen.getByText("Call")).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["lead_health_red", "super_admin", "project/a", "Lead health is Red", "Open project", "/admin/projects/project%2Fa"],
+    ["lead_health_red_14d", "estimator_sales", "project-a", "Move to Nurture or Lost", "Open lead", "/estimator-sales/leads/lead%2Fa"],
+    ["lead_health_red_14d", "estimator_sales", null, "Move to Nurture or Lost", "Open lead", "/estimator-sales/leads/lead%2Fa"]
+  ] as const)("shows %s to a %s with its score, Red date and link (project %s)", async (kind, role, projectId, label, name, href) => {
+    auth.user.role = role;
+    vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [
+      list.items[1]!,
+      // 2 Dec 18:30 UTC is already 3 Dec in India.
+      { kind, id: "lead/a", leadId: "lead/a", projectId, projectName: "Project A", title: "Asha Rao", score: 31, redSince: "2026-12-02T18:30:00.000Z" }
+    ] });
+    renderPrompt();
+    const link = await screen.findByRole("link", { name });
+    expect(link).toHaveAttribute("href", href);
+    const item = link.closest("li")!;
+    expect(item).toHaveTextContent(label);
+    expect(item).toHaveTextContent("Asha Rao");
+    expect(item).toHaveTextContent("Project A");
+    expect(item).toHaveTextContent("Score 31 · Red since 3 Dec 2026");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    // Keyboard: the link is reachable and named.
+    link.focus();
+    expect(link).toHaveFocus();
+  });
+
+  it.each([
+    ["lead_health_red", "super_admin", null],
+    ["lead_health_red", "estimator_sales", "project-a"],
+    ["lead_health_red_14d", "super_admin", "project-a"]
+  ] as const)("shows %s to a %s without a link when there is nowhere to open (project %s)", async (kind, role, projectId) => {
+    auth.user.role = role;
+    vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [
+      { kind, id: "lead-a", leadId: "lead-a", projectId, projectName: "Project A", title: "Asha Rao", score: 12, redSince: "2026-12-03T04:00:00.000Z" }
+    ] });
+    renderPrompt();
+    const item = (await screen.findByText(kind === "lead_health_red" ? "Lead health is Red" : "Move to Nurture or Lost")).closest("li")!;
+    expect(item).toHaveTextContent("Score 12 · Red since 3 Dec 2026");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("keeps a Red alert and a 14-day prompt for the same lead as separate rows", async () => {
+    auth.user.role = "super_admin";
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [
+      { kind: "lead_health_red", id: "lead-a", leadId: "lead-a", projectId: "project-a", projectName: "Project A", title: "Asha Rao", score: 12, redSince: "2026-12-03T04:00:00.000Z" },
+      { kind: "lead_health_red_14d", id: "lead-a", leadId: "lead-a", projectId: "project-a", projectName: "Project A", title: "Asha Rao", score: 12, redSince: "2026-12-03T04:00:00.000Z" }
+    ] });
+    renderPrompt();
+    expect(await screen.findByText("Lead health is Red")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(spy.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    spy.mockRestore();
+  });
+
   it.each(["designer", "procurement"])("links a %s to source-linked Design requirements without inventing a due date", async role => {
     auth.user.role = role;
     vi.mocked(projectChatApi.currentCriticalTaskReview).mockResolvedValue({ ...list, items: [{ kind: "design_requirement", id: "design-one", projectId: "project-a", projectName: "Project A", title: "Check finish stock", dueAt: null, status: "pending", category: "stock" }] });

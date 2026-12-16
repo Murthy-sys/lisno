@@ -156,7 +156,7 @@ describe("Admin-initiated projects", () => {
     const app = createApp({ repository, auth, clock });
     const created = await request(app).post("/api/v1/admin/projects")
       .set("Authorization", bearer("user-admin", "admin"))
-      .send({ clientName: clients[1]!.name, clientEmail: " FIRST@CLIENT-LINK.TEST ", clientMobile: "9000000000", projectName: "Existing client project", propertyType: "3BHK", nextActionAt: "2026-11-05T00:00:00.000Z", estimatorId: "user-estimator-sales" })
+      .send({ clientName: clients[1]!.name, clientEmail: " FIRST@CLIENT-LINK.TEST ", clientMobile: "9000000000", projectName: "Existing client project", propertyType: "3BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T00:00:00.000Z", estimatorId: "user-estimator-sales" })
       .expect(201);
     expect(created.body.data.clientInvitation).toMatchObject({ status: "linked", availableActions: [] });
     const projectId = created.body.data.id;
@@ -631,7 +631,7 @@ describe("Admin-initiated projects", () => {
         propertyType: "3BHK",
         budgetMin: 800000,
         budgetMax: 1200000,
-        nextAction: "Schedule site visit",
+        leadTemperature: "warm", nextActionType: "site_visit",
         nextActionAt: "2026-08-25T10:30:00+05:30",
         estimatorId: "user-estimator-sales"
       })
@@ -690,7 +690,7 @@ describe("Admin-initiated projects", () => {
         }}),
         expect.objectContaining({ action: "lead_created", newValues: {
           stage: "new_lead", projectId: projects[0]!.id,
-          ownerId: "user-estimator-sales"
+          ownerId: "user-estimator-sales", capturedFields: ["leadTemperature"]
         }})
       ]));
     expect(JSON.stringify(initiationAudits)).not.toMatch(
@@ -710,7 +710,7 @@ describe("Admin-initiated projects", () => {
       .send({
         clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
         projectName: "Asha home", cityName: "Pune", propertyType: "Apartment",
-        nextAction: "Visit", nextActionAt: "2026-08-25T10:30:00+05:30",
+        leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T10:30:00+05:30",
         estimatorId: "user-estimator-sales", ...budgets
       }).expect(201);
     await expect(repository.findProjectById(response.body.data.id)).resolves.toMatchObject({
@@ -731,7 +731,7 @@ describe("Admin-initiated projects", () => {
         .send({
           clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
           projectName: "Asha home", propertyType: "Apartment", source,
-          nextAction: "Visit", nextActionAt: "2026-08-25T10:30:00+05:30",
+          leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T10:30:00+05:30",
           estimatorId: "user-estimator-sales"
         }).expect(201);
       const { id: projectId, lead } = response.body.data;
@@ -746,7 +746,7 @@ describe("Admin-initiated projects", () => {
       const audits = await repository.pageAuditEvents({ entityId: lead.id }, { limit: 20, offset: 0 });
       expect(audits.items).toHaveLength(1);
       expect(audits.items[0]!.newValues).toEqual({
-        stage: "new_lead", projectId, ownerId: "user-estimator-sales"
+        stage: "new_lead", projectId, ownerId: "user-estimator-sales", capturedFields: ["leadTemperature"]
       });
     }
   );
@@ -765,7 +765,7 @@ describe("Admin-initiated projects", () => {
         .send({
           clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
           projectName: "Asha home", propertyType: "Apartment", source,
-          nextAction: "Visit", nextActionAt: "2026-08-25T10:30:00+05:30",
+          leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T10:30:00+05:30",
           estimatorId: "user-estimator-sales"
         }).expect(400);
       expect(response.body.error).toMatchObject({
@@ -784,7 +784,7 @@ describe("Admin-initiated projects", () => {
     const lead = {
       clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
       projectName: "Asha home", propertyType: "Apartment", source: "Referral",
-      nextAction: "Visit", nextActionAt: "2026-08-25T10:30:00+05:30"
+      leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T10:30:00+05:30"
     };
     for (const location of [undefined, ""]) {
       const response = await request(app).post("/api/v1/leads")
@@ -816,7 +816,7 @@ describe("Admin-initiated projects", () => {
     const base = {
       clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
       projectName: "Asha home", location: "Pune", propertyType: "3BHK",
-      budgetMin: 1200000, budgetMax: 800000, nextAction: "Visit",
+      budgetMin: 1200000, budgetMax: 800000, leadTemperature: "warm", nextActionType: "site_visit",
       nextActionAt: "2026-08-25T10:30:00", estimatorId: "user-estimator-sales",
       source: " "
     };
@@ -846,7 +846,7 @@ describe("Admin-initiated projects", () => {
       .send({
         clientName: "Asha", clientEmail: "asha@example.com", clientMobile: "1",
         projectName: "Home", location: "Pune", propertyType: "3BHK",
-        budgetMin: 1, budgetMax: 2, nextAction: "Visit",
+        budgetMin: 1, budgetMax: 2, leadTemperature: "warm", nextActionType: "site_visit",
         nextActionAt: "2026-08-25T10:30:00+05:30",
         estimatorId: "user-estimator-sales"
       }).expect(201);
@@ -871,7 +871,7 @@ describe("Admin-initiated projects", () => {
       const response = await request(app).post("/api/v1/admin/projects")
         .set("Authorization", bearer("user-estimator-sales", "estimator_sales"))
         .send({ clientName: "New client", clientEmail: "new@example.test", clientMobile: "9000000000",
-          projectName: "Unassigned project", propertyType: "Apartment", nextActionAt: "2026-08-25T10:30:00+05:30",
+          projectName: "Unassigned project", propertyType: "Apartment", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T10:30:00+05:30",
           [field]: "user-site-manager" }).expect(400);
       expect(response.body.error.fields).toHaveProperty(field);
     }
@@ -889,7 +889,7 @@ describe("Admin-initiated projects", () => {
     const valid = {
       clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
       projectName: "Asha home", location: "Pune", propertyType: "3BHK",
-      budgetMin: 800000, budgetMax: 1200000, nextAction: "Visit",
+      budgetMin: 800000, budgetMax: 1200000, leadTemperature: "warm", nextActionType: "site_visit",
       nextActionAt: "2026-08-25T10:30:00+05:30", estimatorId: estimator.id
     };
     const invalidCases: Array<[Record<string, unknown>, string]> = [
@@ -962,7 +962,7 @@ describe("Admin-initiated projects", () => {
     }, {
       clientName: "Asha Shah", clientEmail: "asha@example.com", clientMobile: "9000000000",
       projectName: "Asha home", location: "Pune", propertyType: "3BHK",
-      budgetMin: 800000, budgetMax: 1200000, nextAction: "Visit",
+      budgetMin: 800000, budgetMax: 1200000, leadTemperature: "warm", nextActionType: "site_visit",
       nextActionAt: "2026-08-25T10:30:00+05:30", estimatorId: "user-estimator-sales",
       source: "Existing customer"
     })).rejects.toThrow(/injected/);
@@ -980,7 +980,7 @@ describe("Admin-initiated projects", () => {
 describe("project initiation intake metadata", () => {
   const intakeInput = {
     clientName: "Synthetic Intake", clientEmail: "intake@projects.test", clientMobile: "9000000000",
-    projectName: "Intake project", propertyType: "Apartment", nextActionAt: "2026-11-05T00:00:00+05:30",
+    projectName: "Intake project", propertyType: "Apartment", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-08-25T00:00:00+05:30",
     estimatorId: "user-estimator-sales"
   };
   const emptyMetadata = { nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null };
@@ -995,7 +995,7 @@ describe("project initiation intake metadata", () => {
         .set("Authorization", bearer("user-admin", "admin"))
         .send({ ...intakeInput, ...values, nativePlace: `  ${values.nativePlace}  `, tentativeBudget: ` ${values.tentativeBudget} `, projectName: `Intake ${index}`, budgetMin: 100, budgetMax: 400 })
         .expect(201);
-      expect(created.body.data).toMatchObject({ ...values, budgetMin: 100, budgetMax: 400, lead: { nextAction: "Estimation" } });
+      expect(created.body.data).toMatchObject({ ...values, budgetMin: 100, budgetMax: 400, lead: { nextAction: "Site visit" } });
       const id = created.body.data.id;
       const leadId = created.body.data.lead.id;
       for (const [url, actorId, role] of [
@@ -1018,13 +1018,13 @@ describe("project initiation intake metadata", () => {
     for (const values of inputs) expect(leads.items).toEqual(expect.arrayContaining([expect.objectContaining(values)]));
   });
 
-  it("normalizes omitted and empty metadata, preserves explicit legacy actions and reads historical records", async () => {
+  it("normalizes omitted and empty metadata, stores the chosen next action and reads historical records", async () => {
     const seed = withProjectInitiationDefault(demoSeedData);
     const repository = createMemoryRepository(seed);
     const app = createApp({ repository, auth, clock });
     const created = await request(app).post("/api/v1/admin/projects")
       .set("Authorization", bearer("user-admin", "admin"))
-      .send({ ...intakeInput, nativePlace: "  ", tentativeBudget: "", nextAction: "Site visit" }).expect(201);
+      .send({ ...intakeInput, nativePlace: "  ", tentativeBudget: "" }).expect(201);
     expect(created.body.data).toMatchObject({ ...emptyMetadata, lead: { nextAction: "Site visit" } });
     const legacy = (await repository.findLeadById(created.body.data.lead.id))!;
     for (const key of Object.keys(emptyMetadata)) delete (legacy as unknown as Record<string, unknown>)[key];
@@ -1064,6 +1064,6 @@ describe("project initiation intake metadata", () => {
     await expect(service.initiate(admin, { ...intakeInput, closureTentativeDate: "2100-02-29" }))
       .rejects.toMatchObject({ code: "VALIDATION_ERROR", fields: { closureTentativeDate: expect.any(String) } });
     const created = await service.initiate(admin, { ...intakeInput, nativePlace: "a".repeat(120), tentativeBudget: "b".repeat(200), closureTentativeDate: "2000-02-29" });
-    expect(created).toMatchObject({ nativePlace: "a".repeat(120), tentativeBudget: "b".repeat(200), closureTentativeDate: "2000-02-29", lead: { nextAction: "Estimation" } });
+    expect(created).toMatchObject({ nativePlace: "a".repeat(120), tentativeBudget: "b".repeat(200), closureTentativeDate: "2000-02-29", lead: { nextAction: "Site visit" } });
   });
 });

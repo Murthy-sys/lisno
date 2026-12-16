@@ -10,6 +10,7 @@ import {
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { createEstimateClientReviewStorage } from "../src/services/estimate-client-review-storage.js";
 import { presentClientEstimate } from "../src/services/estimate-client-presentation.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
@@ -311,6 +312,9 @@ function setupHarness(options: HarnessOptions = {}) {
   const updateLead = vi
     .spyOn(LeadModel, "updateOne")
     .mockResolvedValue({ acknowledged: true, matchedCount: 1, modifiedCount: 1 } as never);
+  const createLeadStageTransition = vi
+    .spyOn(LeadStageTransitionModel, "create")
+    .mockImplementation(async (input) => input as never);
   let createdRoundInput: Record<string, unknown> | null = null;
   const findRound = vi
     .spyOn(EstimateClientReviewRoundModel, "findOne")
@@ -361,6 +365,7 @@ function setupHarness(options: HarnessOptions = {}) {
     transitionEstimate,
     findLead,
     updateLead,
+    createLeadStageTransition,
     findRound,
     createRound,
     fileStorage,
@@ -564,10 +569,17 @@ describe("ordinary transactional Estimate publication", () => {
       { $set: {
         stage: "estimate_sent",
         nextAction: "client estimate decision",
-        nextActionAt: NOW
+        nextActionAt: NOW,
+        nextActionSource: "workflow",
+        stageEnteredAt: NOW
       } },
       { session: harness.session }
     );
+    expect(harness.createLeadStageTransition).toHaveBeenCalledOnce();
+    expect(harness.createLeadStageTransition).toHaveBeenCalledWith([{
+      _id: expect.stringMatching(/^lead-stage-/), leadId: LEAD_ID, fromStage: null, toStage: "estimate_sent",
+      occurredAt: NOW, actorId: ACTOR_ID, source: "estimate_published", activityId: null
+    }], { session: harness.session });
     expect(harness.reviews.resolveReviewAssignee).toHaveBeenCalledOnce();
     expect(harness.reviews.resolveReviewAssignee).toHaveBeenCalledWith(
       PROJECT_ID,

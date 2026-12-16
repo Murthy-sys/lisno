@@ -1507,8 +1507,11 @@ const TASK_NINE_BODIES: Partial<Record<ExpectedHumanJwtOperation["key"], unknown
   "PATCH /leads/:leadId": { stage: "negotiation" },
   "POST /leads/:leadId/activities": {
     type: "call",
+    outcome: "reached",
     note: "Confirmed site visit",
-    occurredAt: "2026-07-29T10:00:00.000Z"
+    nextActionType: "site_visit",
+    nextActionDate: "2026-07-30",
+    expectedStage: "new_lead"
   },
   "PUT /leads/:leadId/estimate": CHARACTERIZATION_ESTIMATE_BODY,
   "POST /estimates/:estimateId/assign": {

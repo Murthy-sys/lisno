@@ -1,4 +1,5 @@
-import { projectInitiationMetadataShape, projectInitiationNextActionSchema } from "../domain/project-initiation-metadata.js";
+import { INITIATION_NEXT_ACTION_TYPES, LEAD_TEMPERATURES } from "../contracts/project-initiation.js";
+import { leadSiteColumnsShape, projectInitiationMetadataShape } from "../domain/project-initiation-metadata.js";
 import { Router } from "express";
 import { z } from "zod";
 import { cityNameSchema } from "../domain/procurement-city.js";
@@ -12,6 +13,12 @@ import type { AuthService } from "../services/auth.service.js";
 
 const initiationSchema = z.object({
   ...projectInitiationMetadataShape,
+  ...leadSiteColumnsShape,
+  // The panel sends every optional value, using null or [] for "not captured".
+  roomsInScope: projectInitiationMetadataShape.roomsInScope.nullable().transform(value => value ?? []),
+  // Required at creation; every failure reads as the same field message.
+  leadTemperature: z.enum(LEAD_TEMPERATURES, { errorMap: () => ({ message: "Choose the lead temperature." }) }),
+  nextActionType: z.enum(INITIATION_NEXT_ACTION_TYPES, { errorMap: () => ({ message: "Choose the next action." }) }),
   initiationKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/).optional(),
   clientName: z.string().trim().min(1),
   clientEmail: z.string().trim().email(),
@@ -23,7 +30,6 @@ const initiationSchema = z.object({
   source: z.string().trim().min(1).max(200).optional(),
   budgetMin: z.number().nonnegative().optional(),
   budgetMax: z.number().nonnegative().optional(),
-  nextAction: projectInitiationNextActionSchema,
   nextActionAt: z.string().datetime({ offset: true }),
   estimatorId: z.string().trim().min(1).optional(),
   salesManagerId: z.string().trim().min(1).optional(),

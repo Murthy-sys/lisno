@@ -1,15 +1,20 @@
+import type { ReactNode } from "react";
+
 import { Button } from "../../components/ui/Button";
 
 export function ContactAndEstimateCard({
   nextAction,
   buttonLabel,
   onContinue,
-  buttonDisabled
+  buttonDisabled,
+  closedSummary
 }: {
   nextAction: string;
   buttonLabel: string;
   onContinue: () => void;
   buttonDisabled?: boolean;
+  /** Shown in place of the estimate button, for a lead that is closed as Lost. */
+  closedSummary?: ReactNode;
 }) {
   return (
     <section className="estimation-progress__estimate" aria-labelledby="estimate-entry-title">
@@ -47,13 +52,13 @@ export function ContactAndEstimateCard({
       </ol>
       <div className="estimation-progress__estimate-actions">
         {nextAction ? <p className="estimation-progress__next-action">Next action: <span>{nextAction}</span></p> : null}
-        <Button type="button" onClick={onContinue} disabled={buttonDisabled} trailingIcon={
+        {closedSummary ?? <Button type="button" onClick={onContinue} disabled={buttonDisabled} trailingIcon={
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 12h16m-6-6 6 6-6 6" />
           </svg>
         }>
           {buttonLabel}
-        </Button>
+        </Button>}
       </div>
     </section>
   );

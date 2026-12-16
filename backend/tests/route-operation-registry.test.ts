@@ -42,6 +42,8 @@ import { EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS } from "./fixtures/ai-estima
 import { EXPECTED_SUPER_ADMIN_DASHBOARD_OPERATIONS } from "./fixtures/super-admin-dashboard-route-operations.js";
 import { EXPECTED_PROJECT_CHAT_OPERATIONS } from "./fixtures/project-chat-route-operations.js";
 import { EXPECTED_PROFILE_PHOTO_OPERATIONS } from "./fixtures/profile-photo-route-operations.js";
+import { EXPECTED_LEAD_FLOOR_PLAN_OPERATIONS } from "./fixtures/lead-floor-plan-route-operations.js";
+import { EXPECTED_SALES_BENCHMARK_OPERATIONS } from "./fixtures/sales-benchmarks-route-operations.js";
 
 const ORIGINAL_RENDER_OPERATIONS = [
   { key: "POST /estimates/:estimateId/design-renders/send", permission: "estimation.drawing.submit", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
@@ -177,6 +179,8 @@ const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
   ...EXPECTED_AI_ESTIMATOR_KNOWLEDGE_OPERATIONS,
   ...EXPECTED_SUPER_ADMIN_DASHBOARD_OPERATIONS,
   ...EXPECTED_PROFILE_PHOTO_OPERATIONS,
+  ...EXPECTED_LEAD_FLOOR_PLAN_OPERATIONS,
+  ...EXPECTED_SALES_BENCHMARK_OPERATIONS,
   ...EXPECTED_PROCUREMENT_BASKET_OPERATIONS,
   { key: "DELETE /estimate-design-uploads/:uploadId", permission: "estimation.design_upload.delete", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "POST /estimate-plan-change-requests/:requestId/replacement-upload", permission: "estimation.drawing.replace", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },

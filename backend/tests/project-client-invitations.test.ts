@@ -162,7 +162,7 @@ describe("project-bound client invitations", () => {
   it.each([{ disabled: true }, { failed: true }, {}])("links an existing client once without delivery or invitation writes (%j)", async options => {
     const f = setup({ ...options, existing: true });
     const service = createAdminProjectService(f.repository, f.audit, () => new Date("2026-10-13T10:00:00.000Z"), f.service);
-    const input = { initiationKey: "initiate-repeat-1", clientName: "Synthetic Client", clientEmail: f.seed.projects[0]!.clientEmail, clientMobile: "9000000000", projectName: "New project", propertyType: "2BHK", nextAction: "Estimate", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: f.seed.users.find(user => user.role === "estimator_sales")!.id };
+    const input = { initiationKey: "initiate-repeat-1", clientName: "Synthetic Client", clientEmail: f.seed.projects[0]!.clientEmail, clientMobile: "9000000000", projectName: "New project", propertyType: "2BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: f.seed.users.find(user => user.role === "estimator_sales")!.id };
     const first = await service.initiate(f.actor, input);
     const second = await service.initiate(f.actor, input);
     expect(second.id).toBe(first.id);
@@ -190,7 +190,7 @@ describe("project-bound client invitations", () => {
     const f = setup({ existing: true, clientOverrides });
     const service = createAdminProjectService(f.repository, f.audit, () => new Date("2026-10-13T10:00:00.000Z"), f.service);
     const before = { leads: await f.repository.pageAllLeads({}, { limit: 100, offset: 0 }), audits: await f.repository.listAuditEvents({}), projects: await f.repository.listProjectsForUserInModule((await f.repository.findUserById(f.actor.id))!, "projects") };
-    await expect(service.initiate(f.actor, { initiationKey: "ineligible-client-project", clientName: "Synthetic Client", clientEmail: "existing@project.test", clientMobile: "9000000000", projectName: "Invalid client project", propertyType: "2BHK", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: "user-estimator-sales" })).rejects.toMatchObject({ code: "VALIDATION_ERROR", fields: { clientEmail: expect.any(String) } });
+    await expect(service.initiate(f.actor, { initiationKey: "ineligible-client-project", clientName: "Synthetic Client", clientEmail: "existing@project.test", clientMobile: "9000000000", projectName: "Invalid client project", propertyType: "2BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-10-15T10:00:00.000Z", estimatorId: "user-estimator-sales" })).rejects.toMatchObject({ code: "VALIDATION_ERROR", fields: { clientEmail: expect.any(String) } });
     expect(await f.repository.pageAllLeads({}, { limit: 100, offset: 0 })).toEqual(before.leads);
     expect(await f.repository.listAuditEvents({})).toEqual(before.audits);
     expect(await f.repository.listProjectsForUserInModule((await f.repository.findUserById(f.actor.id))!, "projects")).toEqual(before.projects);
@@ -274,7 +274,7 @@ describe("project-bound client invitations", () => {
 
 
 describe("initiation intake retry compatibility", () => {
-  const input = { clientName: "Synthetic Intake", clientEmail: "intake@project.test", clientMobile: "9000000000", projectName: "Intake project", propertyType: "2BHK", nextActionAt: "2026-11-05T00:00:00.000Z", estimatorId: "user-estimator-sales" };
+  const input = { clientName: "Synthetic Intake", clientEmail: "intake@project.test", clientMobile: "9000000000", projectName: "Intake project", propertyType: "2BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: "2026-11-05T00:00:00.000Z", estimatorId: "user-estimator-sales" };
   const emptyMetadata = { nativePlace: null, tentativeBudget: null, closureTentativeDate: null, category: null, languagesKnown: [], preferredLanguage: null };
 
   it("deduplicates normalized defaults and known-language sets but rejects changed metadata", async () => {
@@ -282,7 +282,7 @@ describe("initiation intake retry compatibility", () => {
     const service = createAdminProjectService(f.repository, f.audit, () => new Date("2026-11-02T00:00:00Z"), f.service);
     const command = { ...input, initiationKey: "intake-default-retry" };
     const first = await service.initiate(f.actor, command);
-    const repeated = await service.initiate(f.actor, { ...command, ...emptyMetadata, nativePlace: "  ", tentativeBudget: "", nextAction: "Estimation" });
+    const repeated = await service.initiate(f.actor, { ...command, ...emptyMetadata, nativePlace: "  ", tentativeBudget: "", roomsInScope: [], siteAddress: " ", builder: "", areaSqft: null });
     expect(repeated.id).toBe(first.id);
     const secondCommand = { ...input, initiationKey: "intake-known-languages", languagesKnown: ["english", "hindi"] as const };
     const second = await service.initiate(f.actor, { ...secondCommand, languagesKnown: [...secondCommand.languagesKnown] });
@@ -297,8 +297,10 @@ describe("initiation intake retry compatibility", () => {
   it("replays a historical receipt only for the same legacy payload with empty new metadata", async () => {
     const f = setup({ disabled: true });
     const service = createAdminProjectService(f.repository, f.audit, () => new Date("2026-11-02T00:00:00Z"));
-    const legacy = { ...input, nextAction: "Estimation" };
-    const created = await service.initiate(f.actor, legacy);
+    // A receipt saved before intake metadata hashed the request as sent, with its free-text next action.
+    const { leadTemperature: _temperature, nextActionType: _type, ...identity } = input;
+    const legacy = { ...identity, nextAction: "Site visit" };
+    const created = await service.initiate(f.actor, input);
     const initiationKey = "historical-intake-retry";
     const receipt = {
       id: createHash("sha256").update(`${f.actor.id}:${initiationKey}`).digest("hex"),
@@ -309,13 +311,14 @@ describe("initiation intake retry compatibility", () => {
     await f.repository.runInTransaction(tx => tx.createProjectInitiationReceipt(receipt));
     const before = await f.repository.pageAllLeads({}, { limit: 100, offset: 0 });
     const auditsBefore = await f.repository.listAuditEvents({});
-    expect((await service.initiate(f.actor, { ...legacy, initiationKey })).id).toBe(created.id);
+    expect((await service.initiate(f.actor, { ...input, initiationKey })).id).toBe(created.id);
     expect((await service.initiate(f.actor, { ...input, ...emptyMetadata, nativePlace: " ", initiationKey })).id).toBe(created.id);
     for (const changed of [
       { nativePlace: "Kochi" }, { tentativeBudget: "₹20 lakh" }, { closureTentativeDate: "2026-12-01" },
       { category: "rental" as const }, { languagesKnown: ["english" as const] }, { preferredLanguage: "tamil" as const },
-      { projectName: "Changed project" }, { estimatorId: "different-estimator" }, { nextAction: "Visit" }
-    ]) await expect(service.initiate(f.actor, { ...legacy, initiationKey, ...changed })).rejects.toMatchObject({ code: "INITIATION_KEY_REUSED" });
+      { projectName: "Changed project" }, { estimatorId: "different-estimator" }, { nextActionType: "call" as const },
+      { siteAddress: "A new address" }, { areaSqft: 1200 }, { budgetBand: "20_30l" as const }
+    ]) await expect(service.initiate(f.actor, { ...input, initiationKey, ...changed })).rejects.toMatchObject({ code: "INITIATION_KEY_REUSED" });
     expect(await f.repository.findProjectInitiationReceipt(receipt.id)).toEqual(receipt);
     expect(await f.repository.pageAllLeads({}, { limit: 100, offset: 0 })).toEqual(before);
     expect(await f.repository.listAuditEvents({})).toEqual(auditsBefore);

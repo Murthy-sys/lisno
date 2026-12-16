@@ -344,7 +344,7 @@ describe("AppShell", () => {
     });
     expect(
       within(desktopNavigation).getAllByRole("link").map((link) => link.textContent)
-    ).toEqual(["My Projects", "Procurement", "Access requests"]);
+    ).toEqual(["My Projects", "Procurement", "Sales benchmarks", "Access requests"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Open navigation" }));
     const mobileNavigation = within(
@@ -352,7 +352,7 @@ describe("AppShell", () => {
     ).getByRole("navigation", { name: "Mobile navigation" });
     expect(
       within(mobileNavigation).getAllByRole("link").map((link) => link.textContent)
-    ).toEqual(["My Projects", "Procurement", "Access requests"]);
+    ).toEqual(["My Projects", "Procurement", "Sales benchmarks", "Access requests"]);
   });
 });
 

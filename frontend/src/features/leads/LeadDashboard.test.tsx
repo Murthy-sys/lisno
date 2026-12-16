@@ -40,7 +40,11 @@ const leads: Lead[] = [
     notes: "Prefers natural materials.",
     latestActivityAt: "2026-08-01T10:00:00.000Z",
     createdAt: "2026-07-01T10:00:00.000Z",
-    updatedAt: "2026-08-01T10:00:00.000Z"
+    updatedAt: "2026-08-01T10:00:00.000Z",
+    stageEnteredAt: "2026-08-01T10:00:00.000Z",
+    lostReason: null,
+    competitorName: null,
+    nextActionSource: "follow_up"
   },
   {
     id: "lead-sent",
@@ -64,7 +68,11 @@ const leads: Lead[] = [
     notes: null,
     latestActivityAt: null,
     createdAt: "2026-07-02T10:00:00.000Z",
-    updatedAt: "2026-08-02T10:00:00.000Z"
+    updatedAt: "2026-08-02T10:00:00.000Z",
+    stageEnteredAt: null,
+    lostReason: null,
+    competitorName: null,
+    nextActionSource: null
   }
 ];
 
@@ -129,6 +137,7 @@ const stageFilters = [
   ["estimate_in_progress", "Estimate in progress"],
   ["estimate_sent", "Estimate sent"],
   ["negotiation", "Negotiation"],
+  ["nurture", "Nurture"],
   ["won", "Won"],
   ["lost", "Lost"]
 ] as const;
@@ -143,8 +152,8 @@ async function fillSalesInitiation(dialog: HTMLElement, user: ReturnType<typeof 
   }
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Property type" }), "3BHK");
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Source" }), "Customer referral");
-  expect(within(dialog).getByRole("textbox", { name: "Next action" })).toHaveValue("Estimation");
-  expect(within(dialog).getByRole("textbox", { name: "Next action" })).toBeDisabled();
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Lead temperature" }), "warm");
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Next action" }), "site_visit");
   await user.click(within(dialog).getByRole("button", { name: "Next action date" }));
   await user.click(within(dialog).getByRole("button", { name: "Today" }));
   expect(within(dialog).queryByRole("textbox", { name: "Project Manager" })).not.toBeInTheDocument();
@@ -260,6 +269,8 @@ describe("LeadDashboard", () => {
     const filters = screen.getByRole("group", { name: "Lead stage" });
     expect(within(filters).getByRole("button", { name: "All stages" })).toHaveAttribute("aria-pressed", "true");
     expect(requests[0]?.searchParams.get("stage")).toBeNull();
+    // Nurture is offered after Negotiation and before the closed stages.
+    expect(within(filters).getAllByRole("button").map((button) => button.textContent)).toEqual(["All stages", ...stageFilters.map(([, label]) => label)]);
 
     for (const [value, label] of stageFilters) {
       const button = within(filters).getByRole("button", { name: label });
@@ -268,7 +279,7 @@ describe("LeadDashboard", () => {
       expect(button).toHaveAttribute("aria-pressed", "true");
       expect(requests.at(-1)?.searchParams.get("limit")).toBe("20");
       expect(requests.at(-1)?.searchParams.get("offset")).toBe("0");
-      expect([...requests.at(-1)!.searchParams.keys()].sort()).toEqual(["limit", "offset", "stage"]);
+      expect([...requests.at(-1)!.searchParams.keys()].sort()).toEqual(["limit", "offset", "sort", "stage"]);
     }
 
     await user.click(within(filters).getByRole("button", { name: "All stages" }));
@@ -348,6 +359,37 @@ describe("LeadDashboard", () => {
     const missing = screen.getByRole("article", { name: "Cedar Loft" });
     expect(within(missing).getByText("No next action set")).toBeVisible();
     expect(within(missing).getByText("Date not set")).toBeVisible();
+  });
+
+  it("labels the temperature in words beside the stage and shows nothing when it was not captured", async () => {
+    tokenStorage.set("sales-token");
+    mockDashboardReads(() => [{ ...leads[0]!, leadTemperature: "hot" }, { ...leads[1]!, leadTemperature: null }]);
+    renderApp(["/estimator-sales"]);
+    const hot = await screen.findByRole("article", { name: "Aurora Villa" });
+    const badge = within(hot).getByText("Contacted", { selector: ".lead-stage-badge" });
+    const temperature = within(hot).getByText("Hot");
+    expect(temperature.parentElement).toBe(badge.parentElement);
+    expect(temperature).toHaveTextContent("Temperature: Hot");
+    const unknown = screen.getByRole("article", { name: "Cedar Loft" });
+    expect(within(unknown).queryByText(/Hot|Warm|Cold|Temperature|Not captured/)).not.toBeInTheDocument();
+    expect(within(unknown).getByText("Estimate sent", { selector: ".lead-stage-badge" })).toBeVisible();
+  });
+
+  it("shows no next action or timing on a Lost lead's row, and leaves a Won lead's as it is", async () => {
+    tokenStorage.set("sales-token");
+    mockDashboardReads(() => [
+      { ...leads[0]!, stage: "lost", lostReason: "price_too_high", nextAction: "Contact architect", nextActionAt: "2020-01-05T10:00:00.000Z" },
+      { ...leads[1]!, stage: "won", nextAction: "Schedule review", nextActionAt: "2020-01-06T10:00:00.000Z" }
+    ]);
+    renderApp(["/estimator-sales"]);
+    const lost = await screen.findByRole("article", { name: "Aurora Villa" });
+    const cell = within(lost).getAllByText("Next action").at(-1)!.parentElement!;
+    expect(cell).toHaveTextContent(/^Next action—$/);
+    expect(within(lost).queryByText(/Contact architect|05 Jan 2020|Overdue|Due today|Upcoming|No next action set|Date not set/)).not.toBeInTheDocument();
+    const won = screen.getByRole("article", { name: "Cedar Loft" });
+    expect(within(won).getByText("Schedule review")).toBeVisible();
+    expect(within(won).getByText("06 Jan 2020")).toBeVisible();
+    expect(within(won).getByText("Overdue")).toBeVisible();
   });
 
   it("keeps the lead list loading and retry states usable", async () => {
@@ -655,6 +697,29 @@ describe("LeadDashboard", () => {
     expect(router.state.location.pathname).toBe("/estimator-sales");
   });
 
+  it("shows time in the current stage under each stage badge, and says when no stage date was recorded", async () => {
+    tokenStorage.set("sales-token");
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 60_000).toISOString();
+    const rows = [{ ...leads[0]!, stageEnteredAt: threeDaysAgo }, { ...leads[1]!, stageEnteredAt: null }];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
+      if (url === "/api/v1/auth/me") return Response.json({ data: salesUser });
+      if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(salesUser.role) });
+      if (url.startsWith("/api/v1/leads?")) return Response.json({ data: { items: rows, pagination: { limit: 20, offset: 0, total: 2, hasMore: false } } });
+      if (url === "/api/v1/estimates") return Response.json({ data: [] });
+      throw new Error(`Unhandled request: ${url}`);
+    });
+    renderApp(["/estimator-sales"]);
+    const recorded = (await screen.findByRole("heading", { name: "Aurora Villa" })).closest("article")!;
+    const legacy = screen.getByRole("heading", { name: "Cedar Loft" }).closest("article")!;
+    const badge = within(recorded).getByText("Contacted");
+    const age = within(recorded).getByText("3 days in stage");
+    expect(badge.compareDocumentPosition(age) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(legacy).getByText("Stage date not recorded")).toBeVisible();
+    expect(within(legacy).queryByText(/days? in stage/)).not.toBeInTheDocument();
+  });
+
   it("does not expose quick review or fetch detail without the read grant", async () => {
     tokenStorage.set("sales-token");
     const requests: string[] = [];
@@ -678,4 +743,91 @@ describe("LeadDashboard", () => {
     expect(requests.some((url) => url.startsWith("/api/v1/leads/"))).toBe(false);
   });
 
+  const health = (band: "green" | "amber" | "red", score: number): NonNullable<Lead["health"]> => ({
+    score, band, factors: { sla: 20, frequency: 10, interactionType: 8, progress: 8 },
+    bandSince: "2026-12-10T03:30:00.000Z", progressBasis: "default", calculatedAt: "2026-12-17T03:30:00.000Z"
+  });
+
+  it("shows the band in words with the score, “No score yet” for an unscored active lead, and nothing for Nurture and closed leads", async () => {
+    tokenStorage.set("sales-token");
+    mockDashboardReads(() => [
+      { ...leads[0]!, id: "lead-red", projectName: "Red Row", health: health("red", 22) },
+      { ...leads[0]!, id: "lead-amber", projectName: "Amber Row", health: health("amber", 46) },
+      { ...leads[0]!, id: "lead-green", projectName: "Green Row", health: health("green", 88) },
+      { ...leads[1]!, id: "lead-unscored", projectName: "Unscored Row", health: null },
+      { ...leads[1]!, id: "lead-legacy", projectName: "Legacy Row" },
+      { ...leads[1]!, id: "lead-nurture", projectName: "Nurture Row", stage: "nurture", health: null },
+      { ...leads[1]!, id: "lead-won", projectName: "Won Row", stage: "won", health: null },
+      { ...leads[1]!, id: "lead-lost", projectName: "Lost Row", stage: "lost", lostReason: "price_too_high", health: null }
+    ]);
+    renderApp(["/estimator-sales"]);
+    const row = (name: string) => screen.getByRole("article", { name });
+    await screen.findByRole("article", { name: "Red Row" });
+    for (const [name, label, band] of [["Red Row", "Red 22", "red"], ["Amber Row", "Amber 46", "amber"], ["Green Row", "Green 88", "green"]] as const) {
+      const badge = within(row(name)).getByText(label);
+      // The band is readable without color: the word is in the text, and announced as the lead's health.
+      expect(badge).toBeVisible();
+      expect(badge).toHaveTextContent(`Health: ${label}`);
+      expect(badge).toHaveClass(`lead-health--${band}`);
+    }
+    for (const name of ["Unscored Row", "Legacy Row"]) {
+      expect(within(row(name)).getByText("No score yet")).toBeVisible();
+      expect(within(row(name)).queryByText(/^(Green|Amber|Red) \d+$/)).not.toBeInTheDocument();
+    }
+    for (const name of ["Nurture Row", "Won Row", "Lost Row"]) {
+      expect(within(row(name)).queryByText(/No score yet|Health:|^(Green|Amber|Red) \d+$/)).not.toBeInTheDocument();
+    }
+    const nurtureBadge = within(row("Nurture Row")).getByText("Nurture", { selector: ".lead-stage-badge" });
+    expect(nurtureBadge).toHaveClass("lead-stage-badge--nurture");
+    // A Nurture lead still carries its next action.
+    expect(within(row("Nurture Row")).getByText("Schedule review")).toBeVisible();
+  });
+
+  it("asks for the needs-attention order by default and for recent updates when the user switches", async () => {
+    tokenStorage.set("sales-token");
+    const requests: URL[] = [];
+    mockDashboardReads((url) => {
+      requests.push(url);
+      return leads;
+    });
+    const user = userEvent.setup();
+    renderApp(["/estimator-sales"]);
+    await screen.findByRole("article", { name: "Aurora Villa" });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.searchParams.get("sort")).toBe("health");
+
+    const sort = screen.getByRole("combobox", { name: "Sort leads" });
+    expect(sort).toHaveValue("health");
+    expect(within(sort).getAllByRole("option").map((option) => option.textContent)).toEqual(["Needs attention first", "Recently updated"]);
+    // A native select: reachable and operable from the keyboard.
+    expect(sort.tagName).toBe("SELECT");
+    sort.focus();
+    expect(sort).toHaveFocus();
+
+    await user.selectOptions(sort, "Recently updated");
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("sort")).toBe("updated"));
+    expect(sort).toHaveValue("updated");
+    expect(await screen.findByRole("article", { name: "Aurora Villa" })).toBeVisible();
+
+    // The order is kept when the stage filter and the search change.
+    await user.click(within(screen.getByRole("group", { name: "Lead stage" })).getByRole("button", { name: "Nurture" }));
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("stage")).toBe("nurture"));
+    expect(requests.at(-1)?.searchParams.get("sort")).toBe("updated");
+    await user.type(screen.getByRole("searchbox", { name: "Search leads" }), "Cedar");
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("search")).toBe("Cedar"));
+    expect(requests.at(-1)?.searchParams.get("sort")).toBe("updated");
+
+    await user.selectOptions(sort, "health");
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("sort")).toBe("health"));
+  });
+
+  it("shows the property type alone when the lead has no location, with no dangling separator", async () => {
+    tokenStorage.set("sales-token");
+    mockDashboardReads(() => [{ ...leads[0]!, propertyType: "1BHK", location: "" }, leads[1]!]);
+    renderApp(["/estimator-sales"]);
+    const bare = await screen.findByRole("article", { name: "Aurora Villa" });
+    expect(within(bare).getByText("1BHK")).toBeVisible();
+    expect(bare).not.toHaveTextContent("·");
+    expect(within(screen.getByRole("article", { name: "Cedar Loft" })).getByText("2BHK · Mysuru")).toBeVisible();
+  });
 });

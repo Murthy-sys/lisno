@@ -15,6 +15,7 @@
 .next-action-date-time__grid td { padding: 2px; text-align: center; }
 .next-action-date-time__grid button { width: 100%; min-height: 36px; padding: 4px 0; font-size: 0.85rem; }
 .next-action-date-time__grid button[data-outside] { color: var(--color-text-muted); }
+.next-action-date-time__grid button[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; text-decoration: line-through; }
 .next-action-date-time__grid button[aria-current="date"] { border-color: var(--color-primary); }
 .next-action-date-time__grid button[data-selected] { background: var(--color-primary); color: var(--color-bg); }
 .next-action-date-time__footer { display: flex; justify-content: space-between; padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--color-border); }

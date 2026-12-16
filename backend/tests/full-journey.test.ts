@@ -18,6 +18,7 @@ import { EstimateDesignUploadModel } from "../src/models/EstimateDesignUpload.js
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import { createMemoryRepository } from "../src/repositories/memory.js";
@@ -278,6 +279,7 @@ function setupEstimateDrawingJourneyModels() {
     if (record) applyModelUpdate(record, update as never);
     return { matchedCount: record ? 1 : 0, modifiedCount: record ? 1 : 0 } as never;
   });
+  vi.spyOn(LeadStageTransitionModel, "create").mockImplementation(async (input) => input as never);
 
   vi.spyOn(EstimateDesignUploadModel, "create").mockImplementation(async (input) => {
     uploads.push(...(input as Array<Record<string, any>>));
@@ -868,15 +870,24 @@ describe("complete cross-role journey", () => {
       { $set: {
         stage: "estimate_sent",
         nextAction: "client estimate decision",
-        nextActionAt: expect.any(Date)
+        nextActionAt: expect.any(Date),
+        nextActionSource: "workflow",
+        stageEnteredAt: expect.any(Date)
       } },
       { session: expect.anything() }
     );
+    expect(LeadStageTransitionModel.create).toHaveBeenCalledOnce();
+    expect(LeadStageTransitionModel.create).toHaveBeenCalledWith([expect.objectContaining({
+      leadId: "lead-aurora", fromStage: leadBefore.stage, toStage: "estimate_sent",
+      actorId: "user-estimator-sales", source: "estimate_published", activityId: null
+    })], { session: expect.anything() });
     expect(fixture.lead).toEqual({
       ...leadBefore,
       stage: "estimate_sent",
       nextAction: "client estimate decision",
-      nextActionAt: expect.any(Date)
+      nextActionAt: expect.any(Date),
+      nextActionSource: "workflow",
+      stageEnteredAt: expect.any(Date)
     });
     expect(EstimateModel.updateOne).toHaveBeenCalledOnce();
     expect(fixture.state.clientReviewRounds).toEqual([
@@ -1004,10 +1015,18 @@ describe("complete cross-role journey", () => {
         projectId,
         stage: "won",
           nextAction: "Assign Designer for design plan",
-        nextActionAt: expect.any(Date)
+        nextActionAt: expect.any(Date),
+        nextActionSource: "workflow",
+        stageEnteredAt: expect.any(Date),
+        // A won lead carries no health score.
+        health: null
       } },
       expect.any(Object)
     );
+    expect(LeadStageTransitionModel.create).toHaveBeenCalledOnce();
+    expect(LeadStageTransitionModel.create).toHaveBeenCalledWith([expect.objectContaining({
+      leadId: "lead-aurora", toStage: "won", source: "estimate_decision", activityId: null
+    })], expect.any(Object));
     expect(ProjectModel.create).toHaveBeenCalledOnce();
     expect(fixture.state.projects).toEqual([{
       _id: projectId,

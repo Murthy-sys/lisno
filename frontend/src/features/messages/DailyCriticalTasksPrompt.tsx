@@ -143,7 +143,7 @@ function SessionCriticalTasksPrompt({ sessionId, userId, stillEligible }: { sess
     {review && list ? <Dialog title="Daily critical tasks" eyebrow="Current task review" description={`Your open critical actions and overdue assigned tasks. Checked ${checkedAt}. Reviewing this list does not complete these tasks.`} role={review.automatic || requiresAcknowledgment ? "alertdialog" : "dialog"} showCloseButton={!requiresAcknowledgment} busy={acknowledging} onClose={close} returnFocusRef={triggerRef}>
       <div className="daily-critical-tasks ui-dialog__form">
         <div className="ui-dialog__body">
-          {list.items.length ? <ol className="daily-critical-tasks__list">{list.items.map(item => <li key={`${item.kind}:${item.id}`}><span className="daily-critical-tasks__kind">{item.kind === "chat_action" ? "Critical chat action" : item.kind === "design_requirement" ? item.category === "stock" ? "Critical supply check" : "Design requirement" : "Overdue workflow task"}</span><strong>{item.title}</strong><span>{item.projectName}</span><TaskDue item={item} />{item.kind === "chat_action" ? <Link to={`/projects/${encodeURIComponent(item.projectId)}/messages?message=${encodeURIComponent(item.messageId)}`}>Open conversation</Link> : item.kind === "design_requirement" && (role === "designer" || role === "procurement") ? <Link to={`/${role}/projects/${encodeURIComponent(item.projectId)}#design-requirements`}>Open design checklist</Link> : null}</li>)}</ol>
+          {list.items.length ? <ol className="daily-critical-tasks__list">{list.items.map(item => <li key={`${item.kind}:${item.id}`}><span className="daily-critical-tasks__kind">{taskKindLabel(item)}</span><strong>{item.title}</strong><span>{item.projectName}</span><TaskDue item={item} />{item.kind === "chat_action" ? <Link to={`/projects/${encodeURIComponent(item.projectId)}/messages?message=${encodeURIComponent(item.messageId)}`}>Open conversation</Link> : item.kind === "design_requirement" && (role === "designer" || role === "procurement") ? <Link to={`/${role}/projects/${encodeURIComponent(item.projectId)}#design-requirements`}>Open design checklist</Link> : item.kind === "lead_next_action" ? <LeadNextActionLink item={item} role={role} /> : item.kind === "lead_health_red" || item.kind === "lead_health_red_14d" ? <LeadHealthLink item={item} role={role} /> : null}</li>)}</ol>
             : <p role="status">No open critical chat actions or overdue assigned workflow tasks right now.</p>}
           {ackError ? <p role="alert">{chatErrorMessage(ackError)} Please try again.</p> : null}
         </div>
@@ -153,7 +153,39 @@ function SessionCriticalTasksPrompt({ sessionId, userId, stillEligible }: { sess
   </>;
 }
 
+function taskKindLabel(item: DailyCriticalTaskItem): string {
+  switch (item.kind) {
+    case "chat_action": return "Critical chat action";
+    case "design_requirement": return item.category === "stock" ? "Critical supply check" : "Design requirement";
+    case "workflow_task": return "Overdue workflow task";
+    case "lead_next_action": return "Overdue lead next action";
+    case "lead_health_red": return "Lead health is Red";
+    case "lead_health_red_14d": return "Move to Nurture or Lost";
+  }
+}
+
+/** Sales opens the lead; Super Admin opens the project, when the lead has one. */
+function LeadNextActionLink({ item, role }: { item: Extract<DailyCriticalTaskItem, { kind: "lead_next_action" }>; role: string | undefined }) {
+  if (role === "estimator_sales") return <Link to={`/estimator-sales/leads/${encodeURIComponent(item.leadId)}`}>Open lead</Link>;
+  if (role === "super_admin" && item.projectId) return <Link to={`/admin/projects/${encodeURIComponent(item.projectId)}`}>Open project</Link>;
+  return null;
+}
+
+type LeadHealthItem = Extract<DailyCriticalTaskItem, { kind: "lead_health_red" | "lead_health_red_14d" }>;
+
+/** A Red lead goes to the Super Admin's project page; the 14-day prompt goes to the owning Sales user's lead. */
+function LeadHealthLink({ item, role }: { item: LeadHealthItem; role: string | undefined }) {
+  if (item.kind === "lead_health_red") {
+    return role === "super_admin" && item.projectId ? <Link to={`/admin/projects/${encodeURIComponent(item.projectId)}`}>Open project</Link> : null;
+  }
+  return role === "estimator_sales" ? <Link to={`/estimator-sales/leads/${encodeURIComponent(item.leadId)}`}>Open lead</Link> : null;
+}
+
 function TaskDue({ item }: { item: DailyCriticalTaskItem }) {
+  // Lead health has no due date: it shows the backend's score and the day the lead turned Red.
+  if (item.kind === "lead_health_red" || item.kind === "lead_health_red_14d") return <span>Score {item.score} · Red since <time dateTime={item.redSince}>{new Date(item.redSince).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" })}</time></span>;
+  // A lead next action is a calendar date, not a time of day.
+  if (item.kind === "lead_next_action") return <span>Due <time dateTime={item.dueAt}>{new Date(item.dueAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })}</time></span>;
   const due = item.kind === "chat_action" ? item.dueDate : item.dueAt;
   if (!due) return <span>{item.kind === "design_requirement" && item.category === "stock" ? "Deadline starts after initial payment confirmation" : item.kind === "design_requirement" && item.category === "po_approval" ? "Required before raising a purchase order" : "Required before design submission"}</span>;
   return <span>Due <time dateTime={due}>{item.kind === "chat_action" ? due : new Date(due).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}</time></span>;

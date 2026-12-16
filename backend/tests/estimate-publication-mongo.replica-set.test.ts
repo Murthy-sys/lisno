@@ -21,6 +21,7 @@ import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../src/models/EstimateClientResponseProof.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { ProjectAccessGrantModel } from "../src/models/ProjectAccessGrant.js";
 import { UserModel } from "../src/models/User.js";
@@ -69,6 +70,7 @@ beforeAll(async () => {
     ProjectModel.syncIndexes(),
     ProjectAccessGrantModel.syncIndexes(),
     LeadModel.syncIndexes(),
+    LeadStageTransitionModel.syncIndexes(),
     EstimateModel.syncIndexes(),
     EstimateClientReviewRoundModel.syncIndexes(),
     EstimateClientResponseProofModel.syncIndexes(),
@@ -620,7 +622,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     const audit = createAuditService(repository);
     const initiated = await createAdminProjectService(repository, audit, () => new Date(BASE_TIME)).initiate(ESTIMATOR, {
       clientName: CLIENT.name, clientEmail: CLIENT.email, clientMobile: "9000000000",
-      projectName: "Project without location", propertyType: "villa", nextAction: "Prepare estimate",
+      projectName: "Project without location", propertyType: "villa", leadTemperature: "warm", nextActionType: "site_visit",
       nextActionAt: BASE_TIME.toISOString(), salesManagerId: ADMIN.id
     });
     const leadId = initiated.lead!.id;
@@ -865,8 +867,16 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     const lead = await LeadModel.findById(fixture.leadId).lean();
     expect(lead).toMatchObject({
       stage: "estimate_sent",
-      nextAction: "client estimate decision"
+      nextAction: "client estimate decision",
+      nextActionSource: "workflow",
+      stageEnteredAt: BASE_TIME
     });
+    // One stage change, one row; the fixture's unlisted legacy stage is recorded as no previous stage.
+    expect(await LeadStageTransitionModel.find().lean()).toMatchObject([{
+      _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: null, toStage: "estimate_sent",
+      occurredAt: BASE_TIME, actorId: ESTIMATOR.id, source: "estimate_published", activityId: null
+    }]);
+    expect(await LeadStageTransitionModel.countDocuments()).toBe(1);
     const auditActions = (await AuditEventModel.find().lean())
       .map(({ action }) => action)
       .sort();
@@ -1073,17 +1083,31 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
 
   it("preserves generation one bytes and metadata when an edited Estimate publishes generation two", async () => {
     const fixture = await seedPublication();
+    await LeadModel.collection.updateOne({ _id: fixture.leadId }, { $set: { stage: "estimate_in_progress" } });
     const storage = createReviewStorage();
     const mail = createSequencedMailer();
+    let clock = new Date(BASE_TIME);
     const harness = createHarness({
       storage: storage.storage,
       mailer: mail.mailer,
-      now: () => new Date(BASE_TIME)
+      now: () => new Date(clock)
     });
+    const stageHistory = () => LeadStageTransitionModel.find({ leadId: fixture.leadId }).sort({ occurredAt: 1, _id: 1 }).lean();
+    const firstTransition = {
+      _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: "estimate_in_progress",
+      toStage: "estimate_sent", occurredAt: BASE_TIME, actorId: ESTIMATOR.id, source: "estimate_published", activityId: null
+    };
 
     const first = await harness.publication.publishEstimateToClient(
       publicationInput(fixture)
     );
+    expect(await stageHistory()).toMatchObject([firstTransition]);
+    expect(await stageHistory()).toHaveLength(1);
+    expect(await LeadModel.findById(fixture.leadId).lean()).toMatchObject({
+      stage: "estimate_sent", stageEnteredAt: BASE_TIME, nextActionSource: "workflow"
+    });
+    const republishedAt = new Date("2026-08-26T10:00:00.000Z");
+    const decidedAt = new Date("2026-08-27T10:00:00.000Z");
     const firstRound = await selectedRound(first.clientReview.id);
     const firstReference = String(firstRound!.pdfStorageReference);
     const firstBytes = Buffer.from(storage.objects.get(firstReference)!);
@@ -1143,9 +1167,16 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     await expect(harness.reviews.currentClientFeedbackForEstimate(ESTIMATOR, fixture.estimateId))
       .resolves.toMatchObject({ note: "Please revise.", reviewRoundId: first.clientReview.id });
 
+    clock = republishedAt;
     const second = await harness.publication.publishEstimateToClient({
       ...publicationInput(fixture),
       expectedEstimateVersion: 5
+    });
+    clock = new Date(BASE_TIME);
+    // Republishing at the same stage refreshes the next action but adds no history and keeps the stage date.
+    expect(await stageHistory()).toHaveLength(1);
+    expect(await LeadModel.findById(fixture.leadId).lean()).toMatchObject({
+      stage: "estimate_sent", stageEnteredAt: BASE_TIME, nextActionAt: republishedAt, nextActionSource: "workflow"
     });
     const secondRound = await selectedRound(second.clientReview.id);
     const reloadedFirst = await selectedRound(first.clientReview.id);
@@ -1186,10 +1217,25 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
       round: { id: first.clientReview.id, expectedVersion: first.clientReview.version },
       decision: "approve", note: "", context: { source: "client_portal", actor: CLIENT, proof: null }
     })).rejects.toMatchObject({ code: "ESTIMATE_NOT_REVIEWABLE", status: 409 });
-    await decision.decide({
+    expect(await stageHistory()).toHaveLength(1);
+    const approving = createEstimateDecisionService({
+      audit: harness.audit,
+      reviews: harness.reviews,
+      estimateDesigns: { async approvalReadinessForDecision() { throw new Error("Not inspected by this approval."); } },
+      now: () => new Date(decidedAt)
+    });
+    await approving.decide({
       estimateId: fixture.estimateId,
       round: { id: second.clientReview.id, expectedVersion: second.clientReview.version },
       decision: "approve", note: "", context: { source: "client_portal", actor: CLIENT, proof: null }
+    });
+    expect(await stageHistory()).toMatchObject([firstTransition, {
+      _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: "estimate_sent", toStage: "won",
+      occurredAt: decidedAt, actorId: CLIENT.id, source: "estimate_decision", activityId: null
+    }]);
+    expect(await stageHistory()).toHaveLength(2);
+    expect(await LeadModel.findById(fixture.leadId).lean()).toMatchObject({
+      stage: "won", stageEnteredAt: decidedAt, nextActionSource: "workflow"
     });
     expect((await harness.reviews.listClientEstimates(CLIENT, fixture.estimateId))[0])
       .toMatchObject({ status: "client_approved", total: 1_475_000, publishedReview: { id: second.clientReview.id, canDecide: false } });
@@ -1231,8 +1277,11 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     });
     expect(await LeadModel.findById(fixture.leadId).lean()).toMatchObject({
       stage: "qualified",
-      nextAction: "prepare estimate"
+      nextAction: "prepare estimate",
+      stageEnteredAt: null,
+      nextActionSource: null
     });
+    expect(await LeadStageTransitionModel.countDocuments()).toBe(0);
     expect(storage.saved).toHaveLength(1);
     expect(storage.deleted).toEqual(storage.saved);
     expect(storage.objects.size).toBe(0);

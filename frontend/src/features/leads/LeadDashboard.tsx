@@ -10,8 +10,11 @@ import { hasFrontendPermission } from "../../auth/authorization";
 import { AsyncState } from "../../components/ui/AsyncState";
 import { Button } from "../../components/ui/Button";
 import { DownloadButton } from "../../components/ui/DownloadButton";
-import { Field, Input } from "../../components/ui/Field";
+import { Field, Input, Select } from "../../components/ui/Field";
 import { LeadQuickReview } from "./LeadQuickReview";
+import { LeadHealthBadge } from "./LeadHealthPanel";
+import { daysInStageLabel, leadStageLabels, leadStageOrder, propertyAndLocation } from "./leadFollowUpPresentation";
+import { leadTemperatureLabel } from "./leadSiteScopePresentation";
 import { SalesHandoffTasks } from "./SalesHandoffTasks";
 import { EstimateRevisionApprovals } from "./EstimateRevisionApprovals";
 import { AdminProjectInitiationDialog } from "../admin/AdminProjectInitiationDialog";
@@ -22,21 +25,13 @@ import {
   getLeadPage,
   getSavedEstimates,
   leadKeys,
+  type LeadSort,
   type SavedEstimate
 } from "./leadsApi";
 
-const labels: Record<LeadStage, string> = {
-  new_lead: "New lead",
-  contacted: "Contacted",
-  site_visit: "Site visit",
-  design_meeting: "Design meeting",
-  estimate_in_progress: "Estimate in progress",
-  estimate_sent: "Estimate sent",
-  negotiation: "Negotiation",
-  won: "Won",
-  lost: "Lost"
-};
-const stages = Object.keys(labels) as LeadStage[];
+const labels = leadStageLabels;
+const stages = leadStageOrder;
+const sortLabels: Record<LeadSort, string> = { health: "Needs attention first", updated: "Recently updated" };
 const dateFormatter = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 const money = (value: number) => `₹${value.toLocaleString("en-IN")}`;
 
@@ -90,9 +85,11 @@ export function LeadDashboard() {
   const canInitiate = hasFrontendPermission(auth.authorization, "projects.initiate");
   const [search, setSearch] = useState("");
   const [stage, setStage] = useState<LeadStage | "all">("all");
+  // Lowest health score first unless the user asks for the most recently updated.
+  const [sort, setSort] = useState<LeadSort>("health");
   const query = useQuery({
-    queryKey: leadKeys.page(search, stage),
-    queryFn: () => getLeadPage(search, stage),
+    queryKey: leadKeys.page(search, stage, sort),
+    queryFn: () => getLeadPage(search, stage, sort),
     placeholderData: keepPreviousData
   });
   const estimates = useQuery({
@@ -159,6 +156,9 @@ export function LeadDashboard() {
 
     <div className="lead-controls lead-workspace__controls">
       <Field id="lead-search" label="Search leads">{(props) => <Input {...props} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search client name, email, mobile or project" type="search" />}</Field>
+      <Field id="lead-sort" label="Sort leads">{(props) => <Select {...props} value={sort} onChange={(event) => setSort(event.target.value as LeadSort)}>
+        {(Object.keys(sortLabels) as LeadSort[]).map((value) => <option key={value} value={value}>{sortLabels[value]}</option>)}
+      </Select>}</Field>
     </div>
 
     <div className="lead-workspace__stage-bar" role="group" aria-label="Lead stage">
@@ -232,6 +232,10 @@ function LeadRow({
   const createdAt = parseDate(lead.createdAt);
   const nextActionAt = parseDate(lead.nextActionAt);
   const timing = lead.nextAction ? nextActionTiming(nextActionAt) : null;
+  const temperature = leadTemperatureLabel(lead.leadTemperature);
+  // A Lost lead has no next action; the last one stays on its follow-up history only.
+  const lost = lead.stage === "lost";
+  const property = propertyAndLocation(lead.propertyType, lead.location);
 
   return <article className="lead-row" aria-labelledby={projectHeadingId}>
     <div className="lead-row__client" data-label="Client">
@@ -247,9 +251,9 @@ function LeadRow({
       <span className="lead-row__field-label">Project</span>
       <h3 id={projectHeadingId}>{lead.projectName}</h3>
       <ProjectId className="lead-row__project-number" projectNumber={lead.projectNumber} />
-      <small>{lead.propertyType} · {lead.location}</small>
+      {property ? <small>{property}</small> : null}
     </div>
-    <div className="lead-row__stage" data-label="Stage"><span className="lead-row__field-label">Stage</span><span className={`lead-stage-badge lead-stage-badge--${lead.stage}`}>{labels[lead.stage]}</span></div>
+    <div className="lead-row__stage" data-label="Stage"><span className="lead-row__field-label">Stage</span><span className="lead-row__stage-value"><span className="lead-row__stage-labels"><span className={`lead-stage-badge lead-stage-badge--${lead.stage}`}>{labels[lead.stage]}</span>{temperature ? <span className={`lead-temperature lead-temperature--${lead.leadTemperature}`}><span className="sr-only">Temperature: </span>{temperature}</span> : null}</span><LeadHealthBadge lead={lead} /><small className="lead-row__stage-age">{daysInStageLabel(lead.stageEnteredAt)}</small></span></div>
     <div className="lead-row__estimate" data-label="Estimate">
       <span className="lead-row__field-label">Estimate</span>
       {estimate ? <>
@@ -269,8 +273,8 @@ function LeadRow({
     </div>
     <div className="lead-row__next" data-label="Next action">
       <span className="lead-row__field-label">Next action</span>
-      <strong>{lead.nextAction || "No next action set"}</strong>
-      {nextActionAt ? <span><time dateTime={lead.nextActionAt}>{dateFormatter.format(nextActionAt)}</time>{timing ? <span className={`lead-row__timing lead-row__timing--${timing.toLowerCase().replaceAll(" ", "-")}`}>{timing}</span> : null}</span> : <small>Date not set</small>}
+      {lost ? <span>—</span> : <><strong>{lead.nextAction || "No next action set"}</strong>
+      {nextActionAt ? <span><time dateTime={lead.nextActionAt}>{dateFormatter.format(nextActionAt)}</time>{timing ? <span className={`lead-row__timing lead-row__timing--${timing.toLowerCase().replaceAll(" ", "-")}`}>{timing}</span> : null}</span> : <small>Date not set</small>}</>}
     </div>
     <div className="lead-row__actions" data-label="Actions">
       <span className="lead-row__field-label">Actions</span>

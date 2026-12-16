@@ -15,10 +15,19 @@ import { StaffEstimateCollaboration } from "./StaffEstimateCollaboration";
 import { StaffEstimateRequirements } from "./StaffEstimateRequirements";
 import "../../styles/estimator-dashboard.css";
 import "./estimationProgress.css";
+import { LEAD_LOST_REASON_LABELS } from "../../../../shared/leads/leadFollowUp";
+import { useAuth } from "../../auth/AuthProvider";
+import { hasFrontendPermission } from "../../auth/authorization";
+import { LeadFollowUpDialog } from "./LeadFollowUpDialog";
+import { LeadFollowUps } from "./LeadFollowUpTimeline";
+import { LeadSiteScopeSection } from "./LeadSiteScopeSection";
+import { LeadBenchmarkCard } from "./LeadBenchmarkCard";
+import { LeadHealthPanel, LeadRedDecisionPrompt } from "./LeadHealthPanel";
+import { leadStageLabels, leadStageOrder, timeInStageLabel } from "./leadFollowUpPresentation";
 import { getLead, getLeadEstimate, leadKeys, updateLead } from "./leadsApi";
 
-const labels: Record<LeadStage, string> = { new_lead: "New lead", contacted: "Contacted", site_visit: "Site visit", design_meeting: "Design meeting", estimate_in_progress: "Estimate in progress", estimate_sent: "Estimate sent", negotiation: "Negotiation", won: "Won", lost: "Lost" };
-const estimateStartedStages: LeadStage[] = ["estimate_in_progress", "estimate_sent", "negotiation", "won", "lost"];
+const labels = leadStageLabels;
+const estimateStartedStages: LeadStage[] = ["estimate_in_progress", "estimate_sent", "negotiation", "won"];
 export function LeadDetail({ returnTo }: { returnTo?: string } = {}) {
   const { leadId = "" } = useParams();
   return <LeadDetailContent key={leadId} leadId={leadId} returnTo={returnTo} />;
@@ -30,19 +39,35 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
   const [summaryContainer, setSummaryContainer] = useState<HTMLDivElement | null>(null);
   const summaryRef = useCallback((element: HTMLDivElement | null) => setSummaryContainer(element), []);
   const lead = useQuery({ queryKey: leadKeys.detail(leadId), queryFn: () => getLead(leadId) });
-  const estimate = useQuery({ queryKey: leadKeys.estimate(leadId), queryFn: () => getLeadEstimate(leadId), enabled: [2, 3].includes(lead.data?.estimationWorkflowVersion ?? 0) });
+  // A Nurture lead does not say which stage it was parked from, so only a saved estimate tells whether one was started.
+  const parked = lead.data?.stage === "nurture";
+  const estimate = useQuery({ queryKey: leadKeys.estimate(leadId), queryFn: () => getLeadEstimate(leadId), enabled: parked || [2, 3].includes(lead.data?.estimationWorkflowVersion ?? 0) });
+  const { authorization, user } = useAuth();
+  // Designers reach this page read-only; follow-ups belong to the owning Sales user.
+  const canLogFollowUp = !returnTo && hasFrontendPermission(authorization, "estimation.lead_activity.create");
+  const canReadFollowUps = !returnTo && hasFrontendPermission(authorization, "estimation.lead_activity.read");
+  // Site and scope values are edited by the owning Sales user only; a designer's view stays read-only.
+  const canUpdateLead = !returnTo && hasFrontendPermission(authorization, "estimation.lead.update");
+  const canViewFloorPlan = hasFrontendPermission(authorization, "estimation.lead_floor_plan.read");
+  const canManageFloorPlan = !returnTo && hasFrontendPermission(authorization, "estimation.lead_floor_plan.manage");
+  const [followUp, setFollowUp] = useState<{ targetStage?: LeadStage } | null>(null);
+  // Only "Start estimate" changes the stage directly; every other change is saved with a follow-up.
   const stage = useMutation({
-    mutationFn: ({ value }: { value: LeadStage; openEstimate?: boolean }) => updateLead(leadId, { stage: value }),
+    mutationFn: ({ value }: { value: "estimate_in_progress"; openEstimate?: boolean }) => updateLead(leadId, { stage: value }),
     onSuccess: () => client.invalidateQueries({ queryKey: leadKeys.all })
   });
   if (lead.isPending) return <AsyncState state="loading" message="Loading lead details…" />;
   if (lead.isError) return <AsyncState state="error" message="We couldn't load this lead." actionLabel="Try again" onAction={() => void lead.refetch()} />;
   const item = lead.data;
-  const estimateStarted = estimateStartedStages.includes(item.stage);
+  const estimateStarted = parked ? Boolean(estimate.data) : estimateStartedStages.includes(item.stage);
+  const estimateLabel = parked && !estimate.isSuccess ? "Open estimate" : estimateStarted ? "Continue estimate" : "Start estimate";
+  // The server returns a lead only to its owner among Sales users; this guards a mismatched identity.
+  const viewingAsOwner = !user || !item.ownerId || item.ownerId === user.id;
   const openEstimate = () => {
     if (stage.isPending) return;
     const destination = `/estimator-sales/leads/${leadId}/estimate`;
-    if (estimateStarted || returnTo) {
+    // "Start estimate" may change the stage only from a pre-estimate stage; a Nurture lead leaves Nurture through a follow-up.
+    if (estimateStarted || parked || returnTo) {
       navigate(destination);
       return;
     }
@@ -52,8 +77,10 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
   const stageControl = (
     <Field id="lead-detail-stage" label="Lead stage">
       {(props) => (
-        <Select {...props} disabled={stage.isPending} value={item.stage} onChange={(event) => stage.mutate({ value: event.target.value as LeadStage })}>
-          {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        <Select {...props} disabled={stage.isPending || !canLogFollowUp} value={item.stage}
+          // Stays on the saved stage: the picked stage is saved only together with its follow-up.
+          onChange={(event) => { if (event.target.value !== item.stage) setFollowUp({ targetStage: event.target.value as LeadStage }); }}>
+          {leadStageOrder.map((value) => <option key={value} value={value}>{labels[value]}</option>)}
         </Select>
       )}
     </Field>
@@ -64,10 +91,17 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
   const content = (
     <div key="content" className="lead-detail__grid">
       <ContactAndEstimateCard
-        nextAction={item.nextAction}
-        buttonLabel={stage.isPending && stage.variables.openEstimate ? "Opening…" : estimateStarted ? "Continue estimate" : "Start estimate"}
+        // A Lost lead has no next action; the last one stays on its follow-up history only.
+        nextAction={item.stage === "lost" ? "" : item.nextAction}
+        buttonLabel={stage.isPending && stage.variables.openEstimate ? "Opening…" : estimateLabel}
         onContinue={openEstimate}
         buttonDisabled={stage.isPending}
+        closedSummary={item.stage === "lost" ? (
+          <dl className="lead-lost-summary" aria-label="Lost lead">
+            <div><dt>Lost reason</dt><dd>{item.lostReason ? LEAD_LOST_REASON_LABELS[item.lostReason] ?? item.lostReason : "Not recorded"}</dd></div>
+            {item.competitorName ? <div><dt>Competitor</dt><dd>{item.competitorName}</dd></div> : null}
+          </dl>
+        ) : undefined}
       />
     </div>
   );
@@ -81,6 +115,7 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
       <header className="estimation-progress__header">
         <div className="estimation-progress__identity">
           <p className="estimation-progress__eyebrow">{labels[item.stage]}</p>
+          <p className="estimation-progress__stage-age">{timeInStageLabel(item.stageEnteredAt)}</p>
           <div className="estimation-progress__title-row">
             <h1 id="lead-detail-title">{item.projectName}</h1>
             {item.propertyType ? <span className="estimation-progress__property">{item.propertyType}</span> : null}
@@ -104,7 +139,7 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
         </div>
         <div className="estimation-progress__header-controls">
           {item.projectId ? <div className="project-status-header-actions"><KeyCollectionHeader projectId={item.projectId} projectName={item.projectName} /><ProjectStatusButton projectId={item.projectId} presentation="chip" /></div> : null}
-          {returnTo ? <p>{labels[item.stage]}</p> : stageControl}
+          {returnTo ? <p>{labels[item.stage]}</p> : <><LeadRedDecisionPrompt lead={item} />{stageControl}</>}
           {item.projectId ? <div ref={summaryRef} className="estimation-progress__critical" /> : null}
         </div>
       </header>
@@ -119,7 +154,29 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
         />
       ) : null}
       {stage.isError ? <p role="alert">The lead could not be updated. Try again.</p> : null}
+      {/* Health and benchmarks belong to Sales and Super Admin; a designer's read-only view leaves them out. */}
+      {returnTo ? null : <div className="lead-health-layout">
+        <LeadHealthPanel lead={item} />
+        <LeadBenchmarkCard benchmark={item.benchmark} />
+      </div>}
       {content}
+      {canLogFollowUp || canReadFollowUps ? <LeadFollowUps
+        leadId={leadId}
+        stageHistory={item.stageHistory ?? []}
+        canRead={canReadFollowUps}
+        onLog={canLogFollowUp ? () => setFollowUp({}) : undefined}
+      /> : null}
+      <LeadSiteScopeSection
+        lead={item}
+        canEdit={canUpdateLead && viewingAsOwner}
+        canViewFloorPlan={canViewFloorPlan}
+        canManageFloorPlan={canManageFloorPlan && viewingAsOwner}
+      />
+      {followUp && canLogFollowUp ? <LeadFollowUpDialog
+        lead={item}
+        targetStage={followUp.targetStage}
+        onClose={() => setFollowUp(null)}
+      /> : null}
       {[2, 3].includes(item.estimationWorkflowVersion ?? 0) && item.projectId ? <>
         {!returnTo ? <ProjectClientInvitationStatus projectId={item.projectId} /> : null}
         {estimate.isPending ? <p role="status">Loading estimate workflow…</p> : estimate.isError ? <p role="alert">The estimate workflow could not be loaded. Open the estimate to retry.</p> : estimate.data ? <StaffEstimateCollaboration estimate={estimate.data} disabled={estimate.isFetching} /> : <p>{item.estimationWorkflowVersion === 3 ? "Pre-design quotation · Start the estimate and collect the client’s requirements." : "Pre-estimation · Start the estimate and collect the client’s requirements."}</p>}

@@ -87,7 +87,8 @@ const input = {
   propertyType: "3BHK",
   budgetMin: 800000,
   budgetMax: 1200000,
-  nextAction: "Schedule site visit",
+  leadTemperature: "warm",
+  nextActionType: "site_visit",
   nextActionAt: "2026-08-25T10:30:00+05:30",
   estimatorId: "mongo-estimator"
 };
@@ -453,6 +454,43 @@ describe("Admin project Mongo transactions", () => {
     }
   );
 
+  it("persists site and scope values through initiation, lead update and both reads without exposing the floor plan reference", async () => {
+    await Promise.all([insertUser("mongo-admin", "admin"), insertUser("mongo-estimator", "estimator_sales")]);
+    const repository = createMongoRepository();
+    const app = createApp({ repository, auth, clock });
+    const siteScope = { siteAddress: "12 Synthetic Lane", builder: "Synthetic Heights", areaSqft: 1450, possessionDate: "2027-03-31",
+      roomsInScope: ["kitchen", "master_bedroom"], decisionMakers: "Synthetic owner", referredByName: "Synthetic referrer", budgetBand: "20_30l" };
+    const body = { ...input, ...siteScope, initiationKey: "mongo-site-scope-1" };
+    const created = await request(app).post("/api/v1/admin/projects").set("Authorization", bearer("mongo-admin", "admin")).send(body).expect(201);
+    const leadId = created.body.data.lead.id as string;
+    expect(created.body.data).toMatchObject({ ...siteScope, leadTemperature: "warm", floorPlan: null, lead: { nextAction: "Site visit" } });
+    expect(await LeadModel.findById(leadId).lean()).toMatchObject({ ...siteScope, leadTemperature: "warm", nextAction: "Site visit", nextActionSource: "initiation" });
+    // Same key and values replay; a changed value conflicts.
+    expect((await request(app).post("/api/v1/admin/projects").set("Authorization", bearer("mongo-admin", "admin")).send(body).expect(201)).body.data.id).toBe(created.body.data.id);
+    await request(app).post("/api/v1/admin/projects").set("Authorization", bearer("mongo-admin", "admin")).send({ ...body, areaSqft: 1500 }).expect(409);
+    expect(await LeadModel.countDocuments()).toBe(1);
+
+    await LeadModel.updateOne({ _id: leadId }, { floorPlan: { storageKey: "lead-floor-plans/opaque-mongo-reference", fileName: "plan.png",
+      mimeType: "image/png", sizeBytes: 4096, uploadedById: "mongo-estimator", uploadedAt: new Date("2026-08-22T09:00:00.000Z") } });
+    const summary = { fileName: "plan.png", mimeType: "image/png", sizeBytes: 4096, uploadedAt: "2026-08-22T09:00:00.000Z" };
+    const sales = bearer("mongo-estimator", "estimator_sales");
+    const patched = await request(app).patch(`/api/v1/leads/${leadId}`).set("Authorization", sales)
+      .send({ siteAddress: null, roomsInScope: null, areaSqft: 1600, leadTemperature: "hot" }).expect(200);
+    expect(patched.body.data).toMatchObject({ siteAddress: null, roomsInScope: [], areaSqft: 1600, leadTemperature: "hot", builder: "Synthetic Heights", floorPlan: summary });
+    const detail = await request(app).get(`/api/v1/leads/${leadId}`).set("Authorization", sales).expect(200);
+    const project = await request(app).get(`/api/v1/admin/projects/${created.body.data.id}`).set("Authorization", bearer("mongo-admin", "admin")).expect(200);
+    expect(detail.body.data).toMatchObject({ siteAddress: null, roomsInScope: [], areaSqft: 1600, leadTemperature: "hot", floorPlan: summary });
+    expect(project.body.data).toMatchObject({ siteAddress: null, roomsInScope: [], areaSqft: 1600, leadTemperature: "hot", builder: "Synthetic Heights", floorPlan: summary, lead: { id: leadId } });
+    for (const response of [patched, detail, project]) expect(JSON.stringify(response.body)).not.toMatch(/storageKey|opaque-mongo-reference|uploadedById/);
+    // The reference survives the edit but is only readable when a query asks for it.
+    expect((await LeadModel.findById(leadId).select("+floorPlan.storageKey").lean())!.floorPlan).toMatchObject({ storageKey: "lead-floor-plans/opaque-mongo-reference" });
+    expect(JSON.stringify(await LeadModel.findById(leadId).lean())).not.toContain("opaque-mongo-reference");
+    const updated = await AuditEventModel.find({ entityId: leadId, action: "lead_updated" }).lean();
+    expect(updated).toHaveLength(1);
+    expect(updated[0]!.newValues).toMatchObject({ changedFields: ["siteAddress", "areaSqft", "roomsInScope", "leadTemperature"] });
+    expect(JSON.stringify(await AuditEventModel.find({}).lean())).not.toMatch(/Synthetic Lane|Synthetic Heights|Synthetic owner|Synthetic referrer|plan\.png/);
+  });
+
   it.each(["admin", "estimator_sales"] as const)("persists absent location and budgets through %s initiation", async (role) => {
     await Promise.all([
       insertUser("mongo-admin", "admin"),
@@ -516,7 +554,7 @@ describe("Admin project Mongo transactions", () => {
       userId: "mongo-admin", source: "admin_initiator", grantedById: actorId, active: true
     })]);
     expect(await AuditEventModel.find({ entityId: lead.id }).lean()).toEqual([expect.objectContaining({
-      actorId, action: "lead_created", newValues: { stage: "new_lead", projectId, ownerId: "mongo-estimator" }
+      actorId, action: "lead_created", newValues: { stage: "new_lead", projectId, ownerId: "mongo-estimator", capturedFields: ["leadTemperature"] }
     })]);
   });
 

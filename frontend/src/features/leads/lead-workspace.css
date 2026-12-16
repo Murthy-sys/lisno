@@ -127,6 +127,33 @@
   -webkit-backdrop-filter: none;
 }
 
+/* Search and the sort control share one row and stack when the row gets narrow. */
+.ui-app-shell[data-role] .lead-workspace .lead-controls.lead-workspace__controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: end;
+  gap: 0.75rem;
+}
+
+@media (min-width: 720px) {
+  .ui-app-shell[data-role] .lead-workspace .lead-controls.lead-workspace__controls {
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, max-content);
+  }
+}
+
+.ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-controls.lead-workspace__controls select,
+.ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-controls.lead-workspace__controls select:hover {
+  inline-size: 100%;
+  min-block-size: 2.65rem;
+  border: 1px solid #cdd7ca;
+  border-radius: 0.45rem;
+  background-color: var(--lead-surface);
+  color: var(--lead-ink);
+  box-shadow: none;
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
 .ui-app-shell[data-role] .lead-workspace .lead-workspace__controls .ui-field {
   display: grid;
   gap: 0.25rem;
@@ -465,6 +492,7 @@
 .ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-stage-badge--negotiation { border-color: #e2d4b9; background: #f7f0e3; color: #765722; }
 .ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-stage-badge--new_lead,
 .ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-stage-badge--contacted { border-color: #d4ddce; background: #f0f2e9; color: #425c42; }
+.ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .lead-stage-badge--nurture { border-color: #d5d9de; background: #eff1f3; color: #47525e; }
 .ui-app-shell[data-role] .lead-page.estimator-dashboard.lead-workspace .estimate-status { border-color: #d0ded0; background: #eef3ec; color: #34583a; text-transform: capitalize; }
 
 .ui-app-shell[data-role] .lead-workspace .lead-row__estimate {

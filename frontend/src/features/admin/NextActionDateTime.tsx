@@ -12,13 +12,16 @@ const fullDate = (date: Date) => date.toLocaleDateString("en-IN", { day: "numeri
 const moveMonth = (date: Date, offset: number) => new Date(date.getFullYear(), date.getMonth() + offset,
   Math.min(date.getDate(), new Date(date.getFullYear(), date.getMonth() + offset + 1, 0).getDate()), 12);
 
-export function NextActionDateTime({ id, value, onChange, disabled, inputRef, calendarLabel = "Choose next action date", clearable = false, ...field }: FieldControlProps & {
+export function NextActionDateTime({ id, value, onChange, disabled, inputRef, calendarLabel = "Choose next action date", clearable = false, min, max, ...field }: FieldControlProps & {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   inputRef?: Ref<HTMLButtonElement>;
   calendarLabel?: string;
   clearable?: boolean;
+  /** Inclusive YYYY-MM-DD bounds; days outside them cannot be chosen. */
+  min?: string;
+  max?: string;
 }) {
   const day = value;
   const [open, setOpen] = useState(false);
@@ -31,6 +34,8 @@ export function NextActionDateTime({ id, value, onChange, disabled, inputRef, ca
   const focusDay = useRef(false);
   const calendarId = `${id}-calendar`;
   const today = dateKey(new Date());
+  const outOfRange = (key: string) => Boolean((min && key < min) || (max && key > max));
+  const todayTarget = outOfRange(today) ? min && today < min ? min : max ?? today : today;
 
   const close = (restoreFocus = false) => {
     if (!open) return;
@@ -127,11 +132,12 @@ export function NextActionDateTime({ id, value, onChange, disabled, inputRef, ca
             data-outside={date.getMonth() !== cursor.getMonth() || undefined} data-selected={key === day || undefined}
             aria-label={fullDate(date)} aria-current={key === today ? "date" : undefined}
             tabIndex={key === dateKey(cursor) ? 0 : -1} onKeyDown={(event) => navigate(event, date)}
-            onClick={() => { onChange(key); close(true); }}>{date.getDate()}</button></td>;
+            aria-disabled={outOfRange(key) || undefined}
+            onClick={() => { if (outOfRange(key)) return; onChange(key); close(true); }}>{date.getDate()}</button></td>;
         })}</tr>)}</tbody>
       </table>
       <div className="next-action-date-time__footer">
-        <button type="button" onClick={() => { onChange(today); close(true); }}>Today</button>
+        <button type="button" onClick={() => { onChange(todayTarget); close(true); }}>Today</button>
         {clearable ? <button type="button" disabled={!day} onClick={() => { onChange(""); close(true); }}>Clear date</button> : null}
         <button type="button" onClick={() => close(true)}>Close calendar</button>
       </div>

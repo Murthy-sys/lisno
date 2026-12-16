@@ -5,6 +5,7 @@ import { effectiveCommercialStatus, isEstimationWorkflowVersion } from "../domai
 import { projectFinanceBaseline } from "../domain/project-finance.js";
 import type { EstimationApprovalReference } from "../domain/estimation-lifecycle.js";
 import type { WorkflowEstimateApproval } from "../domain/workflow-estimate-items.js";
+import { leadFloorPlanSummary } from "../services/lead.service.js";
 import { quotationApprovalPublicFields, resolveQuotationApprovalFromRounds } from "../services/quotation-approval-state.service.js";
 import type {
   AdminProjectEstimateLinkSource,
@@ -63,6 +64,10 @@ export function adminProjectSummary(
     propertyType: lead?.propertyType ?? null,
     budgetMin: lead?.budgetMin ?? null,
     budgetMax: lead?.budgetMax ?? null,
+    builder: lead?.builder ?? null,
+    areaSqft: lead?.areaSqft ?? null,
+    // Summary only: the storage reference stays inside the repository record.
+    floorPlan: leadFloorPlanSummary(lead?.floorPlan),
     estimator: estimator
       ? { id: estimator.id, name: estimator.name, email: estimator.email }
       : null,

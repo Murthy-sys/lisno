@@ -59,10 +59,13 @@ function CurrentTaskReview({ identity, session, navigationBlocked }: { identity:
   }
   function openTask(item: DailyCriticalTaskItem) {
     if (requiresAcknowledgment || saving || navigationBlocked) return;
+    // A lead item may have no project yet; there is nothing to open for it here.
+    const recordId = item.projectId;
+    if (!recordId) return;
     const featureId = item.kind === "chat_action" ? "messages" : "projects";
     if (!resolveAuthorizedFeature(featureId, session.user.role, session.authorization)) return;
     setReview(null);
-    router.push({ pathname: "/record/[featureId]/[recordId]", params: { featureId, recordId: item.projectId, ...(item.kind === "chat_action" ? { message: item.messageId } : { tab: item.kind === "design_requirement" ? "designs" : "tasks" }) } });
+    router.push({ pathname: "/record/[featureId]/[recordId]", params: { featureId, recordId, ...(item.kind === "chat_action" ? { message: item.messageId } : { tab: item.kind === "design_requirement" ? "designs" : "tasks" }) } });
   }
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={error ? "Retry critical tasks" : "Open my critical tasks"} accessibilityState={{ busy, disabled: busy || saving || navigationBlocked }} disabled={busy || saving || navigationBlocked} onPress={() => void read(false)} style={styles.topButton}><Text style={styles.topButtonText}>{busy ? "Loading tasks…" : error ? "Retry tasks" : "Tasks"}</Text></Pressable>
@@ -72,10 +75,11 @@ function CurrentTaskReview({ identity, session, navigationBlocked }: { identity:
       <Text style={styles.subtitle}>Your current critical actions, design requirements and overdue assigned tasks. Reviewing this list does not complete the tasks.</Text>
       {review ? <Text style={styles.subtitle}>Checked {new Date(review.checkedAt).toLocaleString()}</Text> : null}
       <ScrollView contentContainerStyle={styles.list}>{review?.items.length ? review.items.map((item) => {
-        const due = item.kind === "chat_action" ? item.dueDate : item.dueAt; const feature = item.kind === "chat_action" ? "messages" : "projects";
-        return <View key={`${item.kind}:${item.projectId}:${item.id}`} style={styles.item}><Text style={styles.project}>{item.projectName}</Text><Text style={styles.itemTitle}>{item.title}</Text><Text style={styles.itemMeta}>{item.kind === "chat_action" ? "Critical chat action" : item.kind === "design_requirement" ? item.category === "stock" ? "Critical supply check" : "Design requirement" : "Overdue workflow task"}</Text>
-          <Text style={styles.subtitle}>{due ? `Due ${item.kind === "chat_action" ? due : new Date(due).toLocaleString()}` : item.kind === "design_requirement" && item.category === "stock" ? "Deadline starts after initial payment confirmation" : item.kind === "design_requirement" && item.category === "po_approval" ? "Required before raising a purchase order" : "Required before Design submission"}</Text>
-          {resolveAuthorizedFeature(feature, session.user.role, session.authorization) ? <Pressable accessibilityRole="button" disabled={requiresAcknowledgment || saving || navigationBlocked} accessibilityState={{ disabled: requiresAcknowledgment || saving || navigationBlocked }} onPress={() => openTask(item)} style={styles.topButton}><Text style={[styles.project, { color: colors.primary }]}>{item.kind === "chat_action" ? "Open conversation" : item.kind === "design_requirement" ? "Open Design checklist" : "Open project tasks"}</Text></Pressable> : null}
+        const health = item.kind === "lead_health_red" || item.kind === "lead_health_red_14d";
+        const due = item.kind === "chat_action" ? item.dueDate : health ? null : item.dueAt; const feature = item.kind === "chat_action" ? "messages" : "projects";
+        return <View key={`${item.kind}:${item.projectId ?? ""}:${item.id}`} style={styles.item}><Text style={styles.project}>{item.projectName}</Text><Text style={styles.itemTitle}>{item.title}</Text><Text style={styles.itemMeta}>{item.kind === "chat_action" ? "Critical chat action" : item.kind === "design_requirement" ? item.category === "stock" ? "Critical supply check" : "Design requirement" : item.kind === "lead_next_action" ? "Overdue lead next action" : health ? "Lead health" : "Overdue workflow task"}</Text>
+          <Text style={styles.subtitle}>{health ? `Score ${item.score} · Red since ${new Date(item.redSince).toLocaleDateString()}` : due ? `Due ${item.kind === "chat_action" ? due : new Date(due).toLocaleString()}` : item.kind === "design_requirement" && item.category === "stock" ? "Deadline starts after initial payment confirmation" : item.kind === "design_requirement" && item.category === "po_approval" ? "Required before raising a purchase order" : "Required before Design submission"}</Text>
+          {item.projectId && resolveAuthorizedFeature(feature, session.user.role, session.authorization) ? <Pressable accessibilityRole="button" disabled={requiresAcknowledgment || saving || navigationBlocked} accessibilityState={{ disabled: requiresAcknowledgment || saving || navigationBlocked }} onPress={() => openTask(item)} style={styles.topButton}><Text style={[styles.project, { color: colors.primary }]}>{item.kind === "chat_action" ? "Open conversation" : item.kind === "design_requirement" ? "Open Design checklist" : item.kind === "lead_next_action" || health ? "Open project" : "Open project tasks"}</Text></Pressable> : null}
         </View>;
       }) : <Text style={styles.empty}>You have no open critical actions, design requirements or overdue assigned tasks.</Text>}</ScrollView>
       {requiresAcknowledgment ? <Text style={styles.subtitle}>Acknowledge this list before opening a task.</Text> : null}

@@ -46,6 +46,7 @@ import { EstimateModel } from "../models/Estimate.js";
 import { UserModel } from "../models/User.js";
 import { ProjectModel } from "../models/Project.js";
 import { LeadModel } from "../models/Lead.js";
+import { recordWorkflowLeadStage } from "./lead-stage-history.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { applicableRowsForEstimateSubmission, resolveEstimatorCatalogueLines } from "./estimator-catalogue.service.js";
@@ -410,6 +411,7 @@ export function createEstimatePublicationService(input: {
           );
           if (transition.matchedCount !== 1) publicationConflict();
 
+          const leadStage = currentEstimate.estimation?.preApproval ? "won" : "estimate_sent";
           const leadTransition = await LeadModel.updateOne(
             {
               _id: publication.leadId,
@@ -418,9 +420,13 @@ export function createEstimatePublicationService(input: {
             },
             {
               $set: {
-                stage: currentEstimate.estimation?.preApproval ? "won" : "estimate_sent",
+                stage: leadStage,
                 nextAction: currentEstimate.estimation?.preApproval ? "Final estimate decision" : "client estimate decision",
-                nextActionAt: occurredAt
+                nextActionAt: occurredAt,
+                ...await recordWorkflowLeadStage({
+                  leadId: publication.leadId, previousStage: currentLead.stage, toStage: leadStage,
+                  occurredAt, actorId: publication.actorId, source: "estimate_published", session
+                })
               }
             },
             { session }

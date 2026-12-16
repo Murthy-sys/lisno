@@ -74,6 +74,9 @@ export function safeReturnPath(
     const canReturnToDesignApprovals =
       (role === "admin" || role === "super_admin") &&
       parsed.pathname === "/admin/design-approvals";
+    const canReturnToSalesBenchmarks =
+      (role === "admin" || role === "super_admin") &&
+      parsed.pathname === "/admin/sales-benchmarks";
     const canReturnToSuperAdminProjects =
       role === "super_admin" &&
       (parsed.pathname === "/admin/projects" ||
@@ -108,6 +111,7 @@ export function safeReturnPath(
         !canReturnToProjectMessages &&
         !canReturnToClientResponses &&
         !canReturnToDesignApprovals &&
+        !canReturnToSalesBenchmarks &&
         !canReturnToSuperAdminProjects &&
         !canReturnToSuperAdminUsers &&
         !canReturnToSuperAdminAccessRequests &&

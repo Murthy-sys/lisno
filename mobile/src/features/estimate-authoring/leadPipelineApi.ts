@@ -5,7 +5,7 @@ import type { RequestScope } from "../../contracts/http";
 import type { MobileRuntime } from "../../runtime/createRuntime";
 import { leadSchema } from "./staffEstimateApi";
 import type { LeadStage } from "./types";
-export const leadStageLabels: Record<LeadStage, string> = { new_lead: "New lead", contacted: "Contacted", site_visit: "Site visit", design_meeting: "Design meeting", estimate_in_progress: "Estimate in progress", estimate_sent: "Estimate sent", negotiation: "Negotiation", won: "Won", lost: "Lost" };
+export const leadStageLabels: Record<LeadStage, string> = { new_lead: "New lead", contacted: "Contacted", site_visit: "Site visit", design_meeting: "Design meeting", estimate_in_progress: "Estimate in progress", estimate_sent: "Estimate sent", negotiation: "Negotiation", nurture: "Nurture", won: "Won", lost: "Lost" };
 export const leadActivityTypes = ["call", "whatsapp", "meeting", "email", "note"] as const;
 export type LeadActivityType = typeof leadActivityTypes[number];
 type Scope = Pick<RequestScope, "environmentId" | "userId">;

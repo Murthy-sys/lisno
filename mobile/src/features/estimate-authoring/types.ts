@@ -2,7 +2,7 @@ import type { EstimateAggregatePricing } from "../../../../shared/estimation/est
 import type { CustomCostApprovalReference } from "../../../../shared/estimation/estimateCustomCosting";
 import type { EstimateDimensions, EstimateDimensionRule } from "../../../../shared/estimation/estimateDimensions";
 import type { EstimateComponentPricing, ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
-export type LeadStage = "new_lead" | "contacted" | "site_visit" | "design_meeting" | "estimate_in_progress" | "estimate_sent" | "negotiation" | "won" | "lost";
+export type LeadStage = "new_lead" | "contacted" | "site_visit" | "design_meeting" | "estimate_in_progress" | "estimate_sent" | "negotiation" | "nurture" | "won" | "lost";
 export interface StaffLead { stage?: LeadStage | undefined; nextAction?: string | undefined; nextActionAt?: string | undefined; createdAt?: string | undefined; updatedAt?: string | undefined; budgetMin?: number | null | undefined; budgetMax?: number | null | undefined; id: string; clientName: string; clientEmail: string; clientMobile: string; projectName: string; propertyType: string; location: string; projectId?: string | null | undefined; bedroomCount?: number | null | undefined; estimationWorkflowVersion?: number | undefined; }
 export interface EstimateReviewSummary { id: string; version: number; status: "pending" | "approved" | "changes_requested" | "superseded"; deliveryStatus: "queued" | "sending" | "sent" | "failed" | "disabled"; deliveryAttemptCount: number; deliveredAt: string | null; }
 export interface LegacyEstimateLineInput {

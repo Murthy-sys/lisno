@@ -8,6 +8,7 @@ import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../src/models/EstimateClientResponseProof.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { LeadModel } from "../src/models/Lead.js";
+import { LeadStageTransitionModel } from "../src/models/LeadStageTransition.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
 import {
@@ -237,6 +238,7 @@ function setup(options: {
   ];
   const projects: RecordValue[] = [];
   const proofs: RecordValue[] = [];
+  const stageTransitions: RecordValue[] = [];
   const audits: RecordValue[] = [];
   const readiness = options.readiness ?? {
     ready: true,
@@ -246,7 +248,7 @@ function setup(options: {
     changesRequested: 0
   };
 
-  const snapshots = () => structuredClone({ estimates, leads, rounds, users, projects, proofs, audits });
+  const snapshots = () => structuredClone({ estimates, leads, rounds, users, projects, proofs, stageTransitions, audits });
   const restore = (snapshot: ReturnType<typeof snapshots>) => {
     for (const [target, source] of [
       [estimates, snapshot.estimates],
@@ -255,6 +257,7 @@ function setup(options: {
       [users, snapshot.users],
       [projects, snapshot.projects],
       [proofs, snapshot.proofs],
+      [stageTransitions, snapshot.stageTransitions],
       [audits, snapshot.audits]
     ] as const) target.splice(0, target.length, ...structuredClone(source));
   };
@@ -373,6 +376,11 @@ function setup(options: {
     return { matchedCount: item ? 1 : 0, modifiedCount: item ? 1 : 0 } as never;
   });
 
+  vi.spyOn(LeadStageTransitionModel, "create").mockImplementation(async (input, createOptions) => {
+    expect(createOptions).toEqual({ session });
+    stageTransitions.push(...structuredClone(input as RecordValue[]));
+    return input as never;
+  });
   vi.spyOn(EstimateClientResponseProofModel, "create").mockImplementation(async (input, createOptions) => {
     expect(createOptions).toEqual({ session });
     proofs.push(...structuredClone(input as RecordValue[]));
@@ -430,6 +438,7 @@ function setup(options: {
     users,
     projects,
     proofs,
+    stageTransitions,
     audits,
     session,
     audit,
@@ -727,8 +736,14 @@ describe("EstimateDecisionService Client compatibility", () => {
     expect(state.leads[0]).toMatchObject({
       stage: "won",
       nextAction: "Assign Designer for design plan",
-      nextActionAt: NOW
+      nextActionAt: NOW,
+      nextActionSource: "workflow",
+      stageEnteredAt: NOW
     });
+    expect(state.stageTransitions).toEqual([{
+      _id: expect.stringMatching(/^lead-stage-/), leadId: state.leads[0]._id, fromStage: "estimate_sent", toStage: "won",
+      occurredAt: NOW, actorId: CLIENT.id, source: "estimate_decision", activityId: null
+    }]);
     expect(state.estimates[0].reviews.at(-1)).toMatchObject({
       actorId: "client-1",
       action: "client_approved",
@@ -1288,6 +1303,7 @@ describe("EstimateDecisionService Admin proof decisions", () => {
       designFrozenAt: null
     });
     expect(state.leads[0]).toMatchObject({ stage: "estimate_sent" });
+    expect(state.stageTransitions).toEqual([]);
     expect(state.rounds[0]).toMatchObject({ status: "pending", version: 4 });
     expect(state.projects).toEqual([]);
     expect(state.proofs).toEqual([]);

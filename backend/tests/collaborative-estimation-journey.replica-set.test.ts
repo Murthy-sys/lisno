@@ -88,7 +88,7 @@ describe("collaborative estimation service journey", () => {
     const projects = createAdminProjectService(repository, audit, () => at, invitations);
     const project = await projects.initiate(admin, { initiationKey: "journey-project-initiation", clientName: "Synthetic Client",
       clientEmail: "client@journey.example.test", clientMobile: "0000000000", projectName: "Synthetic Journey Residence",
-      propertyType: "2BHK", nextAction: "Estimate", nextActionAt: at.toISOString(), estimatorId: sales.id });
+      propertyType: "2BHK", leadTemperature: "warm", nextActionType: "site_visit", nextActionAt: at.toISOString(), estimatorId: sales.id });
     expect(tokens).toHaveLength(1);
     expect(await repository.findProjectById(project.id)).toMatchObject({ clientId: null, estimationWorkflowVersion: 3 });
     // Pin this historical journey to v2; new project defaults are exercised above.

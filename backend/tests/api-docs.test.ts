@@ -1179,9 +1179,24 @@ describe("OpenAPI and Swagger UI", () => {
     expect(initiation.required).not.toContain("budgetMin");
     expect(initiation.required).not.toContain("budgetMax");
     expect(initiation.required).not.toContain("source");
-    expect(initiation.required).not.toContain("nextAction");
+    expect(initiation.required).toEqual(expect.arrayContaining(["leadTemperature", "nextActionType", "nextActionAt"]));
+    expect(initiation.properties).not.toHaveProperty("nextAction");
+    expect(initiation.properties).not.toHaveProperty("floorPlan");
     expect(initiation.properties).toMatchObject({
-      nextAction: { default: "Estimation" }, nativePlace: { maxLength: 120, nullable: true },
+      leadTemperature: { enum: ["hot", "warm", "cold"] }, nextActionType: { enum: ["call", "site_visit", "design_meeting"] },
+      siteAddress: { maxLength: 300, nullable: true }, builder: { maxLength: 200, nullable: true },
+      areaSqft: { type: "integer", minimum: 100, maximum: 50000, nullable: true }, possessionDate: { format: "date", nullable: true },
+      roomsInScope: { uniqueItems: true, maxItems: 14 }, decisionMakers: { maxLength: 300 }, referredByName: { maxLength: 120 },
+      budgetBand: { enum: expect.arrayContaining(["20_30l", null]) }
+    });
+    for (const name of ["ProjectIntakeRecord", "AdminProjectSummary"]) {
+      expect(schemas[name]!.properties).toMatchObject({ floorPlan: { nullable: true, readOnly: true }, builder: { nullable: true }, leadTemperature: { nullable: true } });
+    }
+    expect(JSON.stringify(schemas.LeadFloorPlanSummary)).not.toMatch(/storageKey|uploadedById/);
+    expect(schemas.LeadUpdateInput!.properties).toMatchObject({ leadTemperature: { enum: ["hot", "warm", "cold"] }, roomsInScope: { nullable: true } });
+    expect(schemas.LeadUpdateInput!.properties).not.toHaveProperty("floorPlan");
+    expect(initiation.properties).toMatchObject({
+      nativePlace: { maxLength: 120, nullable: true },
       tentativeBudget: { maxLength: 200, nullable: true }, closureTentativeDate: { format: "date", nullable: true },
       category: { enum: ["self_use", "rental", null] },
       languagesKnown: { uniqueItems: true, maxItems: 23, items: { enum: expect.arrayContaining(["english", "hindi", "tamil"]) } },

@@ -1,3 +1,6 @@
+import type { HistoricalDeal, LeadHealth } from "../contracts/lead-health.js";
+import type { LeadFloorPlanMimeType, LeadFloorPlanSummary } from "../contracts/project-initiation.js";
+import type { LeadStageKey, LeadActivityTypeKey, LeadFollowUpOutcome, LeadLostReason, LeadNextActionSource, LeadNextActionType, LeadStageTransitionSource } from "../contracts/lead-follow-up.js";
 import type { ProjectCommitmentProvenance } from "../contracts/project-deadlines.js";
 import type { DashboardHeadlineObservation } from "../contracts/super-admin-dashboard.js";
 import type { ExecutionTimingSnapshot } from "../contracts/execution-timing.js";
@@ -54,18 +57,9 @@ import type {
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed";
 
-export type LeadStage =
-  | "new_lead"
-  | "contacted"
-  | "site_visit"
-  | "design_meeting"
-  | "estimate_in_progress"
-  | "estimate_sent"
-  | "negotiation"
-  | "won"
-  | "lost";
+export type LeadStage = LeadStageKey;
 
-export type LeadActivityType = "call" | "whatsapp" | "meeting" | "email" | "note";
+export type LeadActivityType = LeadActivityTypeKey;
 
 
 export type TaskEventType =
@@ -394,6 +388,17 @@ export interface LeadRecord extends ProjectInitiationMetadata {
   targetHandoverAt: string | null;
   notes: string | null;
   latestActivityAt: string | null;
+  /** Derived health; null when the lead carries no score. Written only by the lead-health service. */
+  health?: LeadHealth | null;
+  /** Stored floor plan; `storageKey` is internal and must never be returned by the API. */
+  floorPlan?: LeadFloorPlanRecord | null;
+  /** When the lead entered its current stage; null when it predates stage history. */
+  stageEnteredAt?: string | null;
+  /** Current lost reason; cleared when the lead leaves Lost. */
+  lostReason?: LeadLostReason | null;
+  competitorName?: string | null;
+  /** Who chose the current next action; null on leads that predate follow-ups. */
+  nextActionSource?: LeadNextActionSource | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -403,8 +408,38 @@ export interface LeadActivityRecord {
   leadId: string;
   actorId: string;
   type: LeadActivityType;
-  note: string;
+  /** "Client said"; required on rows that predate follow-ups, optional since. */
+  note: string | null;
   occurredAt: string;
+  createdAt: string;
+  outcome?: LeadFollowUpOutcome | null;
+  nextActionType?: LeadNextActionType | null;
+  nextActionAt?: string | null;
+  stageBefore?: LeadStage | null;
+  stageAfter?: LeadStage | null;
+  lostReason?: LeadLostReason | null;
+  competitorName?: string | null;
+}
+
+export interface LeadFloorPlanRecord {
+  storageKey: string;
+  fileName: string;
+  mimeType: LeadFloorPlanMimeType;
+  sizeBytes: number;
+  uploadedById: string;
+  uploadedAt: string;
+}
+
+/** Immutable record of one lead stage change, manual or system. */
+export interface LeadStageTransitionRecord {
+  id: string;
+  leadId: string;
+  fromStage: LeadStage | null;
+  toStage: LeadStage;
+  occurredAt: string;
+  actorId: string;
+  source: LeadStageTransitionSource;
+  activityId: string | null;
   createdAt: string;
 }
 
@@ -429,7 +464,14 @@ export interface EstimateResponsibilityRecord {
 export interface LeadFilters {
   search?: string;
   stage?: LeadStage;
+  /** "health": lowest score first, then unscored, Nurture and closed leads. Default "updated". */
+  sort?: "health" | "updated";
 }
+
+export type HistoricalDealRecord = HistoricalDeal;
+export type HistoricalDealChange = Partial<Omit<HistoricalDeal, "id" | "enteredById" | "createdAt">>;
+/** A closed lead with its stage history, oldest transition first. */
+export interface ClosedLeadWithTransitions { lead: LeadRecord; transitions: LeadStageTransitionRecord[]; }
 
 export type NewLead = Omit<LeadRecord, "projectNumber">;
 export type LeadChange = Partial<
@@ -550,6 +592,12 @@ export interface AdminProjectSummary extends ProjectInitiationMetadata {
   propertyType: string | null;
   budgetMin: number | null;
   budgetMax: number | null;
+  /** Builder / project name captured with the lead. */
+  builder: string | null;
+  /** Carpet area in square feet. */
+  areaSqft: number | null;
+  /** Floor plan summary; the file itself is read through the lead's floor plan endpoint using `lead.id`. */
+  floorPlan: LeadFloorPlanSummary | null;
   estimator: { id: string; name: string; email: string } | null;
   lead: {
     id: string;
@@ -573,6 +621,7 @@ export interface AdminProjectPage extends PageResult<AdminProjectSummary> {
   statusCounts: AdminProjectStatusCounts;
 }
 export type NewLeadActivity = LeadActivityRecord;
+export type NewLeadStageTransition = LeadStageTransitionRecord;
 
 export interface FloorRecord {
   id: string;
@@ -1058,6 +1107,8 @@ export interface SeedData {
   designPlanReviewSources?: WorkflowDesignPlanData[];
   knowledgeUoms?: FurnitureUomRecord[];
   leadActivities: LeadActivityRecord[];
+  leadStageTransitions?: LeadStageTransitionRecord[];
+  historicalDeals?: HistoricalDealRecord[];
   projects: ProjectRecord[];
   floors: FloorRecord[];
   stages: DesignStageRecord[];
@@ -1373,12 +1424,36 @@ export interface AppRepository {
   pageAllLeads(filters: LeadFilters, pagination: PaginationInput): Promise<PageResult<LeadRecord>>;
   pageLeadsForOwner(ownerId: string, filters: LeadFilters, pagination: PaginationInput): Promise<PageResult<LeadRecord>>;
   findLeadById(id: string): Promise<LeadRecord | null>;
+  /**
+   * Leads not Won or Lost whose next action was chosen by Sales (initiation or follow-up).
+   * Unpaged candidate read for the daily critical list; the overdue rule stays in the domain.
+   */
+  listOpenLeadsWithSalesNextAction(filter: { ownerId?: string }): Promise<LeadRecord[]>;
   /** Read-only metadata lookup; caller must first authorize each requested project ID. */
   findProjectNumbers(projectIds: readonly string[]): Promise<Map<string, string | null>>;
   createLead(input: NewLead): Promise<LeadRecord>;
   updateLead(id: string, change: LeadChange): Promise<LeadRecord>;
   appendLeadActivity(input: NewLeadActivity): Promise<LeadActivityRecord>;
   listLeadActivities(leadId: string): Promise<LeadActivityRecord[]>;
+  appendLeadStageTransition(input: NewLeadStageTransition): Promise<LeadStageTransitionRecord>;
+  /** Oldest first. */
+  listLeadStageTransitions(leadId: string): Promise<LeadStageTransitionRecord[]>;
+  /** Won and Lost leads that have recorded stage history, for benchmarks. */
+  listClosedLeadsWithTransitions(): Promise<ClosedLeadWithTransitions[]>;
+  /**
+   * Current approved contract total, in integer paise, for each project that has a finance bucket.
+   * A project without one is absent from the map; no value is inferred.
+   */
+  listApprovedContractTotalPaiseByProject(projectIds: readonly string[]): Promise<Map<string, number>>;
+  /** IDs of every lead in a scored stage, for the daily health recalculation. */
+  listScoredStageLeadIds(): Promise<string[]>;
+  /** Leads whose stored health band is Red, optionally for one owner. */
+  listRedHealthLeads(filter: { ownerId?: string }): Promise<LeadRecord[]>;
+  listHistoricalDeals(): Promise<HistoricalDealRecord[]>;
+  findHistoricalDealById(id: string): Promise<HistoricalDealRecord | null>;
+  createHistoricalDeal(input: HistoricalDealRecord): Promise<HistoricalDealRecord>;
+  updateHistoricalDeal(id: string, change: HistoricalDealChange): Promise<HistoricalDealRecord>;
+  deleteHistoricalDeal(id: string): Promise<void>;
   listProjectsForUserInModule(
     user: UserRecord,
     module: ProjectModule
