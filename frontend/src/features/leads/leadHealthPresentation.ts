@@ -40,7 +40,7 @@ export const NO_SCORE_LABEL = "No score yet";
 export function noScoreReason(stage: LeadStage): string {
   if (stage === "nurture") return "Leads in Nurture are not scored. Scoring restarts when the lead moves back to an active stage.";
   if (CLOSED_LEAD_STAGES.includes(stage)) return "Won and Lost leads are not scored.";
-  return "The score appears after the first follow-up is logged.";
+  return "The score will appear after the next health calculation.";
 }
 
 const pointsFormatter = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 });

@@ -863,7 +863,7 @@ describe("accessibility smoke coverage", () => {
     expect(within(estimate).getAllByRole("button")).toHaveLength(1);
     const followUps = screen.getByRole("region", { name: "Follow-ups" });
     const logFollowUp = within(followUps).getByRole("button", { name: "Log follow-up" });
-    expect(screen.getByText("Stage date not recorded")).toBeVisible();
+    expect(screen.getByText(/Estimated from creation/)).toBeVisible();
     expect(screen.queryByRole("region", { name: "Initial payment status" })).not.toBeInTheDocument();
 
     screen.getByRole("link", { name: "All leads" }).focus();

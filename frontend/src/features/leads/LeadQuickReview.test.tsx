@@ -149,7 +149,7 @@ describe("Lead quick review", () => {
 
   it("says when the stage date was not recorded and when nothing has been logged", async () => {
     setup({ lead: makeLead({ stageEnteredAt: null }), activities: [] });
-    expect(await screen.findByText("Stage date not recorded")).toBeVisible();
+    expect(await screen.findByText(/Estimated from creation/)).toBeVisible();
     expect(await screen.findByText("No follow-ups recorded.")).toBeVisible();
     expect(screen.queryByText(/In this stage/)).not.toBeInTheDocument();
   });
@@ -227,8 +227,8 @@ describe("Lead quick review", () => {
   });
 
   it.each([
-    ["an active lead with nothing recorded", { stage: "contacted", health: null }, "The score appears after the first follow-up is logged."],
-    ["a lead saved before scores existed", { stage: "estimate_sent" }, "The score appears after the first follow-up is logged."],
+    ["an active lead with nothing recorded", { stage: "contacted", health: null }, "The score will appear after the next health calculation."],
+    ["a lead saved before scores existed", { stage: "estimate_sent" }, "The score will appear after the next health calculation."],
     ["a Nurture lead", { stage: "nurture", health: null }, "Leads in Nurture are not scored. Scoring restarts when the lead moves back to an active stage."],
     ["a Won lead", { stage: "won", health: null }, "Won and Lost leads are not scored."]
   ] as const)("shows “No score yet” and why for %s", async (_name, overrides, reason) => {

@@ -21,11 +21,9 @@ export const leadStageLabels: Record<LeadStage, string> = {
 /** Every stage in the order the stage control and the filters show them. */
 export const leadStageOrder: readonly LeadStage[] = LEAD_STAGES;
 
-/** A Nurture lead may plan its next action this far ahead; mirrors the backend rule. */
-export const NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD = 30;
 /** How far ahead a follow-up may plan the next action for a lead that ends up in the given stage. */
-export function nextActionMaxDaysAhead(resultingStage: LeadStage): number {
-  return resultingStage === "nurture" ? NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD : LEAD_NEXT_ACTION_MAX_DAYS_AHEAD;
+export function nextActionMaxDaysAhead(_resultingStage: LeadStage): number {
+  return LEAD_NEXT_ACTION_MAX_DAYS_AHEAD;
 }
 
 /** "2BHK · Mysuru", or whichever of the two was captured, with no dangling separator. */
@@ -92,6 +90,13 @@ export function daysInStage(stageEnteredAt: string | null | undefined, now: Date
   const entered = parse(stageEnteredAt);
   if (!entered) return null;
   return Math.max(0, Math.floor((now.getTime() - entered.getTime()) / DAY_MS));
+}
+
+export function stageAge(lead: { stageEnteredAt?: string | null; createdAt: string }, compact = false): string {
+  const label = compact ? daysInStageLabel : timeInStageLabel;
+  if (lead.stageEnteredAt) return label(lead.stageEnteredAt);
+  const days = daysInStage(lead.createdAt);
+  return days === null ? label(null) : `Estimated from creation · ${dayCount(days)}`;
 }
 
 export const dayCount = (days: number) => `${days} ${days === 1 ? "day" : "days"}`;

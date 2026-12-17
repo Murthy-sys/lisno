@@ -77,10 +77,15 @@ export interface LeadHealthInput {
 const round1 = (value: number) => Math.round(value * 10) / 10;
 const reached = (outcome?: LeadFollowUpOutcome | null) => outcome === "reached" || outcome === "asked_for_time";
 
-/** First call: any follow-up within two working hours of creation; full marks while that window is open. */
+/** First call: a logged call within two working hours of creation; full marks while that window is open. */
 export function firstCallPoints(createdAt: string, activities: readonly LeadHealthActivity[], now: Date): number {
   const deadline = addSalesWorkingMinutes(new Date(createdAt), LEAD_FIRST_CALL_WORKING_MINUTES).getTime();
-  if (activities.some((activity) => new Date(activity.occurredAt).getTime() <= deadline)) return LEAD_HEALTH_MAX.firstCall;
+  const start = Date.parse(createdAt);
+  const cutoff = Math.min(deadline, now.getTime());
+  if (activities.some((activity) => {
+    const time = Date.parse(activity.occurredAt);
+    return activity.type === "call" && time >= start && time <= cutoff;
+  })) return LEAD_HEALTH_MAX.firstCall;
   return now.getTime() <= deadline ? LEAD_HEALTH_MAX.firstCall : 0;
 }
 
@@ -142,18 +147,17 @@ export function progressPoints(daysInStage: number, medianDays: number): number 
   return round1(LEAD_HEALTH_MAX.progress * (2 * medianDays - daysInStage) / medianDays);
 }
 
-/** The lead's health, or null when it carries no score (closed, in Nurture, or nothing recorded yet). */
+/** The lead's health, or null when it carries no score (closed or in Nurture). */
 export function computeLeadHealth(input: LeadHealthInput): LeadHealth | null {
   const { lead, activities, now } = input;
   if (!isScoredLeadStage(lead.stage)) return null;
-  if (!lead.stageEnteredAt && activities.length === 0) return null;
   const sla = round1(firstCallPoints(lead.createdAt, activities, now) + nextActionPoints(input));
   const frequency = frequencyPoints(lead.stage, lead.createdAt, activities, now);
   const interactionType = interactionTypePoints(activities, now);
   const benchmark = input.wonMedians[lead.stage];
   const useBenchmark = benchmark !== undefined && benchmark.sample >= SALES_BENCHMARK_MINIMUM_SAMPLE;
   const median = useBenchmark ? benchmark.medianDays : LEAD_DEFAULT_STAGE_TARGET_DAYS[lead.stage];
-  const progress = progressPoints(leadDaysInStage(lead.stageEnteredAt, activities, now) ?? 0, median);
+  const progress = progressPoints(leadDaysInStage(lead.stageEnteredAt ?? lead.createdAt, activities, now) ?? 0, median);
   const score = Math.round(sla + frequency + interactionType + progress);
   const band = leadHealthBand(score);
   const calculatedAt = now.toISOString();

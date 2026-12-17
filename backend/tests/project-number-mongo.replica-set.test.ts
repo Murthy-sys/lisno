@@ -166,6 +166,22 @@ describe("transactional project numbers", () => {
     expect(await state()).toEqual({ counter: null, leads: [], estimates: [], audits: [] });
   });
 
+  it("locks a saved estimate while the lead is Lost and restores it on reopening", async () => {
+    await seedLead("lead-a");
+    const { server, repository, publication } = app();
+    const saveDraft = () => save(server, "lead-a", "salesA", { ...input, lineItems: [] });
+    await saveDraft().expect(200);
+    await repository.updateLead("lead-a", { stage: "lost" });
+    const before = await EstimateModel.findOne({ leadId: "lead-a" }).lean();
+    expect((await saveDraft().expect(409)).body.error.code).toBe("ESTIMATE_LEAD_LOST");
+    const submit = await request(server).post("/api/v1/leads/lead-a/estimate/submit").set("Authorization", "Bearer salesA").expect(409);
+    expect(submit.body.error.code).toBe("ESTIMATE_LEAD_LOST");
+    expect(publication.publishEstimateToClient).not.toHaveBeenCalled();
+    expect(await EstimateModel.findOne({ leadId: "lead-a" }).lean()).toEqual(before);
+    await repository.updateLead("lead-a", { stage: "contacted" });
+    await saveDraft().expect(200);
+  });
+
   it("keeps numbers through rename, resave, submission and normal model updates", async () => {
     await seedLead("lead-a");
     const { server, repository } = app();

@@ -37,11 +37,11 @@ describe("lead follow-up presentation", () => {
     expect(daysInStageLabel(undefined, now)).toBe("Stage date not recorded");
   });
 
-  it("widens the next-action window to 30 days only for a lead that ends up in Nurture", () => {
+  it("uses seven days for all open stages", () => {
     const now = new Date("2026-12-10T06:00:00.000Z");
-    expect(nextActionMaxDaysAhead("nurture")).toBe(30);
+    expect(nextActionMaxDaysAhead("nurture")).toBe(7);
     for (const stage of ["new_lead", "contacted", "negotiation", "estimate_sent"] as const) expect(nextActionMaxDaysAhead(stage)).toBe(7);
-    expect(nextActionDateWindow(now, nextActionMaxDaysAhead("nurture"))).toEqual({ min: "2026-12-10", max: "2027-01-09" });
+    expect(nextActionDateWindow(now, nextActionMaxDaysAhead("nurture"))).toEqual({ min: "2026-12-10", max: "2026-12-17" });
     expect(nextActionDateWindow(now, nextActionMaxDaysAhead("contacted"))).toEqual({ min: "2026-12-10", max: "2026-12-17" });
     expect(nextActionDateWindow(now)).toEqual({ min: "2026-12-10", max: "2026-12-17" });
   });

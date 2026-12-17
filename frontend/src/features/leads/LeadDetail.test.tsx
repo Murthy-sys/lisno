@@ -361,7 +361,7 @@ describe("Lead details", () => {
     expect(await screen.findByText("In this stage 0 days")).toBeVisible();
     second.unmount();
     renderApp([`/estimator-sales/leads/${legacy.id}`]);
-    expect(await screen.findByText("Stage date not recorded")).toBeVisible();
+    expect(await screen.findByText(/Estimated from creation/)).toBeVisible();
     expect(screen.queryByText(/In this stage/)).not.toBeInTheDocument();
   });
 
@@ -459,7 +459,7 @@ describe("Lead details", () => {
       <AuthProvider><Routes><Route path="/designer/leads/:leadId" element={<LeadDetail returnTo="/designer/design-plans" />} /></Routes></AuthProvider>
     </MemoryRouter>);
     await screen.findByRole("heading", { level: 1, name: lead.projectName });
-    expect(screen.getByText("Stage date not recorded")).toBeVisible();
+    expect(screen.getByText(/Estimated from creation/)).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Lead stage" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Follow-ups" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Log follow-up" })).not.toBeInTheDocument();
@@ -738,8 +738,8 @@ describe("Lead details", () => {
   });
 
   it.each([
-    ["an active lead with nothing recorded", { stage: "contacted", health: null }, "The score appears after the first follow-up is logged."],
-    ["a lead saved before scores existed", { stage: "negotiation" }, "The score appears after the first follow-up is logged."],
+    ["an active lead with nothing recorded", { stage: "contacted", health: null }, "The score will appear after the next health calculation."],
+    ["a lead saved before scores existed", { stage: "negotiation" }, "The score will appear after the next health calculation."],
     ["a Nurture lead", { stage: "nurture", health: null }, "Leads in Nurture are not scored. Scoring restarts when the lead moves back to an active stage."],
     ["a Won lead", { stage: "won", health: null }, "Won and Lost leads are not scored."],
     ["a Lost lead", { stage: "lost", lostReason: "price_too_high", health: null }, "Won and Lost leads are not scored."]

@@ -581,6 +581,7 @@ async function findMatchingLead(
 ): Promise<PublicationLead | null> {
   const query = LeadModel.findOne({
     _id: input.leadId,
+    stage: { $ne: "lost" },
     projectId
   });
   if (session) query.session(session);

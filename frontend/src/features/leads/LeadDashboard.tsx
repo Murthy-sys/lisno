@@ -13,7 +13,7 @@ import { DownloadButton } from "../../components/ui/DownloadButton";
 import { Field, Input, Select } from "../../components/ui/Field";
 import { LeadQuickReview } from "./LeadQuickReview";
 import { LeadHealthBadge } from "./LeadHealthPanel";
-import { daysInStageLabel, leadStageLabels, leadStageOrder, propertyAndLocation } from "./leadFollowUpPresentation";
+import { stageAge, leadStageLabels, leadStageOrder, propertyAndLocation } from "./leadFollowUpPresentation";
 import { leadTemperatureLabel } from "./leadSiteScopePresentation";
 import { SalesHandoffTasks } from "./SalesHandoffTasks";
 import { EstimateRevisionApprovals } from "./EstimateRevisionApprovals";
@@ -253,7 +253,7 @@ function LeadRow({
       <ProjectId className="lead-row__project-number" projectNumber={lead.projectNumber} />
       {property ? <small>{property}</small> : null}
     </div>
-    <div className="lead-row__stage" data-label="Stage"><span className="lead-row__field-label">Stage</span><span className="lead-row__stage-value"><span className="lead-row__stage-labels"><span className={`lead-stage-badge lead-stage-badge--${lead.stage}`}>{labels[lead.stage]}</span>{temperature ? <span className={`lead-temperature lead-temperature--${lead.leadTemperature}`}><span className="sr-only">Temperature: </span>{temperature}</span> : null}</span><LeadHealthBadge lead={lead} /><small className="lead-row__stage-age">{daysInStageLabel(lead.stageEnteredAt)}</small></span></div>
+    <div className="lead-row__stage" data-label="Stage"><span className="lead-row__field-label">Stage</span><span className="lead-row__stage-value"><span className="lead-row__stage-labels"><span className={`lead-stage-badge lead-stage-badge--${lead.stage}`}>{labels[lead.stage]}</span>{temperature ? <span className={`lead-temperature lead-temperature--${lead.leadTemperature}`}><span className="sr-only">Temperature: </span>{temperature}</span> : null}</span><LeadHealthBadge lead={lead} /><small className="lead-row__stage-age">{stageAge(lead, true)}</small></span></div>
     <div className="lead-row__estimate" data-label="Estimate">
       <span className="lead-row__field-label">Estimate</span>
       {estimate ? <>
@@ -278,7 +278,7 @@ function LeadRow({
     </div>
     <div className="lead-row__actions" data-label="Actions">
       <span className="lead-row__field-label">Actions</span>
-      {estimate ? <Link className="secondary-button lead-row__open" to={`${leadPath}/estimate`}>
+      {estimate && !lost ? <Link className="secondary-button lead-row__open" to={`${leadPath}/estimate`}>
         {estimate.status === "draft" ? "Continue estimate" : "View details"}
       </Link> : <Link className="secondary-button lead-row__open" to={leadPath}>Open lead</Link>}
       {onReview ? <button type="button" className="lead-row__review" aria-label={`Review ${lead.projectName}`} onClick={onReview}>Quick review</button> : null}

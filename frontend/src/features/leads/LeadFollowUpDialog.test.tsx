@@ -154,7 +154,7 @@ describe("Log follow-up form", () => {
       "Price too high", "Chose a competitor", "Timeline mismatch", "Project on hold", "Not reachable", "Scope not a fit", "Other"
     ]);
     expect(field("textbox", "Competitor name")).toHaveAttribute("maxlength", "120");
-    expect(field("textbox", "Competitor name")).not.toBeRequired();
+    expect(field("textbox", "Competitor name")).toBeRequired();
     await fillTouch(user);
 
     await user.click(save());
@@ -168,7 +168,7 @@ describe("Log follow-up form", () => {
     expect(posts).toEqual([]);
 
     await user.selectOptions(field("combobox", "Lost reason"), "other");
-    expect(field("textbox", "Competitor name")).not.toBeRequired();
+    expect(field("textbox", "Competitor name")).toBeRequired();
     expect(field("textbox", "Client said")).toBeRequired();
     await user.click(save());
     expect(field("textbox", "Client said")).toHaveAccessibleDescription(/Describe the reason in “Client said”\./);
@@ -285,24 +285,24 @@ describe("Log follow-up form", () => {
 
   const NURTURE_REASON = "Say why the lead is moving to Nurture in “Client said”.";
 
-  it("requires the reason in “Client said” and allows 30 days when a lead is moved to Nurture", async () => {
+  it("requires the reason in “Client said” and allows 7 days when a lead is moved to Nurture", async () => {
     const { user, posts, onClose } = setup({ stage: "negotiation", targetStage: "nurture" });
     expect(within(panel()).getByText(/Negotiation → Nurture/)).toBeVisible();
     expect(field("textbox", "Client said")).toBeRequired();
     expect(field("textbox", "Client said")).toHaveAccessibleDescription(/The reason for moving to Nurture\./);
     // A Nurture lead still needs a next action.
     expect(field("combobox", "Next action")).toBeRequired();
-    expect(within(panel()).getByText("Today to 09 Jan 2027.")).toBeVisible();
+    expect(within(panel()).getByText("Today to 17 Dec 2026.")).toBeVisible();
     expect(within(panel()).queryByRole("combobox", { name: "Lost reason" })).not.toBeInTheDocument();
 
     await user.click(field("button", "Next action date"));
     const calendar = screen.getByRole("dialog", { name: "Choose next action date" });
     const day = (label: string) => within(calendar).getByRole("button", { name: label });
     expect(day("9 December 2026")).toHaveAttribute("aria-disabled", "true");
-    // Past the usual seven days.
-    expect(day("18 December 2026")).not.toHaveAttribute("aria-disabled");
-    await user.click(day("28 December 2026"));
-    expect(field("button", "Next action date")).toHaveTextContent("28 December 2026");
+    // Day eight is unavailable in Nurture too.
+    expect(day("18 December 2026")).toHaveAttribute("aria-disabled", "true");
+    await user.click(day("17 December 2026"));
+    expect(field("button", "Next action date")).toHaveTextContent("17 December 2026");
 
     await fillTouch(user);
     await user.selectOptions(field("combobox", "Next action"), "call");
@@ -324,22 +324,22 @@ describe("Log follow-up form", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(posts).toEqual([{
       type: "call", outcome: "reached", note: "Moving abroad until March", expectedStage: "negotiation", stage: "nurture",
-      nextActionType: "call", nextActionDate: "2026-12-28"
+      nextActionType: "call", nextActionDate: "2026-12-17"
     }]);
   });
 
-  it("does not ask for the reason again on a lead already in Nurture, and still allows 30 days", async () => {
+  it("does not ask for the reason again on a lead already in Nurture, and still allows 7 days", async () => {
     const { user, posts, onClose } = setup({ stage: "nurture" });
     expect(within(panel()).getByText("Stage unchanged")).toBeVisible();
     expect(field("textbox", "Client said")).not.toBeRequired();
     expect(field("textbox", "Client said")).not.toHaveAccessibleDescription(/moving to Nurture/);
-    expect(within(panel()).getByText("Today to 09 Jan 2027.")).toBeVisible();
+    expect(within(panel()).getByText("Today to 17 Dec 2026.")).toBeVisible();
     await fillTouch(user);
     await user.selectOptions(field("combobox", "Next action"), "whatsapp");
-    await pickDate(user, "30 December 2026");
+    await pickDate(user, "17 December 2026");
     await user.click(save());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(posts).toEqual([{ type: "call", outcome: "reached", note: null, expectedStage: "nurture", nextActionType: "whatsapp", nextActionDate: "2026-12-30" }]);
+    expect(posts).toEqual([{ type: "call", outcome: "reached", note: null, expectedStage: "nurture", nextActionType: "whatsapp", nextActionDate: "2026-12-17" }]);
   });
 
   it("restores the seven-day window and the optional “Client said” when a lead leaves Nurture", async () => {
@@ -362,7 +362,7 @@ describe("Log follow-up form", () => {
     } }, { status: 400 }) });
     await fillTouch(user);
     await user.selectOptions(field("combobox", "Next action"), "call");
-    await pickDate(user, "20 December 2026");
+    await pickDate(user, "16 December 2026");
     await user.type(field("textbox", "Client said"), "Later");
     await user.click(save());
     await waitFor(() => expect(field("textbox", "Client said")).toBeInvalid());

@@ -79,7 +79,7 @@ const CHARACTERIZATION_LEAD = {
   updatedAt: "2026-07-30T12:00:00.000Z"
 };
 /** The comparison card before any closed deal exists. */
-const CHARACTERIZATION_BENCHMARK = { stage: "new_lead", daysInStage: null, wonMedianDays: null, wonSample: 0,
+const CHARACTERIZATION_BENCHMARK = { stage: "new_lead", daysInStage: 18, wonMedianDays: null, wonSample: 0,
   lostMedianDays: null, lostSample: 0, minimumSample: 5, suggestion: null };
 const characterizationHealth = (score: number, band: string, factors: object) =>
   ({ score, band, factors, bandSince: CHARACTERIZATION_NOW, progressBasis: "default", calculatedAt: CHARACTERIZATION_NOW });
@@ -906,8 +906,8 @@ describe("lead and owner-estimate route characterizations", () => {
       nextActionAt: "2026-08-17T18:30:00.000Z",
       nextActionSource: "follow_up",
       latestActivityAt: CHARACTERIZATION_NOW,
-      // One reached call this week on a lead that needs two; 20 + 12.5 + 14 + 25 rounds to 72.
-      health: characterizationHealth(72, "green", { sla: 20, frequency: 12.5, interactionType: 14, progress: 25 }),
+      // One reached call this week on a lead that needs two; 18 days since creation leaves no progress points.
+      health: characterizationHealth(47, "amber", { sla: 20, frequency: 12.5, interactionType: 14, progress: 0 }),
       updatedAt: CHARACTERIZATION_NOW
     };
 

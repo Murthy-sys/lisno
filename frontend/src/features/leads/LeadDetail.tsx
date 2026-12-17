@@ -23,7 +23,7 @@ import { LeadFollowUps } from "./LeadFollowUpTimeline";
 import { LeadSiteScopeSection } from "./LeadSiteScopeSection";
 import { LeadBenchmarkCard } from "./LeadBenchmarkCard";
 import { LeadHealthPanel, LeadRedDecisionPrompt } from "./LeadHealthPanel";
-import { leadStageLabels, leadStageOrder, timeInStageLabel } from "./leadFollowUpPresentation";
+import { leadStageLabels, leadStageOrder, stageAge } from "./leadFollowUpPresentation";
 import { getLead, getLeadEstimate, leadKeys, updateLead } from "./leadsApi";
 
 const labels = leadStageLabels;
@@ -115,7 +115,7 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
       <header className="estimation-progress__header">
         <div className="estimation-progress__identity">
           <p className="estimation-progress__eyebrow">{labels[item.stage]}</p>
-          <p className="estimation-progress__stage-age">{timeInStageLabel(item.stageEnteredAt)}</p>
+          <p className="estimation-progress__stage-age">{stageAge(item)}</p>
           <div className="estimation-progress__title-row">
             <h1 id="lead-detail-title">{item.projectName}</h1>
             {item.propertyType ? <span className="estimation-progress__property">{item.propertyType}</span> : null}

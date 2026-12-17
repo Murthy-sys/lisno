@@ -48,7 +48,7 @@ describe("lead follow-up rules", () => {
     expect(validateLeadFollowUp(lost, "negotiation", now)).toMatchObject({ ok: false, fields: { lostReason: "Choose why the lead was lost." } });
     expect(validateLeadFollowUp({ ...lost, lostReason: "chose_competitor" }, "negotiation", now)).toMatchObject({ ok: false, fields: { competitorName: "Enter the competitor's name." } });
     expect(validateLeadFollowUp({ ...lost, lostReason: "other" }, "negotiation", now)).toMatchObject({ ok: false, fields: { note: expect.any(String) } });
-    expect(validateLeadFollowUp({ ...lost, lostReason: "price_too_high" }, "negotiation", now)).toMatchObject({ ok: true, value: { lostReason: "price_too_high", competitorName: null } });
+    expect(validateLeadFollowUp({ ...lost, lostReason: "price_too_high" }, "negotiation", now)).toMatchObject({ ok: false, fields: { competitorName: expect.any(String) } });
     expect(validateLeadFollowUp({ ...lost, lostReason: "chose_competitor", competitorName: " Acme Interiors " }, "negotiation", now)).toMatchObject({ ok: true, value: { competitorName: "Acme Interiors" } });
     // A later touch on an already-Lost lead keeps the recorded reason.
     expect(validateLeadFollowUp({ type: "call", outcome: "no_answer", expectedStage: "lost" }, "lost", now)).toMatchObject({ ok: true, value: { stageChanged: false, lostReason: null, competitorName: null } });

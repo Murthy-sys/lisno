@@ -10,7 +10,7 @@ import { ContextPanel } from "../../components/ui/ContextPanel";
 import { LeadFollowUpDialog } from "./LeadFollowUpDialog";
 import { LeadFollowUpEntry } from "./LeadFollowUpTimeline";
 import { LeadHealthPanel } from "./LeadHealthPanel";
-import { formatLeadDate, leadStageLabels, propertyAndLocation, timeInStageLabel } from "./leadFollowUpPresentation";
+import { formatLeadDate, leadStageLabels, propertyAndLocation, stageAge } from "./leadFollowUpPresentation";
 import { NOT_CAPTURED, formatCalendarDate, formatCarpetArea, leadBudgetLabel, leadTemperatureLabel, roomsInScopeLabel } from "./leadSiteScopePresentation";
 import { getLead, getLeadActivities, leadKeys } from "./leadsApi";
 
@@ -32,7 +32,7 @@ export function LeadQuickReview({ leadId, onClose }: { leadId: string; onClose: 
 
   return <ContextPanel title="Lead review" description={canRead && item ? item.projectName : undefined} onClose={onClose} width="medium">
     {!canRead ? <p role="status">You do not have access to this lead.</p> : lead.isPending ? <AsyncState state="loading" message="Loading lead details…" /> : lead.isError ? <AsyncState state="error" message="This lead is unavailable." actionLabel="Try again" onAction={() => void lead.refetch()} /> : item ? <div className="lead-quick-review">
-      <header><h3>{item.clientName}</h3><p>{leadStageLabels[item.stage] ?? item.stage}</p><p className="lead-quick-review__stage-age">{timeInStageLabel(item.stageEnteredAt)}</p></header>
+      <header><h3>{item.clientName}</h3><p>{leadStageLabels[item.stage] ?? item.stage}</p><p className="lead-quick-review__stage-age">{stageAge(item)}</p></header>
       <LeadHealthPanel lead={item} headingLevel="h3" />
       <dl className="lead-quick-review__metadata">
         <div><dt>Project</dt><dd>{item.projectName}</dd></div>

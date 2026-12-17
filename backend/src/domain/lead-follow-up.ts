@@ -9,7 +9,6 @@ import {
   LEAD_LOST_REASONS,
   LEAD_NEXT_ACTION_ESCALATION_HOURS,
   LEAD_NEXT_ACTION_MAX_DAYS_AHEAD,
-  LEAD_NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD,
   LEAD_NEXT_ACTION_TYPES,
   LEAD_STAGES,
   PRE_ESTIMATE_LEAD_STAGES,
@@ -110,7 +109,7 @@ export function validateLeadFollowUp(
     if (input.nextActionDate == null) fields.nextActionDate = "Choose the next action date.";
     else {
       const today = indiaLocalDate(now);
-      const maxDays = resultingStage === "nurture" ? LEAD_NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD : LEAD_NEXT_ACTION_MAX_DAYS_AHEAD;
+      const maxDays = LEAD_NEXT_ACTION_MAX_DAYS_AHEAD;
       const latest = addIndiaDays(today, maxDays);
       if (input.nextActionDate < today) fields.nextActionDate = "The next action date cannot be in the past.";
       else if (input.nextActionDate > latest) fields.nextActionDate = `The next action date must be within ${maxDays} days.`;
@@ -124,8 +123,8 @@ export function validateLeadFollowUp(
   if (resultingStage === "lost") {
     // A further follow-up on a lead that is already Lost keeps its recorded reason.
     if (input.lostReason == null) { if (resultingStage !== currentStage) fields.lostReason = "Choose why the lead was lost."; }
-    else if (input.lostReason === "chose_competitor" && !competitorName) fields.competitorName = "Enter the competitor's name.";
-    else if (input.lostReason === "other" && !note) fields.note = "Describe the reason in “Client said”.";
+    if (input.lostReason != null && !competitorName) fields.competitorName = "Enter the competitor's name.";
+    if (input.lostReason === "other" && !note) fields.note = "Describe the reason in “Client said”.";
   } else {
     if (input.lostReason != null) fields.lostReason = "A lost reason applies only when the lead is moved to Lost.";
     if (competitorName) fields.competitorName = "A competitor applies only when the lead is moved to Lost.";

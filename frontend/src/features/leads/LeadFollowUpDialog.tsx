@@ -71,8 +71,8 @@ function validate(form: FollowUpForm, resultingStage: LeadStage, window: { min: 
   if (movingToNurture && !note) errors.note = NURTURE_REASON_MESSAGE;
   if (movingToLost) {
     if (!form.lostReason) errors.lostReason = "Choose why the lead was lost.";
-    else if (form.lostReason === "chose_competitor" && !competitorName) errors.competitorName = "Enter the competitor's name.";
-    else if (form.lostReason === "other" && !note) errors.note = "Describe the reason in “Client said”.";
+    if (!competitorName) errors.competitorName = "Enter the competitor's name.";
+    if (form.lostReason === "other" && !note) errors.note = "Describe the reason in “Client said”.";
     if (competitorName.length > LEAD_COMPETITOR_NAME_MAX_LENGTH) errors.competitorName = `Competitor name must be ${LEAD_COMPETITOR_NAME_MAX_LENGTH} characters or fewer.`;
   }
   return errors;
@@ -265,7 +265,7 @@ export function LeadFollowUpDialog({ lead, targetStage, onClose, onSaved }: Lead
             )}
           </Field>
 
-          <Field id="lead-follow-up-competitor" label="Competitor name" required={form.lostReason === "chose_competitor"}
+          <Field id="lead-follow-up-competitor" label="Competitor name" required
             error={fieldErrors.competitorName}>
             {(props) => (
               <Input {...props} ref={setRef("competitorName")} name="competitorName" type="text" value={form.competitorName}

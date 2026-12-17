@@ -204,7 +204,7 @@ export function createLeadService(repository: AppRepository, audit: AuditService
       if (pipelineReader && isScoredLeadStage(lead.stage)) {
         const now = clock();
         const activities = await repository.listLeadActivities(leadId) as unknown as LeadHealthActivity[];
-        benchmark = leadBenchmarkComparison({ stage: lead.stage, daysInStage: leadDaysInStage(lead.stageEnteredAt, activities, now),
+        benchmark = leadBenchmarkComparison({ stage: lead.stage, daysInStage: leadDaysInStage(lead.stageEnteredAt ?? lead.createdAt, activities, now),
           stageEnteredAt: lead.stageEnteredAt, activities, benchmarks: computeSalesBenchmarks(await loadClosedDealFacts(repository)), now });
       }
       return { ...leadView(lead), ...(pipelineReader ? {} : { health: null }),

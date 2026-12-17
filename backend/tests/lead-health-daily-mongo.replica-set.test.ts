@@ -31,7 +31,7 @@ beforeEach(async () => {
 afterAll(async () => replica.stop(), 60_000);
 
 describe("Mongo daily lead health recalculation", () => {
-  it("scores open leads, leaves parked, closed and unrecorded leads alone, and is stable on a second run", async () => {
+  it("scores open leads, leaves parked and closed leads alone, and is stable on a second run", async () => {
     const repository = createMongoRepository();
     let now = at("2026-12-16T09:00:00");
     const service = createLeadHealthService({ repository, audit: createAuditService(repository), clock: () => now, onReport: () => {} });
@@ -43,13 +43,13 @@ describe("Mongo daily lead health recalculation", () => {
     expect(first.active!.health).toMatchObject({ score: 100, band: "green", progressBasis: "default" });
     // No follow-ups and long past its stage target.
     expect(first.silent!.health).toMatchObject({ band: "red" });
-    expect(first.legacy!.health).toBeNull();
+    expect(first.legacy!.health).toMatchObject({ band: "red" });
     expect(first.parked!.health).toBeNull();
     expect(first.closed!.health).toBeNull();
     // A recalculation is not an edit.
     for (const id of ["active", "silent"]) expect(first[id]!.updatedAt).toEqual(at("2026-12-10T12:00:00"));
     const audits = await AuditEventModel.find({ action: "lead_updated" }).lean();
-    expect(audits.map((event) => [event.entityId, event.actorId]).sort()).toEqual([["active", LEAD_HEALTH_SYSTEM_ACTOR_ID], ["silent", LEAD_HEALTH_SYSTEM_ACTOR_ID]]);
+    expect(audits.map((event) => [event.entityId, event.actorId]).sort()).toEqual([["active", LEAD_HEALTH_SYSTEM_ACTOR_ID], ["legacy", LEAD_HEALTH_SYSTEM_ACTOR_ID], ["silent", LEAD_HEALTH_SYSTEM_ACTOR_ID]]);
 
     now = at("2026-12-16T09:05:00");
     await service.recalculateAll();
@@ -58,7 +58,7 @@ describe("Mongo daily lead health recalculation", () => {
       expect(second[id]!.health).toMatchObject({ score: first[id]!.health.score, band: first[id]!.health.band, bandSince: first[id]!.health.bandSince });
       expect(second[id]!.health.calculatedAt).toEqual(now);
     }
-    expect(await AuditEventModel.countDocuments({ action: "lead_updated" })).toBe(2);
+    expect(await AuditEventModel.countDocuments({ action: "lead_updated" })).toBe(3);
   });
 
   it("scores existing leads when the service starts, before the daily hour", async () => {
@@ -67,8 +67,8 @@ describe("Mongo daily lead health recalculation", () => {
     const service = createLeadHealthService({ repository, audit: createAuditService(repository), clock: () => at("2026-12-17T01:00:00"), onReport: () => {} });
     service.start();
     try {
-      await expect.poll(async () => (await LeadModel.findById("active").lean())?.health?.band, { timeout: 5_000 }).toBe("green");
-      expect((await LeadModel.findById("legacy").lean())?.health).toBeNull();
+      await expect.poll(async () => (await LeadModel.findById("legacy").lean())?.health?.band, { timeout: 5_000 }).toBe("red");
+      expect((await LeadModel.findById("active").lean())?.health?.band).toBe("green");
     } finally { service.stop(); }
   });
 });

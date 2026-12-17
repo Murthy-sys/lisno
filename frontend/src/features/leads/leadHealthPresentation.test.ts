@@ -38,7 +38,7 @@ describe("lead health presentation", () => {
     expect(noScoreReason("nurture")).toMatch(/Nurture are not scored/);
     expect(noScoreReason("won")).toBe("Won and Lost leads are not scored.");
     expect(noScoreReason("lost")).toBe("Won and Lost leads are not scored.");
-    expect(noScoreReason("contacted")).toBe("The score appears after the first follow-up is logged.");
+    expect(noScoreReason("contacted")).toBe("The score will appear after the next health calculation.");
   });
 
   it("asks for a decision from exactly 14 days Red, and never for other bands or missing dates", () => {

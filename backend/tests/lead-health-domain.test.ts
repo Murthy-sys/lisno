@@ -29,6 +29,7 @@ describe("lead health factors", () => {
     expect(firstCallPoints(created, [act("2026-12-16T13:00:00")], at("2026-12-18T10:00:00"))).toBe(10);
     expect(firstCallPoints(created, [act("2026-12-16T13:00:01")], at("2026-12-18T10:00:00"))).toBe(0);
     expect(firstCallPoints(created, [], at("2026-12-16T12:59:00"))).toBe(10);
+    expect(firstCallPoints(created, [act("2026-12-16T12:00:00", "whatsapp")], at("2026-12-16T13:01:00"))).toBe(0);
     expect(firstCallPoints(created, [], at("2026-12-16T13:01:00"))).toBe(0);
     // Created Saturday 18:30: the window runs to Monday 11:30.
     const saturday = at("2026-12-19T18:30:00").toISOString();
@@ -115,9 +116,9 @@ describe("computeLeadHealth", () => {
     expect(fell.bandSince).toBe(at("2027-01-20T09:00:00").toISOString());
   });
 
-  it("leaves closed, Nurture and unrecorded leads without a score", () => {
+  it("leaves closed, Nurture but not legacy active leads without a score", () => {
     for (const stage of ["won", "lost", "nurture"] as const) expect(computeLeadHealth({ lead: { ...lead, stage }, activities, wonMedians: {}, now })).toBeNull();
-    expect(computeLeadHealth({ lead: { ...lead, stageEnteredAt: null }, activities: [], wonMedians: {}, now })).toBeNull();
+    expect(computeLeadHealth({ lead: { ...lead, stageEnteredAt: null }, activities: [], wonMedians: {}, now })).not.toBeNull();
     // A lead from before stage dates is scored from its first follow-up once it has one.
     expect(computeLeadHealth({ lead: { ...lead, stageEnteredAt: null }, activities, wonMedians: {}, now })).not.toBeNull();
   });
@@ -134,18 +135,18 @@ describe("computeLeadHealth", () => {
 
 describe("Nurture follow-up rules", () => {
   const now = at("2026-12-16T10:00:00");
-  const move = { type: "call", outcome: "asked_for_time", expectedStage: "negotiation", stage: "nurture", nextActionType: "call", nextActionDate: "2027-01-10" } as const;
+  const move = { type: "call", outcome: "asked_for_time", expectedStage: "negotiation", stage: "nurture", nextActionType: "call", nextActionDate: "2026-12-22" } as const;
 
-  it("needs a reason and allows a next action up to thirty days ahead", () => {
+  it("needs a reason and allows a next action up to seven days ahead", () => {
     expect(validateLeadFollowUp(move, "negotiation", now)).toMatchObject({ ok: false, fields: { note: expect.any(String) } });
     expect(validateLeadFollowUp({ ...move, note: "Possession delayed to March" }, "negotiation", now)).toMatchObject({ ok: true, value: { resultingStage: "nurture", stageChanged: true } });
-    expect(validateLeadFollowUp({ ...move, note: "Later", nextActionDate: "2027-01-15" }, "negotiation", now).ok).toBe(true);
-    expect(validateLeadFollowUp({ ...move, note: "Later", nextActionDate: "2027-01-16" }, "negotiation", now)).toMatchObject({ ok: false, fields: { nextActionDate: "The next action date must be within 30 days." } });
+    expect(validateLeadFollowUp({ ...move, note: "Later", nextActionDate: "2026-12-23" }, "negotiation", now).ok).toBe(true);
+    expect(validateLeadFollowUp({ ...move, note: "Later", nextActionDate: "2026-12-24" }, "negotiation", now)).toMatchObject({ ok: false, fields: { nextActionDate: "The next action date must be within 7 days." } });
     expect(validateLeadFollowUp({ ...move, note: "Later", nextActionType: null, nextActionDate: null }, "negotiation", now).ok).toBe(false);
   });
 
   it("does not ask for the reason again on a lead already in Nurture, and returns to seven days on leaving", () => {
-    expect(validateLeadFollowUp({ type: "call", outcome: "no_answer", expectedStage: "nurture", nextActionType: "call", nextActionDate: "2027-01-10" }, "nurture", now).ok).toBe(true);
-    expect(validateLeadFollowUp({ type: "call", outcome: "reached", expectedStage: "nurture", stage: "contacted", nextActionType: "call", nextActionDate: "2027-01-10" }, "nurture", now).ok).toBe(false);
+    expect(validateLeadFollowUp({ type: "call", outcome: "no_answer", expectedStage: "nurture", nextActionType: "call", nextActionDate: "2026-12-22" }, "nurture", now).ok).toBe(true);
+    expect(validateLeadFollowUp({ type: "call", outcome: "reached", expectedStage: "nurture", stage: "contacted", nextActionType: "call", nextActionDate: "2026-12-24" }, "nurture", now).ok).toBe(false);
   });
 });

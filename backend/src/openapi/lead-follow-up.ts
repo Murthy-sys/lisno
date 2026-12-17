@@ -5,7 +5,6 @@ import {
   LEAD_FOLLOW_UP_TYPES,
   LEAD_LOST_REASONS,
   LEAD_NEXT_ACTION_MAX_DAYS_AHEAD,
-  LEAD_NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD,
   LEAD_NEXT_ACTION_SOURCES,
   LEAD_NEXT_ACTION_TYPES,
   LEAD_STAGES,
@@ -38,7 +37,7 @@ export const LEAD_FOLLOW_UP_LEAD_PROPERTIES = {
   nextActionSource: { type: "string", enum: [...LEAD_NEXT_ACTION_SOURCES, null], nullable: true, readOnly: true,
     description: "Who chose the current next action; null on Leads that predate follow-ups." },
   health: { allOf: [{ $ref: "#/components/schemas/LeadHealth" }], nullable: true, readOnly: true,
-    description: "Stored health score, recalculated by the backend with every Lead write and once a day. Null when the Lead carries no score: Won, Lost or Nurture, or no stage date and no follow-up recorded yet. Always null for an assigned Designer." }
+    description: "Stored health score, recalculated by the backend with every Lead write and once a day. Null when the Lead carries no score: Won, Lost or Nurture. Always null for an assigned Designer." }
 };
 
 /** Query parameters of GET /leads. */
@@ -65,10 +64,10 @@ export const LEAD_FOLLOW_UP_SCHEMAS = {
       nextActionType: { type: "string", enum: [...LEAD_NEXT_ACTION_TYPES, null], nullable: true, description: "Required unless the resulting stage is won or lost, where it must be omitted." },
       nextActionDate: { type: "string", format: "date", nullable: true,
         description: `Asia/Kolkata calendar date from today to today + ${LEAD_NEXT_ACTION_MAX_DAYS_AHEAD} days. Required with nextActionType.` },
-      stage: { ...stage, description: `Target stage. Omit to leave the stage unchanged. Moving to nurture requires note ("Client said"), keeps a next action, and allows nextActionDate up to today + ${LEAD_NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD} days; a Nurture Lead carries no health score until it moves to another open stage.` },
+      stage: { ...stage, description: `Target stage. Omit to leave the stage unchanged. Moving to nurture requires note ("Client said"), keeps a next action, and allows nextActionDate up to today + ${LEAD_NEXT_ACTION_MAX_DAYS_AHEAD} days; a Nurture Lead carries no health score until it moves to another open stage.` },
       expectedStage: { ...stage, description: "The stage the caller last read." },
       lostReason: { ...lostReason, description: "Required when the resulting stage is lost; rejected otherwise." },
-      competitorName: { ...competitorName, description: "Required when lostReason is chose_competitor; accepted only when the resulting stage is lost." }
+      competitorName: { ...competitorName, description: "Required with every lostReason; accepted only when the resulting stage is lost." }
     }
   },
   LeadActivity: {

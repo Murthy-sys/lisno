@@ -14,8 +14,6 @@ export const CLOSED_LEAD_STAGES: readonly LeadStageKey[] = ["won", "lost"];
 export const LEAD_PIPELINE_STAGES = [
   "new_lead", "contacted", "site_visit", "design_meeting", "estimate_in_progress", "estimate_sent", "negotiation", "won"
 ] as const satisfies readonly LeadStageKey[];
-/** A Nurture lead may plan its next action further ahead than an active one. */
-export const LEAD_NURTURE_NEXT_ACTION_MAX_DAYS_AHEAD = 30;
 /** Stages from which "Start estimate" may move a lead without a follow-up. */
 export const PRE_ESTIMATE_LEAD_STAGES: readonly LeadStageKey[] = ["new_lead", "contacted", "site_visit", "design_meeting"];
 

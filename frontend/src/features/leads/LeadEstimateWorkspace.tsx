@@ -1796,6 +1796,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     <AsyncState state="error" message="We couldn't load the saved estimate. Retry before making changes." actionLabel="Retry estimate" onAction={() => void saved.refetch()} />
     {drawerCloseDialog}
   </>;
+  if (lead.data.stage === "lost") return <AsyncState state="error" message="This estimate is locked. Reopen the Lost lead to continue." />;
   const leadItem = lead.data;
   const basketSearchTerm = basketSearch.trim().toLowerCase();
   const visibleBaskets = catalogue.data?.items.filter((basket) => basket.name.toLowerCase().includes(basketSearchTerm)) ?? [];

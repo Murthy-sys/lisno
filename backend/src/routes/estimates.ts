@@ -400,6 +400,9 @@ export function createEstimatesRouter(
   revisions: EstimateRevisionsService,
   materialEngineEnabled = false
 ): Router {
+  function assertLeadOpenForEstimate(lead: { stage?: string | null }) {
+    if (lead.stage === "lost") throw new ApiError(409, "ESTIMATE_LEAD_LOST", "Reopen the Lost lead before changing its estimate.");
+  }
   const router = Router(); const protectedRoute = authenticate(auth);
   router.get("/estimates/:estimateId/revisions", protectedRoute, requireOperation("GET /estimates/:estimateId/revisions"), async (req, res, next) => {
     try { res.set("Cache-Control", "private, no-store").json({ data: await revisions.list(req.authenticatedUser!, String(req.params.estimateId), req.query) }); } catch (error) { next(error); }
@@ -744,6 +747,7 @@ export function createEstimatesRouter(
     try { savedEstimate = await withMongoTransaction(async (session) => {
       const storedLead = await LeadModel.findById(authorizedLead.id).session(session).lean();
       if (!storedLead) throw estimateNotFound();
+      assertLeadOpenForEstimate(storedLead);
       if (storedLead.ownerId == null) {
         const currentActor = await UserModel.findOne({ _id: req.authenticatedUser!.id, active: true, role: req.authenticatedUser!.role }).session(session).lean();
         if (!currentActor || currentActor.role !== "super_admin") throw estimateNotFound();
@@ -1291,6 +1295,7 @@ export function createEstimatesRouter(
   } catch (error) { next(error); } });
   router.post("/leads/:leadId/estimate/submit", protectedRoute, requireOperation("POST /leads/:leadId/estimate/submit"), async (req, res, next) => { try {
     const lead = await leads.get(req.authenticatedUser!, req.params.leadId as string);
+    assertLeadOpenForEstimate(lead);
     const estimate = await EstimateModel.findOne({ leadId: lead.id }).select("+designerDraftContext +pendingDesignerAddition");
     if (estimate && !canStaffEditEstimate(req.authenticatedUser!, estimate)) throw estimateNotFound();
     if (estimate && hasUnreleasedDesignerDraft(estimate)) throw designerDraftRecoveryRequired();
@@ -1542,6 +1547,8 @@ export function createEstimatesRouter(
     if (!estimate) throw new ApiError(409, "ESTIMATE_NOT_READY", "Complete required approvals before sending this estimate.");
     const revisionReason = readQuotationRevisionReason(req.body?.revisionReason, estimate);
     assertEstimateReadyToSubmit(estimate.lineItems);
+    const sourceLead = await LeadModel.findById(estimate.leadId).select("stage").lean();
+    if (sourceLead) assertLeadOpenForEstimate(sourceLead);
     const published = await publication.publishEstimateToClient({
       estimateId: String(estimate._id),
       leadId: String(estimate.leadId),

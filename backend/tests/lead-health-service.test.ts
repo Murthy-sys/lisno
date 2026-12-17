@@ -131,20 +131,20 @@ describe("lead health on lead writes", () => {
     expect((await stored("lead-a"))?.calculatedAt).toBe(NOW);
   });
 
-  it("keeps a lead with no stage date and no follow-up unscored and out of the Red list", async () => {
+  it("scores older leads from creation when no stage date exists", async () => {
     const { app, salesA, repository, health, stored } = setup([leadFixture("lead-legacy", SALES_A)]);
 
     const detail = await request(app).get("/api/v1/leads/lead-legacy").set("Authorization", salesA).expect(200);
     expect(detail.body.data.health).toBeNull();
     expect(await health.recalculateAll()).toMatchObject({ leads: 1, failed: 0 });
-    expect(await stored("lead-legacy")).toBeNull();
-    expect(await repository.listRedHealthLeads({})).toEqual([]);
+    expect(await stored("lead-legacy")).toMatchObject({band: "red"});
+    expect(await repository.listRedHealthLeads({})).toHaveLength(1);
   });
 
   it("removes the score in Nurture and restores it when the lead moves out", async () => {
     const { salesA, followUp, stored, bandAudits } = setup([dated("lead-a")]);
     await followUp("lead-a", salesA, call).expect(201);
-    const nurture = { ...call, stage: "nurture", nextActionDate: "2027-01-10" };
+    const nurture = { ...call, stage: "nurture", nextActionDate: "2026-12-22" };
 
     const missingReason = await followUp("lead-a", salesA, nurture).expect(400);
     expect(missingReason.body.error.fields).toHaveProperty("note");
@@ -166,7 +166,7 @@ describe("lead health on lead writes", () => {
     const closing = { type: "call", outcome: "reached", expectedStage: "new_lead" };
 
     const won = await followUp("lead-won", salesA, { ...closing, stage: "won" }).expect(201);
-    const lost = await followUp("lead-lost", salesA, { ...closing, stage: "lost", lostReason: "price_too_high" }).expect(201);
+    const lost = await followUp("lead-lost", salesA, { ...closing, stage: "lost", lostReason: "price_too_high", competitorName: "Acme" }).expect(201);
 
     expect(won.body.data.lead).toMatchObject({ stage: "won", health: null });
     expect(lost.body.data.lead).toMatchObject({ stage: "lost", health: null });
@@ -195,12 +195,12 @@ describe("daily lead health recalculation", () => {
     expect(await stored("open-a")).toEqual(computed(45, "amber", { sla: 20, frequency: 0, interactionType: 0, progress: 25 }, NOW));
     // open-b: 30 days in Negotiation against a 10-day target leaves no Progress points.
     expect(await stored("open-b")).toEqual(computed(20, "red", { sla: 20, frequency: 0, interactionType: 0, progress: 0 }, NOW));
-    for (const id of ["legacy", "parked", "closed-won", "closed-lost"]) expect(await stored(id)).toBeNull();
+    for (const id of ["parked", "closed-won", "closed-lost"]) expect(await stored(id)).toBeNull();
     // A pure recalculation does not make a lead look recently updated.
     expect((await repository.findLeadById("open-a"))?.updatedAt).toBe("2026-12-03T06:30:00.000Z");
     const firstRunAudits = await bandAudits();
     expect(firstRunAudits.map((event) => [event.actorId, event.entityId, event.oldValues.healthBand, event.newValues.healthBand]).sort()).toEqual([
-      [LEAD_HEALTH_SYSTEM_ACTOR_ID, "open-a", null, "amber"], [LEAD_HEALTH_SYSTEM_ACTOR_ID, "open-b", "green", "red"]
+      [LEAD_HEALTH_SYSTEM_ACTOR_ID, "legacy", null, "red"], [LEAD_HEALTH_SYSTEM_ACTOR_ID, "open-a", null, "amber"], [LEAD_HEALTH_SYSTEM_ACTOR_ID, "open-b", "green", "red"]
     ]);
 
     const afterFirst = await all();

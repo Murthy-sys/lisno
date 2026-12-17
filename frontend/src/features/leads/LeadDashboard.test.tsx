@@ -716,7 +716,7 @@ describe("LeadDashboard", () => {
     const badge = within(recorded).getByText("Contacted");
     const age = within(recorded).getByText("3 days in stage");
     expect(badge.compareDocumentPosition(age) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(legacy).getByText("Stage date not recorded")).toBeVisible();
+    expect(within(legacy).getByText(/Estimated from creation/)).toBeVisible();
     expect(within(legacy).queryByText(/days? in stage/)).not.toBeInTheDocument();
   });
 

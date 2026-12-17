@@ -170,8 +170,8 @@ describe("lead follow-up write", () => {
     expect(won.body.data.lead).toMatchObject({ stage: "won", nextAction: "site visit", lostReason: null });
 
     const lost = await followUp("lead-b", salesB, { type: "call", outcome: "not_interested", stage: "lost", expectedStage: "contacted",
-      lostReason: "price_too_high" }).expect(201);
-    expect(lost.body.data.lead).toMatchObject({ stage: "lost", lostReason: "price_too_high", competitorName: null, stageEnteredAt: NOW });
+      lostReason: "price_too_high", competitorName: COMPETITOR }).expect(201);
+    expect(lost.body.data.lead).toMatchObject({ stage: "lost", lostReason: "price_too_high", competitorName: COMPETITOR, stageEnteredAt: NOW });
   });
 
   it("clears the lead's lost reason on reopening while the earlier follow-up keeps it", async () => {
