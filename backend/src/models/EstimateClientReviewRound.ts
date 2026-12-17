@@ -319,6 +319,7 @@ const estimateClientReviewRoundSchema = new Schema(
     },
     deliveryAttemptedAt: { type: Date, default: null },
     deliveryLeaseExpiresAt: { type: Date, default: null },
+    portalAvailableAt: { type: Date, default: null },
     deliveredAt: { type: Date, default: null },
     deliveryFailureCode: {
       type: String,
@@ -382,6 +383,8 @@ estimateClientReviewRoundSchema.pre(
   validateDecisionStateUpdate
 );
 
+estimateClientReviewRoundSchema.index({ leadId: 1, createdAt: 1, _id: 1 });
+estimateClientReviewRoundSchema.index({ createdAt: 1, leadId: 1 });
 estimateClientReviewRoundSchema.index({ dedupeKey: 1 }, { unique: true });
 estimateClientReviewRoundSchema.index(
   { estimateId: 1, sendGeneration: 1 },
@@ -394,6 +397,9 @@ estimateClientReviewRoundSchema.index({
   _id: 1
 });
 estimateClientReviewRoundSchema.index({ estimateId: 1, createdAt: -1, _id: 1 });
+estimateClientReviewRoundSchema.index({ portalAvailableAt: 1, leadId: 1 });
+estimateClientReviewRoundSchema.index({ deliveredAt: 1, leadId: 1 });
+estimateClientReviewRoundSchema.index({ leadId: 1, estimateVersion: 1 });
 estimateClientReviewRoundSchema.index({ projectId: 1, deliveryStatus: 1 });
 
 function isDate(value: unknown): value is Date {

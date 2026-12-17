@@ -17,6 +17,7 @@ const DEFAULT_PERMISSIONS_BY_ROLE = {
     "workflow_timelines.update",
     "projects.initiation_defaults.read",
     "projects.initiation_defaults.manage",
+    "sales.assignment.manage",
     ...BASE_SESSION_PERMISSIONS,
     "projects.list",
     "projects.read",

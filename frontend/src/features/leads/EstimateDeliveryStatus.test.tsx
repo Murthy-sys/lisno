@@ -20,6 +20,14 @@ const review = (
 });
 
 describe("EstimateDeliveryStatus", () => {
+  it("shows verified portal access independently of failed email", () => {
+    render(<EstimateDeliveryStatus review={review({ portalAvailableAt: "2026-08-24T15:30:00.000Z" })}
+      retrying={false} onRetry={vi.fn()} />);
+    expect(screen.getByText(/Portal access verified/)).toBeVisible();
+    expect(screen.getByText("Email delivery failed")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry email" })).toBeEnabled();
+  });
+
   it.each([
     {
       deliveryStatus: "sent" as const,

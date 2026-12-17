@@ -1,3 +1,4 @@
+import { CaseStudyEditor } from "../case-studies/CaseStudies";
 import { ExecutionProjectDeadline } from "../execution/ExecutionProjectDeadline";
 import { MaterialVerificationPanel } from "../procurement/lifecycle/MaterialVerificationPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
@@ -194,6 +195,8 @@ function ProjectManagerProjectContent({ projectId: suppliedId }: { projectId?: s
       </header>
       {data.project.id === projectId ? <ExecutionProjectDeadline deadline={data.project.executionDeadline} durationEstimate={data.project.executionDurationEstimate} preview={data.project.executionPreview} /> : null}
       {data.project.issues.length ? <details className="ui-expansion-panel pm-disclosure pm-issues pm-project-detail__review"><summary className="ui-expansion-trigger">Project details to review ({data.project.issues.length})</summary>{data.project.issues.map((issue, index) => <p key={index}>{issue}</p>)}</details> : null}
+      {data.project.id === projectId && auth.user?.role === "site_manager" && hasFrontendPermission(auth.authorization, "sales.cases.manage")
+        ? <CaseStudyEditor key={projectId} projectId={projectId} /> : null}
       {showKpi ? <div className="pm-project-detail__kpi"><KPIOverview /></div> : null}
       <PMWorkflow projectId={projectId} execution={fullDetail ? <div className="pm-full-detail"><ProjectExecutionPage projectId={projectId} embedded showProjectDeadline={false} /></div> : <>
         <nav ref={navigation} className="pm-tabs pm-project-detail__nav" aria-label="Project sections">{PM_TABS.map(value => <Link key={value} to={tabHref(value)} aria-current={value === tab ? "page" : undefined}>{TAB_LABELS[value]}</Link>)}</nav>

@@ -19,7 +19,7 @@ export const PROJECT_COMPLETION_SCHEMAS = {
     amountPaise: { type: "integer", minimum: 0 }, approvedOrderLineCount: { type: "integer", minimum: 0 },
     exception: { ...object({ id, kind: { type: "string", enum: ["not_applicable", "externally_fulfilled"] }, reason: { type: "string" } }), nullable: true },
     status: { type: "string", enum: ["approved_order", "exception", "not_required", "uncovered"] } }),
-  ProjectCompletionBlocker: object({ code: { type: "string", enum: ["ORDER_PENDING", "NO_APPROVED_ORDER", "SCOPE_UNCOVERED", "VENDOR_WORK_PENDING", "CLIENT_REVIEW_PENDING", "SITE_COMPLETION_PENDING", "PROJECT_NOT_ACTIVE", "SNAGS_PENDING", "EXECUTION_VERIFICATION_PENDING", "PROCUREMENT_READINESS_PENDING"] },
+  ProjectCompletionBlocker: object({ code: { type: "string", enum: ["ORDER_PENDING", "NO_APPROVED_ORDER", "SCOPE_UNCOVERED", "VENDOR_WORK_PENDING", "CLIENT_REVIEW_PENDING", "SITE_COMPLETION_PENDING", "PROJECT_NOT_ACTIVE", "CASE_STUDY_PENDING", "SNAGS_PENDING", "EXECUTION_VERIFICATION_PENDING", "PROCUREMENT_READINESS_PENDING"] },
     message: { type: "string" }, sourceLineItemKey: id, procurementTab: { type: "string", enum: ["vendors", "payments", "progress", "handover", "signoff"] }, entityId: id }, ["code", "message"]),
   ProjectCompletionSummary: object({ projectId: id, projectName: { type: "string" }, projectStatus: { type: "string" },
     completionAuthority: { type: "string", enum: ["vendor_client"] }, completionAuthorityVersion: version,
@@ -34,7 +34,14 @@ export const PROJECT_COMPLETION_SCHEMAS = {
     blockers: { type: "array", items: ref("ProjectCompletionBlocker") },
     pendingOwner: { type: "string", enum: ["procurement", "super_admin", "site_manager", "vendor", "client", "none"] },
     readyForCompletion: { type: "boolean" }, completedAt: { ...timestamp, nullable: true }, completionDecisionId: nullableString }),
-  ProjectCompletionTaskPage: object({ items: { type: "array", items: ref("ProjectCompletionSummary") },
+  ProjectCompletionRecordIssue: object({
+    projectId: id, projectName: id, pendingOwner: { type: "string", enum: ["super_admin"] },
+    readyForCompletion: { type: "boolean", enum: [false] },
+    recordIssue: object({ code: { type: "string", enum: ["FINANCE_EVIDENCE", "APPROVAL_EVIDENCE"] }, message: id })
+  }),
+  ProjectCompletionTaskPage: object({ items: { type: "array", items: {
+    oneOf: [ref("ProjectCompletionSummary"), ref("ProjectCompletionRecordIssue")]
+  } },
     total: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 100 }, offset: { type: "integer", minimum: 0 } })
 };
 

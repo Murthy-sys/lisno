@@ -31,12 +31,22 @@ export interface ProjectScopeCoverage {
 }
 
 export interface ProjectCompletionBlocker {
-  code: "ORDER_PENDING" | "NO_APPROVED_ORDER" | "SCOPE_UNCOVERED" | "VENDOR_WORK_PENDING" | "CLIENT_REVIEW_PENDING" | "SITE_COMPLETION_PENDING" | "EXECUTION_VERIFICATION_PENDING" | "PROJECT_NOT_ACTIVE" | "SNAGS_PENDING" | "PROCUREMENT_READINESS_PENDING";
+  code: "ORDER_PENDING" | "NO_APPROVED_ORDER" | "SCOPE_UNCOVERED" | "VENDOR_WORK_PENDING" | "CLIENT_REVIEW_PENDING" | "SITE_COMPLETION_PENDING" | "EXECUTION_VERIFICATION_PENDING" | "PROJECT_NOT_ACTIVE" | "CASE_STUDY_PENDING" | "SNAGS_PENDING" | "PROCUREMENT_READINESS_PENDING";
   message: string;
   sourceLineItemKey?: string;
   procurementTab?: "vendors" | "payments" | "progress" | "handover" | "signoff";
   entityId?: string;
 }
+
+/** A queue placeholder cannot supply a version, scope, or financial authority to a command. */
+export interface ProjectCompletionRecordIssue {
+  projectId: string;
+  projectName: string;
+  pendingOwner: "super_admin";
+  readyForCompletion: false;
+  recordIssue: { code: "FINANCE_EVIDENCE" | "APPROVAL_EVIDENCE"; message: string };
+}
+export type ProjectCompletionQueueItem = ProjectCompletionSummary | ProjectCompletionRecordIssue;
 
 export interface ProjectCompletionSummary {
   projectId: string;

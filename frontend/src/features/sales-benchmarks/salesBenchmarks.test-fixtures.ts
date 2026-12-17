@@ -14,9 +14,9 @@ export const fullBenchmarks: SalesBenchmarks = {
     { stage: "negotiation", wonMedianDays: 8, wonSample: 5, lostMedianDays: null, lostSample: 2 }
   ],
   stageConversion: [
-    { fromStage: "new_lead", toStage: "contacted", entered: 14, advanced: 12, rate: 85.7 },
-    { fromStage: "site_visit", toStage: "design_meeting", entered: 4, advanced: 3, rate: null },
-    { fromStage: "negotiation", toStage: "won", entered: 8, advanced: 6, rate: 75 }
+    { fromStage: "new_lead", skipped: 0, insufficient: 0, toStage: "contacted", entered: 14, advanced: 12, rate: 85.7 },
+    { fromStage: "site_visit", skipped: 0, insufficient: 0, toStage: "design_meeting", entered: 4, advanced: 3, rate: null },
+    { fromStage: "negotiation", skipped: 0, insufficient: 0, toStage: "won", entered: 8, advanced: 6, rate: 75 }
   ],
   bySource: [
     { key: "Instagram", closed: 8, won: 5, rate: 62.5 },
@@ -28,6 +28,7 @@ export const fullBenchmarks: SalesBenchmarks = {
   ],
   averageDealValueRupees: 1250000,
   dealValueSample: 6,
+  averageDaysToClose: 37,
   medianDaysToClose: 34.5,
   daysToCloseSample: 8,
   lostReasonFlags: [{ stage: "estimate_sent", lostReason: "price_too_high", count: 3 }]
@@ -39,6 +40,7 @@ export const thinBenchmarks: SalesBenchmarks = {
   closedDeals: 3,
   averageDealValueRupees: null,
   dealValueSample: 2,
+  averageDaysToClose: null,
   medianDaysToClose: null,
   daysToCloseSample: 1,
   lostReasonFlags: []

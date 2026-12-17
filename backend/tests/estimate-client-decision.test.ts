@@ -3,6 +3,12 @@ import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoord
 import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// These route doubles have no Mongo session. Real transaction writes are covered by replica tests.
+vi.mock("../src/services/lead-stage-history.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/lead-stage-history.js")>(),
+  refreshWorkflowHealth: vi.fn().mockResolvedValue(undefined)
+}));
+
 import { ApiError } from "../src/middleware/errors.js";
 import { EstimateModel } from "../src/models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../src/models/EstimateClientResponseProof.js";
@@ -742,7 +748,7 @@ describe("EstimateDecisionService Client compatibility", () => {
     });
     expect(state.stageTransitions).toEqual([{
       _id: expect.stringMatching(/^lead-stage-/), leadId: state.leads[0]._id, fromStage: "estimate_sent", toStage: "won",
-      occurredAt: NOW, actorId: CLIENT.id, source: "estimate_decision", activityId: null
+      occurredAt: NOW, actorId: CLIENT.id, salesOwnerId: "estimator-1", source: "estimate_decision", activityId: null
     }]);
     expect(state.estimates[0].reviews.at(-1)).toMatchObject({
       actorId: "client-1",

@@ -72,6 +72,7 @@ describe("Sales benchmarks page: figures", () => {
     const summary = await screen.findByLabelText("Benchmark summary");
     expect(within(summary).getByText("Closed deals counted").nextElementSibling).toHaveTextContent("14");
     expect(within(summary).getByText("Average deal value").nextElementSibling).toHaveTextContent("₹12,50,000");
+    expect(within(summary).getByText("Average days to close").nextElementSibling).toHaveTextContent("37 days");
     expect(within(summary).getByText("Median days to close").nextElementSibling).toHaveTextContent("34.5 days");
 
     const stages = await table("Time in each stage");
@@ -82,9 +83,9 @@ describe("Sales benchmarks page: figures", () => {
     expect(within(rowOf(stages, "New lead")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["1 day (8 deals)", "3.5 days (6 deals)"]);
 
     const conversion = await table("Stage conversion");
-    expect(within(conversion).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["From → to", "Entered", "Advanced", "Rate"]);
-    expect(within(rowOf(conversion, "New lead to Contacted")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["14", "12", "85.7%"]);
-    expect(within(rowOf(conversion, "Negotiation to Won")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["8", "6", "75%"]);
+    expect(within(conversion).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["From → to", "Eligible", "Direct", "Skipped", "Insufficient evidence", "Rate"]);
+    expect(within(rowOf(conversion, "New lead to Contacted")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["14", "12", "0", "0", "85.7%"]);
+    expect(within(rowOf(conversion, "Negotiation to Won")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["8", "6", "0", "0", "75%"]);
 
     const bySource = await table("Conversion by source");
     expect(within(bySource).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Source", "Closed", "Won", "Win rate"]);

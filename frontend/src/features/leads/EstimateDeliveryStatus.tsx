@@ -37,6 +37,7 @@ export function EstimateDeliveryStatus({
   return (
     <section className="estimate-delivery" aria-label="Estimate email delivery">
       <div className="estimate-delivery__state" role={state.role}>
+        {review.portalAvailableAt && <span>Portal access verified {deliveredAt.format(new Date(review.portalAvailableAt))} UTC</span>}
         <StatusBadge label={state.label} tone={state.tone} />
         {review.deliveryStatus === "sent" && review.deliveredAt ? (
           <span className="estimate-delivery__timestamp">

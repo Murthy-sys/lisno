@@ -12,6 +12,9 @@ const schema = new Schema({
   signerId: text,
   agreementAcceptanceId: { type: String, immutable: true },
   paymentReceiptId: { type: String, immutable: true },
+  // Absent on historical signatures. The signature itself is the recoverable survey request.
+  salesSurveyVersion: { type: Number, immutable: true },
+  salesSurveyOwnerId: { type: String, immutable: true },
   signedAt: { type: Date, required: true, immutable: true },
   idempotencyKey: text,
   commandDigest: { ...text, match: /^[a-f0-9]{64}$/u },

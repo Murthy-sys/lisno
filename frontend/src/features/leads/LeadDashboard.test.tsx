@@ -700,7 +700,9 @@ describe("LeadDashboard", () => {
   it("shows time in the current stage under each stage badge, and says when no stage date was recorded", async () => {
     tokenStorage.set("sales-token");
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 60_000).toISOString();
-    const rows = [{ ...leads[0]!, stageEnteredAt: threeDaysAgo }, { ...leads[1]!, stageEnteredAt: null }];
+    const rows = [{ ...leads[0]!, stageEnteredAt: threeDaysAgo, benchmark: {
+      stage: "contacted", daysInStage: 3, wonMedianDays: 2, wonSample: 6, lostMedianDays: null, lostSample: 4, minimumSample: 5, suggestion: null
+    } }, { ...leads[1]!, stageEnteredAt: null }];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.startsWith("/api/v1/sales-design-handoffs?")) return Response.json({ data: { items: [], total: 0, limit: 25, offset: 0 } });
@@ -714,6 +716,10 @@ describe("LeadDashboard", () => {
     const recorded = (await screen.findByRole("heading", { name: "Aurora Villa" })).closest("article")!;
     const legacy = screen.getByRole("heading", { name: "Cedar Loft" }).closest("article")!;
     const badge = within(recorded).getByText("Contacted");
+    const comparison = within(recorded).getByRole("complementary", { name: "Stage comparison" });
+    expect(comparison).toHaveTextContent("Won median 2 days (6 deals)");
+    expect(comparison).toHaveTextContent("Lost median Not enough deals (4 of 5)");
+    expect(within(comparison).getByRole("link", { name: "Compare Aurora Villa with closed deals" })).toHaveAttribute("href", "/estimator-sales/leads/" + leads[0]!.id);
     const age = within(recorded).getByText("3 days in stage");
     expect(badge.compareDocumentPosition(age) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(legacy).getByText(/Estimated from creation/)).toBeVisible();

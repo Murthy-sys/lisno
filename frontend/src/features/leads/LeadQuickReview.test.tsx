@@ -61,6 +61,17 @@ function setup({ lead = makeLead(), activities = [legacyFollowUp, richFollowUp],
 beforeEach(() => { auth.authorization.permissions = []; });
 
 describe("Lead quick review", () => {
+  it("shows the current comparison and suggested action in Quick review", async () => {
+    setup({ lead: makeLead({ benchmark: {
+      stage: "estimate_sent", daysInStage: 6, wonMedianDays: 3, wonSample: 6,
+      lostMedianDays: 11, lostSample: 7, minimumSample: 5,
+      suggestion: { rule: "estimate_no_reply", text: "Review the estimate by phone." }
+    } }) });
+    expect(await screen.findByText("Review the estimate by phone.")).toBeVisible();
+    expect(screen.getByText("Won deals (median)")).toBeVisible();
+    expect(screen.getByText("11 days")).toBeVisible();
+  });
+
   it("shows the stage label, time in stage and dates in the agreed formats", async () => {
     setup();
     const review = await screen.findByRole("dialog", { name: "Lead review" });

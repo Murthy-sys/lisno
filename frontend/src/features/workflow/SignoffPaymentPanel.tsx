@@ -276,13 +276,14 @@ function ExecutionAgreement({ projectId, sourceDigest, disabled }: { projectId: 
 
 function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; receipt: SignoffReceipt; canReview: boolean }) {
   const client = useQueryClient();
+  const [booking, setBooking] = useState(false);
   const [decision, setDecision] = useState<"verify" | "reject" | null>(null);
   const [reason, setReason] = useState("");
   const milestone = useMilestoneFeedback();
   const [refreshWarning, setRefreshWarning] = useState(false);
   const submit = useMutation({
-    mutationFn: (submitted: { projectId: string; receiptId: string; decision: "verify" | "reject"; reason?: string }) =>
-      decideSignoffReceipt(submitted.projectId, submitted.receiptId, submitted.decision, submitted.reason),
+    mutationFn: (submitted: { projectId: string; receiptId: string; decision: "verify" | "reject"; purpose?: SignoffReceipt["purpose"]; reason?: string }) =>
+      decideSignoffReceipt(submitted.projectId, submitted.receiptId, submitted.decision, submitted.reason, submitted.purpose),
     onMutate: () => ({ emitMilestone: milestone }),
     onSuccess: async (_, submitted, context) => {
       if (submitted.decision === "verify") context?.emitMilestone({
@@ -305,6 +306,7 @@ function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; rece
   return <li>
     <div><strong>{amount(receipt.amountPaise)} · {methodLabels[receipt.method]} · {receiptLabels[receipt.status]}</strong>
       <p><time dateTime={receipt.paidOn}>{receipt.paidOn}</time> · {receipt.reference}</p>
+      {receipt.purpose === "booking_advance" && <p>Booking advance</p>}
       {receipt.reason ? <p>{receipt.reason}</p> : null}
     </div>
     {refreshWarning ? <p role="status">Receipt decision saved. Some payment details could not refresh; refresh the page to see the latest balances.</p> : null}
@@ -312,19 +314,23 @@ function ReceiptRow({ projectId, receipt, canReview }: { projectId: string; rece
     <DownloadButton label="Download receipt" loadingLabel="Downloading…" errorMessage="The receipt could not be downloaded."
       fallbackFilename={receipt.fileName} getFile={() => getReceiptFile(projectId, receipt.id)} />
     {canReview && receipt.status === "pending" ? <div className="design-signoff__actions">
-      <Button size="compact" onClick={() => { submit.reset(); setDecision("verify"); }}>Verify payment</Button>
+      <Button size="compact" onClick={() => { submit.reset(); setBooking(false); setDecision("verify"); }}>Verify payment</Button>
       <Button size="compact" variant="secondary" onClick={() => { submit.reset(); setReason(""); setDecision("reject"); }}>Reject receipt</Button>
     </div> : null}
     {decision ? <Dialog title={decision === "verify" ? "Verify payment?" : "Reject receipt?"} eyebrow="Project finance" busy={submit.isPending} onClose={() => setDecision(null)}>
       <div className="ui-dialog__body">
         <p>{amount(receipt.amountPaise)} · {receipt.reference}</p>
+        {decision === "verify" && receipt.agreementLinked && <label>
+          <input type="checkbox" checked={booking} disabled={submit.isPending} onChange={event => setBooking(event.target.checked)} />
+          Confirm this payment is a booking advance under the signed agreement
+        </label>}
         {decision === "reject" ? <label>Reason for rejection <Textarea required value={reason} onChange={event => setReason(event.target.value)} disabled={submit.isPending} /></label> : null}
         {submit.isError ? <p role="alert">{errorMessage(submit.error, "The receipt decision could not be saved.")}</p> : null}
       </div>
       <div className="ui-dialog__actions">
         <Button variant="secondary" disabled={submit.isPending} onClick={() => setDecision(null)}>Cancel</Button>
         <Button busy={submit.isPending} disabled={!canReview || receipt.status !== "pending" || (decision === "reject" && !reason.trim())}
-          onClick={() => submit.mutate({ projectId, receiptId: receipt.id, decision, reason: decision === "reject" ? reason.trim() : undefined })}>{decision === "verify" ? "Confirm verification" : "Confirm rejection"}</Button>
+          onClick={() => submit.mutate({ projectId, receiptId: receipt.id, decision, purpose: decision === "verify" ? (booking ? "booking_advance" : "other") : undefined, reason: decision === "reject" ? reason.trim() : undefined })}>{decision === "verify" ? "Confirm verification" : "Confirm rejection"}</Button>
       </div>
     </Dialog> : null}
   </li>;

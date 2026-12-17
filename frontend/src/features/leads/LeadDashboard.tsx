@@ -19,6 +19,7 @@ import { SalesHandoffTasks } from "./SalesHandoffTasks";
 import { EstimateRevisionApprovals } from "./EstimateRevisionApprovals";
 import { AdminProjectInitiationDialog } from "../admin/AdminProjectInitiationDialog";
 import "../../styles/estimator-dashboard.css";
+import { LeadBenchmarkSummary } from "./LeadBenchmarkCard";
 import "./lead-workspace.css";
 import {
   downloadEstimatePdf,
@@ -291,5 +292,6 @@ function LeadRow({
         getFile={() => downloadEstimatePdf(estimate.id)}
       /> : null}
     </div>
+    <LeadBenchmarkSummary lead={lead} path={leadPath} />
   </article>;
 }

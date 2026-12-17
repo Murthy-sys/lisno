@@ -44,6 +44,10 @@ const leadSchema = new Schema({
     bandSince: { type: Date, required: true }, progressBasis: { type: String, enum: ["benchmark", "default"], required: true },
     calculatedAt: { type: Date, required: true }
   }, { _id: false }), default: null },
+  // A direct draft may predate an estimate-stage transition. This evidence is never included in a Lead DTO.
+  firstDraftIntake: { type: new Schema({
+    at: { type: Date, required: true }, version: { type: Number, required: true }, complete: { type: Boolean, required: true }
+  }, { _id: false }), select: false, default: undefined },
   stageEnteredAt: { type: Date, default: null },
   lostReason: { type: String, enum: [...LEAD_LOST_REASONS, null], default: null },
   competitorName: { type: String, trim: true, maxlength: LEAD_COMPETITOR_NAME_MAX_LENGTH, default: null },
@@ -54,6 +58,7 @@ leadSchema.pre("validate", function validateConfirmedCity() {
     if ((confirmedCity(this.get("cityName"))?.key ?? null) !== (this.get("cityKey") ?? null)) this.invalidate("cityKey", "Confirmed city key must match its name.");
   } catch { this.invalidate("cityName", "Enter a valid confirmed city."); }
 });
+leadSchema.index({ createdAt: 1 });
 leadSchema.index({ ownerId: 1, updatedAt: -1 });
 leadSchema.index({ projectNumber: 1 }, { unique: true, partialFilterExpression: { projectNumber: { $type: "string" } } });
 leadSchema.index({ ownerId: 1, stage: 1, updatedAt: -1 });

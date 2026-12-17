@@ -1,3 +1,4 @@
+import { directDraftIntake } from "../domain/sales-evidence.js";
 import { readProjectMaterialDemand } from "../services/project-material-demand.service.js";
 import { quotationSnapshotDigest } from "../services/quotation-digest.js";
 import { currentFurnitureVisitQuote } from "../services/furniture-visit-quotation.service.js";
@@ -1277,6 +1278,11 @@ export function createEstimatesRouter(
         estimate.salesRevisionRequest = { ...salesRevision, estimateVersion: estimate.version };
       }
       await estimate.save({ session });
+      if (!updatingExistingEstimate) {
+        await LeadModel.updateOne({ _id: lead.id, firstDraftIntake: { $exists: false } },
+          { $set: { firstDraftIntake: directDraftIntake(storedLead, estimate.createdAt ?? new Date()) } },
+          { session, timestamps: false });
+      }
       if (draftRelease) await recordPrivateDesignerDraftRelease(draftRelease, estimate.version, undefined, session);
       const projectNumber = updatingExistingEstimate ? readProjectNumber(lead.projectNumber) : await assignProjectNumber({
         lead, estimateId: String(estimate._id), actorId: req.authenticatedUser!.id, audit, session

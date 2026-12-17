@@ -9,6 +9,15 @@ export function renderChatMentionEmail(
   if (frontendUrl.protocol !== "https:" && frontendUrl.protocol !== "http:") {
     throw new Error("Chat notification frontend URL is invalid.");
   }
+  if (input.kind === "sales.feedback.requested") {
+    const url = frontendUrl.origin + "/client/projects/" + encodeURIComponent(input.projectId) + "#sales-feedback";
+    const message = "How clearly did our Sales team explain the price, scope and options? Sign in to rate two questions.";
+    return {
+      subject: "Share your Sales feedback with Lisno",
+      text: message + "\n\nOpen survey: " + url,
+      html: '<p>' + message + '</p><p><a href="' + escapeMailHtml(url) + '">Open survey</a></p>'
+    };
+  }
   const messageUrl = `${frontendUrl.origin}/projects/${encodeURIComponent(input.projectId)}/messages?message=${encodeURIComponent(input.messageId)}`;
   const mentionDescription = input.kind === "chat.assistant.route" ? "has a tagged request for your attention" : input.kind === "chat.mention"
     ? "mentioned you"

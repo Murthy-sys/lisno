@@ -1,3 +1,4 @@
+import { salesLedger } from "../src/services/sales-ledger.service.js";
 import express from "express";
 import request from "supertest";
 import { errorHandler } from "../src/middleware/errors.js";
@@ -105,6 +106,28 @@ describe("Client signoff incoming payment receipts", () => {
     await seedClientSignoffEvidence(projectId, client.id, view.source!);
     await ClientSignoffPaymentReceiptModel.deleteMany({ projectId });
     await issuedFixture();
+  });
+
+  it("only verifies a booking advance against the current agreement and preserves its purpose on retry", async () => {
+    const receipt = await service.submit(client, projectId, command("BOOK-100"), receiptFile("booking"));
+    const ledger = () => salesLedger([{
+      lead: { _id: "lead", projectId, ownerId: "sales", stage: "won", createdAt: timestamp, nextActionAt: timestamp },
+      stages: [{ leadId: "lead", occurredAt: timestamp, toStage: "won", actorId: "sales", source: "workflow" }],
+      assignedTo: "sales", assignedAt: timestamp, touches: [], publications: []
+    }], { start: timestamp, quarter: timestamp, end: new Date() }, new Set(), true, true);
+    expect(await ledger()).toMatchObject([{ bookingAdvance: "unmet", bookingReceipt: null }]);
+    const verify = { decision: "verify", purpose: "booking_advance" } as const;
+    await expect(service.decide(client, projectId, receipt.id, verify)).rejects.toMatchObject({ status: 404 });
+    const result = await service.decide(finance, projectId, receipt.id, verify);
+    expect(await ledger()).toMatchObject([{ bookingAdvance: "verified", bookingReceipt: { id: receipt.id } }]);
+    expect(result).toMatchObject({ status: "verified", purpose: "booking_advance" });
+    expect(await service.decide(finance, projectId, receipt.id, verify)).toEqual(result);
+    await expect(service.decide(finance, projectId, receipt.id, { ...verify, purpose: "other" })).rejects.toMatchObject({ status: 409 });
+    const next = await service.submit(client, projectId, command("BOOK-101"), receiptFile("next"));
+    await SignoffAgreementAcceptanceModel.deleteMany({ projectId });
+    expect(await ledger()).toMatchObject([{ bookingAdvance: "unavailable", bookingReceipt: null }]);
+    await expect(service.decide(finance, projectId, next.id, verify)).rejects.toMatchObject({ status: 409 });
+    expect(await ClientSignoffPaymentReceiptModel.findById(next.id).lean()).toMatchObject({ status: "pending" });
   });
 
   it("uses the approved quote before Finance materializes its bucket and credits a verified payment once", async () => {

@@ -60,9 +60,9 @@ export interface StageBenchmark {
 export const LEAD_SUGGESTION_RULES = ["site_visit_stalled", "estimate_no_reply", "negotiation_long"] as const;
 export type LeadSuggestionRule = (typeof LEAD_SUGGESTION_RULES)[number];
 export const LEAD_SUGGESTION_TEXT: Record<LeadSuggestionRule, string> = {
-  site_visit_stalled: "Book the design meeting and share 2 matching case studies.",
+  site_visit_stalled: "Book a design meeting this week.",
   estimate_no_reply: "Call to walk through the estimate; offer the next tier down.",
-  negotiation_long: "Set up a closing meeting with the owner."
+  negotiation_long: "Set up a closing meeting with Tushar."
 };
 /** One lead against how closed deals moved through its current stage. */
 export interface LeadBenchmarkComparison {
@@ -80,11 +80,12 @@ export interface SalesBenchmarks {
   minimumSample: number;
   closedDeals: number;
   stages: StageBenchmark[];
-  stageConversion: Array<{ fromStage: LeadStageKey; toStage: LeadStageKey; entered: number; advanced: number; rate: number | null }>;
+  stageConversion: Array<{ fromStage: LeadStageKey; toStage: LeadStageKey; entered: number; advanced: number; skipped: number; insufficient: number; rate: number | null }>;
   bySource: ConversionRow[];
   byBudgetBand: ConversionRow[];
   averageDealValueRupees: number | null;
   dealValueSample: number;
+  averageDaysToClose: number | null;
   medianDaysToClose: number | null;
   daysToCloseSample: number;
   lostReasonFlags: Array<{ stage: LeadStageKey; lostReason: LeadLostReason; count: number }>;

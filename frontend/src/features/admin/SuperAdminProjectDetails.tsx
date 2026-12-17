@@ -1,3 +1,4 @@
+import { SalesAssignment } from "./SalesAssignment";
 import { SignoffPaymentHistory } from "../workflow/SignoffPaymentPanel";
 import { KeyCollectionHeader } from "../workflow/KeyCollectionHeader";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -159,6 +160,9 @@ export function SuperAdminProjectDetails({ project, summary, permissions, curren
       {view === "persona" ? <ProjectClientPersona project={project} /> : null}
     </div>
     <div id="project-view-assignments" hidden={view !== "assignments"} inert={view !== "assignments"}>
+      {view === "assignments" && auth.user?.role === "super_admin" && project.lead && project.status !== "completed" &&
+        hasFrontendPermission(auth.authorization, "sales.assignment.manage") &&
+        <SalesAssignment key={project.id} project={project} />}
       {assignmentsVisited ? <ProjectPeopleAssignments project={project} presentation="primary" area={area} onAreaChange={setArea}
         canAssignDesigner={permissions.canAssignDesigner} canAssignWorkers={permissions.canAssignWorkers}
         canManageProjectManager={permissions.canManageProjectManager} /> : null}

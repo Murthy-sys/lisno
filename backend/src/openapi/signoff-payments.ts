@@ -87,7 +87,7 @@ export const SIGNOFF_PAYMENT_SCHEMAS = {
           canSubmit: { type: "boolean" }, needsAgreement: { type: "boolean" }, canReview: { type: "boolean" },
           methods: { type: "array", items: { type: "object", additionalProperties: true } },
           items: { type: "array", items: { type: "object", additionalProperties: true,
-            required: ["allocation"], properties: { allocation: { nullable: true, allOf: [{ $ref: "#/components/schemas/ReceiptAllocation" }] } } } }
+            required: ["allocation"], properties: { agreementLinked: { type: "boolean" }, purpose: { type: "string", enum: ["booking_advance", "other"] }, allocation: { nullable: true, allOf: [{ $ref: "#/components/schemas/ReceiptAllocation" }] } } } }
         }
       }
     ]

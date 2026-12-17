@@ -1769,16 +1769,35 @@ function buildMemoryRepository(initial: MemorySnapshot, inTransaction = false): 
       return clone(record);
     },
 
+    async listLastLeadReplies(leadIds, through) {
+      const ids = new Set(leadIds);
+      const replies = new Map<string, { occurredAt: string; outcome: "reached" | "asked_for_time" }>();
+      for (const { leadId, occurredAt, outcome } of state.leadActivities) {
+        if (!ids.has(leadId) || (outcome !== "reached" && outcome !== "asked_for_time")) continue;
+        const previous = replies.get(leadId);
+        if (Date.parse(occurredAt) <= through.getTime() && (!previous || Date.parse(occurredAt) > Date.parse(previous.occurredAt))) {
+          replies.set(leadId, { occurredAt, outcome });
+        }
+      }
+      return replies;
+    },
+
     async listLeadActivities(leadId) {
       return clone(state.leadActivities
         .filter((activity) => activity.leadId === leadId)
         .sort((left, right) => byDateThenId("occurredAt", right, left)));
     },
 
-    async appendLeadStageTransition(input) {
+    async actionEvidence(leadId) {
+      const start = state.leadStageTransitions?.find(s => s.leadId === leadId && s.source === "initiation") as
+        (LeadStageTransitionRecord & { initialDueAt?: string; initialActionType?: string }) | undefined;
+      return { initial: start?.initialDueAt ? { id: start.id, due: start.initialDueAt, type: start.initialActionType } : undefined, sends: [] };
+    },
+
+    async appendLeadStageTransition(input, evidence) {
       const transitions = (state.leadStageTransitions ??= []);
       ensureUniqueId(transitions, input.id, "Lead stage transition");
-      const record: LeadStageTransitionRecord = clone(input);
+      const record: LeadStageTransitionRecord = clone({ ...input, initialDueAt: evidence?.initialDueAt, initialActionType: evidence?.initialActionType });
       transitions.push(record);
       return clone(record);
     },

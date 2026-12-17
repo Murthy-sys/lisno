@@ -46,7 +46,7 @@ export const SALES_BENCHMARK_SCHEMAS = {
   SalesBenchmarks: {
     type: "object", additionalProperties: false,
     required: ["minimumSample", "closedDeals", "stages", "stageConversion", "bySource", "byBudgetBand", "averageDealValueRupees",
-      "dealValueSample", "medianDaysToClose", "daysToCloseSample", "lostReasonFlags"],
+      "dealValueSample", "averageDaysToClose", "medianDaysToClose", "daysToCloseSample", "lostReasonFlags"],
     description: "Benchmarks derived by the backend from closed Leads with recorded stage history and entered past deals. A figure is null until minimumSample closed deals feed it.",
     properties: {
       minimumSample: { type: "integer", enum: [SALES_BENCHMARK_MINIMUM_SAMPLE] },
@@ -56,13 +56,14 @@ export const SALES_BENCHMARK_SCHEMAS = {
         properties: { stage: scoredStage, wonMedianDays: nullableDays, wonSample: count, lostMedianDays: nullableDays, lostSample: count }
       } },
       stageConversion: { type: "array", items: {
-        type: "object", additionalProperties: false, required: ["fromStage", "toStage", "entered", "advanced", "rate"],
-        properties: { fromStage: pipelineStage, toStage: pipelineStage, entered: count, advanced: count, rate: nullableRate }
+        type: "object", additionalProperties: false, required: ["fromStage", "toStage", "entered", "advanced", "skipped", "insufficient", "rate"],
+        properties: { fromStage: pipelineStage, toStage: pipelineStage, entered: count, advanced: count, skipped: count, insufficient: count, rate: nullableRate }
       } },
       bySource: { type: "array", items: conversionRow },
       byBudgetBand: { type: "array", items: conversionRow },
       averageDealValueRupees: { type: "integer", minimum: 0, nullable: true, description: "Mean approved contract value of won deals, in whole rupees. Null until minimumSample won deals carry a value." },
       dealValueSample: count,
+      averageDaysToClose: nullableDays,
       medianDaysToClose: nullableDays,
       daysToCloseSample: count,
       lostReasonFlags: { type: "array", description: `A lost reason recorded ${LOST_REASON_FLAG_FROM} or more times at one stage.`, items: {

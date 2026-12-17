@@ -233,6 +233,7 @@ export function createEstimateClientReviewService(input: {
           version: 1,
           deliveryStatus: 1,
           deliveryAttemptCount: 1,
+          portalAvailableAt: 1,
           deliveredAt: 1,
           status: 1
         }
@@ -678,6 +679,20 @@ function proofReaderScopePipeline(actor: PublicUser, roundId: string): Pipeline 
   ];
 }
 
+// Inside publication, this is the latest round. Reuse the client PDF scope.
+export async function portalRecipientEligible(roundId: string, session: mongoose.ClientSession) {
+  const rows = await aggregateWithOptionalSession(EstimateClientReviewRoundModel, [
+    { $match: { _id: roundId } },
+    { $lookup: { from: UserModel.collection.name, localField: "recipientEmailNormalized", foreignField: "emailNormalized",
+      pipeline: [{ $match: { role: "client", active: true, deletedAt: null } }, { $project: { emailNormalized: 1 } }],
+      as: "clientActor" } },
+    { $unwind: "$clientActor" },
+    ...clientLeadScopeStages("clientActor"),
+    { $project: { _id: 1 } }, { $limit: 1 }
+  ], session);
+  return rows.length > 0;
+}
+
 function activeActorStages(
   actor: PublicUser,
   alias: string,
@@ -917,6 +932,7 @@ function mapSummary(row: Row): EstimateClientReviewSummary {
     version: numberField(row, "version"),
     deliveryStatus: stringField(row, "deliveryStatus") as EstimateClientReviewSummary["deliveryStatus"],
     deliveryAttemptCount: numberField(row, "deliveryAttemptCount"),
+    ...(row.portalAvailableAt ? { portalAvailableAt: nullableIsoField(row, "portalAvailableAt") } : {}),
     deliveredAt: nullableIsoField(row, "deliveredAt"),
     status: stringField(row, "status") as EstimateClientReviewStatus
   };

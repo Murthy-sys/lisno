@@ -39,7 +39,7 @@ const submitSchema = z.object({
 }).strict();
 
 const decisionSchema = z.discriminatedUnion("decision", [
-  z.object({ decision: z.literal("verify"), reason: z.string().trim().max(1000).optional() }).strict(),
+  z.object({ decision: z.literal("verify"), purpose: z.enum(["booking_advance", "other"]).optional(), reason: z.string().trim().max(1000).optional() }).strict(),
   z.object({ decision: z.literal("reject"), reason: z.string().trim().min(1).max(1000) }).strict()
 ]);
 

@@ -1,0 +1,5 @@
+.sales-assignment { padding-block: 1rem; border-bottom: 1px solid var(--project-detail-line); overflow-wrap: anywhere; }
+.sales-assignment fieldset { border: 0; padding: 0; margin: 0; min-width: 0; max-width: 34rem; }
+.sales-assignment label { display: grid; gap: .4rem; margin-block: .8rem; }
+.sales-assignment :is(input,select,textarea) { font: inherit; color: inherit; background: transparent; min-height: 44px; padding: .5rem; border: 1px solid currentColor; width: 100%; min-width: 0; }
+.sales-assignment button { margin: .25rem .5rem .25rem 0; }

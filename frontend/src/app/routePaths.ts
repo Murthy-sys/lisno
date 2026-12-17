@@ -76,7 +76,8 @@ export function safeReturnPath(
       parsed.pathname === "/admin/design-approvals";
     const canReturnToSalesBenchmarks =
       (role === "admin" || role === "super_admin") &&
-      parsed.pathname === "/admin/sales-benchmarks";
+      parsed.pathname === "/admin/sales-benchmarks" ||
+      (role === "super_admin" && ["/admin/sales-performance", "/admin/case-studies"].includes(parsed.pathname));
     const canReturnToSuperAdminProjects =
       role === "super_admin" &&
       (parsed.pathname === "/admin/projects" ||

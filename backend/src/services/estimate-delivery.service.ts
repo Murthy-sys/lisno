@@ -1,3 +1,4 @@
+import { refreshWorkflowHealth } from "./lead-stage-history.js";
 import mongoose from "mongoose";
 
 import {
@@ -22,6 +23,7 @@ const QUOTATION_RENDITION_UNAVAILABLE = "QUOTATION_RENDITION_UNAVAILABLE";
 const ESTIMATE_MAILER_FAILED = "ESTIMATE_MAILER_FAILED";
 
 interface DeliveryRoundRow {
+  leadId: string;
   _id: string;
   estimateId: string;
   estimateVersion: number;
@@ -38,6 +40,7 @@ interface DeliveryRoundRow {
   deliveryAttemptCount: number;
   deliveryAttemptedAt: Date | null;
   deliveryLeaseExpiresAt: Date | null;
+  portalAvailableAt?: Date | null;
   deliveredAt: Date | string | null;
   deliveryFailureCode: string | null;
   assignedAdminId: string | null;
@@ -259,6 +262,7 @@ export function createEstimateDeliveryService(input: {
         { session }
       );
       if (completion.matchedCount !== 1) return;
+      await refreshWorkflowHealth(session, lease.leadId, actorId, completedAt);
 
       await input.audit.appendInMongoTransaction({
         actorId,
@@ -446,6 +450,7 @@ function mapRoundSummary(round: DeliveryRoundRow): EstimateClientReviewSummary {
     version: Number(round.version),
     deliveryStatus: round.deliveryStatus,
     deliveryAttemptCount: Number(round.deliveryAttemptCount),
+    ...(round.portalAvailableAt ? { portalAvailableAt: new Date(round.portalAvailableAt).toISOString() } : {}),
     deliveredAt: round.deliveredAt instanceof Date
       ? round.deliveredAt.toISOString()
       : round.deliveredAt,

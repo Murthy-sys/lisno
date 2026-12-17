@@ -24,6 +24,7 @@ const receiptSchema = new Schema({
   mimeType: { type: String, enum: ["application/pdf", "image/jpeg", "image/png", "image/webp"], required: true, immutable: true },
   fileHash: { type: String, required: true, immutable: true },
   storageReference: { type: String, required: true, immutable: true, select: false },
+  purpose: { type: String, enum: ["booking_advance", "other"] },
   status: { type: String, enum: ["pending", "verified", "rejected"], required: true },
   submittedAt: { type: Date, required: true, immutable: true },
   decidedAt: { type: Date, default: null },

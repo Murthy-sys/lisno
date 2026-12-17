@@ -1,3 +1,4 @@
+import { completionStudy } from "./case-study-completion.js";
 import { assertDesignSignoffForProcurement } from "./design-signoff.service.js";
 import { resolveProjectManagerAssignment } from "./project-manager-assignment.service.js";
 import { VendorExecutionStateModel } from "../models/VendorExecutionState.js";
@@ -7,7 +8,7 @@ import mongoose, { type ClientSession } from "mongoose";
 import type { ZodType } from "zod";
 import {
   projectCompletionQueueQuerySchema, projectCompletionSchema, projectScopeExceptionSchema,
-  type ProjectCompletionBlocker, type ProjectCompletionInput, type ProjectCompletionSummary,
+  type ProjectCompletionQueueItem, type ProjectCompletionRecordIssue, type ProjectCompletionBlocker, type ProjectCompletionInput, type ProjectCompletionSummary,
   type ProjectScopeCoverage, type ProjectScopeExceptionInput
 } from "../domain/project-completion.js";
 import { configuredEstimateParentIsValid } from "../domain/estimate-client-review.js";
@@ -64,6 +65,7 @@ interface CompletionLineage {
   assignmentIds: string[];
   exceptionIds: string[];
   siteReviewId: string | null;
+  caseStudyVersion: number | null;
   requiresProcurement: boolean;
 }
 export interface ProjectScopeExceptionDto {
@@ -75,9 +77,23 @@ export interface ProjectCompletionDecisionDto {
 }
 export interface ProjectCompletionService {
   summary(actor: PublicUser, projectId: string): Promise<ProjectCompletionSummary>;
-  queue(actor: PublicUser, query: { limit?: number; offset?: number }): Promise<{ items: ProjectCompletionSummary[]; total: number; limit: number; offset: number }>;
+  queue(actor: PublicUser, query: { limit?: number; offset?: number }): Promise<{ items: ProjectCompletionQueueItem[]; total: number; limit: number; offset: number }>;
   except(actor: PublicUser, projectId: string, input: ProjectScopeExceptionInput): Promise<ProjectScopeExceptionDto>;
   complete(actor: PublicUser, projectId: string, input: ProjectCompletionInput): Promise<ProjectCompletionDecisionDto>;
+}
+
+// Only deterministic application-level evidence checks can leave this read snapshot usable.
+// Driver failures, authorization errors and unexpected exceptions must abort the entire request.
+function queueRecordIssue(error: unknown): ProjectCompletionRecordIssue["recordIssue"] {
+  if (error instanceof ApiError) {
+    if (error.code === "FINANCE_STATE_INVALID" && error.status === 500) {
+      return { code: "FINANCE_EVIDENCE", message: "Check the approved estimate amounts and approval dates before retrying." };
+    }
+    if (error.status === 409 && ["PROCUREMENT_APPROVAL_SOURCE_CONFLICT", "FINANCE_APPROVAL_SOURCE_CONFLICT", "PROJECT_COMPLETION_LINEAGE_CONFLICT"].includes(error.code)) {
+      return { code: "APPROVAL_EVIDENCE", message: "Check that the approved estimate, orders and completion records refer to the same project and version." };
+    }
+  }
+  throw error;
 }
 
 export function createProjectCompletionService(input: { audit: AuditService; now?: () => Date }): ProjectCompletionService {
@@ -95,14 +111,23 @@ export function createProjectCompletionService(input: { audit: AuditService; now
     summary(actor, projectId) { return tx(actor, async session => (await summaryInSession(projectId, session)).summary); },
     queue(actor, query) {
       return tx(actor, async session => {
-      const { limit, offset } = validate(projectCompletionQueueQuerySchema, query);
+        const { limit, offset } = validate(projectCompletionQueueQuerySchema, query);
         const approvedProjectIds = await EstimateModel.distinct("projectId", { projectId: { $ne: null },
           status: "client_approved", designPlanStatus: "approved" }).session(session);
         const filter = { _id: { $in: approvedProjectIds }, status: "active", completionAuthority: "vendor_client" };
         const total = await ProjectModel.countDocuments(filter).session(session);
-        const projects = await ProjectModel.find(filter).select({ _id: 1 }).sort({ updatedAt: -1, _id: 1 }).skip(offset).limit(limit).session(session).lean();
-        const items: ProjectCompletionSummary[] = [];
-        for (const project of projects) items.push((await summaryInSession(String(project._id), session)).summary);
+        const projects = await ProjectModel.find(filter).select({ _id: 1, name: 1 }).sort({ updatedAt: -1, _id: 1 }).skip(offset).limit(limit).session(session).lean();
+        const items: ProjectCompletionQueueItem[] = [];
+        for (const project of projects) {
+          const projectId = String(project._id);
+          try {
+            items.push((await summaryInSession(projectId, session)).summary);
+          } catch (error) {
+            if (!session.inTransaction()) throw error;
+            items.push({ projectId, projectName: project.name || projectId, pendingOwner: "super_admin",
+              readyForCompletion: false, recordIssue: queueRecordIssue(error) });
+          }
+        }
         return { items, total, limit, offset };
       });
     },
@@ -166,7 +191,9 @@ export function createProjectCompletionService(input: { audit: AuditService; now
           const lineage = await buildLineage(project, source, session, at);
           // Explicit Admin scope exceptions may leave no vendor procurement to close.
           const procurementReadiness = lineage.requiresProcurement ? await readProcurementReadiness(projectId, session, at, true) : null;
-          if (!lineage.summary.readyForCompletion) throw new ApiError(409, "PROJECT_COMPLETION_BLOCKED", "Resolve all purchase orders, vendor work, client reviews, and estimate scope before completing this project.");
+          const studyBlocker = lineage.summary.blockers.find(item => item.code === "CASE_STUDY_PENDING");
+          if (studyBlocker) throw new ApiError(409, "PROJECT_COMPLETION_BLOCKED", studyBlocker.message);
+          if (!lineage.summary.readyForCompletion || !lineage.caseStudyVersion) throw new ApiError(409, "PROJECT_COMPLETION_BLOCKED", "Resolve all purchase orders, vendor work, client reviews, and estimate scope before completing this project.");
           if (procurementReadiness && !procurementReadiness.ready) throw new ApiError(409, "PROJECT_COMPLETION_BLOCKED", "Resolve Procurement readiness before completing this project.");
           const id = `project-completion-${randomUUID()}`;
           const resultingAuthorityVersion = fields.expectedAuthorityVersion + 1;
@@ -174,7 +201,7 @@ export function createProjectCompletionService(input: { audit: AuditService; now
             estimateVersion: source.estimateVersion, estimateReviewRoundId: source.estimateReviewRoundId,
             expectedAuthorityVersion: fields.expectedAuthorityVersion, resultingAuthorityVersion,
             approvedRevisionIds: lineage.revisionIds, acceptedAssignmentIds: lineage.assignmentIds,
-            siteCompletionReviewId: lineage.siteReviewId,
+            caseStudyVersion: lineage.caseStudyVersion, siteCompletionReviewId: lineage.siteReviewId,
             procurementReadinessDeclarationId: procurementReadiness?.declarationId ?? null,
             procurementReadinessDigest: procurementReadiness?.sourceDigest ?? null,
             procurementReadinessReferences: procurementReadiness?.references ?? null,
@@ -182,11 +209,11 @@ export function createProjectCompletionService(input: { audit: AuditService; now
             actorId: actor.id, decidedAt: at, idempotencyKey: fields.idempotencyKey, requestDigest }], { session });
           const changed = await ProjectModel.updateOne({ _id: projectId, status: "active", completionAuthority: "vendor_client",
             completionAuthorityVersion: fields.expectedAuthorityVersion, completionDecisionId: null },
-          { $set: { status: "completed", actualEndAt: at, completionDecisionId: id }, $inc: { completionAuthorityVersion: 1 } }, { session });
+          { $set: { status: "completed", actualEndAt: at, caseStudyVersion: lineage.caseStudyVersion, completionDecisionId: id }, $inc: { completionAuthorityVersion: 1 } }, { session });
           if (changed.matchedCount !== 1) versionConflict();
           await input.audit.appendInMongoTransaction({ actorId: actor.id, action: "project_completion_recorded",
             entityType: "project", entityId: projectId, occurredAt: at.toISOString(),
-            newValues: { projectId, completionDecisionId: id, resultingAuthorityVersion,
+            newValues: { projectId, caseStudyVersion: lineage.caseStudyVersion, completionDecisionId: id, resultingAuthorityVersion,
               approvedRevisionIds: lineage.revisionIds, acceptedAssignmentIds: lineage.assignmentIds,
               exceptionIds: lineage.exceptionIds } }, session);
           return { id, projectId, completedAt: at.toISOString(), resultingAuthorityVersion };
@@ -344,13 +371,15 @@ async function buildLineage(project: Row, source: Source, session: ClientSession
     const readiness = await readProcurementReadiness(projectId, session, at);
     for (const blocker of readiness.blockers) blockers.push({ code: "PROCUREMENT_READINESS_PENDING", message: blocker.message, procurementTab: blocker.tab, ...(blocker.entityId ? { entityId: blocker.entityId } : {}) });
   }
+  const study = project.status === "active" ? await completionStudy(projectId, session, at) : null;
+  if (study && !study.ready) blockers.push({ code: "CASE_STUDY_PENDING", message: study.message });
   const readyForCompletion = project.status === "active" && blockers.length === 0;
   const pendingOwner = project.status === "completed" ? "none" : blockers.some(item => item.code === "ORDER_PENDING")
     ? activeRequest?.status === "pending_approval" || orders.some(order => order.status === "pending_approval") ? "super_admin" : "procurement"
     : blockers.some(item => item.code === "SCOPE_UNCOVERED" || item.code === "NO_APPROVED_ORDER") ? "procurement"
     : blockers.some(item => item.code === "SNAGS_PENDING") ? "site_manager"
     : blockers.some(item => item.code === "CLIENT_REVIEW_PENDING") || siteState?.status === "pending_client" ? "client"
-    : siteState?.status === "client_approved" ? blockers.some(item => item.code === "PROCUREMENT_READINESS_PENDING") ? "procurement" : "super_admin" : "site_manager";
+    : siteState?.status === "client_approved" ? blockers.some(item => item.code === "PROCUREMENT_READINESS_PENDING") ? "procurement" : study && !study.ready ? "site_manager" : "super_admin" : "site_manager";
   return { summary: { projectId, projectName: String(project.name), projectStatus: String(project.status), completionAuthority: "vendor_client",
     completionAuthorityVersion: Number(project.completionAuthorityVersion),
     estimateSource: { estimateId: source.estimateId, estimateVersion: source.estimateVersion, estimateReviewRoundId: source.estimateReviewRoundId },
@@ -360,7 +389,7 @@ async function buildLineage(project: Row, source: Source, session: ClientSession
       round: Number(siteState.currentRound), reviewId: siteReview ? String(siteReview._id) : null } : null,
     blockers, pendingOwner,
     readyForCompletion, completedAt: project.actualEndAt ? new Date(project.actualEndAt).toISOString() : null,
-    completionDecisionId: project.completionDecisionId ?? null }, revisionIds, assignmentIds, requiresProcurement,
+    completionDecisionId: project.completionDecisionId ?? null }, revisionIds, assignmentIds, requiresProcurement, caseStudyVersion: study?.version ?? null,
     siteReviewId: siteReview?.status === "approved" ? String(siteReview._id) : null,
     exceptionIds: exceptions.filter(row => !coverageCounts.has(String(row.sourceLineItemKey))).map(row => String(row._id)) };
 }

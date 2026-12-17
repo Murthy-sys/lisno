@@ -1,3 +1,9 @@
+import { SalesSurveyInvitationModel as Invitations } from "../src/models/SalesSurveyInvitation.js";
+import { deliverNextSurvey } from "../src/services/sales-survey-delivery.js";
+import { renderChatMentionEmail } from "../src/services/chat-mention-email-template.js";
+import type { ChatMentionEmailInput } from "../src/services/chat-mention-mailer.js";
+import { readSalesFeedback, submitSalesFeedback } from "../src/services/sales-feedback.service.js";
+import { SalesFeedbackModel } from "../src/models/SalesFeedback.js";
 import { createEstimateDesignService } from "../src/services/estimate-design.service.js";
 import { layoutChoiceFixture } from "./fixtures/design-layout.js";
 import { DesignWorkflowStateModel } from "../src/models/DesignWorkflowState.js";
@@ -52,7 +58,7 @@ describe("immutable designer signoff and Procurement fence", () => {
   beforeEach(async () => {
     await database.clear(); release.mockClear();
     for (const [projectId, actor, linked] of [["project-a", designer, client], ["project-b", other, otherClient]] as const) {
-      await UserModel.collection.insertOne({ _id: linked.id, name: linked.name, role: "client", active: true, deletedAt: null });
+      await UserModel.collection.insertOne({ _id: linked.id, name: linked.name, email: linked.email, emailNormalized: linked.email, role: "client", active: true, deletedAt: null });
       await UserModel.collection.insertOne({ _id: actor.id, name: actor.name, role: "designer", active: true, deletedAt: null });
       await ProjectModel.collection.insertOne({ _id: projectId, name: projectId, status: "active", clientId: linked.id, primaryDesignerId: actor.id,
         assignedDesignerIds: [actor.id], designTeamVersion: 0, estimateRequirementsVersion: 0, actualStartAt: AT });
@@ -64,6 +70,87 @@ describe("immutable designer signoff and Procurement fence", () => {
       const view = await readClientDesignSignoff(linked, projectId);
       await signClient(clientCommand(view), linked, projectId);
     }
+  });
+
+  it("retries a failed survey once after the delay and keeps concurrent dispatchers from double sending", async () => {
+    await ProjectModel.updateOne({ _id: "project-b" }, { $set: { clientId: null } });
+    const sendMention = vi.fn(async (_message: ChatMentionEmailInput) => {}).mockRejectedValueOnce(new Error("offline"));
+    const dispatch = (ms = 0) => deliverNextSurvey({ clock: () => new Date(+AT + ms), mailer: { deliveryKind: "local_test", sendMention } });
+    await Promise.all([dispatch(), dispatch()]);
+    expect(sendMention).toHaveBeenCalledTimes(1);
+    expect(await Invitations.findOne({ projectId: "project-a" }).lean()).toMatchObject({status:"pending", attempts:1});
+    expect(await Invitations.findOne({ projectId: "project-b" }).lean()).toMatchObject({status:"suppressed"});
+    expect(await dispatch(29999)).toBe(false);
+    await Promise.all([dispatch(30000), dispatch(30000)]);
+    expect(sendMention).toHaveBeenCalledTimes(2);
+    const message = sendMention.mock.calls[1]![0];
+    expect(message.notificationId).toBe(sendMention.mock.calls[0]![0].notificationId);
+    expect(message.recipient.email).toBe(client.email);
+    const mail = renderChatMentionEmail("https://workspace.example.test", message);
+    expect(mail.text).toContain("https://workspace.example.test/client/projects/project-a#sales-feedback");
+    expect(mail.html).not.toContain(message.messageId);
+    expect(await Invitations.findOne({projectId:"project-a"}).lean()).toMatchObject({status:"sent", attempts:2});
+    expect(await dispatch(60000)).toBe(false);
+  });
+
+  it("suppresses invitations after a response or a design change", async () => {
+    const signoffId = (await readSalesFeedback(client, "project-a")).signoffId!;
+    await submitSalesFeedback(client, "project-a", { signoffId, clarity: 4, knowledge: 5 }, audit);
+    await EstimateModel.updateOne({ projectId: "project-b" }, { $inc: { designPlanVersion: 1 } });
+    const sendMention = vi.fn(async () => {});
+    for (let i=0;i<2;i++) await deliverNextSurvey({ clock: () => AT, mailer: {deliveryKind:"local_test",sendMention} });
+    expect(sendMention).not.toHaveBeenCalled();
+    expect(await Invitations.countDocuments({ status: "suppressed" })).toBe(2);
+  });
+
+  it("leaves surveys available when delivery is disabled", async () => {
+    await deliverNextSurvey({clock: () => AT, mailer: {deliveryKind:"disabled"}});
+    expect(await Invitations.countDocuments({status:"disabled"})).toBe(1);
+    expect((await readSalesFeedback(client, "project-a")).status).toBe("pending");
+  });
+
+  it("recovers a pending Sales survey from a new client signature and records one response across retries", async () => {
+    await ClientDesignSignoffModel.deleteMany({ projectId: "project-a" });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { assignedEstimatorId: "sales-a" } });
+    expect(await readSalesFeedback(client, "project-a")).toEqual({ status: "unavailable" });
+    const cmd = clientCommand(await readClientDesignSignoff(client, "project-a"));
+    const signed = await signClient(cmd);
+    await signClient(cmd);
+    const signoffId = signed.clientSignoff!.id;
+    expect(await Invitations.countDocuments({ projectId: "project-a" })).toBe(1);
+    expect(await readSalesFeedback(client, "project-a")).toEqual({ status: "pending", signoffId });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { assignedEstimatorId: "sales-b" } });
+    const answer = { signoffId, clarity: 4, knowledge: 5 };
+    const submit = () => submitSalesFeedback(client, "project-a", answer, audit);
+    const results = await Promise.allSettled([submit(), submit()]);
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(r => r.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+    expect(await SalesFeedbackModel.findById("project-a").lean()).toMatchObject({ ...answer, ownerId: "sales-a" });
+    expect(await readSalesFeedback(client, "project-a")).toEqual({ status: "submitted" });
+    expect(await AuditEventModel.countDocuments({ action: "sales_feedback_submitted" })).toBe(1);
+  });
+
+  it("refuses wrong actors, revoked access, invalid ratings and stale design evidence", async () => {
+    const signoffId = (await readClientDesignSignoff(client, "project-a")).clientSignoff!.id;
+    const answer = { signoffId, clarity: 4, knowledge: 5 };
+    for (const actor of [otherClient, designer, { ...client, role: "super_admin" as const }, { ...client, role: "estimator_sales" as const }]) {
+      await expect(readSalesFeedback(actor, "project-a")).rejects.toMatchObject({ status: 404 });
+      await expect(submitSalesFeedback(actor, "project-a", answer, audit)).rejects.toMatchObject({ status: 404 });
+    }
+    for (const clarity of [0, 2.5, 6, undefined, "5"]) {
+      await expect(submitSalesFeedback(client, "project-a", { ...answer, clarity }, audit)).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(submitSalesFeedback(client, "project-a", { ...answer, signoffId: "old" }, audit)).rejects.toMatchObject({ status: 409 });
+    await EstimateModel.updateOne({ projectId: "project-a" }, { $inc: { designPlanVersion: 1 } });
+    await expect(submitSalesFeedback(client, "project-a", answer, audit)).rejects.toMatchObject({ status: 409 });
+    await ProjectModel.updateOne({ _id: "project-a" }, { $set: { clientId: otherClient.id } });
+    await expect(submitSalesFeedback(client, "project-a", answer, audit)).rejects.toMatchObject({ status: 404 });
+    expect(await SalesFeedbackModel.countDocuments()).toBe(0);
+  });
+
+  it("does not issue a survey for historical signatures", async () => {
+    await ClientDesignSignoffModel.collection.updateMany({}, { $unset: { salesSurveyVersion: 1 } });
+    expect(await readSalesFeedback(client, "project-a")).toEqual({ status: "unavailable" });
   });
 
   it("requires the linked Client, records a distinct signoff once, then unlocks the Designer", async () => {

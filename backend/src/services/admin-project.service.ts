@@ -1,3 +1,4 @@
+import { salesEvidence } from "../domain/sales-evidence.js";
 import { INITIATION_NEXT_ACTION_LABELS, type InitiationNextActionType, type LeadTemperature, type ProjectInitiationMetadata } from "../contracts/project-initiation.js";
 import { LEAD_NEXT_ACTION_MAX_DAYS_AHEAD } from "../contracts/lead-follow-up.js";
 import { indiaLocalDate } from "../domain/chat-hours.js";
@@ -279,7 +280,7 @@ export function createAdminProjectService(
           actorId: initiator.id,
           source: "initiation",
           activityId: null
-        }, timestamp));
+        }, timestamp), salesEvidence(lead, lead.stage));
         await recalculateLeadHealth({ tx: transaction, audit, leadId: lead.id, actorId: initiator.id, now: occurredAt, lead, created: true });
 
         await audit.append({
@@ -318,7 +319,9 @@ export function createAdminProjectService(
           entityType: "lead",
           entityId: lead.id,
           occurredAt: timestamp,
+          oldValues: { ownerId: null },
           newValues: {
+            assignmentKey: lead.id,
             stage: "new_lead",
             projectId: createdProject.id,
             ownerId: estimator?.id ?? null,

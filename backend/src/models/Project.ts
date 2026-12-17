@@ -56,6 +56,7 @@ const projectSchema = new Schema(
     executionTiming: { type: Schema.Types.Mixed, default: undefined },
     executionPriorityTrackingStartedAt: { type: Date, default: null },
     actualStartAt: { type: Date, default: null },
+    caseStudyVersion: { type: Number, min: 1 },
     actualEndAt: { type: Date, default: null }
   },
   { timestamps: true, versionKey: false }

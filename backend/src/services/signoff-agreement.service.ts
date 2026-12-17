@@ -49,10 +49,10 @@ async function readCurrentDocument(projectId: string, session?: ClientSession) {
   return document;
 }
 
-export async function readCurrentSignoffAgreementAcceptance(projectId: string, signerId: string, sourceDigest: string, session?: ClientSession): Promise<boolean> {
+export async function readCurrentSignoffAgreementAcceptance(projectId: string, signerId: string, sourceDigest: string, session?: ClientSession, acceptanceId?: string): Promise<boolean> {
   const document = await readCurrentDocument(projectId, session);
   return Boolean(document && appliesToSource(document, signerId, sourceDigest) && await SignoffAgreementAcceptanceModel.exists({
-    projectId, signerId, sourceDigest, documentId: document._id, documentSha256: document.sha256
+    ...(acceptanceId && { _id: acceptanceId }), projectId, signerId, sourceDigest, documentId: document._id, documentSha256: document.sha256
   }).session(session ?? null));
 }
 

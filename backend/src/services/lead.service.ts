@@ -1,3 +1,5 @@
+import { qualifiedSends } from "./estimate-evidence.js";
+import { salesEvidence } from "../domain/sales-evidence.js";
 import { randomUUID } from "node:crypto";
 
 import { ApiError } from "../middleware/errors.js";
@@ -34,6 +36,7 @@ export type LeadView = Omit<LeadRecord, "floorPlan" | "health"> & {
   floorPlan: LeadFloorPlanSummary | null;
   /** The stored health score; null when the lead carries none (closed, Nurture, nothing recorded yet) or the reader is a Designer. */
   health: LeadHealth | null;
+  benchmark?: LeadBenchmarkComparison | null;
 };
 export interface LeadDetail extends LeadView {
   stageHistory: LeadStageHistoryEntry[];
@@ -152,7 +155,8 @@ function assertLinkedIdentityIsUnchanged(
   }
 }
 
-export function createLeadService(repository: AppRepository, audit: AuditService, clock: Clock): LeadService {
+export function createLeadService(repository: AppRepository, audit: AuditService, clock: Clock,
+  caseSuggestions?: (actor: PublicUser, leadIds: string[]) => Promise<Map<string, string[]>>): LeadService {
   const owned = async (actor: PublicUser, id: string) => {
     await requireEstimator(repository, actor);
     const lead = await repository.findLeadById(id);
@@ -186,7 +190,32 @@ export function createLeadService(repository: AppRepository, audit: AuditService
       if (actor.role === "super_admin") return pageView(await repository.pageAllLeads({ ...filters, sort: filters.sort ?? "updated" }, pagination));
       if (actor.role !== "estimator_sales") forbidden();
       // Sales sees the leads that need attention first unless another order is asked for.
-      return pageView(await repository.pageLeadsForOwner(actor.id, { ...filters, sort: filters.sort ?? "health" }, pagination));
+      const page = pageView(await repository.pageLeadsForOwner(actor.id, { ...filters, sort: filters.sort ?? "health" }, pagination));
+      if (!page.items.some(item => isScoredLeadStage(item.stage))) return page;
+      const now = clock();
+      const sent = page.items.filter(item => item.stage === "estimate_sent" && item.stageEnteredAt).map(item => item.id);
+      const benchmarks = computeSalesBenchmarks(await loadClosedDealFacts(repository));
+      const latestSend = new Map((await qualifiedSends(sent, now)).map(row => [row.leadId, row.createdAt]));
+      const replies = sent.length ? await repository.listLastLeadReplies(sent, now) : null;
+      const stalled: string[] = [];
+      for (const item of page.items) {
+        const reply = replies?.get(item.id);
+        item.benchmark = leadBenchmarkComparison({ stage: item.stage, stageEnteredAt: item.stageEnteredAt, sentAt: latestSend.get(item.id),
+          daysInStage: leadDaysInStage(item.stageEnteredAt ?? item.createdAt, [], now),
+          activities: reply ? [reply] : [], benchmarks, now });
+        if (item.benchmark?.suggestion?.rule === "site_visit_stalled") stalled.push(item.id);
+      }
+      if (caseSuggestions && stalled.length) {
+        const examples = await caseSuggestions(actor, stalled);
+        for (const item of page.items) {
+          const suggestion = item.benchmark?.suggestion;
+          const matches = examples.get(item.id)?.slice(0, 2);
+          if (suggestion?.rule === "site_visit_stalled" && matches?.length) {
+            suggestion.text += " Share " + matches.join(" and ") + ".";
+          }
+        }
+      }
+      return page;
     },
     async get(actor, leadId) {
       const lead = await findLeadForReader(actor, leadId);
@@ -205,6 +234,7 @@ export function createLeadService(repository: AppRepository, audit: AuditService
         const now = clock();
         const activities = await repository.listLeadActivities(leadId) as unknown as LeadHealthActivity[];
         benchmark = leadBenchmarkComparison({ stage: lead.stage, daysInStage: leadDaysInStage(lead.stageEnteredAt ?? lead.createdAt, activities, now),
+          sentAt: lead.stage === "estimate_sent" ? (await qualifiedSends([leadId], now)).at(-1)?.createdAt : undefined,
           stageEnteredAt: lead.stageEnteredAt, activities, benchmarks: computeSalesBenchmarks(await loadClosedDealFacts(repository)), now });
       }
       return { ...leadView(lead), ...(pipelineReader ? {} : { health: null }),
@@ -223,8 +253,8 @@ export function createLeadService(repository: AppRepository, audit: AuditService
         stageEnteredAt: now, lostReason: null, competitorName: null, nextActionSource: "initiation", createdAt: now, updatedAt: now };
       return repository.runInTransaction(async (tx) => {
         const lead = await tx.createLead(record);
-        await tx.appendLeadStageTransition(newLeadStageTransition({ leadId: lead.id, fromStage: null, toStage: lead.stage, actorId: actor.id, source: "initiation", activityId: null }, now));
-        await audit.append({ actorId: actor.id, action: "lead_created", entityType: "lead", entityId: lead.id, occurredAt: now, newValues: { stage: lead.stage, cityName: city?.name ?? null, cityKey: city?.key ?? null } }, tx);
+        await tx.appendLeadStageTransition(newLeadStageTransition({ leadId: lead.id, fromStage: null, toStage: lead.stage, actorId: actor.id, source: "initiation", activityId: null }, now), salesEvidence(lead, lead.stage));
+        await audit.append({ actorId: actor.id, action: "lead_created", entityType: "lead", entityId: lead.id, occurredAt: now, oldValues: { ownerId: null }, newValues: { ownerId: lead.ownerId, projectId: lead.projectId, assignmentKey: lead.id, stage: lead.stage, cityName: city?.name ?? null, cityKey: city?.key ?? null } }, tx);
         return leadView(await recalculateLeadHealth({ tx, audit, leadId: lead.id, actorId: actor.id, now: new Date(now), lead, created: true }));
       });
     },
@@ -248,7 +278,7 @@ export function createLeadService(repository: AppRepository, audit: AuditService
         const lead = await tx.updateLead(leadId, { ...plain, ...siteScope,
           ...(city !== undefined ? { cityName: city?.name ?? null, cityKey: city?.key ?? null } : {}),
           ...(stageChanged ? { stage: requestedStage, stageEnteredAt: now } : {}), updatedAt: now });
-        if (stageChanged) await tx.appendLeadStageTransition(newLeadStageTransition({ leadId, fromStage: saved.stage, toStage: lead.stage, actorId: actor.id, source: "estimate_started", activityId: null }, now));
+        if (stageChanged) await tx.appendLeadStageTransition(newLeadStageTransition({ leadId, fromStage: saved.stage, toStage: lead.stage, actorId: actor.id, source: "estimate_started", activityId: null }, now), salesEvidence(saved, lead.stage));
         const changedFields = SITE_SCOPE_FIELDS.filter((field) => field in siteScope && !sameValue(saved[field], lead[field]));
         await audit.append({ actorId: actor.id, action: "lead_updated", entityType: "lead", entityId: leadId, occurredAt: now,
           oldValues: { stage: saved.stage, cityName: saved.cityName ?? null },
@@ -291,7 +321,7 @@ export function createLeadService(repository: AppRepository, audit: AuditService
           ...(value.resultingStage === "lost" ? (value.lostReason != null ? { lostReason: value.lostReason, competitorName: value.competitorName } : {})
             : saved.stage === "lost" ? { lostReason: null, competitorName: null } : {}) };
         const lead = await tx.updateLead(leadId, change);
-        if (value.stageChanged) await tx.appendLeadStageTransition(newLeadStageTransition({ leadId, fromStage: saved.stage, toStage: value.resultingStage, actorId: actor.id, source: "follow_up", activityId: activity.id }, now));
+        if (value.stageChanged) await tx.appendLeadStageTransition(newLeadStageTransition({ leadId, fromStage: saved.stage, toStage: value.resultingStage, actorId: actor.id, source: "follow_up", activityId: activity.id }, now), salesEvidence(saved, lead.stage));
         // Audit carries stable keys only; "Client said" and the competitor name stay on the activity.
         await audit.append({ actorId: actor.id, action: "lead_activity_added", entityType: "lead", entityId: leadId, occurredAt: now,
           newValues: { type: input.type, outcome: input.outcome, nextActionType: value.nextActionType ?? null,

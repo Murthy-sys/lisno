@@ -24,6 +24,8 @@ export interface ClosedDealFacts {
   source: string;
   budgetBand: string | null;
   /** Days spent in each stage the deal passed through. */
+  movements?: ReadonlyArray<{ fromStage: LeadStageKey | null; toStage: LeadStageKey }>;
+  historicalDates?: Partial<Record<ScoredLeadStage, number>>;
   stageDays: Partial<Record<ScoredLeadStage, number>>;
   /** The stage the deal was in when it was lost. */
   lostAtStage: LeadStageKey | null;
@@ -54,7 +56,7 @@ export function closedDealFromLead(source: ClosedLeadSource): ClosedDealFacts | 
     stageDays[transition.toStage] = (stageDays[transition.toStage] ?? 0) + (new Date(next.occurredAt).getTime() - start) / DAY_MS;
   });
   return {
-    outcome: lead.stage, source: lead.source, budgetBand: lead.budgetBand ?? null, stageDays,
+    movements: transitions, outcome: lead.stage, source: lead.source, budgetBand: lead.budgetBand ?? null, stageDays,
     lostAtStage: lead.stage === "lost" ? closing.fromStage : null,
     lostReason: lead.stage === "lost" ? lead.lostReason ?? null : null,
     daysToClose: lead.stage === "won" ? Math.max(0, (closedAt - new Date(lead.createdAt).getTime()) / DAY_MS) : null,
@@ -73,6 +75,7 @@ export function closedDealFromHistorical(deal: Pick<HistoricalDeal, "outcome" | 
   const first = entered[0];
   const last = entered[entered.length - 1];
   return {
+    historicalDates: Object.fromEntries(entered.map(({stage, at}) => [stage, at])),
     outcome: deal.outcome, source: deal.source, budgetBand: deal.budgetBand, stageDays,
     lostAtStage: deal.outcome === "lost" ? last?.stage ?? null : null,
     lostReason: deal.outcome === "lost" ? deal.lostReason : null,
@@ -121,20 +124,39 @@ function conversionRows(deals: readonly ClosedDealFacts[], key: (deal: ClosedDea
     .map(([value, group]) => ({ key: value, ...group, rate: group.closed >= minimum ? round1(100 * group.won / group.closed) : null }));
 }
 
-/** Whether a deal is known to have been in a pipeline stage (Won counts as reached by every won deal). */
-function reachedStage(deal: ClosedDealFacts, stage: LeadStageKey): boolean {
-  if (stage === "won") return deal.outcome === "won";
-  return isScoredLeadStage(stage) && deal.stageDays[stage] !== undefined;
+/** A later dated milestone cannot prove a direct jump across a missing historical stage. */
+function movement(deal: ClosedDealFacts, from: ScoredLeadStage, to: LeadStageKey, later: readonly LeadStageKey[]) {
+  if (deal.movements) {
+    const exits = deal.movements.filter(event => event.fromStage === from && event.toStage !== from);
+    if (exits.some(event => event.toStage === to)) return "direct";
+    if (exits.some(event => later.includes(event.toStage))) return "skip";
+    if (exits.length) return "other";
+    return deal.movements.some(event => event.toStage === from) ? "unknown" : null;
+  }
+  if (deal.stageDays[from] === undefined) return null;
+  const dates = deal.historicalDates;
+  if (dates && isScoredLeadStage(to) && dates[to] !== undefined)
+    return dates[to]! > dates[from]! ? "direct" : "unknown";
+  if (to === "won" && deal.outcome === "won" && dates) return "direct";
+  return deal.lostAtStage === from ? "other" : "unknown";
 }
 
 export function computeSalesBenchmarks(deals: readonly ClosedDealFacts[], minimum = SALES_BENCHMARK_MINIMUM_SAMPLE): SalesBenchmarks {
   const stageConversion = LEAD_PIPELINE_STAGES.slice(0, -1).map((fromStage, index) => {
-    const later = LEAD_PIPELINE_STAGES.slice(index + 1);
-    const entered = deals.filter((deal) => reachedStage(deal, fromStage));
-    // A deal advanced when it is known to have reached any later stage, so a skipped stage is not a loss.
-    const advanced = entered.filter((deal) => later.some((stage) => reachedStage(deal, stage))).length;
-    return { fromStage, toStage: LEAD_PIPELINE_STAGES[index + 1]!, entered: entered.length, advanced,
-      rate: entered.length >= minimum ? round1(100 * advanced / entered.length) : null };
+    const toStage = LEAD_PIPELINE_STAGES[index + 1]!;
+    const later = LEAD_PIPELINE_STAGES.slice(index + 2);
+    let entered = 0, advanced = 0, skipped = 0, insufficient = 0;
+    for (const deal of deals) {
+      if (!isScoredLeadStage(fromStage)) continue;
+      const outcome = movement(deal, fromStage, toStage, later);
+      if (outcome === null) continue;
+      if (outcome === "unknown") { insufficient++; continue; }
+      entered++;
+      if (outcome === "direct") advanced++;
+      if (outcome === "skip") skipped++;
+    }
+    return { fromStage, toStage, entered, advanced, skipped, insufficient,
+      rate: entered >= minimum ? round1(100 * advanced / entered) : null };
   });
   const values = deals.filter((deal) => deal.outcome === "won" && deal.dealValuePaise !== null).map((deal) => deal.dealValuePaise!);
   const closeDays = deals.filter((deal) => deal.daysToClose !== null).map((deal) => deal.daysToClose!);
@@ -156,6 +178,7 @@ export function computeSalesBenchmarks(deals: readonly ClosedDealFacts[], minimu
     // Whole rupees at the reporting boundary; the stored values stay integer paise.
     averageDealValueRupees: values.length >= minimum ? Math.round(values.reduce((total, value) => total + value, 0) / values.length / 100) : null,
     dealValueSample: values.length,
+    averageDaysToClose: closeDays.length >= minimum ? round1(closeDays.reduce((sum, days) => sum + days, 0) / closeDays.length) : null,
     medianDaysToClose: closeDays.length >= minimum ? round1(median(closeDays)!) : null,
     daysToCloseSample: closeDays.length,
     lostReasonFlags: [...flags.values()].filter((flag) => flag.count >= LOST_REASON_FLAG_FROM)
@@ -169,16 +192,21 @@ const NEGOTIATION_LONG_DAYS = 10;
 
 /** The first action-plan rule that applies to a lead, or null. */
 export function suggestLeadNextStep(input: {
+  sentAt?: Date | undefined;
   stage: LeadStageKey; daysInStage: number | null; siteVisitWonMedianDays: number | null;
-  stageEnteredAt?: string | null; activities: readonly LeadHealthActivity[]; now: Date;
+  stageEnteredAt?: string | null; activities: readonly Pick<LeadHealthActivity, "occurredAt" | "outcome">[]; now: Date;
 }): LeadSuggestionRule | null {
   const { stage, daysInStage, now } = input;
+  // Creation-based ages are display estimates, never evidence of a stalled stage.
+  if (!input.stageEnteredAt || !(Date.parse(input.stageEnteredAt) <= now.getTime())) return null;
   if (stage === "site_visit" && daysInStage !== null && input.siteVisitWonMedianDays !== null
     && daysInStage > input.siteVisitWonMedianDays + SITE_VISIT_GRACE_DAYS) return "site_visit_stalled";
   if (stage === "estimate_sent") {
-    const since = input.stageEnteredAt ? new Date(input.stageEnteredAt).getTime() : null;
+    if (!input.sentAt || input.sentAt > now) return null;
+    const since = input.sentAt.getTime();
     const replies = input.activities
-      .filter((activity) => activity.outcome === "reached" && (since === null || new Date(activity.occurredAt).getTime() >= since))
+      .filter((activity) => (activity.outcome === "reached" || activity.outcome === "asked_for_time")
+        && since !== null && Date.parse(activity.occurredAt) >= since && Date.parse(activity.occurredAt) <= now.getTime())
       .map((activity) => new Date(activity.occurredAt).getTime());
     const lastHeard = replies.length ? Math.max(...replies) : since;
     if (lastHeard !== null && now.getTime() - lastHeard >= ESTIMATE_NO_REPLY_DAYS * DAY_MS) return "estimate_no_reply";
@@ -188,14 +216,15 @@ export function suggestLeadNextStep(input: {
 }
 
 export function leadBenchmarkComparison(input: {
+  sentAt?: Date | undefined;
   stage: LeadStageKey; daysInStage: number | null; stageEnteredAt?: string | null;
-  activities: readonly LeadHealthActivity[]; benchmarks: SalesBenchmarks; now: Date;
+  activities: readonly Pick<LeadHealthActivity, "occurredAt" | "outcome">[]; benchmarks: SalesBenchmarks; now: Date;
 }): LeadBenchmarkComparison | null {
   if (!isScoredLeadStage(input.stage)) return null;
   const row = input.benchmarks.stages.find((stage) => stage.stage === input.stage)!;
   const siteVisit = input.benchmarks.stages.find((stage) => stage.stage === "site_visit")!;
   const rule = suggestLeadNextStep({ stage: input.stage, daysInStage: input.daysInStage, siteVisitWonMedianDays: siteVisit.wonMedianDays,
-    stageEnteredAt: input.stageEnteredAt, activities: input.activities, now: input.now });
+    stageEnteredAt: input.stageEnteredAt, sentAt: input.sentAt, activities: input.activities, now: input.now });
   return {
     stage: input.stage, daysInStage: input.daysInStage,
     wonMedianDays: row.wonMedianDays, wonSample: row.wonSample, lostMedianDays: row.lostMedianDays, lostSample: row.lostSample,

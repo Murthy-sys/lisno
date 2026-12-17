@@ -1,3 +1,4 @@
+import { portalRecipientEligible } from "./estimate-client-review.service.js";
 import { assertSalesEstimateRevisionScope, requireSalesEstimateRevisionRequest } from "./sales-estimate-revision.service.js";
 import { designerDraftRecoveryRequired, hasUnreleasedDesignerDraft } from "./estimate-designer-draft-visibility.js";
 import { assertNoUnboundExistingItemRevisionPublication, requireExistingEstimateRevisionPublication } from "./estimate-existing-item-revision.service.js";
@@ -46,7 +47,7 @@ import { EstimateModel } from "../models/Estimate.js";
 import { UserModel } from "../models/User.js";
 import { ProjectModel } from "../models/Project.js";
 import { LeadModel } from "../models/Lead.js";
-import { recordWorkflowLeadStage } from "./lead-stage-history.js";
+import { recordWorkflowLeadStage, refreshWorkflowHealth } from "./lead-stage-history.js";
 import type { AuditService } from "./audit.service.js";
 import type { PublicUser } from "./auth.service.js";
 import { applicableRowsForEstimateSubmission, resolveEstimatorCatalogueLines } from "./estimator-catalogue.service.js";
@@ -133,6 +134,7 @@ interface RoundRow {
   pdfStorageReference: string;
   deliveryStatus: EstimateClientReviewSummary["deliveryStatus"];
   deliveryAttemptCount: number;
+  portalAvailableAt?: Date | null;
   deliveredAt: Date | string | null;
   status: EstimateClientReviewSummary["status"];
   version: number;
@@ -374,6 +376,10 @@ export function createEstimatePublicationService(input: {
             { session }
           );
           if (!createdRound) throw new Error("Estimate publication round was not created.");
+          if (await portalRecipientEligible(roundId, session)) {
+            createdRound.portalAvailableAt = occurredAt;
+            await EstimateClientReviewRoundModel.updateOne({ _id: roundId }, { $set: { portalAvailableAt: occurredAt } }, { session });
+          }
           if (existingItemRevision) {
             const revision = await EstimateExistingItemRevisionModel.updateOne({
               _id: existingItemRevision.requestId, status: "approved", publicationEstimateVersion: currentEstimate.version,
@@ -424,7 +430,7 @@ export function createEstimatePublicationService(input: {
                 nextAction: currentEstimate.estimation?.preApproval ? "Final estimate decision" : "client estimate decision",
                 nextActionAt: occurredAt,
                 ...await recordWorkflowLeadStage({
-                  leadId: publication.leadId, previousStage: currentLead.stage, toStage: leadStage,
+                  leadId: publication.leadId, salesOwnerId: currentLead.ownerId ?? null, previousStage: currentLead.stage, toStage: leadStage,
                   occurredAt, actorId: publication.actorId, source: "estimate_published", session
                 })
               }
@@ -432,6 +438,7 @@ export function createEstimatePublicationService(input: {
             { session }
           );
           if (leadTransition.matchedCount !== 1) publicationConflict();
+          await refreshWorkflowHealth(session, publication.leadId, publication.actorId, occurredAt);
 
           await input.audit.appendInMongoTransaction({
             actorId: publication.actorId,
@@ -886,6 +893,7 @@ function mapRoundSummary(round: RoundRow): EstimateClientReviewSummary {
     version: Number(round.version),
     deliveryStatus: round.deliveryStatus,
     deliveryAttemptCount: Number(round.deliveryAttemptCount),
+    ...(round.portalAvailableAt ? { portalAvailableAt: new Date(round.portalAvailableAt).toISOString() } : {}),
     deliveredAt: round.deliveredAt instanceof Date
       ? round.deliveredAt.toISOString()
       : round.deliveredAt,

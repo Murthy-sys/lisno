@@ -27,6 +27,7 @@ import { ClientEstimationWorkspace } from "./ClientEstimationWorkspace";
 import { ClientProjectPhasePanel } from "./ClientProjectPhasePanel";
 import { projectWorkflowKeys } from "../workflow/projectWorkflowApi";
 import { useDesignWorkflowQuery } from "../workflow/useDesignWorkflowQuery";
+import { SalesFeedback } from "./SalesFeedback";
 import { ClientDesignSignoffSection, useClientDesignSignoff } from "../workflow/ClientDesignSignoffSection";
 import "./clientWorkflow.css";
 
@@ -98,6 +99,8 @@ function ProjectContent() {
     {versionsQuery.isError ? <div className="client-project-secondary-state" role="status"><p>Approved documents could not be {versions.length ? "refreshed. Saved documents are available below." : "loaded."}</p><button className="secondary-button" type="button" disabled={versionsQuery.isFetching} onClick={() => void versionsQuery.refetch()}>Retry approved documents</button></div> : null}
     {versions.length ? <ApprovedDocuments key={`documents-${projectId}`} versions={versions} /> : null}
     </ClientProjectPhasePanel>
+    {initialApproved && !designSignoff.isError && designSignoff.data?.clientSignoff
+      ? <SalesFeedback key={designSignoff.data.clientSignoff.id} projectId={projectId} /> : null}
     <ClientProjectPhasePanel key={`execution-phase-${projectId}`} title="Execution" enabled={initialApproved} revealKey={["#pmc-payments", "#pmc-awards"].includes(location.hash) ? location.key : signedOff ? projectId : undefined}>
       {initialApproved ? <><details className="client-execution-disclosure client-execution-progress" open>
         <summary><h3 id="client-work-progress-title">Work progress</h3></summary>

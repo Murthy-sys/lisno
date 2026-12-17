@@ -1,3 +1,4 @@
+import { SalesLossAlerts } from "../../sales-benchmarks/SalesLossAlerts";
 import { EstimateRevisionApprovals } from "../../leads/EstimateRevisionApprovals";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
@@ -276,6 +277,7 @@ export function SuperAdminDashboardPage() {
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5" /></svg>
         Export Report
       </Button>} />
+      {tab === "overview" && auth.user?.role === "super_admin" && hasFrontendPermission(auth.authorization, "sales.benchmarks.read") ? <SalesLossAlerts /> : null}
       {tab === "overview" ? <div className="dashboard-reference-approvals"><span className="dashboard-reference-approvals__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M14 3H5v18h9M14 3v5h5l-5-5Z" /><circle cx="17" cy="16" r="5" /></svg></span><EstimateRevisionApprovals /></div> : null}
       <div className="dashboard-toolbar">
         <div className="dashboard-freshness"><span>Super Admin · Updated {formatDashboardTimestamp(data.observedAt)} UTC</span>{tab === "overview" ? <span role="region" aria-label="Reporting context">Observed {formatDashboardTimestamp(data.observedAt)} UTC · {data.period.days} days</span> : null}{refreshing ? <span role="status">Refreshing dashboard…</span> : null}</div>

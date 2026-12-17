@@ -1036,6 +1036,8 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       if (!user) throw new RepositoryConflictError("Project invitation is no longer available.");
       const result = await ProjectModel.updateOne({ _id: projectId, clientId: null, clientEmailNormalized: emailNormalized, estimationWorkflowVersion: { $in: [2, 3] } }, { $set: { clientId, updatedAt: new Date(updatedAt) } }, { session, runValidators: true });
       if (result.matchedCount !== 1) throw new RepositoryConflictError("Project invitation is no longer available.");
+      const { recordLinkedPortalAccess } = await import("../services/estimate-evidence.js");
+      await recordLinkedPortalAccess(projectId, clientId, new Date(updatedAt), session);
     },
     async findWorkflowTimelineConfiguration() {
       const row = await WorkflowTimelineConfigurationModel.findById(WORKFLOW_TIMELINES_ID).session(session ?? null).lean();
@@ -2213,13 +2215,38 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
       return mapLeadActivity(document.toObject());
     },
 
+    async listLastLeadReplies(leadIds, through) {
+      const query = LeadActivityModel.aggregate<{ _id: string; occurredAt: Date; outcome: "reached" | "asked_for_time" }>([
+        { $match: { leadId: { $in: leadIds }, occurredAt: { $lte: through }, outcome: { $in: ["reached", "asked_for_time"] } } },
+        { $sort: { leadId: 1, occurredAt: -1, _id: -1 } },
+        { $group: { _id: "$leadId", occurredAt: { $first: "$occurredAt" }, outcome: { $first: "$outcome" } } }
+      ]);
+      if (session) query.session(session);
+      const rows = await query.exec();
+      return new Map(rows.map(row => [row._id, { occurredAt: row.occurredAt.toISOString(), outcome: row.outcome }]));
+    },
+
     async listLeadActivities(leadId) {
-      const documents = await LeadActivityModel.find({ leadId }).sort({ occurredAt: -1, _id: -1 }).lean().exec();
+      const query = LeadActivityModel.find({ leadId }).sort({ occurredAt: -1, _id: -1 }).lean();
+      if (session) query.session(session);
+      const documents = await query.exec();
       return documents.map(mapLeadActivity);
     },
 
-    async appendLeadStageTransition(input) {
-      const document = await createMongoDocument("Lead stage transition", () => createDocument(LeadStageTransitionModel, { ...leadStageTransitionForMongo(input), _id: input.id }, session));
+    async actionEvidence(leadId, now) {
+      const query = LeadStageTransitionModel.findOne({ leadId, source: "initiation" }).select("initialDueAt initialActionType").lean();
+      if (session) query.session(session);
+      const start = await query.exec() as { _id: string; initialDueAt?: Date; initialActionType?: string } | null;
+      const { qualifiedSends } = await import("../services/estimate-evidence.js");
+      const sends = await qualifiedSends([leadId], now, session);
+      return {
+        initial: start?.initialDueAt ? { id: start._id, due: start.initialDueAt, type: start.initialActionType } : undefined,
+        sends: sends.map(s => ({ id: s.estimateId + ":" + s.estimateVersion, at: s.createdAt }))
+      };
+    },
+
+    async appendLeadStageTransition(input, evidence) {
+      const document = await createMongoDocument("Lead stage transition", () => createDocument(LeadStageTransitionModel, { ...leadStageTransitionForMongo(input), ...evidence, _id: input.id }, session));
       return mapLeadStageTransition(document.toObject());
     },
 
@@ -2513,6 +2540,10 @@ export function createMongoRepository(session?: ClientSession): AppRepository {
         if (session) query.session(session);
         const document = await query.exec();
         if (!document) break;
+        if (session) {
+          const { recordLinkedPortalAccess } = await import("../services/estimate-evidence.js");
+          await recordLinkedPortalAccess(String(document._id), clientId, new Date(updatedAt), session);
+        }
         linked.push(mapProject(document));
       }
       return linked;

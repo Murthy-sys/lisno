@@ -48,6 +48,8 @@ export interface MainLinePayments {
 
 export type PaymentMethod = "online" | "upi";
 export type SignoffReceipt = {
+  agreementLinked?: boolean;
+  purpose?: "booking_advance" | "other";
   allocation?: ReceiptAllocation | null;
   id: string;
   amountPaise: number;
@@ -125,5 +127,5 @@ export function submitSignoffReceipt(id: string, receipt: File, fields: Record<s
   Object.entries(fields).forEach(([field, value]) => body.append(field, value));
   return apiClient.postMultipart<SignoffReceipt>(root(id, "signoff-payments"), body);
 }
-export const decideSignoffReceipt = (id: string, receiptId: string, decision: "verify" | "reject", reason?: string) =>
-  apiClient.post<SignoffReceipt>(`${receiptPath(id, receiptId)}/decision`, { decision, ...(reason ? { reason } : {}) });
+export const decideSignoffReceipt = (id: string, receiptId: string, decision: "verify" | "reject", reason?: string, purpose?: SignoffReceipt["purpose"]) =>
+  apiClient.post<SignoffReceipt>(`${receiptPath(id, receiptId)}/decision`, { decision, ...(purpose && { purpose }), ...(reason ? { reason } : {}) });

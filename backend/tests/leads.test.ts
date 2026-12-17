@@ -5,6 +5,12 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// These route doubles have no Mongo session. Real transaction writes are covered by replica tests.
+vi.mock("../src/services/lead-stage-history.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/lead-stage-history.js")>(),
+  refreshWorkflowHealth: vi.fn().mockResolvedValue(undefined)
+}));
+
 import { createApp as createApplication } from "../src/app.js";
 import { ApiError, errorHandler } from "../src/middleware/errors.js";
 import { EstimateDesignDrawingModel } from "../src/models/EstimateDesignDrawing.js";
@@ -768,7 +774,7 @@ describe("lead and owner-estimate route characterizations", () => {
 
     expect(response.body).toEqual({
       data: {
-        items: [CHARACTERIZATION_LEAD],
+        items: [{ ...CHARACTERIZATION_LEAD, benchmark: CHARACTERIZATION_BENCHMARK }],
         pagination: { limit: 20, offset: 0, total: 1, hasMore: false }
       }
     });

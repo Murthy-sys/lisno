@@ -320,11 +320,27 @@ describe("lead health and benchmark reads", () => {
     // Won deals spent 2, 4, 4, 6 and 8 days in Site visit: median 4. Ten days is past the median + 3.
     expect(await benchmark()).toEqual({ stage: "site_visit", daysInStage: 10, wonMedianDays: 4, wonSample: 5,
       lostMedianDays: null, lostSample: 2, minimumSample: 5,
-      suggestion: { rule: "site_visit_stalled", text: "Book the design meeting and share 2 matching case studies." } });
+      suggestion: { rule: "site_visit_stalled", text: "Book a design meeting this week." } });
 
     // The stored score now measures Progress against that median: 10 days is past twice the 4-day median.
     await health.recalculateAll();
     expect(await stored("lead-visit")).toMatchObject({ progressBasis: "benchmark", factors: { progress: 0 } });
+  });
+
+  it("batches closed facts and latest replies for the Sales page while matching detail", async () => {
+    const { app, salesA, repository } = setup(Array.from({ length: 12 }, (_, index) =>
+      dated("sent-" + index, SALES_A, { stage: "estimate_sent", stageEnteredAt: "2026-12-11T06:30:00.000Z" })));
+    const history = vi.spyOn(repository, "listClosedLeadsWithTransitions");
+    const replies = vi.spyOn(repository, "listLastLeadReplies");
+    const single = vi.spyOn(repository, "listLeadActivities");
+    const list = await request(app).get("/api/v1/leads?limit=20&offset=0").set("Authorization", salesA).expect(200);
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(replies).toHaveBeenCalledTimes(1);
+    expect(single).not.toHaveBeenCalled();
+    const first = list.body.data.items[0];
+    expect(first.benchmark.suggestion).toBeNull(); // stage entry alone is not a confirmed send
+    const detail = await request(app).get("/api/v1/leads/" + first.id).set("Authorization", salesA).expect(200);
+    expect(first.benchmark).toEqual(detail.body.data.benchmark);
   });
 
   it("returns health on the list, detail, update and follow-up reads of the owner and Super Admin", async () => {

@@ -1,3 +1,4 @@
+import { completionStudy } from "./case-study-completion.js";
 import { buildActivationExecutionTiming } from "./execution-timing.service.js";
 import { listScheduledInspectionTasks } from "./procurement-inspection-tasks.service.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
@@ -1671,6 +1672,8 @@ export function createProjectWorkflowService(input: {
           if (!remainingExecutionTask) {
             const issuedProcurement = await ProjectPurchaseOrderModel.exists({ projectId: task.projectId, approvedRevisionId: { $type: "string" }, cancelledAt: null }).session(session);
             if (issuedProcurement) throw new ApiError(409, "PROCUREMENT_LIFECYCLE_ADOPTION_REQUIRED", "Set up this project's Procurement lifecycle before final closure. Procurement readiness and the existing Client and Super Admin signoff are required.");
+            const study = await completionStudy(String(task.projectId), session, occurredAt);
+            if (!study.ready) throw new ApiError(409, "PROJECT_COMPLETION_BLOCKED", study.message);
             const completedProject = await ProjectModel.findOneAndUpdate(
               {
                 _id: task.projectId,
@@ -1680,6 +1683,7 @@ export function createProjectWorkflowService(input: {
               {
                 $set: {
                   status: "completed",
+                  caseStudyVersion: study.version,
                   actualEndAt: occurredAt,
                   updatedAt: completionFenceAt
                 }

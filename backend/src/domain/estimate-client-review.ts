@@ -216,6 +216,7 @@ export interface EstimateClientResponseProofRecord {
 }
 
 export interface EstimateClientReviewSummary {
+  portalAvailableAt?: string | null;
   id: string;
   sendGeneration: number;
   estimateVersion: number;

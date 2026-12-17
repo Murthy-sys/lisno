@@ -1,3 +1,4 @@
+import { LeadActivityModel } from "../src/models/LeadActivity.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { HistoricalDeal, LeadHealth } from "../src/contracts/lead-health.js";
@@ -29,6 +30,16 @@ beforeEach(async () => {
 afterAll(async () => replica.stop(), 60_000);
 
 describe("Mongo lead health", () => {
+  it("returns the latest real reply per requested lead, excluding future touches and no answer", async () => {
+    const repository = createMongoRepository();
+    const touch = (leadId: string, day: number, outcome: string) => ({ _id: leadId + day, leadId, actorId: "sales-a",
+      occurredAt: new Date(Date.UTC(2026, 11, day)), type: "call", outcome });
+    await LeadActivityModel.insertMany([touch("red", 10, "reached"), touch("red", 11, "asked_for_time"),
+      touch("red", 12, "no_answer"), touch("red", 15, "reached"), touch("green", 13, "no_answer"), touch("other-red", 10, "reached")]);
+    const replies = await repository.listLastLeadReplies(["red", "green"], new Date("2026-12-14T00:00:00Z"));
+    expect([...replies]).toEqual([["red", { occurredAt: "2026-12-11T00:00:00.000Z", outcome: "asked_for_time" }]]);
+  });
+
   it("orders an owner's leads by health across pages and still filters", async () => {
     const repository = createMongoRepository();
     const ids = async (offset: number, limit: number, filters = {}) =>

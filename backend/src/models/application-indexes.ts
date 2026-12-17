@@ -1,3 +1,4 @@
+import { SalesSurveyInvitationModel } from "./SalesSurveyInvitation.js";
 import { ProcurementRequestFinancialReviewModel } from "./ProcurementRequestFinancialReview.js";
 import { ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel } from "./ProcurementMilestonePaymentRequest.js";
 import { VendorExecutionReportReviewModel } from "./VendorExecutionReportReview.js";
@@ -79,6 +80,7 @@ export async function initializeApplicationIndexes(): Promise<void> {
   await ProcurementBasketSourceReconciliationModel.init();
   await ProjectProcurementItemModel.init();
   await ChatNotificationModel.init();
+  await SalesSurveyInvitationModel.init();
   await ProjectChatAttachmentModel.init();
   for (const model of [ProjectChatMessageModel, ProjectChatEventModel, ProjectChatStateModel, ProjectChatReadStateModel, ProjectChatParticipantAssignmentModel, ProjectChatOperationModel, ProjectChatIssueHistoryModel]) await model.init();
   for (const model of projectAssistantModels) await model.init();

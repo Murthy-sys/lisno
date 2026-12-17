@@ -10,6 +10,7 @@ const schema = new Schema({
   resultingAuthorityVersion: { type: Number, required: true, min: 2, validate: Number.isSafeInteger, immutable: true },
   approvedRevisionIds: { type: [String], required: true, immutable: true },
   acceptedAssignmentIds: { type: [String], required: true, immutable: true },
+  caseStudyVersion: { type: Number, min: 1, immutable: true },
   siteCompletionReviewId: { type: String, default: null, immutable: true },
   procurementReadinessDeclarationId: { type: String, default: null, immutable: true },
   procurementReadinessDigest: { type: String, default: null, immutable: true },

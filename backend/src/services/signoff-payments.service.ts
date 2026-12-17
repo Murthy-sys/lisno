@@ -32,6 +32,7 @@ type Receipt = {
   signerId: string;
   sourceDigest: string;
   allocation?: ReceiptAllocation;
+  purpose?: "booking_advance" | "other";
   agreementAcceptanceId?: string;
   amountPaise: number;
   method: "online" | "upi";
@@ -50,7 +51,7 @@ type Receipt = {
 };
 
 type ReceiptCommand = Pick<Receipt, "sourceDigest" | "amountPaise" | "method" | "paidOn" | "reference" | "allocation">;
-type DecisionCommand = { decision: "verify" | "reject"; reason?: string };
+type DecisionCommand = { purpose?: Receipt["purpose"]; decision: "verify" | "reject"; reason?: string };
 type Actor = Pick<PublicUser, "id" | "role">;
 type PaymentSetup = Partial<Record<Receipt["method"], { url?: string; instructions?: string }>>;
 
@@ -181,6 +182,8 @@ function receiptDto(row: Receipt) {
     allocation: row.allocation ?? null,
     id: String(row._id), amountPaise: row.amountPaise, method: row.method, paidOn: row.paidOn, reference: row.reference,
     status: row.status, fileName: row.fileName, submittedAt: row.submittedAt.toISOString(),
+    ...row.purpose && { purpose: row.purpose },
+    ...row.agreementAcceptanceId && { agreementLinked: true },
     decidedAt: row.decidedAt?.toISOString() ?? null, reason: row.reason ?? null
   };
 }
@@ -346,13 +349,14 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
       if (actor.role !== "finance_head" && actor.role !== "super_admin") throw missing();
       return await mongoose.connection.transaction(async session => {
         await fencePaymentAuthorization(session);
-        await readPaymentProject(actor, projectId, session);
+        const project = await readPaymentProject(actor, projectId, session);
         const receipt = await ClientSignoffPaymentReceiptModel.findOne({ projectId, _id: receiptId }).session(session).lean() as Receipt | null;
         if (!receipt) throw missing();
         const status = command.decision === "verify" ? "verified" : "rejected";
+        const purpose = status === "verified" ? command.purpose : undefined;
         const reason = status === "rejected" ? command.reason ?? null : null;
         if (receipt.status !== "pending") {
-          if (receipt.status === status && receipt.decidedById === actor.id && receipt.reason === reason) return receiptDto(receipt);
+          if (receipt.status === status && receipt.decidedById === actor.id && receipt.reason === reason && receipt.purpose === purpose) return receiptDto(receipt);
           throw new ApiError(409, "PAYMENT_ALREADY_REVIEWED", "This receipt has already been reviewed.");
         }
         if (status === "verified") {
@@ -368,17 +372,24 @@ export function createSignoffPaymentsService(storage: FileStorage, audit: AuditS
               `This ${evidence} already belongs to a verified Lisno payment. Review this receipt and reject it if incorrect; the Client can submit the correct reference and proof for a distinct payment. No additional credit was recorded.`);
           }
           const signoff = await readDesignSignoff(projectId, session);
+          if (purpose === "booking_advance") {
+            if (!receipt.agreementAcceptanceId || project.clientId !== receipt.signerId ||
+              signoff.source?.sourceDigest !== receipt.sourceDigest ||
+              receipt.agreementAcceptanceId !== await requireCurrentSignoffAgreementAcceptance(projectId, receipt.signerId, receipt.sourceDigest, session)) {
+              throw new ApiError(409, "BOOKING_AGREEMENT_MISMATCH", "The booking advance must match the current client and signed agreement.");
+            }
+          }
           const quote = await signoffPaymentTotal(projectId, signoff.estimateId, session);
           const balance = paymentBalance(quote.totalPaise, await projectReceipts(projectId, session));
           if (balance.outstandingPaise === null || receipt.amountPaise > balance.outstandingPaise) throw blocked();
         }
         const decidedAt = new Date();
-        const update = { status, reason, decidedAt, decidedById: actor.id } satisfies Pick<Receipt, "status" | "reason" | "decidedAt" | "decidedById">;
+        const update = { ...(purpose && { purpose }), status, reason, decidedAt, decidedById: actor.id } satisfies Pick<Receipt, "status" | "reason" | "decidedAt" | "decidedById">;
         const changed = await ClientSignoffPaymentReceiptModel.updateOne({ _id: receiptId, projectId, status: "pending" }, { $set: update }, { session, runValidators: true });
         if (changed.matchedCount !== 1) throw new ApiError(409, "PAYMENT_ALREADY_REVIEWED", "This receipt has already been reviewed.");
         await audit.appendInMongoTransaction({ actorId: actor.id, action: status === "verified" ? "client_signoff_payment_verified" : "client_signoff_payment_rejected",
           entityType: "client_signoff_payment", entityId: receiptId, occurredAt: decidedAt.toISOString(),
-          newValues: { projectId, status } }, session);
+          newValues: { projectId, status, ...(purpose && { purpose }) } }, session);
         return receiptDto({ ...receipt, ...update });
       });
     }

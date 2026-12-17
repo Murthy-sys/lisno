@@ -153,3 +153,48 @@ describe("ProjectCompletionPage", () => {
     expect(await screen.findByText("Jayan Villa marked completed.")).toBeVisible();
   });
 });
+
+it("keeps unavailable projects read-only and enables the repaired task after retry", async () => {
+  let repaired = false;
+  server.use(http.get("/api/v1/admin/project-completion-tasks", () => HttpResponse.json({ data: {
+    items: [repaired ? summary(true) : {
+      projectId: "project-a", projectName: "Jayan Villa", readyForCompletion: false,
+      recordIssue: { code: "FINANCE_EVIDENCE", message: "Check the approval dates." }
+    }, { ...summary(false), projectId: "project-b", projectName: "Garden home" }],
+    total: 2, limit: 100, offset: 0
+  } })));
+  renderWithQuery(<MemoryRouter><ProjectCompletionPage /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole("button", { name: /Jayan Villa Records need review/ }));
+  expect(screen.getByText("Check the approval dates.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark project completed" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Record scope decision" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /Garden home Pending/ }));
+  expect(await screen.findByRole("button", { name: "Record scope decision" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: /Jayan Villa Records need review/ }));
+  repaired = true;
+  await userEvent.click(screen.getByRole("button", { name: "Retry completion check" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark project completed" })).toBeEnabled());
+});
+
+it("discards stale approval actions when the server rejects a decision and the queue returns a record issue", async () => {
+  let writes = 0;
+  server.use(
+    http.get("/api/v1/admin/project-completion-tasks", () => HttpResponse.json({ data: {
+      items: [writes ? { projectId: "project-a", projectName: "Jayan Villa", readyForCompletion: false,
+        recordIssue: { code: "APPROVAL_EVIDENCE", message: "Reconcile the approval records." } } : summary(true)],
+      total: 1, limit: 100, offset: 0
+    } })),
+    http.post("/api/v1/admin/projects/project-a/complete", () => {
+      writes++;
+      return HttpResponse.json({ error: { code: "PROJECT_COMPLETION_LINEAGE_CONFLICT", message: "Stale scope" } }, { status: 409 });
+    })
+  );
+  renderWithQuery(<MemoryRouter><ProjectCompletionPage /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole("button", { name: /Jayan Villa Ready/ }));
+  const button = await screen.findByRole("button", { name: "Mark project completed" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  expect(await screen.findByText("Reconcile the approval records.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark project completed" })).toBeNull();
+  expect(writes).toBe(1);
+});

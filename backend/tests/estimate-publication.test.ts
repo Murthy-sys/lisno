@@ -2,6 +2,12 @@ import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoord
 import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// These route doubles have no Mongo session. Real transaction writes are covered by replica tests.
+vi.mock("../src/services/lead-stage-history.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/lead-stage-history.js")>(),
+  refreshWorkflowHealth: vi.fn().mockResolvedValue(undefined)
+}));
+
 import {
   buildEstimateClientReviewDedupeKey,
   sha256Hex,
@@ -20,6 +26,10 @@ import {
   toEstimateSnapshot,
   type PublishEstimateToClientInput
 } from "../src/services/estimate-publication.service.js";
+
+vi.mock("../src/services/estimate-client-review.service.js", () => ({
+  portalRecipientEligible: async () => false
+}));
 
 const NOW = new Date("2026-08-24T10:00:00.000Z");
 const SUBMITTED_AT = new Date("2026-08-24T09:59:00.000Z");
@@ -578,7 +588,7 @@ describe("ordinary transactional Estimate publication", () => {
     expect(harness.createLeadStageTransition).toHaveBeenCalledOnce();
     expect(harness.createLeadStageTransition).toHaveBeenCalledWith([{
       _id: expect.stringMatching(/^lead-stage-/), leadId: LEAD_ID, fromStage: null, toStage: "estimate_sent",
-      occurredAt: NOW, actorId: ACTOR_ID, source: "estimate_published", activityId: null
+      occurredAt: NOW, actorId: ACTOR_ID, salesOwnerId: ACTOR_ID, source: "estimate_published", activityId: null
     }], { session: harness.session });
     expect(harness.reviews.resolveReviewAssignee).toHaveBeenCalledOnce();
     expect(harness.reviews.resolveReviewAssignee).toHaveBeenCalledWith(

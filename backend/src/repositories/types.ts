@@ -1434,8 +1434,10 @@ export interface AppRepository {
   createLead(input: NewLead): Promise<LeadRecord>;
   updateLead(id: string, change: LeadChange): Promise<LeadRecord>;
   appendLeadActivity(input: NewLeadActivity): Promise<LeadActivityRecord>;
+  listLastLeadReplies(leadIds: string[], through: Date): Promise<Map<string, { occurredAt: string; outcome: "reached" | "asked_for_time" }>>;
   listLeadActivities(leadId: string): Promise<LeadActivityRecord[]>;
-  appendLeadStageTransition(input: NewLeadStageTransition): Promise<LeadStageTransitionRecord>;
+  actionEvidence(leadId: string, now: Date): Promise<import("../domain/action-evidence.js").ActionEvidence>;
+  appendLeadStageTransition(input: NewLeadStageTransition, evidence?: { salesOwnerId: string | null; initialDueAt?: string; initialActionType?: string; intakeVersion?: number; intakeComplete?: boolean }): Promise<LeadStageTransitionRecord>;
   /** Oldest first. */
   listLeadStageTransitions(leadId: string): Promise<LeadStageTransitionRecord[]>;
   /** Won and Lost leads that have recorded stage history, for benchmarks. */

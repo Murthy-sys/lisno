@@ -21,6 +21,8 @@ import { hasFrontendPermission } from "../../auth/authorization";
 import { LeadFollowUpDialog } from "./LeadFollowUpDialog";
 import { LeadFollowUps } from "./LeadFollowUpTimeline";
 import { LeadSiteScopeSection } from "./LeadSiteScopeSection";
+import { CaseOpenHistory } from "../case-studies/CaseSharing";
+import { LeadCaseStudies } from "../case-studies/CaseStudies";
 import { LeadBenchmarkCard } from "./LeadBenchmarkCard";
 import { LeadHealthPanel, LeadRedDecisionPrompt } from "./LeadHealthPanel";
 import { leadStageLabels, leadStageOrder, stageAge } from "./leadFollowUpPresentation";
@@ -157,7 +159,11 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
       {/* Health and benchmarks belong to Sales and Super Admin; a designer's read-only view leaves them out. */}
       {returnTo ? null : <div className="lead-health-layout">
         <LeadHealthPanel lead={item} />
-        <LeadBenchmarkCard benchmark={item.benchmark} />
+        <LeadBenchmarkCard lead={item} benchmark={item.benchmark} />
+        {user?.role === "estimator_sales" && item.ownerId === user.id && hasFrontendPermission(authorization, "sales.cases.match") && <>
+          <LeadCaseStudies key={item.id} leadId={item.id} stalled={item.benchmark?.suggestion?.rule === "site_visit_stalled"} />
+          <CaseOpenHistory leadId={item.id} />
+        </>}
       </div>}
       {content}
       {canLogFollowUp || canReadFollowUps ? <LeadFollowUps

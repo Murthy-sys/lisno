@@ -53,7 +53,7 @@ export async function recalculateLeadHealth(input: LeadHealthRecalculation): Pro
     const known = new Set(stored.map((activity) => activity.id));
     const activities = [...stored, ...(input.pendingActivities ?? []).filter((activity) => !known.has(activity.id))];
     const wonMedians = input.wonMedians ?? wonStageMedians(await loadClosedDealFacts(tx));
-    health = computeLeadHealth({ lead, activities: healthActivities(activities), wonMedians, now });
+    health = computeLeadHealth({ lead, evidence: await tx.actionEvidence(leadId, now), activities: healthActivities(activities), wonMedians, now });
   }
   if (previous === null && health === null) return lead;
   const saved = await tx.updateLead(leadId, { health });

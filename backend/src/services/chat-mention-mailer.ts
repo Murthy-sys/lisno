@@ -6,7 +6,7 @@ export interface ChatMentionEmailInput {
   projectId: string;
   messageId: string;
   excerpt: string;
-  kind: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route";
+  kind: "chat.mention" | "chat.mention.oversight" | "chat.assistant.route" | "sales.feedback.requested";
 }
 
 export interface EnabledChatMentionMailer {

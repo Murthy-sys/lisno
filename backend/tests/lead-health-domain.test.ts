@@ -8,7 +8,7 @@ import {
 
 const at = (india: string) => new Date(`${india}+05:30`);
 const act = (india: string, type: LeadHealthActivity["type"] = "call", outcome: LeadHealthActivity["outcome"] = "reached", nextIndiaDate?: string): LeadHealthActivity =>
-  ({ type, outcome, occurredAt: at(india).toISOString(), nextActionAt: nextIndiaDate ? at(`${nextIndiaDate}T00:00:00`).toISOString() : null });
+  ({ type, outcome, occurredAt: at(india).toISOString(), nextActionType: nextIndiaDate ? "call" : null, nextActionAt: nextIndiaDate ? at(`${nextIndiaDate}T00:00:00`).toISOString() : null });
 
 describe("Sales working hours", () => {
   it("counts only Monday to Saturday, 10:00 to 19:00 in India", () => {
@@ -37,7 +37,7 @@ describe("lead health factors", () => {
   });
 
   it("scores next actions by whether the following follow-up met the date", () => {
-    const base = { stage: "contacted" as const, createdAt: created, nextActionAt: at("2026-12-18T00:00:00").toISOString() };
+    const base = { stage: "contacted" as const, createdAt: created, nextAction: "Call", nextActionAt: at("2026-12-18T00:00:00").toISOString() };
     const input = (activities: LeadHealthActivity[], now: string, extra = {}): LeadHealthInput =>
       ({ lead: { ...base, ...extra }, activities, wonMedians: {}, now: at(now) });
     expect(nextActionPoints(input([], "2026-12-18T12:00:00", { nextActionSource: "initiation" }))).toBe(20);
@@ -91,7 +91,7 @@ describe("computeLeadHealth", () => {
   const now = at("2026-12-16T12:00:00");
   const lead = { stage: "site_visit" as const, createdAt: at("2026-12-01T11:00:00").toISOString(), stageEnteredAt: at("2026-12-10T12:00:00").toISOString(),
     nextActionAt: at("2026-12-18T00:00:00").toISOString(), nextActionSource: "follow_up" as const };
-  const activities = [act("2026-12-01T12:00:00", "call", "reached", "2026-12-05"), act("2026-12-05T10:00:00", "call", "reached", "2026-12-10"),
+  const activities = [act("2026-12-01T12:00:00", "call", "reached", "2026-12-05"), { ...act("2026-12-05T10:00:00", "call", "reached", "2026-12-10"), nextActionType: "site_visit" },
     act("2026-12-10T12:00:00", "site_visit", "reached", "2026-12-18")];
 
   it("adds the four factors and says which progress basis it used", () => {

@@ -53,7 +53,7 @@ export interface Lead extends ProjectInitiationMetadata { estimationWorkflowVers
   stageHistory?: LeadStageHistoryEntry[];
   /** Calculated by the backend. Null or absent when the lead has no score: Won, Lost, Nurture, or nothing recorded yet. */
   health?: LeadHealth | null;
-  /** Detail responses only. Null or absent for Won, Lost and Nurture leads, and for a designer. */
+  /** Sales list and detail responses. Null or absent for Won, Lost and Nurture leads, and for a designer. */
   benchmark?: LeadBenchmarkComparison | null;
   /** The stored floor plan, without its storage reference; absent or null when none is stored. */
   floorPlan?: LeadFloorPlanSummary | null; }
@@ -297,6 +297,7 @@ export interface EstimatorOption {
 export type SalesManagerOption = EstimatorOption;
 
 export interface EstimateClientReviewSummary {
+  portalAvailableAt?: string | null;
   id: string;
   sendGeneration: number;
   estimateVersion: number;

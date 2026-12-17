@@ -326,8 +326,8 @@ describe("authorization policy", () => {
         [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(292);
-    expect(new Set(PERMISSION_CODES).size).toBe(292);
+    expect(PERMISSION_CODES).toHaveLength(299);
+    expect(new Set(PERMISSION_CODES).size).toBe(299);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
   });
 

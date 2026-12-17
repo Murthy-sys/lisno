@@ -86,7 +86,7 @@ describe("signoff receipt visibility and review", () => {
 
   it("keeps a pending receipt out of paid and refreshes balances after staff verification", async () => {
     asRole("finance_head");
-    vi.mocked(getSignoffPayments).mockResolvedValue(payment);
+    vi.mocked(getSignoffPayments).mockResolvedValue({ ...payment, items: payment.items.map(item => ({ ...item, agreementLinked: true })) });
     vi.mocked(decideSignoffReceipt).mockImplementation(async () => {
       const refreshed: SignoffPayments = {
         ...payment, paidPaise: 100000, pendingPaise: 0, outstandingPaise: 50000,
@@ -101,11 +101,12 @@ describe("signoff receipt visibility and review", () => {
     expect(panel.getByText("Remaining approved project balance").nextElementSibling).toHaveTextContent("₹1,500.00");
     const user = userEvent.setup();
     await user.click(panel.getByRole("button", { name: "Verify payment" }));
+    await user.click(screen.getByRole("checkbox", { name: /booking advance/ }));
     await user.click(within(screen.getByRole("dialog", { name: "Verify payment?" })).getByRole("button", { name: "Confirm verification" }));
     expect(await panel.findByText(/UPI · Verified/)).toBeVisible();
     expect(panel.getByText("Paid and verified").nextElementSibling).toHaveTextContent("₹1,000.00");
     expect(panel.getByText("Remaining approved project balance").nextElementSibling).toHaveTextContent("₹500.00");
-    expect(decideSignoffReceipt).toHaveBeenCalledWith("project-one", "receipt-one", "verify", undefined);
+    expect(decideSignoffReceipt).toHaveBeenCalledWith("project-one", "receipt-one", "verify", undefined, "booking_advance");
     expect(screen.getByRole("heading", { name: "Payment receipt verified" })).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Verify payment?" })).not.toBeInTheDocument();
   });
@@ -174,7 +175,7 @@ describe("signoff receipt visibility and review", () => {
     await user.type(screen.getByRole("textbox", { name: "Reason for rejection" }), "Receipt does not match transfer");
     await user.click(screen.getByRole("button", { name: "Confirm rejection" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(decideSignoffReceipt).toHaveBeenLastCalledWith("project-one", "receipt-one", "reject", "Receipt does not match transfer");
+    expect(decideSignoffReceipt).toHaveBeenLastCalledWith("project-one", "receipt-one", "reject", "Receipt does not match transfer", undefined);
     expect(screen.queryByRole("heading", { name: "Payment receipt verified" })).not.toBeInTheDocument();
   });
 
@@ -230,7 +231,7 @@ describe("signoff receipt visibility and review", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(screen.getAllByRole("heading", { name: "Payment receipt verified" })).toHaveLength(1);
     }
-    expect(decideSignoffReceipt).toHaveBeenLastCalledWith("project-one", "receipt-two", "verify", undefined);
+    expect(decideSignoffReceipt).toHaveBeenLastCalledWith("project-one", "receipt-two", "verify", undefined, "other");
     await user.click(screen.getByRole("button", { name: "Dismiss Payment receipt verified" }));
     expect(screen.getByRole("heading", { name: "Payment receipt verified" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Dismiss Payment receipt verified" }));

@@ -35,7 +35,13 @@ interface Summary {
   readyForCompletion: boolean;
   completedAt: string | null;
 }
-interface Page { items: Summary[]; total: number; limit: number; offset: number }
+interface RecordIssue {
+  projectId: string;
+  projectName: string;
+  readyForCompletion: false;
+  recordIssue: { code: "FINANCE_EVIDENCE" | "APPROVAL_EVIDENCE"; message: string };
+}
+interface Page { items: (Summary | RecordIssue)[]; total: number; limit: number; offset: number }
 const queuePrefix = ["admin", "project-completion-tasks"] as const;
 
 export function ProjectCompletionPage() {
@@ -64,11 +70,12 @@ export function ProjectCompletionPage() {
   const queuedSummary = queueItems.find(item => item.projectId === selectedId) ?? null;
   const direct = useQuery({ queryKey: [...queueKey, "detail", selectedId], queryFn: () => apiClient.get<Summary>(`/admin/projects/${encodeURIComponent(selectedId!)}/completion`), enabled: Boolean(selectedId && !queuedSummary), retry: false });
   const denied = direct.error instanceof ApiError && [401, 403, 404].includes(direct.error.status);
-  const summary = denied ? null : queuedSummary ?? direct.data ?? null;
+  const blocked = queuedSummary && "recordIssue" in queuedSummary ? queuedSummary : null;
+  const summary = denied ? null : queuedSummary ? ("recordIssue" in queuedSummary ? null : queuedSummary) : direct.data ?? null;
   const signoff = useProjectDesignSignoff(selectedId ?? "", Boolean(summary));
   const stale = staleDecision || queue.isError || queue.isFetching || Boolean(!queuedSummary && (direct.isError || direct.isFetching)) || signoff.blocked;
   const refresh = async () => { await Promise.all([queue.refetch(), signoff.refresh(), ...(!queuedSummary ? [direct.refetch()] : [])]); setStaleDecision(false); };
-  const onError = async (error: unknown) => { if (error instanceof ApiError && [401,403,404,409].includes(error.status)) { setStaleDecision(true); await Promise.all([queryClient.invalidateQueries({ queryKey: queueKey }), refreshProcurementLifecycle(queryClient)]); } };
+  const onError = async (error: unknown) => { if (error instanceof ApiError && ([401,403,404,409].includes(error.status) || error.code === "FINANCE_STATE_INVALID")) { setStaleDecision(true); await Promise.all([queryClient.invalidateQueries({ queryKey: queueKey }), refreshProcurementLifecycle(queryClient)]); } };
   const selectedScopeLine = summary?.scope.find(line => line.sourceLineItemKey === exceptionLine) ?? null;
   const exception = useMutation({
     mutationFn: (item: Summary) => { if (stale) throw new Error("Refresh the project and confirm designer signoff before deciding."); return apiClient.post(`/admin/projects/${encodeURIComponent(item.projectId)}/scope-exceptions`, { sourceLineItemKey: exceptionLine, kind: exceptionKind, reason: reason.trim(), expectedAuthorityVersion: item.completionAuthorityVersion, idempotencyKey: commandKey([item.projectId, item.completionAuthorityVersion, exceptionLine, exceptionKind, reason.trim()]) }); },
@@ -84,8 +91,18 @@ export function ProjectCompletionPage() {
     <PageHeader id="project-completion-title" eyebrow="Final approval" title="Project completion" description="Close a project after Procurement readiness, resolved scope and Client acceptance of Site Manager completion." breadcrumb={<Link to="/admin/projects">Back to projects</Link>} />
     {notice ? <p role="status" className="project-completion-page__notice">{notice}</p> : null}
     {queue.isPending && !selectedId ? <p role="status">Loading final project tasks…</p> : queue.isError && !queueItems.length && !selectedId ? <div role="alert">Final tasks could not be loaded. <button type="button" onClick={() => void queue.refetch()}>Try again</button></div> : !queueItems.length && !selectedId ? <p>No projects are awaiting final completion review.</p> : <div className="project-completion-page__layout">
-      <nav aria-label="Projects awaiting completion">{queueItems.map(item => <button type="button" key={item.projectId} className={selectedId === item.projectId ? "is-selected" : ""} onClick={() => { setSelectedId(item.projectId); setExceptionLine(null); setNotice(""); setStaleDecision(false); }}><strong>{item.projectName}</strong><span>{item.readyForCompletion ? "Ready for final approval" : `Pending with ${item.pendingOwner.replaceAll("_", " ")}`}</span></button>)}{queue.hasNextPage ? <button type="button" disabled={queue.isFetchingNextPage} onClick={() => void queue.fetchNextPage()}>{queue.isFetchingNextPage ? "Loading more projects…" : "Load more projects"}</button> : null}{queue.isFetchNextPageError ? <p role="alert">More projects could not be loaded. Try again.</p> : null}</nav>
-      <div className="project-completion-page__detail">{!summary ? selectedId ? <p role={direct.isError ? "alert" : "status"}>{direct.isError ? denied ? "This project completion record is not available to your account." : "Project completion could not be loaded." : "Loading selected project completion…"}{direct.isError && !denied ? <button type="button" onClick={() => void direct.refetch()}>Retry selected project</button> : null}</p> : <p>Select a project to inspect its final task.</p> : <>
+      <nav aria-label="Projects awaiting completion">{queueItems.map(item => <button type="button" key={item.projectId} className={selectedId === item.projectId ? "is-selected" : ""} onClick={() => { setSelectedId(item.projectId); setExceptionLine(null); setNotice(""); setStaleDecision(false); }}><strong>{item.projectName}</strong><span>{"recordIssue" in item ? "Records need review" : item.readyForCompletion ? "Ready for final approval" : `Pending with ${item.pendingOwner.replaceAll("_", " ")}`}</span></button>)}{queue.hasNextPage ? <button type="button" disabled={queue.isFetchingNextPage} onClick={() => void queue.fetchNextPage()}>{queue.isFetchingNextPage ? "Loading more projects…" : "Load more projects"}</button> : null}{queue.isFetchNextPageError ? <p role="alert">More projects could not be loaded. Try again.</p> : null}</nav>
+      <div className="project-completion-page__detail">{blocked ? <>
+        <h2>{blocked.projectName}</h2>
+        <p role="alert">{blocked.recordIssue.message}</p>
+        <p>Scope decisions and final approval are unavailable until the records can be verified.</p>
+        {queue.isError ? <p role="alert">Could not refresh the queue. Try again.</p> : null}
+        <button type="button" disabled={queue.isFetching} onClick={() => {
+          setExceptionLine(null);
+          setReason("");
+          void queue.refetch();
+        }}>{queue.isFetching ? "Checking records…" : "Retry completion check"}</button>
+      </> : !summary ? selectedId ? <p role={direct.isError ? "alert" : "status"}>{direct.isError ? denied ? "This project completion record is not available to your account." : "Project completion could not be loaded." : "Loading selected project completion…"}{direct.isError && !denied ? <button type="button" onClick={() => void direct.refetch()}>Retry selected project</button> : null}</p> : <p>Select a project to inspect its final task.</p> : <>
         <div className="project-completion-page__detail-head"><div><p>Final task</p><h2>{summary.projectName}</h2></div><div className="project-status-header-actions"><Link to={`/admin/projects/${encodeURIComponent(summary.projectId)}`}>Open project</Link>{summary.projectId ? <ProjectStatusButton projectId={summary.projectId} projectName={summary.projectName} presentation="chip" /> : null}</div></div>
         <p><Link to={`/admin/procurement/projects/${encodeURIComponent(summary.projectId)}/lifecycle?tab=signoff`}>Review Procurement readiness and closeout history</Link></p>
         <DesignSignoffNotice projectId={summary.projectId} view={signoff.view} />

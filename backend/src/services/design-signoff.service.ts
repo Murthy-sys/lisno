@@ -4,6 +4,7 @@ import { hasSubmittedFinalRenders, submittedRenderScope, requiredDesignLayoutTyp
 import { clientDesignSignoffSchema, DESIGN_SIGNOFF_DECLARATION_VERSION, designSignoffDigest, designSignoffSchema } from "../domain/design-signoff.js";
 import { ApiError } from "../middleware/errors.js";
 import { AuthorizationCoordinationModel } from "../models/AuthorizationCoordination.js";
+import { SalesSurveyInvitationModel } from "../models/SalesSurveyInvitation.js";
 import { ClientDesignSignoffModel } from "../models/ClientDesignSignoff.js";
 import { DesignPlanReviewRoundModel } from "../models/DesignPlanReviewRound.js";
 import { DesignPlanSignoffModel } from "../models/DesignPlanSignoff.js";
@@ -125,7 +126,7 @@ export async function assertDesignSignoffForProcurement(projectId: string, sessi
   return view;
 }
 
-async function fenceSource(view: DesignSignoffView, session: ClientSession) {
+export async function fenceSource(view: DesignSignoffView, session: ClientSession) {
   const source = view.source!;
   const estimate = await EstimateModel.updateOne({ _id: view.estimateId, projectId: view.projectId, designPlanStatus: "approved",
     designPlanVersion: source.designPlanVersion, ...(source.designLifecycleVersion === 0 ? { $or: [{ designLifecycleVersion: 0 }, { designLifecycleVersion: { $exists: false } }] } : { designLifecycleVersion: source.designLifecycleVersion }) },
@@ -190,10 +191,10 @@ function projectClientSignoff(view: DesignSignoffView, canClientSignOff: boolean
       designScopeRevision: source.designScopeRevision, designLifecycleVersion: source.designLifecycleVersion, sourceDigest: source.sourceDigest } };
 }
 
-async function readLinkedClientProject(actor: Pick<PublicUser, "id" | "role">, projectId: string, session?: ClientSession) {
+export async function readLinkedClientProject(actor: Pick<PublicUser, "id" | "role">, projectId: string, session?: ClientSession) {
   if (actor.role !== "client") return missing();
   const user = await UserModel.exists({ _id: actor.id, role: "client", active: true, deletedAt: null }).session(session ?? null);
-  const project = await ProjectModel.findOne({ _id: projectId, clientId: actor.id }).select({ status: 1 }).session(session ?? null).lean();
+  const project = await ProjectModel.findOne({ _id: projectId, clientId: actor.id }).select({ status: 1, assignedEstimatorId: 1 }).session(session ?? null).lean();
   if (!user || !project) return missing();
   return project;
 }
@@ -237,7 +238,10 @@ export async function signOffClientDesign(input: { actor: PublicUser; projectId:
       signerId: input.actor.id, signedAt: at, idempotencyKey: command.idempotencyKey, commandDigest };
     const clientSignoff = summarizeClientSignoff(row);
     const result = projectClientSignoff({ ...view, state: "awaiting_designer_signoff", blockers: [], clientSignoff }, false);
-    await ClientDesignSignoffModel.create([{ ...row, result }], { session });
+    await ClientDesignSignoffModel.create([{ ...row, result, salesSurveyVersion: 1, salesSurveyOwnerId: project.assignedEstimatorId ?? null }], { session });
+    await SalesSurveyInvitationModel.updateOne({ _id: row._id }, { $setOnInsert: {
+      projectId: input.projectId, clientId: input.actor.id, status: "pending", availableAt: at
+    } }, { session, upsert: true, runValidators: true });
     await input.audit.appendInMongoTransaction({ actorId: input.actor.id, action: "client_design_signed_off", entityType: "estimate", entityId: view.estimateId,
       occurredAt: at.toISOString(), newValues: { projectId: input.projectId, signoffId: row._id, reviewRoundId: source.reviewRoundId, designPlanVersion: source.designPlanVersion } }, session);
     return result;

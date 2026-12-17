@@ -165,7 +165,7 @@ describe("GET /sales-benchmarks", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body.data).toMatchObject({
       minimumSample: 5, closedDeals: 0, bySource: [], byBudgetBand: [], averageDealValueRupees: null, dealValueSample: 0,
-      medianDaysToClose: null, daysToCloseSample: 0, lostReasonFlags: []
+      averageDaysToClose: null, medianDaysToClose: null, daysToCloseSample: 0, lostReasonFlags: []
     });
     expect(response.body.data.stages).toHaveLength(7);
     for (const row of response.body.data.stages) expect(row).toMatchObject({ wonMedianDays: null, wonSample: 0, lostMedianDays: null, lostSample: 0 });
@@ -183,7 +183,7 @@ describe("GET /sales-benchmarks", () => {
       stageRow("estimate_sent", null, 0, null, 2), stageRow("negotiation", null, 2, null, 0)
     ]);
     expect(data.stageConversion.find((row: { fromStage: string }) => row.fromStage === "new_lead")).toEqual(
-      { fromStage: "new_lead", toStage: "contacted", entered: 4, advanced: 4, rate: null });
+      { fromStage: "new_lead", toStage: "contacted", entered: 0, advanced: 0, skipped: 0, insufficient: 4, rate: null });
     expect(data.bySource).toEqual([{ key: "Referral", closed: 2, won: 2, rate: null }, { key: "Website", closed: 2, won: 0, rate: null }]);
     expect(data.byBudgetBand).toEqual([{ key: "20_30l", closed: 2, won: 2, rate: null }, { key: "30_50l", closed: 1, won: 0, rate: null }]);
     expect(data).toMatchObject({ averageDealValueRupees: null, dealValueSample: 2, medianDaysToClose: null, daysToCloseSample: 2 });
@@ -210,14 +210,14 @@ describe("GET /sales-benchmarks", () => {
       stageRow("negotiation", null, 4, null, 0)
     ]);
     expect(data.stageConversion).toEqual([
-      { fromStage: "new_lead", toStage: "contacted", entered: 9, advanced: 9, rate: 100 },
-      { fromStage: "contacted", toStage: "site_visit", entered: 0, advanced: 0, rate: null },
-      // Seven deals reached Site visit; the five won ones went further: 5 / 7 = 71.4%.
-      { fromStage: "site_visit", toStage: "design_meeting", entered: 7, advanced: 5, rate: 71.4 },
-      { fromStage: "design_meeting", toStage: "estimate_in_progress", entered: 0, advanced: 0, rate: null },
-      { fromStage: "estimate_in_progress", toStage: "estimate_sent", entered: 0, advanced: 0, rate: null },
-      { fromStage: "estimate_sent", toStage: "negotiation", entered: 3, advanced: 0, rate: null },
-      { fromStage: "negotiation", toStage: "won", entered: 4, advanced: 4, rate: null }
+      { fromStage: "new_lead", toStage: "contacted", entered: 2, skipped: 2, insufficient: 7, advanced: 0, rate: null },
+      { fromStage: "contacted", toStage: "site_visit", entered: 0, skipped: 0, insufficient: 0, advanced: 0, rate: null },
+      // Four dated histories lack the next milestone. One live lead skipped it.
+      { fromStage: "site_visit", toStage: "design_meeting", entered: 3, skipped: 1, insufficient: 4, advanced: 0, rate: null },
+      { fromStage: "design_meeting", toStage: "estimate_in_progress", entered: 0, skipped: 0, insufficient: 0, advanced: 0, rate: null },
+      { fromStage: "estimate_in_progress", toStage: "estimate_sent", entered: 0, skipped: 0, insufficient: 0, advanced: 0, rate: null },
+      { fromStage: "estimate_sent", toStage: "negotiation", entered: 3, skipped: 0, insufficient: 0, advanced: 0, rate: null },
+      { fromStage: "negotiation", toStage: "won", entered: 4, skipped: 0, insufficient: 0, advanced: 4, rate: null }
     ]);
     expect(data.bySource).toEqual([
       { key: "Referral", closed: 4, won: 3, rate: null },

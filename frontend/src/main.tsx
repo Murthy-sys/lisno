@@ -19,6 +19,12 @@ import "./styles/designer-design-plans.css";
 import "./styles/admin-home.css";
 import "./styles/designer-home.css";
 
+let shareToken: string | undefined;
+if (window.location.pathname === "/shared-studies") {
+  shareToken = /^#token=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)?.[1] ?? "";
+  window.history.replaceState(null, "", "/shared-studies");
+}
+
 capturePasswordResetTokenBeforeRouterMount();
 captureVendorKpiTokenBeforeRouterMount();
 captureVendorInductionTokenBeforeRouterMount();
@@ -26,6 +32,6 @@ captureVendorBoqTokenBeforeRouterMount();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <App shareToken={shareToken} />
   </StrictMode>
 );

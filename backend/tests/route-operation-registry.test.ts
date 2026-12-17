@@ -43,7 +43,7 @@ import { EXPECTED_SUPER_ADMIN_DASHBOARD_OPERATIONS } from "./fixtures/super-admi
 import { EXPECTED_PROJECT_CHAT_OPERATIONS } from "./fixtures/project-chat-route-operations.js";
 import { EXPECTED_PROFILE_PHOTO_OPERATIONS } from "./fixtures/profile-photo-route-operations.js";
 import { EXPECTED_LEAD_FLOOR_PLAN_OPERATIONS } from "./fixtures/lead-floor-plan-route-operations.js";
-import { EXPECTED_SALES_BENCHMARK_OPERATIONS } from "./fixtures/sales-benchmarks-route-operations.js";
+import { EXPECTED_SALES_WORKSPACE_OPERATIONS, EXPECTED_SALES_BENCHMARK_OPERATIONS } from "./fixtures/sales-benchmarks-route-operations.js";
 
 const ORIGINAL_RENDER_OPERATIONS = [
   { key: "POST /estimates/:estimateId/design-renders/send", permission: "estimation.drawing.submit", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
@@ -140,6 +140,7 @@ const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
   { key: "PATCH /projects/:projectId/quotation", permission: "estimation.quotation.edit", scope: { kind: "project", module: "projects" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "POST /estimates/:estimateId/unlock", permission: "estimation.quotation.unlock", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
   { key: "GET /admin/project-initiation-defaults", permission: "projects.initiation_defaults.read", scope: { kind: "non_project", namespace: "organization" }, operationClass: "read", superAdminBehavior: "global_read", availability: "baseline" },
+  { key: "PUT /admin/projects/:projectId/sales-owner", permission: "sales.assignment.manage", scope: { kind: "project", module: "projects" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
   { key: "PUT /admin/project-initiation-defaults", permission: "projects.initiation_defaults.manage", scope: { kind: "non_project", namespace: "organization" }, operationClass: "admin", superAdminBehavior: "admin_override", availability: "baseline" },
   ...EXPECTED_PROJECT_MANAGER_OPERATIONS,
   { key: "POST /leads/:leadId/estimate/in-house-preview", permission: "estimation.estimate.save", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "read", superAdminBehavior: "deny_personal", availability: "baseline" },
@@ -180,6 +181,7 @@ const EXPECTED_ALL_HUMAN_JWT_OPERATIONS = [
   ...EXPECTED_SUPER_ADMIN_DASHBOARD_OPERATIONS,
   ...EXPECTED_PROFILE_PHOTO_OPERATIONS,
   ...EXPECTED_LEAD_FLOOR_PLAN_OPERATIONS,
+  ...EXPECTED_SALES_WORKSPACE_OPERATIONS,
   ...EXPECTED_SALES_BENCHMARK_OPERATIONS,
   ...EXPECTED_PROCUREMENT_BASKET_OPERATIONS,
   { key: "DELETE /estimate-design-uploads/:uploadId", permission: "estimation.design_upload.delete", scope: { kind: "non_project", namespace: "estimation_ownership" }, operationClass: "personal", superAdminBehavior: "deny_personal", availability: "baseline" },
@@ -550,8 +552,8 @@ describe("human JWT operation registry", () => {
     }
   });
 
-  it("mounts all five Prompt 2 Admin project operations in one authenticated router", () => {
-    const expected = EXPECTED_PROMPT_2_HUMAN_JWT_OPERATIONS.map(({ key }) => key);
+  it("mounts Admin project and Sales assignment operations in one authenticated router", () => {
+    const expected = [...EXPECTED_PROMPT_2_HUMAN_JWT_OPERATIONS.map(({ key }) => key), "PUT /admin/projects/:projectId/sales-owner"];
     const matches = mountedHumanRouters().filter((router) =>
       router.routes.some(({ key }) => expected.includes(key as never))
     );

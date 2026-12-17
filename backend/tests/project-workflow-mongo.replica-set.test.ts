@@ -1,3 +1,4 @@
+import { readyCaseStudy } from "./helpers/ready-case-study.js";
 import { seedClientSignoffEvidence } from "./fixtures/client-signoff-evidence.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { readDesignSignoff } from "../src/services/design-signoff.service.js";
@@ -3030,6 +3031,9 @@ describe("operational workflow project completion", () => {
       actualEndAt: null
     });
 
+    await expect(workflow.updateOperationalTask(operationalActor("finance_head"), financeTaskId, 1, 100))
+      .rejects.toMatchObject({ code: "PROJECT_COMPLETION_BLOCKED" });
+    await readyCaseStudy(projectId);
     const last = await workflow.updateOperationalTask(
       operationalActor("finance_head"),
       financeTaskId,
@@ -3084,6 +3088,7 @@ describe("operational workflow project completion", () => {
 
   it("serializes two concurrent final task completions so one transaction closes the project", async () => {
     const projectId = "workflow-completion-concurrent-project";
+    await readyCaseStudy(projectId, "yes");
     const procurementTaskId = "workflow-completion-concurrent-procurement";
     const financeTaskId = "workflow-completion-concurrent-finance";
     await createOperationalCompletionFixture(projectId, [

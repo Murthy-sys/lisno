@@ -8,6 +8,8 @@ import { createAdminProjectService } from "../src/services/admin-project.service
 import { ProjectClientInvitationModel, ProjectInitiationReceiptModel } from "../src/models/ProjectClientInvitation.js";
 import { ProjectModel } from "../src/models/Project.js";
 import { UserModel } from "../src/models/User.js";
+import { EstimateClientReviewRoundModel as Reviews } from "../src/models/EstimateClientReviewRound.js";
+import { EstimateModel } from "../src/models/Estimate.js";
 import { LeadModel } from "../src/models/Lead.js";
 import { AuditEventModel } from "../src/models/AuditEvent.js";
 import { EmailCoordinationModel } from "../src/models/EmailCoordination.js";
@@ -117,6 +119,26 @@ describe("project client invitation transactional persistence", () => {
     expect(await ProjectClientInvitationModel.countDocuments()).toBe(1);
     expect(f.deliveries).toHaveLength(1);
     expect(await f.repository.findProjectById(results[0]!.id)).toMatchObject({ clientId: null, estimationWorkflowVersion: 3, estimateRequirementsVersion: 0 });
+  });
+
+  it("credits only the currently published version when portal access starts after email failed", async () => {
+    const f = await setup();
+    const project = await f.projects.initiate(f.actor, input);
+    const lead = await LeadModel.findOne({ projectId: project.id }).lean();
+    const leadId = lead!._id;
+    await EstimateModel.collection.insertOne({ _id: "estimate-late", leadId, projectId: project.id,
+      estimation: { pendingReviewRoundId: "current" } } as never);
+    const createdAt = new Date("2026-10-13T09:00:00Z");
+    await Reviews.collection.insertMany(["stale","current"].map(_id => ({
+      _id, leadId, projectId: project.id, estimateId: "estimate-late", status:"pending", deliveryStatus:"failed",
+      recipientEmailNormalized:input.clientEmail, createdAt
+    })) as never[]);
+    f.advance();
+    await f.invitations.acceptNew({ token:f.deliveries[0]!, password, passwordConfirmation:password }, {remoteAddress:"127.0.0.1"});
+    const current = await Reviews.findById("current").lean();
+    expect(current?.portalAvailableAt.getTime()).toBeGreaterThan(+createdAt);
+    expect((await Reviews.findById("stale").lean())?.portalAvailableAt).toBeFalsy();
+    expect((await LeadModel.findById(leadId).lean())?.health.calculatedAt).toEqual(current?.portalAvailableAt);
   });
 
   it("creates one account under concurrent acceptance and binds only the exact project", async () => {

@@ -153,7 +153,7 @@ describe("First submission from a genuinely new V3 estimate", () => {
     expect(data.writes()).toHaveLength(0);
     expect(data.requests.filter(request => request.path === revisionPath)).toHaveLength(0);
     await user.click(confirm);
-    await screen.findByText(/Submitted to the client portal for approval/);
+    await screen.findByText(/Submitted for approval. Portal access is unconfirmed/);
     const writes = data.writes();
     expect(writes.map(request => request.method)).toEqual(["PUT", "POST"]);
     expect(writes[0]!.body?.lineItems).toHaveLength(count);
@@ -186,7 +186,7 @@ describe("First submission from a genuinely new V3 estimate", () => {
     await user.keyboard("{Escape}");
     expect(screen.getByRole("spinbutton", { name: /Quantity.*Ceiling finish/ })).toHaveValue(3);
     await user.click(await openAndComplete(user));
-    await screen.findByText(/Submitted to the client portal for approval/);
+    await screen.findByText(/Submitted for approval. Portal access is unconfirmed/);
     await user.click(pdf());
     const submitted = await screen.findByRole("dialog", { name: /Submitted quotation/ });
     expect(await within(submitted).findByRole("link", { name: "Download PDF" })).toBeVisible();
@@ -220,7 +220,7 @@ describe("First submission from a genuinely new V3 estimate", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     fireEvent.click(within(screen.getByRole("dialog", { name: title })).getByRole("button", { name: "Submitting…" }));
     await act(async () => gate.resolve());
-    await screen.findByText(/Submitted to the client portal for approval/);
+    await screen.findByText(/Submitted for approval. Portal access is unconfirmed/);
     expect(data.writes().map(request => request.method)).toEqual(["PUT", "POST"]);
   });
 

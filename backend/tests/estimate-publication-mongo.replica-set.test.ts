@@ -611,7 +611,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     expect(storage.deleted).toHaveLength(0);
     expect(mail.calls).toHaveLength(1);
     expect((await AuditEventModel.find().lean()).map(({ action }) => action).sort()).toEqual([
-      "estimate_client_response_task_assigned", "estimate_client_review_published", "estimate_email_delivery_sent"
+      "estimate_client_response_task_assigned", "estimate_client_review_published", "estimate_email_delivery_sent", "lead_updated"
     ]);
   });
 
@@ -869,12 +869,12 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
       stage: "estimate_sent",
       nextAction: "client estimate decision",
       nextActionSource: "workflow",
-      stageEnteredAt: BASE_TIME
+      stageEnteredAt: BASE_TIME, health: { calculatedAt: expect.any(Date) }
     });
     // One stage change, one row; the fixture's unlisted legacy stage is recorded as no previous stage.
     expect(await LeadStageTransitionModel.find().lean()).toMatchObject([{
       _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: null, toStage: "estimate_sent",
-      occurredAt: BASE_TIME, actorId: ESTIMATOR.id, source: "estimate_published", activityId: null
+      occurredAt: BASE_TIME, actorId: ESTIMATOR.id, salesOwnerId: ESTIMATOR.id, source: "estimate_published", activityId: null
     }]);
     expect(await LeadStageTransitionModel.countDocuments()).toBe(1);
     const auditActions = (await AuditEventModel.find().lean())
@@ -883,7 +883,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     expect(auditActions).toEqual([
       "estimate_client_response_task_assigned",
       "estimate_client_review_published",
-      "estimate_email_delivery_sent"
+      "estimate_email_delivery_sent", "lead_updated"
     ]);
   });
 
@@ -1030,6 +1030,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
       deliveryAttemptCount: 0
     });
     expect(completedRound).toMatchObject({
+      portalAvailableAt: expect.any(Date),
       status: "changes_requested",
       deliveryStatus: "disabled",
       deliveryAttemptGeneration: 1,
@@ -1095,7 +1096,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     const stageHistory = () => LeadStageTransitionModel.find({ leadId: fixture.leadId }).sort({ occurredAt: 1, _id: 1 }).lean();
     const firstTransition = {
       _id: expect.stringMatching(/^lead-stage-/), leadId: fixture.leadId, fromStage: "estimate_in_progress",
-      toStage: "estimate_sent", occurredAt: BASE_TIME, actorId: ESTIMATOR.id, source: "estimate_published", activityId: null
+      toStage: "estimate_sent", occurredAt: BASE_TIME, actorId: ESTIMATOR.id, salesOwnerId: ESTIMATOR.id, source: "estimate_published", activityId: null
     };
 
     const first = await harness.publication.publishEstimateToClient(

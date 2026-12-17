@@ -1067,7 +1067,7 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Summary" }));
     expect(screen.getByText(kind === "new" ? "₹142 total incl. GST" : "₹28 total incl. GST")).toBeVisible();
     publishGate.resolve();
-    await screen.findByText(/Submitted to the client portal/);
+    await screen.findByText(/Submitted for approval. Portal access is unconfirmed/);
     expect(screen.getByRole("heading", { name: "Estimate summary" })).toBeVisible();
     expect(screen.getByText("₹141.9 total incl. GST")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Estimate Builder" }));
@@ -1927,7 +1927,7 @@ describe("LeadEstimateWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "Submit" }));
     await completeSubmissionChecklist(user);
-    await screen.findByText(/Submitted to the client portal for approval/);
+    await screen.findByText(/Submitted for approval. Portal access is unconfirmed/);
     expect(screen.getByText(clientFeedback.note)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
     harness.releaseRefetch();
@@ -2078,7 +2078,7 @@ describe("LeadEstimateWorkspace", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled());
     expect(screen.getByText(second.clientFeedback.note)).toBeVisible();
     expect(screen.getByLabelText("Estimate amount including GST: ₹70,800")).toBeVisible();
-    expect(screen.queryByText(/Submitted to the client portal for approval/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Submitted for approval. Portal access is unconfirmed/)).not.toBeInTheDocument();
   });
 
   it("posts the exact current round and version to the encoded email-retry endpoint", async () => {
@@ -2112,7 +2112,7 @@ describe("LeadEstimateWorkspace", () => {
 
       await user.click(await screen.findByRole("button", { name: "Submit" }));
       await completeSubmissionChecklist(user);
-      const notice = await screen.findByText(/Submitted.*client portal/i);
+      const notice = await screen.findByText(/Submitted for approval. Portal access is unconfirmed/i);
       expect(notice).toHaveAttribute("role", "status");
       expect(notice).toHaveTextContent(deliveryCopy[deliveryStatus]);
       expect(harness.counts.submits).toBe(1);
@@ -2142,7 +2142,7 @@ describe("LeadEstimateWorkspace", () => {
 
       await user.click(await screen.findByRole("button", { name: "Send to client" }));
       await completeSubmissionChecklist(user);
-      const notice = await screen.findByText(/client portal/i);
+      const notice = await screen.findByText(/Portal access is unconfirmed/i);
       expect(notice).toHaveAttribute("role", "status");
       expect(notice).toHaveTextContent(deliveryCopy[deliveryStatus]);
       expect(harness.counts.saves).toBe(0);

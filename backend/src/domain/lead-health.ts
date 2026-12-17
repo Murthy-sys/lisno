@@ -18,6 +18,7 @@ import {
   type ScoredLeadStage
 } from "../contracts/lead-health.js";
 import type { LeadActivityTypeKey, LeadFollowUpOutcome, LeadNextActionSource, LeadStageKey } from "../contracts/lead-follow-up.js";
+import { evaluateActions, type ActionEvidence } from "./action-evidence.js";
 import { indiaLocalDate } from "./chat-hours.js";
 import { addIndiaDays, indiaDateStart } from "./lead-follow-up.js";
 
@@ -54,16 +55,20 @@ export function addSalesWorkingMinutes(from: Date, minutes: number): Date {
 }
 
 export interface LeadHealthActivity {
+  id?: string;
+  nextActionType?: string | null;
   type: LeadActivityTypeKey;
   outcome?: LeadFollowUpOutcome | null;
   occurredAt: string;
   nextActionAt?: string | null;
 }
 export interface LeadHealthInput {
+  evidence?: ActionEvidence;
   lead: {
     stage: LeadStageKey;
     createdAt: string;
     stageEnteredAt?: string | null;
+    nextAction?: string;
     nextActionAt: string;
     nextActionSource?: LeadNextActionSource | null;
     health?: LeadHealth | null;
@@ -90,26 +95,18 @@ export function firstCallPoints(createdAt: string, activities: readonly LeadHeal
 }
 
 /**
- * Next actions done by their date. Each follow-up that set a next action is done when the following
- * follow-up was logged on or before that date. Before any follow-up, the creation-time next action counts.
+ * Score only resolved or overdue promises with known evidence.
  */
 export function nextActionPoints(input: LeadHealthInput): number {
-  const today = indiaLocalDate(input.now);
-  const ordered = [...input.activities].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
-  let due = 0;
-  let done = 0;
-  if (ordered.length === 0) {
-    if (input.lead.nextActionSource === "initiation" && indiaLocalDate(new Date(input.lead.nextActionAt)) < today) due += 1;
-  }
-  ordered.forEach((activity, index) => {
-    if (!activity.nextActionAt) return;
-    const dueDate = indiaLocalDate(new Date(activity.nextActionAt));
-    const next = ordered[index + 1];
-    if (next) {
-      due += 1;
-      if (indiaLocalDate(new Date(next.occurredAt)) <= dueDate) done += 1;
-    } else if (dueDate < today) due += 1;
-  });
+  const current = input.lead.nextActionSource === "initiation" ? input.lead : undefined;
+  const initial = input.evidence?.initial;
+  const rows = evaluateActions({
+    initial: initial ? { ...initial, type: initial.type ?? current?.nextAction }
+      : current ? { id: "initial", type: current.nextAction, due: current.nextActionAt } : undefined,
+    sends: input.evidence?.sends ?? []
+  }, input.activities, input.now);
+  const due = rows.filter(row => row.status !== "pending" && row.status !== "unavailable").length;
+  const done = rows.filter(row => row.status === "met").length;
   return due === 0 ? LEAD_HEALTH_MAX.nextActions : round1(LEAD_HEALTH_MAX.nextActions * done / due);
 }
 

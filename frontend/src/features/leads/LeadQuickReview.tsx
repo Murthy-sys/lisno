@@ -9,6 +9,8 @@ import { Button } from "../../components/ui/Button";
 import { ContextPanel } from "../../components/ui/ContextPanel";
 import { LeadFollowUpDialog } from "./LeadFollowUpDialog";
 import { LeadFollowUpEntry } from "./LeadFollowUpTimeline";
+import { LeadCaseStudies } from "../case-studies/CaseStudies";
+import { LeadBenchmarkCard } from "./LeadBenchmarkCard";
 import { LeadHealthPanel } from "./LeadHealthPanel";
 import { formatLeadDate, leadStageLabels, propertyAndLocation, stageAge } from "./leadFollowUpPresentation";
 import { NOT_CAPTURED, formatCalendarDate, formatCarpetArea, leadBudgetLabel, leadTemperatureLabel, roomsInScopeLabel } from "./leadSiteScopePresentation";
@@ -47,6 +49,8 @@ export function LeadQuickReview({ leadId, onClose }: { leadId: string; onClose: 
         {/* A Lost lead has no next action; the last one stays on its follow-up history only. */}
         <div><dt>Next action</dt><dd>{item.stage === "lost" ? "—" : <>{item.nextAction || "No next action set"}{nextActionDate ? <small><time dateTime={item.nextActionAt}>{nextActionDate}</time></small> : <small>Date not set</small>}</>}</dd></div>
       </dl>
+      <LeadBenchmarkCard lead={item} benchmark={item.benchmark} />
+      {hasFrontendPermission(authorization, "sales.cases.match") && <LeadCaseStudies key={item.id} leadId={item.id} stalled={item.benchmark?.suggestion?.rule === "site_visit_stalled"} compact />}
       {canLogFollowUp || canReadActivities ? <section aria-label="Recent follow-ups">
         <div className="lead-follow-ups__header"><h3>Recent follow-ups</h3>
           {canLogFollowUp ? <Button type="button" variant="secondary" size="compact" onClick={() => setLogging(true)}>Log follow-up</Button> : null}

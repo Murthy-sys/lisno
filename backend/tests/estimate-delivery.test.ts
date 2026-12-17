@@ -2,6 +2,12 @@ import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-spl
 import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// These route doubles have no Mongo session. Real transaction writes are covered by replica tests.
+vi.mock("../src/services/lead-stage-history.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/services/lead-stage-history.js")>(),
+  refreshWorkflowHealth: vi.fn().mockResolvedValue(undefined)
+}));
+
 import {
   ESTIMATE_DELIVERY_FAILURE_CODE,
   sha256Hex,

@@ -1,5 +1,6 @@
 import { INITIATION_NEXT_ACTION_TYPES, LEAD_TEMPERATURES } from "../contracts/project-initiation.js";
 import { leadSiteColumnsShape, projectInitiationMetadataShape } from "../domain/project-initiation-metadata.js";
+import { assignSales, salesAssignmentSchema } from "../services/sales-assignment.service.js";
 import { Router } from "express";
 import { z } from "zod";
 import { cityNameSchema } from "../domain/procurement-city.js";
@@ -153,5 +154,15 @@ export function createAdminProjectsRouter(
     }
   );
 
+  router.put(
+    "/admin/projects/:projectId/sales-owner", protectedRoute,
+    requireOperation("PUT /admin/projects/:projectId/sales-owner"),
+    validateBody(salesAssignmentSchema),
+    async (request, response, next) => {
+      try {
+        response.json({ data: await assignSales(request.authenticatedUser!, request.params.projectId as string, request.body) });
+      } catch (error) { next(error); }
+    }
+  );
   return router;
 }

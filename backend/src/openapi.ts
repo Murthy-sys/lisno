@@ -10,6 +10,10 @@ import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js"
 import { LEAD_FOLLOW_UP_LEAD_PROPERTIES, LEAD_FOLLOW_UP_RESPONSES, LEAD_FOLLOW_UP_SCHEMAS, LEAD_LIST_QUERY_PARAMETERS } from "./openapi/lead-follow-up.js";
 import { LEAD_FLOOR_PLAN_READ_PROPERTY, LEAD_INITIATION_REQUEST_PROPERTIES, LEAD_INTAKE_METADATA_PROPERTIES, LEAD_SITE_COLUMN_PROPERTIES } from "./openapi/lead-intake.js";
 import { LEAD_FLOOR_PLAN_OPERATIONS_WITHOUT_BODIES, LEAD_FLOOR_PLAN_REQUESTS, LEAD_FLOOR_PLAN_SCHEMAS, LEAD_FLOOR_PLAN_SUMMARIES, leadFloorPlanResponsesFor } from "./openapi/lead-floor-plan.js";
+import { SALES_PERFORMANCE_SCHEMAS, SALES_PERFORMANCE_SUMMARIES, salesPerformanceResponsesFor } from "./openapi/sales-performance.js";
+import { SHARE_SCHEMAS, SHARE_REQUESTS, SHARE_SUMMARIES, shareResponses, shareOpenRequest } from "./openapi/case-shares.js";
+import { CASE_STUDY_SCHEMAS, CASE_STUDY_REQUESTS, CASE_STUDY_SUMMARIES, caseStudyResponsesFor, caseStudyParametersFor } from "./openapi/case-studies.js";
+import { SALES_FEEDBACK_SCHEMAS, SALES_FEEDBACK_REQUESTS, SALES_FEEDBACK_SUMMARIES, salesFeedbackResponsesFor } from "./openapi/sales-feedback.js";
 import { SALES_BENCHMARK_OPERATIONS_WITHOUT_BODIES, SALES_BENCHMARK_REQUESTS, SALES_BENCHMARK_SCHEMAS, SALES_BENCHMARK_SUMMARIES, salesBenchmarkResponsesFor } from "./openapi/sales-benchmarks.js";
 import { WORKFLOW_TIMELINE_SCHEMAS } from "./openapi/workflow-timelines.js";
 import { PM_WORKFLOW_SCHEMAS, PM_WORKFLOW_REQUESTS, PM_WORKFLOW_RESPONSES } from "./openapi/project-manager-workflow.js";
@@ -172,6 +176,16 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   "PUT /projects/:projectId/signoff-agreement": { required: true, content: { "multipart/form-data": { schema: {
     type: "object", required: ["file"], properties: { file: { type: "string", format: "binary" } }
   } } } },
+  "POST /projects/:projectId/signoff-payments/:receiptId/decision": { required: true, content: { "application/json": { schema: {
+    oneOf: [
+      { type: "object", additionalProperties: false, required: ["decision"], properties: {
+        decision: { type: "string", enum: ["verify"] }, purpose: { type: "string", enum: ["booking_advance", "other"], description: "Booking requires the linked client's current accepted agreement. Omission leaves purpose unclassified." }, reason: { type: "string", maxLength: 1000 }
+      } },
+      { type: "object", additionalProperties: false, required: ["decision", "reason"], properties: {
+        decision: { type: "string", enum: ["reject"] }, reason: { type: "string", maxLength: 1000 }
+      } }
+    ]
+  } } } },
   "POST /projects/:projectId/signoff-payments": { required: true, content: { "multipart/form-data": { schema: {
     type: "object", required: ["receipt", "amountPaise", "method", "paidOn", "reference", "sourceDigest"],
     properties: { receipt: { type: "string", format: "binary" }, amountPaise: { type: "string" },
@@ -257,6 +271,7 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   "POST /auth/user-invitations/accept": jsonRequest("InvitationAcceptRequest"),
   "PUT /admin/workflow-timelines": jsonRequest("UpdateWorkflowTimelines"),
   "PUT /admin/project-initiation-defaults": jsonRequest("ProjectInitiationDefaultsUpdate"),
+  "PUT /admin/projects/:projectId/sales-owner": jsonRequest("SalesAssignmentCommand"),
   "POST /admin/projects": jsonRequest("AdminProjectInitiationRequest"),
   "POST /admin/projects/:projectId/design-assignment": jsonRequest(
     "DesignerAssignmentRequest"
@@ -273,6 +288,9 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   "PUT /leads/:leadId/estimate": jsonRequest("EstimateInput"),
   "PUT /auth/me/profile-photo": multipartRequest("ProfilePhotoUploadRequest"),
   ...LEAD_FLOOR_PLAN_REQUESTS,
+  ...SHARE_REQUESTS,
+  ...CASE_STUDY_REQUESTS,
+  ...SALES_FEEDBACK_REQUESTS,
   ...SALES_BENCHMARK_REQUESTS,
   "POST /estimates/:estimateId/design-uploads": multipartRequest("DesignLayoutUploadRequest"),
   "POST /estimates/:estimateId/design-renders/start": jsonRequest("StartDesignRendersRequest"),
@@ -419,6 +437,7 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "GET /admin/project-initiation-defaults": "ProjectInitiationDefaults",
   "PUT /admin/project-initiation-defaults": "ProjectInitiationDefaults",
   "GET /admin/projects": "AdminProjectPage",
+  "PUT /admin/projects/:projectId/sales-owner": "SalesAssignmentResult",
   "POST /admin/projects": "ProjectIntakeRecord",
   "GET /admin/projects/:projectId": "AdminProjectSummary",
   ...LEAD_FOLLOW_UP_RESPONSES,
@@ -594,6 +613,10 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "PUT /auth/me/profile-photo": "Upload or replace the current user's profile photo",
   "DELETE /auth/me/profile-photo": "Remove the current user's profile photo",
   ...LEAD_FLOOR_PLAN_SUMMARIES,
+  ...SALES_PERFORMANCE_SUMMARIES,
+  ...SHARE_SUMMARIES,
+  ...CASE_STUDY_SUMMARIES,
+  ...SALES_FEEDBACK_SUMMARIES,
   ...SALES_BENCHMARK_SUMMARIES,
   "GET /users/:userId/profile-photo": "Read a visible user's profile photo",
   "GET /auth/authorization": "Read the current authorization snapshot",
@@ -606,6 +629,7 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "PUT /admin/project-initiation-defaults": "Set the global Project Manager default as Super Admin",
   "POST /admin/projects": "Initiate a project with its Sales owner and configured Project Manager",
   "GET /admin/sales-managers": "List active Sales Managers available for project initiation",
+  "PUT /admin/projects/:projectId/sales-owner": "Assign Sales responsibility as Super Admin without changing historical attribution",
   "GET /admin/projects/:projectId": "Read Admin project details",
   "GET /admin/designers": "List assignable Designers",
   "POST /admin/projects/:projectId/design-assignment":
@@ -827,6 +851,11 @@ function dashboardPaginationParameters(): readonly OpenApiParameter[] {
 const queryParametersByOperation: Readonly<
   Record<string, readonly OpenApiParameter[]>
 > = {
+  "GET /sales-performance": [
+    { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First India-local reporting date." },
+    { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last India-local date, up to 366 days inclusive." },
+    { name: "employeeId", in: "query", schema: { type: "string", maxLength: 200 }, description: "Super Admin only. Omit for the whole team." }
+  ],
   ...MILESTONE_REQUEST_QUERIES,
   ...ESTIMATE_REVISION_QUERIES,
   ...CUSTOM_COSTING_QUERIES,
@@ -1214,6 +1243,11 @@ addOperation(paths, "/health", "GET", publicOperation("GET /health", {
   }
 }));
 
+addOperation(paths, "/shared-studies/open", "POST", publicOperation("POST /shared-studies/open", {
+  tags: ["Sales"], summary: "Open reviewed project examples using a revocable token and record a deduplicated link view",
+  requestBody: shareOpenRequest, responses: publicJsonResponses("CasePresentation", ["400","404","429","500"])
+}));
+
 addOperation(paths, "/auth/login", "POST", publicOperation("POST /auth/login", {
   requestBody: requestBodiesByOperation["POST /auth/login"],
   responses: publicJsonResponses("AuthPayload", ["400", "401", "429", "500"])
@@ -1425,6 +1459,7 @@ function humanOperation(operation: HumanJwtOperation): OpenApiOperation {
     ...(statusFilterOperationKeys.has(operation.key)
       ? [statusFilterParameter]
       : []),
+    ...caseStudyParametersFor(operation.key),
     ...(queryParametersByOperation[operation.key] ?? [])
   ];
   const requestBody = requestBodyFor(operation.key, method);
@@ -1549,6 +1584,8 @@ function requestBodyFor(
 function responsesFor(key: HumanJwtOperationKeyShape): Readonly<Record<string, OpenApiResponse>> {
   const leadFloorPlanResponses = leadFloorPlanResponsesFor(key);
   if (leadFloorPlanResponses) return leadFloorPlanResponses;
+  const workspaceResponses = shareResponses(key) ?? salesPerformanceResponsesFor(key) ?? caseStudyResponsesFor(key) ?? salesFeedbackResponsesFor(key);
+  if (workspaceResponses) return workspaceResponses;
   const salesBenchmarkResponses = salesBenchmarkResponsesFor(key);
   if (salesBenchmarkResponses) return salesBenchmarkResponses;
   if (key === "GET /projects/:projectId/pm/workflow/queries/:queryId/evidence/:evidenceId") return binaryResponses(storedAttachmentContentTypes, "Query evidence available only to its current recipient, raiser or assigned Project Manager.");
@@ -2602,7 +2639,7 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       items: { type: "array", items: { $ref: "#/components/schemas/NumberedProjectRead" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
     } },
-    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, ...LEAD_SITE_COLUMN_PROPERTIES, ...LEAD_FLOOR_PLAN_READ_PROPERTY, ...LEAD_FOLLOW_UP_LEAD_PROPERTIES, projectNumber, ownerId: { ...id, nullable: true, description: "Sales owner of a Lead; null for an unassigned Admin-initiated Lead." } }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
+    ProjectIntakeRecord: { type: "object", additionalProperties: true, properties: { ...projectIntakeProperties, ...LEAD_SITE_COLUMN_PROPERTIES, ...LEAD_FLOOR_PLAN_READ_PROPERTY, ...LEAD_FOLLOW_UP_LEAD_PROPERTIES, benchmark: { allOf: [{ $ref: "#/components/schemas/LeadBenchmarkComparison" }], nullable: true, readOnly: true }, projectNumber, ownerId: { ...id, nullable: true, description: "Sales owner of a Lead; null for an unassigned Admin-initiated Lead." } }, description: "Existing authorized Lead or Admin project record with additive intake metadata. Historical missing scalar metadata reads as null and known languages as an empty array; other record fields retain their existing contracts." },
     ProjectLeadPage: { type: "object", required: ["items", "pagination"], properties: {
       items: { type: "array", items: { $ref: "#/components/schemas/ProjectIntakeRecord" } },
       pagination: { $ref: "#/components/schemas/Pagination" }
@@ -2728,6 +2765,17 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         canAssignDesigner: { type: "boolean", readOnly: true },
         designerAssignmentBlockedReason: { type: "string", nullable: true, readOnly: true }
       }
+    },
+    SalesAssignmentCommand: {
+      type: "object", additionalProperties: false,
+      required: ["ownerId","expectedOwnerId","leadId","commandId","reason","confirmed"],
+      properties: { ownerId: { type:"string" }, expectedOwnerId:{ type:"string", nullable:true },
+        leadId:{ type:"string" }, commandId:{ type:"string", format:"uuid" },
+        reason:{ type:"string", minLength:1, maxLength:500 }, confirmed:{ type:"boolean", enum:[true] } }
+    },
+    SalesAssignmentResult: {
+      type:"object", required:["ownerId","projectId","leadId","commandId"],
+      properties:{ ownerId:{ type:"string" }, projectId:{ type:"string" }, leadId:{ type:"string" }, commandId:{ type:"string" } }
     },
     AdminProjectSummary: {
       type: "object", additionalProperties: true, required: ["id", "estimate"],
@@ -3718,6 +3766,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
     ...EXECUTION_CHOICE_SCHEMAS,
     ...LEAD_FOLLOW_UP_SCHEMAS,
     ...LEAD_FLOOR_PLAN_SCHEMAS,
+    ...SALES_PERFORMANCE_SCHEMAS,
+    ...SHARE_SCHEMAS,
+    ...CASE_STUDY_SCHEMAS,
+    ...SALES_FEEDBACK_SCHEMAS,
     ...SALES_BENCHMARK_SCHEMAS,
     DesignWorkflowActionRequest: {
       type: "object", additionalProperties: false, required: ["expectedVersion", "action", "idempotencyKey"],

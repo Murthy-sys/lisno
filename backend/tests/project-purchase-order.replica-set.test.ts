@@ -1,3 +1,4 @@
+import { readyCaseStudy } from "./helpers/ready-case-study.js";
 import { acknowledgementChecklist, fixtureApprovedExecutionTiming } from "./fixtures/execution-timing.js";
 import { executionLocalDate } from "../src/domain/vendor-execution.js";
 import * as designRequirements from "../src/services/design-requirements.service.js";
@@ -557,6 +558,7 @@ describe("project final completion Mongo transactions", () => {
       .toMatchObject({ status: "changes_requested", decision: { reason: "Repair the edge trim" } });
     await siteCompletionService.decide(clientActor, "project-po-b", { expectedVersion: second.review!.version,
       idempotencyKey: "client-accept-second-round", decision: "approve", reason: null });
+    await readyCaseStudy("project-po-b", "yes");
     expect((await completionService.summary(admin, "project-po-b")).readyForCompletion).toBe(true);
   });
 
@@ -609,6 +611,13 @@ describe("project final completion Mongo transactions", () => {
     await expect(realOrderService.create(buyer, "project-po-b", { vendorId: "vendor-po",
       lines: [{ ...line, procurementItemId: "item-project-po-b" }], terms: "Late order",
       idempotencyKey: "late-order-after-client" })).rejects.toMatchObject({ code: "SITE_COMPLETION_IN_REVIEW" });
+    const blocked = await completionService.summary(admin, "project-po-b");
+    expect(blocked.blockers).toContainEqual(expect.objectContaining({ code: "CASE_STUDY_PENDING" }));
+    await expect(completionService.complete(admin, "project-po-b", { expectedAuthorityVersion: blocked.completionAuthorityVersion,
+      idempotencyKey: "complete-external-b" })).rejects.toMatchObject({ code: "PROJECT_COMPLETION_BLOCKED" });
+    await readyCaseStudy("project-po-b", "unknown");
+    expect((await completionService.summary(admin, "project-po-b")).readyForCompletion).toBe(false);
+    await readyCaseStudy("project-po-b", "no");
     const ready = await completionService.summary(admin, "project-po-b");
     expect(ready).toMatchObject({ readyForCompletion: true, pendingOwner: "super_admin" });
     const completed = await completionService.complete(admin, "project-po-b", { expectedAuthorityVersion: ready.completionAuthorityVersion, idempotencyKey: "complete-external-b" });
@@ -616,7 +625,7 @@ describe("project final completion Mongo transactions", () => {
     expect(await ProjectModel.findById("project-po-b").lean()).toMatchObject({ status: "completed", actualEndAt: now,
       completionDecisionId: completed.id, completionAuthorityVersion: ready.completionAuthorityVersion + 1 });
     expect(await ProjectCompletionDecisionModel.findOne({ projectId: "project-po-b" }).lean()).toMatchObject({
-      exceptionIds: [exception.id], acceptedAssignmentIds: [], sourceLineItemKeys: ["line-first"], siteCompletionReviewId: submittedSite.review!.id });
+      caseStudyVersion: 2, exceptionIds: [exception.id], acceptedAssignmentIds: [], sourceLineItemKeys: ["line-first"], siteCompletionReviewId: submittedSite.review!.id });
     expect(await ProjectScopeExceptionModel.countDocuments({ projectId: "project-po-b" })).toBe(1);
     expect(await AuditEventModel.countDocuments({ entityId: "project-po-b", action: "project_completion_recorded" })).toBe(1);
     expect((await completionService.queue(admin, { limit: 20, offset: 0 })).total).toBe(1);

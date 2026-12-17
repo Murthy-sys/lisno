@@ -155,7 +155,11 @@ const deliveryCopy: Record<EstimateClientReviewSummary["deliveryStatus"], string
 const publicationNotice = (
   portalCopy: string,
   review: EstimateClientReviewSummary | null | undefined
-) => review ? `${portalCopy} ${deliveryCopy[review.deliveryStatus]}.` : portalCopy;
+) => {
+  if (!review) return "Submitted for approval. Portal access is unconfirmed.";
+  const availability = review.portalAvailableAt ? portalCopy : "Submitted for approval. Portal access is unconfirmed.";
+  return `${availability} ${deliveryCopy[review.deliveryStatus]}.`;
+};
 
 function designerDraftContextMatches(estimate: EstimateDraft, input: EstimateDraftSaveInput) {
   const submitted = input.designerDraftContext;
@@ -1062,7 +1066,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       queryClient.invalidateQueries({ queryKey: projectWorkflowKeys.all }),
       queryClient.invalidateQueries({ queryKey: estimateWorkflowKeys.reviewQueue }),
       queryClient.invalidateQueries({ queryKey: [...leadKeys.all, "saved-estimates"] }),
-      queryClient.invalidateQueries({ queryKey: leadKeys.detail(submittedLeadId), exact: true })
+      queryClient.invalidateQueries({ queryKey: ["sales-performance"] }),
+      queryClient.invalidateQueries({ queryKey: leadKeys.all, predicate: q => q.queryKey[2] !== "estimate" })
     ]);
   };
   const rememberDraftSave = (estimate: EstimateDraft, submittedLeadId: string, submittedInput: EstimateDraftSaveInput, submittedLineState: readonly ConfiguredLineDraft[]) => {
@@ -1507,7 +1512,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     },
     onSuccess: async () => {
       setNotice("Estimate email delivery updated.");
-      await Promise.all([saved.refetch(), queryClient.invalidateQueries({ queryKey: estimateRevisionKeys.estimate(estimateId, actorId) })]);
+      await Promise.all([saved.refetch(),
+        queryClient.invalidateQueries({ queryKey: estimateRevisionKeys.estimate(estimateId, actorId) }),
+        queryClient.invalidateQueries({ queryKey: ["sales-performance"] }),
+        queryClient.invalidateQueries({ queryKey: leadKeys.all, predicate: q => q.queryKey[2] !== "estimate" })]);
     },
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409) {

@@ -1,3 +1,4 @@
+import { deliverNextSurvey } from "./sales-survey-delivery.js";
 import { MailDeliveryError } from "./smtp-transport.js";
 import { randomUUID } from "node:crypto";
 import { isReservedDevelopmentDemoIdentity } from "../domain/demo-identities.js";
@@ -75,9 +76,15 @@ export function createNotificationEmailDispatcher(options: {
       await finish(failure ? (row.email.attempts >= maxAttempts ? "failed" : "pending") : "sent", failure);
     }
   }
+  async function runSurveyBatch() {
+    if (options.repository.kind !== "mongo") return;
+    for (let i = 0; i < 25 && !stopped; i++) {
+      if (!await deliverNextSurvey({ ...options, clock })) break;
+    }
+  }
   const tick = () => {
     if (stopped || running) return running ?? Promise.resolve();
-    running = runBatch().catch(() => { /* Lease expiry recovers infrastructure failures without unsafe logs. */ }).finally(() => { running = undefined; });
+    running = Promise.allSettled([runBatch(), runSurveyBatch()]).then(() => undefined).finally(() => { running = undefined; });
     return running;
   };
   return {

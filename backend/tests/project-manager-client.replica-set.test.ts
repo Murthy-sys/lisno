@@ -1,3 +1,4 @@
+import { readyCaseStudy } from "./helpers/ready-case-study.js";
 import { seedApprovedDesignSignoff } from "./fixtures/design-signoff.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createMemoryRepository } from "../src/repositories/memory.js";
@@ -211,6 +212,7 @@ describe("snag coordination with handover", () => {
     const saved = await readyForReview();
     const sent = await completion.submit(pm, "project-a", { expectedVersion: saved.version, idempotencyKey: key(), note: "Inspected" });
     await completion.decide(client, "project-a", { expectedVersion: sent.review!.version, idempotencyKey: key(), decision: "approve", reason: null });
+    await readyCaseStudy("project-a", "yes");
     const ready = await closure.summary(admin, "project-a");
     const [closing, logging] = await Promise.allSettled([
       closure.complete(admin, "project-a", { expectedAuthorityVersion: ready.completionAuthorityVersion, idempotencyKey: key() }),

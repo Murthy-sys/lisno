@@ -22,7 +22,7 @@ import { EstimateModel } from "../models/Estimate.js";
 import { EstimateClientResponseProofModel } from "../models/EstimateClientResponseProof.js";
 import { EstimateClientReviewRoundModel } from "../models/EstimateClientReviewRound.js";
 import { LeadModel } from "../models/Lead.js";
-import { recordWorkflowLeadStage } from "./lead-stage-history.js";
+import { recordWorkflowLeadStage, refreshWorkflowHealth } from "./lead-stage-history.js";
 import { ProjectAccessGrantModel } from "../models/ProjectAccessGrant.js";
 import { UserModel } from "../models/User.js";
 import type { AuditService } from "./audit.service.js";
@@ -673,7 +673,7 @@ async function approve(input: {
         nextAction: "Assign Designer for design plan",
         nextActionAt: occurredAt,
         ...await recordWorkflowLeadStage({
-          leadId: String(lead._id), previousStage: lead.stage, toStage: "won",
+          leadId: String(lead._id), salesOwnerId: lead.ownerId ?? null, previousStage: lead.stage, toStage: "won",
           occurredAt, actorId: context.actor.id, source: "estimate_decision", session
         })
       }
@@ -681,6 +681,7 @@ async function approve(input: {
     { session }
   );
   if (leadUpdated.matchedCount !== 1) estimateNotFound();
+  await refreshWorkflowHealth(session, String(lead._id), context.actor.id, occurredAt);
   await audit.appendInMongoTransaction({
     actorId: context.actor.id,
     action: "estimate_design_final_approved",
@@ -815,6 +816,7 @@ function summary(round: Row): EstimateClientReviewSummary {
     version: Number(round.version),
     deliveryStatus: round.deliveryStatus,
     deliveryAttemptCount: Number(round.deliveryAttemptCount),
+    ...(round.portalAvailableAt ? { portalAvailableAt: new Date(round.portalAvailableAt).toISOString() } : {}),
     deliveredAt: round.deliveredAt == null
       ? null
       : new Date(round.deliveredAt).toISOString(),

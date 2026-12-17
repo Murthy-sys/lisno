@@ -760,7 +760,7 @@ describe("Designer estimate change drawer workspace", () => {
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await screen.findByText(custom ? "Item submitted for Designer costing. Open its costing controls to continue."
-      : "Submitted to the client portal for approval.");
+      : "Submitted for approval. Portal access is unconfirmed.");
     expect(data.saves).toHaveLength(1);
     expect(data.saves[0]).toMatchObject({ designerDraftSubmission: { id: "private-draft", requestId: expect.any(String) } });
     expect((data.saves[0] as EstimateDraftSaveInput).lineItems).toEqual(expect.arrayContaining([
@@ -1185,12 +1185,12 @@ describe("Collaborative estimate workspace", () => {
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(await screen.findByText(/Your changes are saved, but submission could not be confirmed/)).toBeVisible();
     expect(quantity).toHaveValue(260); expect(data.state.estimate.version).toBe(8);
-    expect(screen.queryByText("Submitted to the client portal for approval.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Submitted for approval. Portal access is unconfirmed.")).not.toBeInTheDocument();
     fail = false;
     await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).not.toHaveAttribute("aria-describedby"));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(data.submits).toEqual([{ expectedVersion: 8 }, { expectedVersion: 9 }]));
-    expect(await screen.findByText("Submitted to the client portal for approval.")).toBeVisible();
+    expect(await screen.findByText("Submitted for approval. Portal access is unconfirmed.")).toBeVisible();
   });
 
   it.each(["identity", "version", "publication"] as const)("does not publish when the saved Designer response fails %s validation", async failure => {
@@ -1257,7 +1257,7 @@ describe("Collaborative estimate workspace", () => {
     await user.click(await selectPickerLine(user, "Woodwork", "Doors", "Additional finish"));
     expect(screen.getByRole("spinbutton", { name: /Quantity.*Additional finish.*Living Room/i })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Submitted to the client portal for approval.");
+    await screen.findByText("Submitted for approval. Portal access is unconfirmed.");
     expect(first.saves).toHaveLength(1);
     expect(first.state.estimate.selectedMainBasketIds).toEqual(["basket", "new-basket"]);
     expect(first.state.estimate.selectedMainBasketClassifications).toContainEqual({ mainBasketId: "new-basket", classification: "standard" });
@@ -1297,7 +1297,7 @@ describe("Collaborative estimate workspace", () => {
     await user.click(screen.getByRole("checkbox", { name: /Additional finish/ }));
     expect(screen.queryByRole("spinbutton", { name: /Additional finish/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Submitted to the client portal for approval.");
+    await screen.findByText("Submitted for approval. Portal access is unconfirmed.");
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ selectedMainBasketIds: expectedBaskets });
     expect((saves[0] as EstimateDraftInput).lineItems).not.toContainEqual(expect.objectContaining({ mainLineId: "addition" }));
@@ -1317,7 +1317,7 @@ describe("Collaborative estimate workspace", () => {
     await user.click(screen.getByRole("button", { name: "Add items" }));
     await user.click(await selectPickerLine(user, "Extra B", "Sub B", "Additional B"));
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Submitted to the client portal for approval.");
+    await screen.findByText("Submitted for approval. Portal access is unconfirmed.");
     const saved = saves[0] as EstimateDraftInput;
     expect(saved.selectedMainBasketIds).toEqual(["basket", "basket-A", "basket-B"]);
     expect(saved.lineItems.filter(line => line.source === "configuration" && line.mainLineId.startsWith("addition")))
@@ -1343,7 +1343,7 @@ describe("Collaborative estimate workspace", () => {
     expect(excludedQuantity).toHaveValue(23);
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Submitted to the client portal for approval.");
+    await screen.findByText("Submitted for approval. Portal access is unconfirmed.");
     expect((saves[0] as EstimateDraftInput).lineItems).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "visible-living", quantity: 23, included: false }),
       expect.objectContaining({ id: "visible-bedroom", quantity: 3, included: true })
@@ -1370,7 +1370,7 @@ describe("Collaborative estimate workspace", () => {
     expect(screen.queryByRole("region", { name: "Excluded items needing review" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add items" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Submitted to the client portal for approval.");
+    await screen.findByText("Submitted for approval. Portal access is unconfirmed.");
     expect((saves[0] as EstimateDraftInput).lineItems).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "internal-living", uomId: "new-unit", quantity: 3.5, included: false })
     ]));

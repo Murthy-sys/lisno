@@ -19,6 +19,8 @@ const auditEventSchema = new Schema(
 );
 
 auditEventSchema.index({ entityType: 1, entityId: 1, occurredAt: 1, _id: 1 });
+auditEventSchema.index({ action: 1, "newValues.ownerId": 1, occurredAt: 1 },
+  { partialFilterExpression: { entityType: "lead", "newValues.ownerId": { $exists: true } } });
 auditEventSchema.index({ actorId: 1, occurredAt: 1 });
 auditEventSchema.index(
   { action: 1, "newValues.projectNumber": 1 },

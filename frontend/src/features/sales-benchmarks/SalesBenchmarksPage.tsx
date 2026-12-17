@@ -71,6 +71,7 @@ function BenchmarkFigures({ data }: { data: SalesBenchmarks }) {
     <dl className="sales-benchmarks__summary" aria-label="Benchmark summary">
       <div><dt>Closed deals counted</dt><dd>{formatFigure(data.closedDeals)}</dd></div>
       <div><dt>Average deal value</dt><dd><Figure value={data.averageDealValueRupees === null ? null : formatRupees(data.averageDealValueRupees)} sample={data.dealValueSample} minimum={minimum} /></dd></div>
+      <div><dt>Average days to close</dt><dd><Figure value={data.averageDaysToClose == null ? null : formatDays(data.averageDaysToClose)} sample={data.daysToCloseSample} minimum={minimum} /></dd></div>
       <div><dt>Median days to close</dt><dd><Figure value={data.medianDaysToClose === null ? null : formatDays(data.medianDaysToClose)} sample={data.daysToCloseSample} minimum={minimum} /></dd></div>
     </dl>
 
@@ -84,11 +85,11 @@ function BenchmarkFigures({ data }: { data: SalesBenchmarks }) {
         ]
       }))} />
 
-    <BenchmarkTable caption="Stage conversion" columns={["From → to", "Entered", "Advanced", "Rate"]} empty="No stage movements recorded yet."
+    <BenchmarkTable caption="Stage conversion" columns={["From → to", "Eligible", "Direct", "Skipped", "Insufficient evidence", "Rate"]} empty="No stage movements recorded yet."
       rows={data.stageConversion.map((row) => ({
         key: `${row.fromStage}:${row.toStage}`,
         header: <>{stageLabel(row.fromStage)} <span aria-hidden="true">→</span><span className="sr-only">to</span> {stageLabel(row.toStage)}</>,
-        cells: [formatFigure(row.entered), formatFigure(row.advanced), <Figure key="rate" value={row.rate === null ? null : formatRate(row.rate)} sample={row.entered} minimum={minimum} />]
+        cells: [formatFigure(row.entered), formatFigure(row.advanced), formatFigure(row.skipped), formatFigure(row.insufficient), <Figure key="rate" value={row.rate === null ? null : formatRate(row.rate)} sample={row.entered} minimum={minimum} />]
       }))} />
 
     <ConversionTable caption="Conversion by source" keyHeading="Source" rows={data.bySource} label={(key) => key} minimum={minimum} empty="No closed deals with a source yet." />

@@ -185,6 +185,10 @@ import { createKpisRouter } from "./routes/kpis.js";
 import { createLeadsRouter } from "./routes/leads.js";
 import { createLeadFloorPlanRouter } from "./routes/lead-floor-plan.js";
 import { createLeadFloorPlanService } from "./services/lead-floor-plan.service.js";
+import { createSalesPerformanceRouter } from "./routes/sales-performance.js";
+import { createCaseSharesRouter } from "./routes/case-shares.js";
+import { caseSuggestions, createCaseStudiesRouter } from "./routes/case-studies.js";
+import { createSalesFeedbackRouter } from "./routes/sales-feedback.js";
 import { createSalesBenchmarksRouter } from "./routes/sales-benchmarks.js";
 import { createSalesBenchmarksService } from "./services/sales-benchmarks.service.js";
 import { createOrganizationRouter } from "./routes/organization.js";
@@ -517,7 +521,7 @@ export function createApp(dependencies: AppDependencies) {
     heartbeatMs: dependencies.chatEvents?.heartbeatMs
   });
   const projectService = createProjectService(repository, auditService, clock);
-  const leadService = createLeadService(repository, auditService, clock);
+  const leadService = createLeadService(repository, auditService, clock, caseSuggestions);
   const leadHealth = createLeadHealthService({ repository, audit: auditService, clock });
   const estimatePdfService =
     dependencies.estimatePdfService ?? createEstimatePdfService();
@@ -938,6 +942,10 @@ export function createApp(dependencies: AppDependencies) {
     )
   );
   app.use("/api/v1", createLeadFloorPlanRouter({ authService, floorPlans: createLeadFloorPlanService({ repository, audit: auditService, storage, clock }), maxUploadBytes }));
+  app.use("/api/v1", createSalesPerformanceRouter({ authService, repository, clock }));
+  app.use("/api/v1", createCaseSharesRouter({ authService, storage, audit: auditService, clock, signingKey: dependencies.auth.jwtSecret }));
+  app.use("/api/v1", createCaseStudiesRouter({ authService, storage, maxUploadBytes, audit: auditService }));
+  app.use("/api/v1", createSalesFeedbackRouter(authService, auditService));
   app.use("/api/v1", createSalesBenchmarksRouter({ authService, salesBenchmarks: createSalesBenchmarksService({ repository, audit: auditService, clock }) }));
   app.use(
     "/api/v1",

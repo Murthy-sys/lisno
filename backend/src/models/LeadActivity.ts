@@ -13,5 +13,6 @@ const leadActivitySchema = new Schema({
   lostReason: { type: String, enum: [...LEAD_LOST_REASONS, null], default: null, immutable: true },
   competitorName: { type: String, trim: true, maxlength: LEAD_COMPETITOR_NAME_MAX_LENGTH, default: null, immutable: true }
 }, { timestamps: { createdAt: true, updatedAt: false }, versionKey: false });
+leadActivitySchema.index({ actorId: 1, type: 1, occurredAt: 1 });
 leadActivitySchema.index({ leadId: 1, occurredAt: -1, _id: -1 });
 export const LeadActivityModel = models.LeadActivity ?? model("LeadActivity", leadActivitySchema);
