@@ -50,7 +50,8 @@ describe("SubmittedEstimateBuilder", () => {
       rateSource: "designer_approved", customCostApproval: { decisionId: "reviewed-revision", sourceFingerprint: "saved-fingerprint" },
       rate: 32, ratePaise: 3200, amount: 128, amountPaise: 12800, quantity: 4 })]);
     const item = within(screen.getByRole("article", { name: "Submitted oak cabinet in Kitchen" }));
-    expect(item.getByText("Kitchen · Custom item")).toBeVisible();
+    expect(item.getByText("Kitchen")).toBeVisible();
+    expect(item.queryByText(/custom item|reviewed-revision|saved-fingerprint|designer.approved/i)).not.toBeInTheDocument();
     expect(item.getByText("4 Unit")).toBeVisible();
     expect(item.getByText("₹32.00")).toBeVisible();
     expect(item.getByText("₹128.00")).toBeVisible();
@@ -100,8 +101,16 @@ describe("SubmittedEstimateBuilder", () => {
     setup([line({ itemType: "temporary", subBasketId: null, subBasketName: null, mainLineName: "Site protection" })]);
     const direct = screen.getByRole("region", { name: "Direct items in Submitted joinery" });
     expect(within(direct).getByRole("article", { name: "Site protection in Kitchen" })).toBeVisible();
-    expect(within(direct).getByText("Kitchen · Temporary item")).toBeVisible();
+    expect(within(direct).getByText("Kitchen")).toBeVisible();
+    expect(direct).not.toHaveTextContent(/temporary item|main line/i);
     expect(screen.queryByText("Saved Sub Basket")).not.toBeInTheDocument();
+  });
+
+  it("uses the saved specification for an unnamed historical item without exposing the internal name or id", () => {
+    setup([line({ mainLineName: " Temporary item ", specification: "Oak veneer with clear finish", catalogueId: "private-id" })]);
+    const row = screen.getByRole("article", { name: "Oak veneer with clear finish in Kitchen" });
+    expect(within(row).getByText("Oak veneer with clear finish")).toBeVisible();
+    expect(row).not.toHaveTextContent(/temporary item|private-id/i);
   });
 
   it("does not substitute legacy amounts or fabricate a zero subtotal for missing paise", () => {

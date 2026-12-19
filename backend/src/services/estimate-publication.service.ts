@@ -1,3 +1,8 @@
+import { projectProposalPdf } from "./estimate-proposal-visibility.js";
+import { clientEstimateItemName } from "../domain/estimate-client-description.js";
+import { assertEstimateItemReviewsReady } from "./estimate-item-reviews.service.js";
+import { validateQuantityLinks } from "./estimate-quantity-links.js";
+import { assertMeasurementQuantities } from "../domain/estimate-quantities.js";
 import { portalRecipientEligible } from "./estimate-client-review.service.js";
 import { assertSalesEstimateRevisionScope, requireSalesEstimateRevisionRequest } from "./sales-estimate-revision.service.js";
 import { designerDraftRecoveryRequired, hasUnreleasedDesignerDraft } from "./estimate-designer-draft-visibility.js";
@@ -85,6 +90,7 @@ export interface EstimatePublicationService {
 }
 
 export interface PublicationEstimate {
+  proposalScope?: import("../domain/estimate-proposal-scope.js").ProposalScopeConfirmation;
   designerDraftContext?: unknown;
   clientFurnitureVisitFee?: import("../contracts/furniture-visit-fee.js").ClientFurnitureVisitFee;
   estimation?: EstimationLifecycle;
@@ -168,8 +174,10 @@ export function createEstimatePublicationService(input: {
         await assertNoUnboundExistingItemRevisionPublication(preflightEstimate);
       }
       const revisionReason = salesRevisionRequest?.reason ?? publication.revisionReason;
+      await assertEstimateItemReviewsReady(preflightEstimate);
       await assertEstimateCustomCostingReady(preflightEstimate);
       assertPublishableConfiguredLines(preflightEstimate);
+      await validateQuantityLinks(Array.isArray(preflightEstimate.rooms) ? preflightEstimate.rooms : [], preflightEstimate.lineItems);
       if (publication.expectedStatus === "draft" || preflightEstimate.estimation?.workflowVersion === 3 || preflightEstimate.lineItems.some(line => line.included && line.pricingMode === "pmc")) {
         await assertCurrentConfiguredPublication(configurationPublicationScope(preflightEstimate, Boolean(existingItemRevision)));
       }
@@ -191,13 +199,14 @@ export function createEstimatePublicationService(input: {
       const proposal = createEstimateProposal({
         issuedAt: occurredAt,
         projectNumber: preflightLead.projectNumber,
+        lineItems: preflightEstimate.lineItems, confirmation: preflightEstimate.proposalScope,
         estimateId: preflightEstimate._id
       });
       const pdfInput = toPostTransitionPdfInput(preflightEstimate, preflightLead, proposal);
       let retainedPdfBytes: Buffer | null = null;
       let stored: Awaited<ReturnType<EstimateClientReviewStorage["savePdfSnapshot"]>>;
       try {
-        const generated = await input.pdf.generate(await presentEstimateInHouseResponse(pdfInput), {
+        const generated = await input.pdf.generate(await presentEstimateInHouseResponse(projectProposalPdf(pdfInput)), {
           profile: "compact_client_delivery"
         });
         retainedPdfBytes = generated.bytes;
@@ -256,8 +265,10 @@ export function createEstimatePublicationService(input: {
           if (!existingItemRevision) {
             await assertNoUnboundExistingItemRevisionPublication(currentEstimate, session);
           }
+          await assertEstimateItemReviewsReady(currentEstimate, session);
           await assertEstimateCustomCostingReady(currentEstimate, session);
           assertPublishableConfiguredLines(currentEstimate);
+          await validateQuantityLinks(Array.isArray(currentEstimate.rooms) ? currentEstimate.rooms : [], currentEstimate.lineItems, session);
           if (publication.expectedStatus === "draft" || currentEstimate.estimation?.workflowVersion === 3 || currentEstimate.lineItems.some(line => line.included && line.pricingMode === "pmc")) {
             const configurationEstimate = configurationPublicationScope(currentEstimate, Boolean(existingItemRevision));
             await fencePublicationConfigurationDependencies(configurationEstimate, session);
@@ -281,7 +292,7 @@ export function createEstimatePublicationService(input: {
           ) {
             publicationConflict();
           }
-          if (!isDeepStrictEqual(
+          if (!isDeepStrictEqual(currentEstimate.proposalScope, preflightEstimate.proposalScope) || !isDeepStrictEqual(
             toPostTransitionPdfInput(currentEstimate, currentLead, proposal),
             pdfInput
           )) {
@@ -710,6 +721,7 @@ export function toEstimateSnapshot(
 }
 
 export function assertPublishableConfiguredLines(estimate: PublicationEstimate): void {
+  assertMeasurementQuantities(Array.isArray(estimate.rooms) ? estimate.rooms : [], estimate.lineItems);
   if (!estimatePmcPaymentsAreValid(estimate, { requirePmcSplit: true })) {
     throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Refresh and save the PMC payment breakdown before viewing or sending the estimate.");
   }
@@ -730,7 +742,7 @@ export function assertPublishableConfiguredLines(estimate: PublicationEstimate):
     Number(line.ratePaise) < 0 || Number(line.amountPaise) < 0 ||
     !line.mainBasketId || !configuredEstimateParentIsValid(line) || !line.mainLineId ||
     !line.revisionId || !line.uomId || !line.roomId ||
-    !line.mainBasketName || !line.mainLineName ||
+    !line.mainBasketName || !clientEstimateItemName(line.mainLineName) ||
     !line.uomName || line.catalogueId !== line.mainLineId ||
     line.specification !== null ||
     (line.rate !== Number(line.ratePaise) / 100 && !estimateComponentLineAmountIsValid(line)) ||

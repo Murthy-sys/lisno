@@ -2,7 +2,7 @@ import { calculateWorkflowTimelines, defaultWorkflowTimelines, type UpdateWorkfl
 import { enterpriseBasketRecommendations } from "./enterprisePMEstimateData";
 import { createEnterprisePMEstimates } from "./enterprisePMEstimateData";
 import { createEnterpriseComponentAmounts } from "./enterpriseComponentAmountsData";
-import type { EstimateDraftInput } from "../../features/leads/leadsApi";
+import type { EstimateDraft, EstimateDraftInput } from "../../features/leads/leadsApi";
 import type { EstimateInHousePreviewLine } from "../../../../shared/estimation/estimateComponentPricing";
 import { tokenStorage } from "../../api/client";
 import { ROLE_CODES, type Role, type PermissionCode } from "../../api/authorization-contract";
@@ -467,7 +467,16 @@ export function installEnterpriseTransport(scenario: EnterpriseScenario) {
     const materialSelectionPath = method === "GET" ? path.match(/^\/projects\/([^/]+)\/material-selections$/u) : null;
     const materialSelections = materialSelectionPath ? { projectId: decodeURIComponent(materialSelectionPath[1]!), kickoffAvailable: false,
       readOnly: false, canPrepare: false, pendingCount: 0, issues: [], items: [] } : undefined;
-    const data = keyCollection.workflow(path, materialSelections ?? (path === "/designer/key-collection-reminders" ? keyCollection.inbox(url.searchParams) : undefined) ?? (path === "/designer/assignment-requests" ? designerInbox.read(url.searchParams) : undefined) ?? designerAssignments?.read(path, url.searchParams) ?? overviewData ?? componentAmounts?.read(path) ?? basketNotifications ?? readProjectManager(path, url.searchParams) ?? readRecommendationChat(path) ?? estimateModes?.read(path, url.searchParams) ?? enterpriseDataFor(path, url.searchParams, scenario, projectRates));
+    let estimateReviews;
+    if (method === "GET" && scenario.role === "estimator_sales" && path.startsWith("/estimate-item-reviews/estimates/")) {
+      const draftPath = "/leads/lead-1/estimate";
+      const draft = (componentAmounts?.read(draftPath) ?? estimateModes?.read(draftPath, url.searchParams)
+        ?? enterpriseDataFor(draftPath, url.searchParams, scenario, projectRates)) as EstimateDraft | null;
+      if (draft && path === "/estimate-item-reviews/estimates/" + draft.id) {
+        estimateReviews = { items: [], total: 0, estimateVersion: draft.version ?? 0 };
+      }
+    }
+    const data = keyCollection.workflow(path, estimateReviews ?? materialSelections ?? (path === "/designer/key-collection-reminders" ? keyCollection.inbox(url.searchParams) : undefined) ?? (path === "/designer/assignment-requests" ? designerInbox.read(url.searchParams) : undefined) ?? designerAssignments?.read(path, url.searchParams) ?? overviewData ?? componentAmounts?.read(path) ?? basketNotifications ?? readProjectManager(path, url.searchParams) ?? readRecommendationChat(path) ?? estimateModes?.read(path, url.searchParams) ?? enterpriseDataFor(path, url.searchParams, scenario, projectRates));
     if (data === undefined) { log(method, path, 501, true); return failure(501, "UNEXPECTED_QA_REQUEST", `No synthetic response registered for ${path}.`); }
     if (scenario.state === "loading") { log(method, path, 0); return new Promise<Response>((_resolve, reject) => { const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined); if (signal?.aborted) reject(new DOMException("Aborted", "AbortError")); signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }); }); }
     if (scenario.state === "error") { log(method, path, 503); return failure(503, "SYNTHETIC_UNAVAILABLE", "Synthetic QA: this information could not be loaded."); }

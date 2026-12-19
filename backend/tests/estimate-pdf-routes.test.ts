@@ -77,7 +77,7 @@ function publishedRow(status = "sent_to_client") {
 }
 
 function lean(value: unknown) {
-  return { lean: vi.fn().mockResolvedValue(value) };
+  return { select: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(value) };
 }
 
 function auth(id: string, role: string) {
@@ -137,9 +137,10 @@ describe("estimate PDF download routes", () => {
   it("row 76 exports the exact sales-owned PDF without writes", async () => {
     const { app, generate } = setup();
     const readyEstimate = { ...estimate, status: "ready_for_client" };
+    const estimateQuery = lean(readyEstimate);
     const findEstimate = vi
       .spyOn(EstimateModel, "findOne")
-      .mockReturnValue(lean(readyEstimate) as never);
+      .mockReturnValue(estimateQuery as never);
     const findLead = vi
       .spyOn(LeadModel, "findById")
       .mockReturnValue(lean(lead) as never);
@@ -156,6 +157,7 @@ describe("estimate PDF download routes", () => {
       _id: "estimate-draft",
       ownerId: "user-estimator-sales"
     });
+    expect(estimateQuery.select).toHaveBeenCalledWith("+designerDraftContext");
     expect(findLead).toHaveBeenCalledWith("lead-aurora");
     expect(response.headers["content-type"]).toBe("application/pdf");
     expect(response.headers["content-disposition"]).toBe(
@@ -165,10 +167,12 @@ describe("estimate PDF download routes", () => {
     const proposal = generate.mock.calls[0]![0].proposal!;
     expect(proposal).toEqual(createEstimateProposal({
       issuedAt: new Date(proposal.issuedAt), projectNumber: lead.projectNumber, estimateId: estimate._id,
+      lineItems: readyEstimate.lineItems,
       preparedBy: demoSeedData.users.find(user => user.id === "user-estimator-sales")!.name
     }));
+    expect(proposal.terms.materials).toEqual([{ area: "Living room", specification: "Gypsum plain" }]);
     expect(generate).toHaveBeenCalledWith({
-      proposal,
+      proposal, provisional: true,
       id: "estimate-draft",
       version: 2,
       status: "ready_for_client",
@@ -256,7 +260,7 @@ describe("estimate PDF download routes", () => {
     const saved = { ...estimate, status: "client_approved", projectId: "project-aurora-villa",
       designPlanDesignerId: "user-designer-ananya", estimation: { workflowVersion: 2, phase: "post", status: "client_approved" },
       lineItems: [{ ...estimate.lineItems[0], source: "configuration", itemType: "main_line", customizationType: "custom", ratePaise: null, amountPaise: null }] };
-    const findEstimate = vi.spyOn(EstimateModel, "findOne").mockReturnValue({ ...lean(saved), select: () => lean(saved) } as never);
+    const findEstimate = vi.spyOn(EstimateModel, "findOne").mockReturnValue(lean(saved) as never);
     vi.spyOn(UserModel, "exists").mockResolvedValue({ _id: actorId } as never);
     vi.spyOn(repository, "findLeadById").mockResolvedValue({ ...lead, id: lead._id, ownerId: estimate.ownerId, projectId: saved.projectId } as never);
     vi.spyOn(repository, "findProjectById").mockResolvedValue({ id: saved.projectId, assignedDesignerIds: ["user-designer-ananya"], estimationWorkflowVersion: 2 } as never);

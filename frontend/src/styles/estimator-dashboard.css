@@ -177,6 +177,18 @@
   font-weight: var(--text-text3);
   font-size: var(--text-text3-size);
 }
+.estimate-proposal article > .estimate-proposal__adjusted-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: .35rem;
+  overflow-wrap: anywhere;
+}
+.estimate-proposal__price-detail {
+  grid-column: 1 / -1;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
 .ui-app-shell[data-role] .estimator-dashboard .estimate-terms {
   background: var(--color-bg);
   border-radius: var(--radius-card);
@@ -2872,6 +2884,76 @@
   .configured-estimate-line--inline-controls .configured-estimate-line__fields {
     grid-template-columns: 130px 120px minmax(128px, max-content) 44px;
   }
+}
+
+/* Sales room measurements keep the pricing and quantity controls in DOM order. */
+.sales-estimate-line.configured-estimate-line--reference {
+  border-radius: 0;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.sales-estimate-line .configured-estimate-line__choice { flex: 1 1 12rem; }
+.sales-estimate-line .configured-estimate-line__fields {
+  flex-basis: 100%;
+  width: 100%;
+  grid-template-columns: minmax(0, 1.3fr) minmax(120px, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: .5rem;
+  padding: 0;
+  border: 0;
+}
+.estimate-workspace.estimator-dashboard .sales-source-row:focus {
+  outline: 2px solid var(--color-primary, #255c35);
+  outline-offset: -2px;
+}
+.sales-estimate-line .sales-line-basis {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  min-width: 0;
+}
+.sales-line-basis select {
+  min-width: 0;
+  width: 100%;
+  min-height: 30px;
+  font: inherit;
+  font-size: 13px;
+  padding-inline: .25rem;
+  border: 1px solid var(--est-line);
+}
+.sales-estimate-line .configured-estimate-line__amount { padding: 0; }
+.sales-estimate-line .configured-estimate-line__copy small { display: block; }
+.sales-line-tier-bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding-block: .625rem;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sales-line-tier-bulk button {
+  padding: .4rem .6rem;
+  border: 1px solid var(--est-line);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.sales-line-tier-bulk button:disabled { cursor: default; opacity: .6; }
+@container estimate-line (max-width: 620px) {
+  .sales-estimate-line .configured-estimate-line__fields {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+  }
+  .sales-estimate-line .configured-estimate-line__fields > * { grid-row: auto; grid-column: auto; }
+  .sales-estimate-line .configured-estimate-line__fields .sales-line-basis { grid-column: 1 / -1; }
+  .sales-estimate-line .configured-estimate-line__more { justify-self: end; }
+}
+@container estimate-line (max-width: 300px) {
+  .sales-estimate-line .configured-estimate-line__fields { grid-template-columns: minmax(0,1fr) auto; }
+  .sales-estimate-line .configured-estimate-line__fields :is(.configured-estimate-line__quantity, .configured-estimate-line__rate) { grid-column: 1 / -1; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .sales-line-basis select, .sales-line-tier-bulk button { min-height: 44px; font-size: 16px; }
 }
 
 /* Lead follow-up log: form, timeline and time in stage. */

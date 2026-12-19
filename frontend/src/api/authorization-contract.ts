@@ -122,6 +122,8 @@ export const PERMISSION_CODES = [
   "pmc.payments.request",
   "pmc.payments.submit",
   "pmc.payments.acknowledge",
+  "estimation.item_reviews.manage",
+  "estimation.item_reviews.decide",
   "estimation.custom_costing.read",
   "estimation.custom_costing.manage",
   "design.custom_costing.read",

@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { ClientSubmittedQuotationPdf } from "./ClientSubmittedQuotationPdf";
 import { ClientEstimateDecision, CurrentFurnitureVisitQuote, PreEstimateComparison } from "../estimates/ClientPublishedEstimate";
 import { clientEstimateTotal } from "../estimates/estimatePmcPaymentPresentation";
+import { ClientEstimateCharges } from "../estimates/ClientEstimateCharges";
 import { EstimateBuilderArea } from "../estimates/EstimateBuilderArea";
 import { SubmittedEstimateBuilder } from "../estimates/SubmittedEstimateBuilder";
 import type { EstimateQueueItem } from "../estimates/estimateWorkflowApi";
@@ -46,7 +47,10 @@ export function ClientQuotationSubmittedView({ estimate, workspace, projectNumbe
     <footer className="estimate-workspace__footer client-quotation__footer client-quotation__review-footer">
       <section className="client-quotation__price-summary" aria-label="Price summary">
         <h3>Price summary</h3>
-        <dl className="client-quotation__payable"><div><dt>Total payable inclusive of all charges</dt><dd>{submittedMoney(total)}</dd></div></dl>
+        <dl className="client-quotation__payable">
+          {total !== null ? <ClientEstimateCharges value={snapshot} money={paise => submittedMoney(paise / 100)} /> : null}
+          <div><dt>{snapshot.pmcPaymentSummary?.version === 2 ? "Quotation total including GST" : "Total payable inclusive of all charges"}</dt><dd>{submittedMoney(total)}</dd></div>
+        </dl>
       </section>
       <ClientEstimateDecision key={`${review.id}:${review.version}`} estimate={estimate} review={review} decisionBlocked={!canDecide || pdfNeedsRefresh} fallbackRef={section} approvalLabel="Approve quotation" />
     </footer>

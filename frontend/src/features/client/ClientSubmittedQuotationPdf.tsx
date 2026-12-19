@@ -18,7 +18,7 @@ export function ClientSubmittedQuotationPdf({ estimate, note, label, primary, cu
       title: `Submitted quotation · Version ${review.estimateVersion}`
     };
   if (!pdf) return null;
-  return <QuotationPdfAction label={label} primary={primary} documentKey={JSON.stringify(pdf.key)}
+  return <QuotationPdfAction label={label ?? "View quotation PDF"} primary={primary} documentKey={JSON.stringify(pdf.key)}
     title={pdf.title} note={note} getFile={async signal => {
       try { return await downloadClientEstimatePdf(estimate.id, pdf.roundId, signal); }
       catch (error) { if (!signal.aborted) onVerificationError?.(); throw error; }

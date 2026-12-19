@@ -197,6 +197,10 @@ import { createProjectWorkflowRouter } from "./routes/project-workflow.js";
 import { createSignoffAgreementRouter } from "./routes/signoff-agreement.js";
 import { createSignoffPaymentsRouter } from "./routes/signoff-payments.js";
 import { createDesignerAssignmentRouter } from "./routes/designer-assignment.js";
+import { createEstimateClaudeRouter } from "./routes/estimate-claude.js";
+import { createClaudeJobs } from "./services/estimate-claude-jobs.js";
+import { createEstimateBriefRouter } from "./routes/estimate-brief.js";
+import { createEstimateItemReviewRouter } from "./routes/estimate-item-reviews.js";
 import { createEstimateCustomCostingRouter } from "./routes/estimate-custom-costing.js";
 import { createEstimateCustomCostingService } from "./services/estimate-custom-costing.service.js";
 import { createProjectFinanceRouter } from "./routes/project-finance.js";
@@ -290,6 +294,7 @@ import { createLocalStorage } from "./storage/local-storage.js";
 import type { FileStorage } from "./storage/storage.js";
 
 export interface AppDependencies {
+  estimateClaude?: { apiKey?: string; model?: string };
   signoffAgreementTemplatePath?: string;
   signoffPaymentMethods?: Parameters<typeof createSignoffPaymentsRouter>[4];
   chatRepository?: ProjectChatRepository;
@@ -844,6 +849,8 @@ export function createApp(dependencies: AppDependencies) {
       audit: auditService, now: clock, notify: notifyMaterialSignoff }),
     createMaterialSignoffAttachments(storage), auditService, maxUploadBytes));
   app.use("/api/v1", createDesignerAssignmentRouter(authService, designerAssignmentService));
+  app.use("/api/v1", createEstimateBriefRouter(authService));
+  app.use("/api/v1", createEstimateItemReviewRouter(authService));
   app.use("/api/v1", createEstimateCustomCostingRouter(authService, estimateCustomCostingService));
   app.use("/api/v1", createKeyCollectionRemindersRouter(authService, keyCollectionReminders));
   app.use("/api/v1", createMaterialSelectionsRouter(authService, createMaterialSelectionsService({ repository, audit: auditService, storage, clock }), maxUploadBytes));
@@ -941,7 +948,9 @@ export function createApp(dependencies: AppDependencies) {
       leadService
     )
   );
-  app.use("/api/v1", createLeadFloorPlanRouter({ authService, floorPlans: createLeadFloorPlanService({ repository, audit: auditService, storage, clock }), maxUploadBytes }));
+  const floorPlans = createLeadFloorPlanService({ repository, audit: auditService, storage, clock });
+  app.use("/api/v1", createLeadFloorPlanRouter({ authService, floorPlans, maxUploadBytes }));
+  app.use("/api/v1", createEstimateClaudeRouter(authService, createClaudeJobs(dependencies.estimateClaude ?? {}, floorPlans)));
   app.use("/api/v1", createSalesPerformanceRouter({ authService, repository, clock }));
   app.use("/api/v1", createCaseSharesRouter({ authService, storage, audit: auditService, clock, signingKey: dependencies.auth.jwtSecret }));
   app.use("/api/v1", createCaseStudiesRouter({ authService, storage, maxUploadBytes, audit: auditService }));

@@ -738,7 +738,7 @@ describe("version 3 two-phase quotation approvals", () => {
     const published = await publish();
     const round = await EstimateClientReviewRoundModel.findById(published.clientReview.id).lean();
     expect(round).toMatchObject({ workflowVersion: 3, pricedRevision: 1, submittedById: sales.id,
-      estimateSnapshot: { proposal: { templateVersion: "lisno-proposal-v1", issuedAt: now.toISOString() } },
+      estimateSnapshot: { proposal: { templateVersion: "lisno-proposal-v2", issuedAt: now.toISOString() } },
       salesApproval: { actorId: sales.id, estimateVersion: 1, pricedRevision: 1, sourceDigest: quotationSnapshotDigest(round!.estimateSnapshot) } });
     await decide(published.clientReview);
     expect((await EstimateModel.findById("collab-estimate").lean())!.estimation).toMatchObject({ phase: "post", preApproval: { reviewRoundId: published.clientReview.id } });

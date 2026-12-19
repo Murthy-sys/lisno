@@ -160,10 +160,11 @@ describe("Client quotation", () => {
   it("Mode restores prior mixed tiers while preserving an independent quantity edit", async () => {
     const fixture = groupedDetail(); fixture.lines[1]!.modeTier = "premium";
     const { saves } = setup(fixture); const user = userEvent.setup();
+    expect(await screen.findByRole("status", { name: "Configured price including GST for Storage in Kitchen" })).toHaveTextContent("₹590.00");
     await user.click(await screen.findByRole("button", { name: "Increase quantity for Storage in Kitchen" }));
     await user.click(screen.getByRole("radio", { name: "Premium tier for Storage units in Kitchen" }));
     await user.click(screen.getByRole("radio", { name: "Mode for Storage units in Kitchen" }));
-    expect(screen.getByRole("status", { name: "Configured price including GST for Storage in Kitchen" })).toHaveTextContent("₹590.00");
+    expect(screen.getByRole("status", { name: "Configured price including GST for Storage in Kitchen" })).toHaveTextContent("After save");
     expect(screen.getByRole("status", { name: "Configured price including GST for Shelf in Kitchen" })).toHaveTextContent("₹885.00");
     expect(screen.getByRole("spinbutton", { name: "Quantity for Storage in Kitchen Unit" })).toHaveValue(3);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -179,6 +180,15 @@ describe("Client quotation", () => {
     expect(screen.getByRole("radio", { name: "Premium tier for Storage units in Kitchen" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Mode for Storage units in Kitchen" })).toBeChecked();
     expect(saves).toEqual([]);
+  });
+
+  it("shows saved tax and provisional dates without adding GST to line amounts twice", async () => {
+    setup({ ...structuredClone(detail), subtotalPaise: 8664, gstPaise: 1560, totalPaise: 10200, roundOffPaise: -24,
+      provisionalValidUntil: "2027-01-03" });
+    expect((await screen.findByText("Provisional expiry")).nextElementSibling).toHaveTextContent("3 January 2027");
+    expect(screen.getByText("Subtotal before GST").nextElementSibling).toHaveTextContent("₹86.64");
+    expect(screen.getByText("GST (18%)").nextElementSibling).toHaveTextContent("₹15.60");
+    expect(screen.getByText("Saved total including GST").nextElementSibling).toHaveTextContent("₹102.00");
   });
 
   it.each([false, true])("shows the server's round off while preserving saved unit amounts (readOnly=%s)", async readOnly => {

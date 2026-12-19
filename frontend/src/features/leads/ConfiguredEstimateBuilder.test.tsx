@@ -752,6 +752,75 @@ describe("Sales direct catalogue browsing", () => {
     expect(props.onUpdateLine).not.toHaveBeenCalled();
   });
 
+  it("reveals the exact required source across rooms, filters, collapsed groups and catalogue pages", async () => {
+    const user = userEvent.setup();
+    const allRooms = [...rooms, { id: "kitchen", typeId: "kitchen", label: "Kitchen", sqft: 90 }];
+    const large = structuredClone(catalogue);
+    const main = large.items[0]!.subBaskets[0]!.mainLines[0]!;
+    large.items[0]!.subBaskets[0]!.mainLines = Array.from({ length: 25 }, (_, index) => ({
+      ...main, id: `item-${index}`, mainLineId: `item-${index}`, displayOrder: index, name: `Ceiling ${index}`
+    }));
+    large.items.push({ id: "other", name: "Other basket", displayOrder: 2, subBaskets: [
+      { id: "group", name: "Other group", basketId: "other", displayOrder: 1,
+        mainLines: [{ ...main, id: "other", mainLineId: "other", name: "Other item", basketId: "other", subBasketId: "group" }] }
+    ] });
+    const lines = allRooms.map(room => ({ ...createConfiguredLine(large, room,
+      { mainLineId: "item-23", basketId: "basket-pop", subBasketId: "sub-na" })!, included: true }));
+    const update = vi.fn();
+    function SourceReview() {
+      const [roomId, setRoomId] = useState("room-living");
+      const [review, setReview] = useState<{ roomId: string; mainLineId: string }>();
+      const [viewState, setViewState] = useState(() => ({ ...createConfiguredEstimateViewState(),
+        search: "Other item", basketFilter: "other", collapsedBasketIds: new Set(["basket-pop", "other"]),
+        collapsedSubBasketIds: new Set(["basket-pop:sub-na"]) }));
+      return <>
+        <button onClick={() => { setRoomId("kitchen"); setReview({ roomId: "kitchen", mainLineId: "item-23" }); }}>Review source</button>
+        <ConfiguredEstimateBuilder salesMeasurements rooms={allRooms} activeRoomId={roomId} onSelectRoom={setRoomId}
+          catalogue={large} selectedMainBasketIds={new Set(["basket-pop", "other"])} lines={lines} itemPresentation="catalogue"
+          viewState={viewState} onViewStateChange={setViewState} reviewTarget={review} onReviewHandled={() => setReview(undefined)}
+          onUpdateLine={update} onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false}
+          roomTotal={() => 0} roomIcons={{}} moneyPaise={moneyPaise} editable />
+      </>;
+    }
+    render(<SourceReview />);
+    const review = screen.getByRole("button", { name: "Review source" });
+    const search = screen.getByRole("searchbox", { name: "Search estimate items" });
+    const row = () => screen.getByRole("group", { name: "Estimate item Ceiling 23 in Kitchen" });
+    expect(screen.queryByRole("checkbox", { name: /Ceiling 23/ })).toBeNull();
+    review.focus();
+    await user.keyboard("{Enter}");
+    expect(row()).toBeVisible();
+    expect(row()).toHaveFocus();
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Filter Main Baskets" })).toHaveValue("all");
+    expect(screen.getByText("21–26 of 26")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Expand Other basket/ })).toHaveAttribute("aria-expanded", "false");
+    await user.tab();
+    expect(screen.getByRole("checkbox", { name: "Include Ceiling 23 in Kitchen" })).toHaveFocus();
+    await user.type(search, "Other item");
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("Other item");
+    await user.click(review);
+    expect(row()).toHaveFocus();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("focuses a saved unavailable source once and leaves focus alone on subsequent renders", async () => {
+    const user = userEvent.setup();
+    const source = { ...chosen()[0]!, persistedId: "saved", sourceMissing: true };
+    const props = { rooms, activeRoomId: source.roomId, onSelectRoom: vi.fn(), catalogue: { items: [], ineligibleLineCount: 1 },
+      selectedMainBasketIds: new Set(["basket-pop"]), lines: [source], itemPresentation: "catalogue" as const,
+      reviewTarget: { roomId: source.roomId, mainLineId: source.mainLineId }, onUpdateLine: vi.fn(),
+      onRefreshAvailableItems: vi.fn(), refreshingAvailableItems: false, roomTotal: () => 0, roomIcons: {}, moneyPaise, editable: true };
+    const view = render(<ConfiguredEstimateBuilder salesMeasurements {...props} />);
+    expect(screen.getByRole("group", { name: "Estimate item POP false ceiling in Living & Dining" })).toHaveFocus();
+    const search = screen.getByRole("searchbox", { name: "Search estimate items" });
+    await user.click(search);
+    view.rerender(<ConfiguredEstimateBuilder salesMeasurements {...props} lines={[{ ...source }]} />);
+    expect(search).toHaveFocus();
+    expect(props.onUpdateLine).not.toHaveBeenCalled();
+  });
+
   it("reveals a recommended item beyond the first catalogue page while preserving unrelated collapsed groups", async () => {
     const user = userEvent.setup(), selectedTarget = vi.fn();
     const large = structuredClone(catalogue);
@@ -1722,5 +1791,148 @@ describe("Configuration-owned estimation prices", () => {
     expect(screen.queryByRole("region", { name: "Items without a positive base price" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("29.5");
     expect(changed.mock.lastCall?.[0][0]).toMatchObject({ persistedId: "saved-signature", quantity: 3, included: true, rateInput: "25", modeTier: "premium", rateSource: "configuration" });
+  });
+});
+
+describe("Sales measured quantities", () => {
+  const setup = (lines: ConfiguredLineDraft[], itemPresentation: "catalogue" | "selected" = "selected") => {
+    const onUpdateLine = vi.fn();
+    render(<ConfiguredEstimateBuilder salesMeasurements itemPresentation={itemPresentation} rooms={rooms} activeRoomId={rooms[0]!.id} onSelectRoom={vi.fn()} catalogue={catalogue}
+      selectedMainBasketIds={new Set(["basket-pop"])} lines={lines} onUpdateLine={onUpdateLine}
+      onRefreshAvailableItems={vi.fn()} refreshingAvailableItems={false}
+      roomTotal={() => null} roomIcons={{}} moneyPaise={moneyPaise} editable />);
+    return onUpdateLine;
+  };
+
+  it.each([
+    { action: "Increase", quantity: 111.1, expectedUnits: 11210 },
+    { action: "Increase", quantity: 248.95, expectedUnits: 24995 },
+    { action: "Decrease", quantity: 113.1, expectedUnits: 11210 },
+    { action: "Decrease", quantity: 0.25, expectedUnits: 1 }
+  ])("keeps $action quantity from $quantity valid and priced at the item's precision", async ({ action, quantity, expectedUnits }) => {
+    const user = userEvent.setup();
+    const changed = vi.fn<(lines: ConfiguredLineDraft[]) => void>();
+    render(<LiveBuilder initialLines={[{ ...chosen()[0]!, quantity }]} onLinesChange={changed} />);
+    await user.click(screen.getByRole("button", { name: new RegExp(action + " quantity for .*POP false ceiling") }));
+    const input = screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ });
+    expect(input).toHaveValue(expectedUnits / 100);
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    const line = changed.mock.lastCall![0][0]!;
+    expect(configuredQuantityUnits(line.quantity, line.uomDecimalScale, true)).toBe(expectedUnits);
+    expect(configuredLineAmountPaise(line)).toBe(expectedUnits * 1050);
+  });
+
+  it("puts plan furniture first and keeps unpriced pieces separate from selected lines and room totals", () => {
+    const room = { ...rooms[0]!, length: 30, width: 10 };
+    const bedroom = { id: "bedroom", typeId: "bedroom", label: "Bedroom", sqft: 120 };
+    const props = { rooms: [room, bedroom], activeRoomId: room.id, onSelectRoom: vi.fn(), catalogue,
+      selectedMainBasketIds: new Set(["basket-pop"]), lines: [], onUpdateLine: vi.fn(),
+      onRefreshAvailableItems: vi.fn(), refreshingAvailableItems: false,
+      roomTotal: () => 0, roomIcons: {}, moneyPaise, editable: true, salesMeasurements: true };
+    const furnitureCounts = new Map([[room.id, 5], [bedroom.id, 1], ["removed-room", 8]]);
+    const furniture = <section aria-label="Plan furniture">Table and four chairs</section>;
+    const view = render(<ConfiguredEstimateBuilder {...props} planFurniture={furniture} furnitureCounts={furnitureCounts} />);
+    const pane = screen.getByRole("region", { name: "Estimate items for Living & Dining" });
+    expect(pane.firstElementChild).toBe(screen.getByRole("region", { name: "Plan furniture" }));
+    expect(screen.queryByText(/No items selected in this room/)).toBeNull();
+    expect(screen.getByText("0 selected items")).toBeVisible();
+    expect(screen.getByText("6 unpriced pieces")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Living & Dining 300 sqft 5 unpriced pieces/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Bedroom.*1 unpriced piece$/ })).toBeVisible();
+
+    view.rerender(<ConfiguredEstimateBuilder {...props} furnitureCounts={new Map([[room.id, 0]])} />);
+    expect(screen.queryByText(/unpriced piece/)).toBeNull();
+    expect(screen.getByText(/No items selected in this room/)).toBeVisible();
+  });
+
+  it("identifies a default room area until length and width are both measured", () => {
+    const props = { activeRoomId: rooms[0]!.id, onSelectRoom: vi.fn(), catalogue, selectedMainBasketIds: new Set(["basket-pop"]),
+      lines: chosen(), onUpdateLine: vi.fn(), onRefreshAvailableItems: vi.fn(), refreshingAvailableItems: false,
+      roomTotal: () => null, roomIcons: {}, moneyPaise, editable: true };
+    const room = rooms[0]!;
+    const view = render(<ConfiguredEstimateBuilder salesMeasurements {...props} rooms={[{ ...room, length: 25, width: null }]} />);
+    expect(screen.getByRole("button", { name: /Living & Dining.*Default 300 sqft/ })).toBeVisible();
+    view.rerender(<ConfiguredEstimateBuilder salesMeasurements {...props} rooms={[{ ...room, length: 30, width: 10 }]} />);
+    expect(screen.getByRole("button", { name: /Living & Dining 300 sqft/ })).toBeVisible();
+    expect(screen.queryByText(/Default 300 sqft/)).toBeNull();
+  });
+
+  it("offers mandatory paint its same-room source and manual dimensions without a room-area substitution", async () => {
+    const user = userEvent.setup();
+    const parent = { ...chosen().find(line => line.itemType === "main_line")!, quantity: 200 };
+    const child = { ...parent, mainLineId: "finish", mainLineName: "Ceiling painting", key: "finish", quantity: Number.NaN,
+      recommendationSourceMainLineIds: [parent.mainLineId], quantityBasis: "parent" as const, quantityParentId: parent.mainLineId,
+      dimensionsMandatory: true, dimensionRule: { formula: "length_width", inputUnit: "ft", quantityUnit: "sq_ft", decimalScale: 2, uomId: parent.uomId } as const };
+    const update = setup([parent, child]);
+    const source = screen.getByRole("combobox", { name: /Quantity source for Ceiling painting/ });
+    expect(source).toHaveValue("parent:" + parent.mainLineId);
+    expect(within(source).queryByRole("option", { name: /Room ceiling/ })).toBeNull();
+    expect(screen.getByText(/Enter item dimensions to confirm/)).toBeVisible();
+    await user.selectOptions(source, "manual");
+    expect(update).toHaveBeenCalledWith("finish", { quantityBasis: "manual", quantityParentId: undefined });
+  });
+
+  it("keeps the rate and amount pending and applies bulk tier only to unchosen items", async () => {
+    const user = userEvent.setup();
+    const lines = chosen();
+    const main = lines.find(line => line.itemType === "main_line")!;
+    const onUpdate = setup(lines.map(line => line === main ? { ...line, tierPending: true } : line));
+    expect(screen.getByRole("radio", { name: /Signature tier.*POP false ceiling/ })).not.toBeChecked();
+    expect(screen.getByLabelText(/Amount for .*POP false ceiling/)).toHaveTextContent("Pending");
+    await user.click(screen.getByRole("button", { name: "Signature (1)" }));
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(main.key, { modeTier: "signature", rateSource: "configuration" });
+  });
+
+  it.each([1, Number.NaN])("keeps excluded previews pending without invalid price or quantity warnings for %s", quantity => {
+    const pending = updateConfiguredLinePricing({ ...chosen()[0]!, tierPending: true, quantity }, { included: false });
+    setup([pending], "catalogue");
+    const preview = screen.getByRole("status", { name: /Preview amount for .*POP false ceiling/ });
+    expect(preview).toHaveTextContent("Pending");
+    expect(screen.getByRole("textbox", { name: /Selling rate.*POP false ceiling/ })).toHaveValue("Pending");
+    expect(screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ })).toBeValid();
+    expect(screen.queryByText(/Amount too large/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Choose a tier to see the price/)).not.toBeInTheDocument();
+  });
+
+  it("still flags an actual price overflow once a tier has been chosen", () => {
+    setup([{ ...chosen()[0]!, tierPending: false, quantity: 10_000_000_000_000 }]);
+    expect(screen.getByRole("status", { name: /Amount for .*POP false ceiling/ })).toHaveTextContent("Too large");
+    expect(screen.getByText(/Amount too large/)).toBeVisible();
+  });
+
+  it("resets an ambiguous Sales length to pending instead of pricing a single unit", async () => {
+    const user = userEvent.setup();
+    const cove = chosen().find(line => line.mainLineId === "line-cove")!;
+    const update = setup([{ ...cove, quantityBasis: "manual", quantity: 45 }]);
+    await user.click(screen.getByRole("button", { name: "More options for Cove in Gypsum" }));
+    await user.click(screen.getByRole("button", { name: "Reset quantity" }));
+    expect(update).toHaveBeenCalledWith(cove.key, expect.objectContaining({ quantityBasis: "manual", quantity: Number.NaN }));
+  });
+
+  it("offers a standalone cove a manual Rft quantity or an explicit perimeter choice", async () => {
+    const user = userEvent.setup();
+    const cove = chosen().find(line => line.mainLineId === "line-cove")!;
+    const update = setup([{ ...cove, quantityBasis: "manual", quantity: Number.NaN }]);
+    const source = screen.getByRole("combobox", { name: /Quantity source for Cove in Gypsum/ });
+    expect(source).toHaveValue("manual");
+    expect(screen.getByText("Enter a quantity in Rft to confirm this item.")).toBeVisible();
+    expect(within(source).getAllByRole("option").map(option => option.textContent)).toEqual(["Manual", "Perimeter"]);
+    await user.selectOptions(source, "perimeter");
+    expect(update).toHaveBeenCalledWith(cove.key, { quantityBasis: "perimeter", quantityParentId: undefined });
+  });
+
+  it("offers only linked parents with matching units and supports a manual override", async () => {
+    const user = userEvent.setup();
+    const lines = chosen();
+    const parent = lines.find(line => line.itemType === "main_line")!;
+    const child = { ...parent, mainLineId: "paint", mainLineName: "Painting", key: "paint",
+      recommendationSourceMainLineIds: lines.map(line => line.mainLineId) };
+    const update = setup([...lines, child]);
+    const source = screen.getByRole("combobox", { name: /Quantity source for Painting/ });
+    expect(within(source).queryByRole("option", { name: /Cove/ })).toBeNull();
+    await user.selectOptions(source, "parent:" + parent.mainLineId);
+    expect(update).toHaveBeenCalledWith("paint", { quantityBasis: "parent", quantityParentId: parent.mainLineId });
+    await user.selectOptions(source, "walls");
+    expect(update).toHaveBeenLastCalledWith("paint", { quantityBasis: "walls", quantityParentId: undefined });
   });
 });

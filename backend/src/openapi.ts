@@ -4,6 +4,10 @@ import { SIGNOFF_PAYMENT_SCHEMAS } from "./openapi/signoff-payments.js";
 import { VENDOR_PAYMENT_CHECK_SCHEMAS, VENDOR_PAYMENT_CHECK_REQUESTS, VENDOR_PAYMENT_CHECK_RESPONSES, VENDOR_PAYMENT_CHECK_QUERIES } from "./openapi/vendor-payment-checks.js";
 import { PMC_AWARD_SCHEMAS, PMC_AWARD_REQUESTS, PMC_AWARD_RESPONSES } from "./openapi/pmc-awards.js";
 import { PMC_PAYMENT_SCHEMAS, PMC_PAYMENT_REQUESTS, PMC_PAYMENT_RESPONSES, PMC_PAYMENT_QUERIES } from "./openapi/pmc-client-payments.js";
+import { PROPOSAL_SCOPE_REQUESTS, PROPOSAL_SCOPE_RESPONSES, PROPOSAL_SCOPE_SUMMARIES, PROPOSAL_SCOPE_SCHEMAS } from "./openapi/proposal-scope.js";
+import { ESTIMATE_BRIEF_REQUESTS, ESTIMATE_BRIEF_RESPONSES, ESTIMATE_BRIEF_SUMMARIES, ESTIMATE_BRIEF_SCHEMAS } from "./openapi/estimate-brief.js";
+import { ESTIMATE_CLAUDE_REQUESTS, ESTIMATE_CLAUDE_RESPONSES, ESTIMATE_CLAUDE_SUMMARIES, ESTIMATE_CLAUDE_SCHEMAS } from "./openapi/estimate-claude.js";
+import { ITEM_REVIEW_SCHEMAS, ITEM_REVIEW_REQUESTS, ITEM_REVIEW_RESPONSES, ITEM_REVIEW_QUERIES, ITEM_REVIEW_SUMMARIES } from "./openapi/estimate-item-reviews.js";
 import { CUSTOM_COSTING_SCHEMAS, CUSTOM_COSTING_REQUESTS, CUSTOM_COSTING_RESPONSES, CUSTOM_COSTING_QUERIES } from "./openapi/estimate-custom-costing.js";
 import { PROCUREMENT_LIFECYCLE_SCHEMAS, PROCUREMENT_LIFECYCLE_REQUESTS, PROCUREMENT_LIFECYCLE_RESPONSES, PROCUREMENT_LIFECYCLE_QUERIES } from "./openapi/procurement-lifecycle.js";
 import { EXECUTION_CHOICE_SCHEMAS } from "./openapi/project-execution-choice.js";
@@ -227,6 +231,10 @@ const requestBodiesByOperation: Readonly<Record<string, OpenApiRequestBody>> = {
   ...VENDOR_SUGGESTION_REQUESTS,
   ...VENDOR_KPI_REQUESTS,
   ...VENDOR_INDUCTION_REQUESTS,
+  ...PROPOSAL_SCOPE_REQUESTS,
+  ...ESTIMATE_BRIEF_REQUESTS,
+  ...ESTIMATE_CLAUDE_REQUESTS,
+  ...ITEM_REVIEW_REQUESTS,
   ...CUSTOM_COSTING_REQUESTS,
   ...DESIGNER_ASSIGNMENT_REQUESTS,
   "PUT /projects/:projectId/material-selections/:selectionId/material-items/:materialItemId/draft": jsonRequest("MaterialSelectionRowPrepare"),
@@ -451,6 +459,10 @@ const responseSchemaByOperation: Readonly<Record<string, string>> = {
   "DELETE /leads/:leadId/estimate/designer-draft": "PrivateDesignerEstimateDraftDiscardResult",
   "GET /estimates": "NumberedEstimateList",
   "GET /admin/designers": "DesignerOptionList",
+  ...PROPOSAL_SCOPE_RESPONSES,
+  ...ESTIMATE_BRIEF_RESPONSES,
+  ...ESTIMATE_CLAUDE_RESPONSES,
+  ...ITEM_REVIEW_RESPONSES,
   ...CUSTOM_COSTING_RESPONSES,
   ...DESIGNER_ASSIGNMENT_RESPONSES,
   "POST /admin/projects/:projectId/design-assignment": "DesignPlanTask",
@@ -613,6 +625,10 @@ const operationSummaries: Readonly<Record<string, string>> = {
   "PUT /auth/me/profile-photo": "Upload or replace the current user's profile photo",
   "DELETE /auth/me/profile-photo": "Remove the current user's profile photo",
   ...LEAD_FLOOR_PLAN_SUMMARIES,
+  ...PROPOSAL_SCOPE_SUMMARIES,
+  ...ESTIMATE_BRIEF_SUMMARIES,
+  ...ESTIMATE_CLAUDE_SUMMARIES,
+  ...ITEM_REVIEW_SUMMARIES,
   ...SALES_PERFORMANCE_SUMMARIES,
   ...SHARE_SUMMARIES,
   ...CASE_STUDY_SUMMARIES,
@@ -858,6 +874,7 @@ const queryParametersByOperation: Readonly<
   ],
   ...MILESTONE_REQUEST_QUERIES,
   ...ESTIMATE_REVISION_QUERIES,
+  ...ITEM_REVIEW_QUERIES,
   ...CUSTOM_COSTING_QUERIES,
   ...DESIGNER_ASSIGNMENT_QUERIES,
   "GET /sales-design-handoffs": paginationParameters.map(parameter => parameter.name === "limit"
@@ -1987,6 +2004,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
   };
   return {
     ...ESTIMATE_COLLABORATION_SCHEMAS,
+    ...PROPOSAL_SCOPE_SCHEMAS,
+    ...ESTIMATE_BRIEF_SCHEMAS,
+    ...ESTIMATE_CLAUDE_SCHEMAS,
+    ...ITEM_REVIEW_SCHEMAS,
     ...CUSTOM_COSTING_SCHEMAS,
   ...DESIGNER_ASSIGNMENT_SCHEMAS,
     ...QUOTATION_SCHEMAS,
@@ -3371,6 +3392,10 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
       type: "object", additionalProperties: false,
       required: ["source", "catalogueId", "roomId", "roomName", "mainBasketId", "subBasketId", "mainLineId", "revisionId", "uomId", "quantity", "included", "ratePaise"],
       properties: {
+        quantityBasis: { type: "string", enum: ["manual", "floor", "ceiling", "walls", "perimeter", "parent"],
+          description: "Omit to retain the saved basis. Use manual to override an automatic value. New lines using this field require an explicit eligible tier." },
+        quantityParentId: { type: "string", minLength: 1, maxLength: 128, description: "Only for parent basis. The selected same-room Main Line must be a current recommendation origin with compatible units." },
+        recommendationSourceMainLineIds: { type: "array", uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 } },
         pricingBasis: { type: "string", enum: ["in_house_components_v1"], description: "Explicit Configuration-owned In-house component calculation basis. Other modes retain their configured unit-rate behavior; unchanged genuine saved manual snapshots remain readable." },
         componentPricingFingerprint: { type: "string", pattern: "^[a-f0-9]{64}$", description: "Expected server preview fingerprint. The server recomputes exact component amounts; client totals are never accepted." },
         dimensions: { $ref: "#/components/schemas/EstimateDimensions" },
@@ -3408,7 +3433,17 @@ function componentSchemas(): Readonly<Record<string, OpenApiSchema>> {
         propertyType: { type: "string", minLength: 1 },
         bedroomCount: { type: "integer", minimum: 1, maximum: 50, nullable: true,
           description: "Optional explicit bedroom count for Villa, Duplex, or Penthouse. Strings and fractions are rejected. Null clears the count. Omission preserves a saved count only for an unchanged variable property type; changing type without a supplied count clears it. Supported BHK types and Studio always store null. Legacy drafts may omit this field; counts are never inferred from selected rooms." },
-        rooms: { type: "array", items: { type: "object", additionalProperties: true } },
+        rooms: { type: "array", items: { type: "object", additionalProperties: true, properties: {
+          length: { type: "number", nullable: true, description: "Positive length in feet." },
+          width: { type: "number", nullable: true, description: "Positive width in feet." },
+          height: { type: "number", nullable: true, description: "Positive height in feet." },
+          openings: { type: "array", maxItems: 200, items: { type: "object", additionalProperties: false,
+            required: ["id", "kind", "width", "height", "count"], properties: {
+              id: { type: "string", minLength: 1, maxLength: 128 }, kind: { type: "string", enum: ["door", "window"] },
+              width: { type: "number", description: "Positive opening width in feet." },
+              height: { type: "number", description: "Positive opening height in feet." }, count: { type: "integer", minimum: 1 }
+            } } }
+        } } },
         scopes: { type: "array", items: { type: "string" } },
         selectedMainBasketIds: { type: "array", uniqueItems: true, items: { type: "string" } },
         selectedMainBasketClassifications: { type: "array", items: { type: "object", additionalProperties: false,

@@ -1,3 +1,4 @@
+import { assertEstimateItemReviewsReady } from "./estimate-item-reviews.service.js";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { createProjectDesignWorkflow } from "../domain/design-workflow.js";
@@ -202,6 +203,7 @@ export function createEstimateCollaborationService(audit: AuditService) {
         assertEstimateEditable(estimate);
         if (estimate.estimation.phase !== "post" || !estimate.estimation.preApproval)
           throw new ApiError(409, "ESTIMATE_PRE_APPROVAL_REQUIRED", "Approve the pre-estimate before releasing procurement preparation.");
+        await assertEstimateItemReviewsReady(estimate, session);
         assertPublishableConfiguredLines(estimate as Parameters<typeof assertPublishableConfiguredLines>[0]);
         if (!estimate.lineItems.some((line: Row) => line.included)) throw new ApiError(409, "ESTIMATE_EMPTY", "Select at least one estimate item.");
         await assertCurrentConfiguredPublication(estimate as Parameters<typeof assertCurrentConfiguredPublication>[0], session);

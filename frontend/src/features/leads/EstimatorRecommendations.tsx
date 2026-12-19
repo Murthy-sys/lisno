@@ -44,6 +44,8 @@ export function EstimatorRecommendations({ roomName, contextKey, sourceCount, st
       sourceNames: [...new Set(line.reasons.filter(reason => reason.requirement === (probable ? "can" : "must")).map(reason => reason.sourceName))],
       selected: line.selected })),
     ...unavailableDecisions.map(decision => ({ id: `unavailable:${decision.key}`, name: decision.name,
+      ...(selectionFeedback && state === "ready" && !view?.stale
+        ? { context: [decision.basketName, decision.subBasketName].filter(Boolean).join(" / ") } : {}),
       sourceNames: [...new Set(decision.reasons.filter(reason => reason.requirement === (probable ? "can" : "must")).map(reason => reason.sourceName))],
       selected: false, disabled: true,
       message: decision.unavailableReason === "room_incompatible"

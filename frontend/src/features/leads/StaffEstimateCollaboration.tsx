@@ -130,8 +130,8 @@ export function StaffEstimateCollaboration({ estimate, disabled = false, onVersi
     {quotationReapprovalStage ? <p role={quotationState === "source_issue" ? "alert" : "status"}>{quotationCopy}</p>
       : closed ? <p>Design and final estimate approval are recorded. Estimate editing is closed. Work orders can be issued after procurement release checks. Initial payment confirmation is optional for release.</p>
       : lifecycle?.status === "sent_to_client" ? <p>The client is reviewing a frozen submission. Withdraw that review with a reason before editing.</p>
-        : lifecycle?.phase === "post" ? <p>Design and procurement preparation can continue. Resolve client requests and approve design for the current scope before submitting the final estimate.</p>
-          : lifecycle ? <p>{quotationWorkflow ? "Prepare the pre-design quotation and resolve client requirements before submission. Client approval starts design work." : "Prepare the pre-estimate and resolve client requirements before submission. Client approval starts design and procurement preparation."}</p>
+        : lifecycle?.phase === "post" ? <p>Design and procurement preparation can continue.</p>
+          : lifecycle ? <p>{quotationWorkflow ? "Prepare the pre-design quotation for submission. Client approval starts design work." : "Prepare the pre-estimate for submission. Client approval starts design and procurement preparation."}</p>
             : <p>Move an eligible project to pre/post estimation. Existing commitments and historical sources are checked before this change is accepted.</p>}
     {lifecycle?.workflowVersion === 2 && lifecycle.phase === "post" && !lifecycle.finalApproval && (estimate.designPlanStatus !== "approved" || lifecycle.approvedDesignScopeRevision !== lifecycle.designScopeRevision) ? <p className="staff-estimate-flow__notice">Final submission is waiting for approved design that matches the current estimate scope.</p> : null}
     {lifecycle?.preparationSnapshotId ? <p className="staff-estimate-flow__notice">Procurement has a frozen preparation source. Later draft changes do not update that source automatically.</p> : null}

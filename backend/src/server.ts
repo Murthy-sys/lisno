@@ -176,6 +176,7 @@ export async function startServer(
       }
     }
     app = appFactory({
+      ...(env.ANTHROPIC_API_KEY && { estimateClaude: { apiKey: env.ANTHROPIC_API_KEY, model: env.LISNO_ESTIMATE_CLAUDE_MODEL } }),
       runtimeIdentity: runtimeIdentity(env),
       repository: repositoryFactory(),
       chatRepository: createMongoProjectChatRepository(),

@@ -323,11 +323,11 @@ describe("authorization policy", () => {
         continue;
       }
       expect(historicalPermissions, role).toEqual(
-        [...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
+        [...(role === "estimator_sales" ? ["estimation.item_reviews.manage"] : []), ...permissionsForRows([...COMMON_ROWS, ...ADDITIONAL_ROWS[role]]), ...(role === "site_manager" ? ["projects.list", "projects.read"] : [])]
       );
     }
-    expect(PERMISSION_CODES).toHaveLength(299);
-    expect(new Set(PERMISSION_CODES).size).toBe(299);
+    expect(PERMISSION_CODES).toHaveLength(301);
+    expect(new Set(PERMISSION_CODES).size).toBe(301);
     expect(ROLE_PERMISSIONS.super_admin).toEqual(PERMISSION_CODES);
   });
 

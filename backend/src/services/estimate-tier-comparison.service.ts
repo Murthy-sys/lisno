@@ -78,6 +78,10 @@ async function compare(actor: PublicUser, estimate: Row | null, project: Row | n
     if (requested.lineItemId && (!prior || prior.id !== requested.lineItemId)) return missing();
     if (external && (estimate?.lineItems ?? []).some((line: Row) => line.mainLineId === requested.mainLineId &&
       line.clientVisible !== undefined && line.clientVisible !== true)) return missing();
+    // A temporary price decision covers one saved selection, never hypothetical tier prices.
+    if (source.line.itemType === "temporary" || prior?.itemType === "temporary")
+      throw new ApiError(409, "ESTIMATE_TEMPORARY_TIER_COMPARISON_UNAVAILABLE",
+        "Compare standard items separately. A temporary price applies only to its reviewed selection.");
     if (source.line.revisionId !== requested.revisionId || source.line.itemVersion !== requested.itemVersion ||
       source.line.revisionVersion !== requested.revisionVersion || source.line.uom.id !== requested.uomId) changed();
     const mode = requested.pricingMode ?? prior?.pricingMode ?? null;

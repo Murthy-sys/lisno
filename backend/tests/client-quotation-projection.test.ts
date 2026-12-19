@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClientQuotationProjectionService } from "../src/services/client-quotation-projection.service.js";
 import { presentClientEstimateWithVisibility } from "../src/services/estimate-client-presentation.js";
 import type { EstimateClientReviewSnapshot } from "../src/domain/estimate-client-review.js";
+import { proposalScopeFingerprint } from "../src/domain/estimate-proposal-scope.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
 import { pdfPayableAmounts } from "../src/services/estimate-pdf-pricing.js";
 import { proposalGroups, proposalTotals } from "../src/services/estimate-proposal-pdf/content.js";
@@ -59,14 +60,25 @@ describe("client quotation current visibility", () => {
   });
 
   it("preserves frozen proposal terms and includes them in rendition cache identity", async () => {
-    const proposal = createEstimateProposal({ issuedAt: new Date("2026-11-02T18:45:00Z"), estimateId: "estimate-one", projectNumber: "Lisno000001" });
-    const original = { ...snapshot(), proposal };
+    const source = snapshot();
+    const proposalFor = (designWorkingDays: number) => createEstimateProposal({
+      issuedAt: new Date("2026-11-02T18:45:00Z"), estimateId: "estimate-one", projectNumber: "Lisno000001",
+      lineItems: source.lineItems, confirmation: { categories: ["design", "other"],
+        scopeFingerprint: proposalScopeFingerprint(source.lineItems), designWorkingDays }
+    });
+    const proposal = proposalFor(12);
+    const original = { ...source, proposal };
     const first = await service().projection.project(original);
-    const changed = { ...original, proposal: { ...proposal, terms: { ...proposal.terms, designWorkingDays: 34 } } };
+    const changed = { ...original, proposal: proposalFor(34) };
     const second = await service().projection.project(changed);
     const legacy = await service().projection.project(snapshot());
     expect(first.snapshot.proposal).toEqual(proposal);
+    expect(first.snapshot.proposal?.terms.designWorkingDays).toBe(12);
     expect(second.snapshot.proposal?.terms.designWorkingDays).toBe(34);
+    expect(second.snapshot.proposal?.terms.workflow.find(row => row.id === "design")?.timing).toBe("34 working days");
+    const inconsistent = { ...proposal, terms: { ...proposal.terms, designWorkingDays: 34 } };
+    await expect(service().projection.project({ ...original, proposal: inconsistent }))
+      .rejects.toMatchObject({ code: "QUOTATION_SOURCE_UNAVAILABLE" });
     expect(first.visibilityDigest).not.toBe(second.visibilityDigest);
     expect(first.visibilityDigest).not.toBe(legacy.visibilityDigest);
     expect(legacy.snapshot).not.toHaveProperty("proposal");

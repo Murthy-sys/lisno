@@ -88,6 +88,8 @@ const environmentSchema = z.object({
   VENDOR_ACCESS_DELIVERY_ENABLED: z.enum(["true", "false"]).default("true"),
   EXECUTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("true"),
   KEY_COLLECTION_REMINDERS_ENABLED: z.enum(["true", "false"]).default("true"),
+  ANTHROPIC_API_KEY: z.string().trim().optional(),
+  LISNO_ESTIMATE_CLAUDE_MODEL: z.string().trim().regex(/^claude-[a-z0-9.-]+$/).optional(),
   PROJECT_CHAT_AI_ENABLED: z.enum(["true", "false"]).default("true"),
   ASK_LISNO_ENABLED: z.enum(["true", "false"]).default("true"),
   ASSISTANT_SERVICE_URL: z.string().optional(),

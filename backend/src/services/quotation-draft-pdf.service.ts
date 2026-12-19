@@ -1,3 +1,4 @@
+import { assertEstimateItemReviewsReady } from "./estimate-item-reviews.service.js";
 import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
 import { projectFurnitureVisitFee } from "../domain/furniture-visit-fee.js";
 import { assertEstimateCustomCostingReady } from "./estimate-custom-costing-pricing.js";
@@ -46,12 +47,12 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
   if (!estimate.lineItems.some(line => line.included)) {
     throw new ApiError(409, "ESTIMATE_INCOMPLETE", "Save a priced item before viewing the draft quotation PDF.");
   }
+  await assertEstimateItemReviewsReady(estimate);
   await assertEstimateCustomCostingReady(estimate);
   assertPublishableConfiguredLines(estimate);
   const hasPmc = estimate.lineItems.some(line => line.included && line.pricingMode === "pmc");
   if (hasPmc) await assertCurrentConfiguredPublication({ ...estimate, lineItems: estimate.lineItems.filter(line => line.included && line.pricingMode === "pmc") });
-  const proposal = createEstimateProposal({ issuedAt: new Date(), projectNumber: lead.projectNumber, estimateId });
-  const savedSnapshot = toEstimateSnapshot(estimate, lead, proposal);
+  const savedSnapshot = toEstimateSnapshot(estimate, lead);
   const source = estimate.clientFurnitureVisitFee ? projectFurnitureVisitFee(savedSnapshot) : savedSnapshot;
   // The version-3 working editor exposes only configured rows from currently selected baskets.
   const isWorkingQuotation = estimate.estimation?.workflowVersion === 3;
@@ -62,13 +63,16 @@ export async function readSavedQuotationPdf(actor: PublicUser, projectId: string
   } : {});
   const visible = await projection.project(source);
   const snapshot = await presentEstimateInHouseResponse(visible.snapshot);
-  const generated = await pdf.generate({ ...snapshot, id: estimateId, version: expectedVersion, status: stage === "draft" ? "draft" : "internal_review",
+  const proposal = createEstimateProposal({ issuedAt: new Date(), projectNumber: lead.projectNumber, estimateId,
+    lineItems: snapshot.lineItems, confirmation: estimate.proposalScope });
+  const generated = await pdf.generate({ ...snapshot, proposal, provisional: true, id: estimateId, version: expectedVersion, status: stage === "draft" ? "draft" : "internal_review",
     lineItems: [...snapshot.lineItems], includedPayablesPaise: visible.includedPayablesPaise,
     lead: { clientName: snapshot.clientName, clientEmail: lead.clientEmail, projectName: snapshot.projectName, location: snapshot.location }
   }, { profile: "compact_client_delivery" });
 
   // Rendering can outlive a save, a membership change or a visibility edit.
   const latest = await currentEstimate();
+  await assertEstimateItemReviewsReady(latest);
   await assertEstimateCustomCostingReady(latest);
   if (hasPmc) {
     assertPublishableConfiguredLines(latest);

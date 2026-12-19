@@ -23,6 +23,8 @@ import { createAuditService } from "../src/services/audit.service.js";
 import { createEstimateCustomCostingService } from "../src/services/estimate-custom-costing.service.js";
 import { UserModel } from "../src/models/User.js";
 import { createEstimatorCatalogueRouter } from "../src/routes/estimator-catalogue.js";
+import { proposalScopeFingerprint } from "../src/domain/estimate-proposal-scope.js";
+import { createEstimateItemReviewRouter } from "../src/routes/estimate-item-reviews.js";
 import { createEstimatesRouter } from "../src/routes/estimates.js";
 import type { PublicUser } from "../src/services/auth.service.js";
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
@@ -75,6 +77,7 @@ function app(leadProjectIds: Record<string, string> = {}) {
   const server = express();
   server.use(express.json());
   server.use("/api/v1", createEstimatorCatalogueRouter(auth));
+  server.use("/api/v1", createEstimateItemReviewRouter(auth));
   server.use("/api/v1", createEstimatesRouter(auth, leads,
     {} as Parameters<typeof createEstimatesRouter>[2],
     {} as Parameters<typeof createEstimatesRouter>[3],
@@ -1479,8 +1482,9 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     const corrected = await request(server).put(path).set(bearer("estimator"))
       .send(estimateInput([{ ...lines[0], ratePaise: 401 }, lines[1]], ["basket-a"], saved.body.data.version)).expect(200);
     expect(corrected.body.data.subtotalPaise).toBe(851);
-    await request(server).post(`${path}/submit`).set(bearer("estimator")).expect(200);
-    expect(publication.publishEstimateToClient).toHaveBeenCalledOnce();
+    const pending = await request(server).post(path + "/submit").set(bearer("estimator")).expect(409);
+    expect(pending.body.error.code).toBe("ESTIMATE_ITEM_APPROVAL_REQUIRED");
+    expect(publication.publishEstimateToClient).not.toHaveBeenCalled();
   });
 
   it("rejects new zero, missing and manual prices while preserving saved zero history and current version checks", async () => {
@@ -1873,7 +1877,30 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
     }
   });
 
-  it("saves direct and grouped temporary items with real parentage, then reloads and submits them", async () => {
+  it("saves Sales scope and working days only for the current estimate and clears them after scope changes", async () => {
+    await configureFixturePrices();
+    const { server } = app();
+    const path = "/api/v1/leads/scope-change-test/estimate";
+    const saved = await request(server).put(path).set(bearer("estimator")).send(estimateInput([configuredLine()])).expect(200);
+    const { id, version, lineItems } = saved.body.data;
+    const scopePath = "/api/v1/estimates/" + id + "/proposal-scope";
+    const confirmation = { categories: ["painting"], executionWorkingDays: 7, scopeFingerprint: proposalScopeFingerprint(lineItems) };
+    const command = { expectedVersion: version, confirmation };
+    await request(server).put(scopePath).set(bearer("otherEstimator")).send(command).expect(404);
+    await request(server).put(scopePath).set(bearer("estimator")).send({ ...command,
+      confirmation: { ...confirmation, designWorkingDays: 0 } }).expect(400);
+    await request(server).put(scopePath).set(bearer("estimator")).send(command).expect(200);
+    await request(server).put(scopePath).set(bearer("estimator")).send(command).expect(409);
+    const current = await request(server).get(path).set(bearer("estimator")).expect(200);
+    expect(current.body.data).toMatchObject({ version: version + 1, proposalScope: confirmation,
+      proposalPreview: { templateVersion: "lisno-proposal-v2", terms: { executionWorkingDays: 7, designApplicable: false } } });
+    const change = estimateInput([configuredLine({ id: lineItems[0].id, quantity: 9 })], ["basket-a"], version + 1);
+    const updated = await request(server).put(path).set(bearer("estimator")).send(change).expect(200);
+    expect(updated.body.data.proposalScope).toBeUndefined();
+    expect(updated.body.data.proposalPreview.terms.executionWorkingDays).toBeNull();
+  });
+
+  it("requires individual price approvals on direct and grouped temporary items before submission", async () => {
     await configureFixturePrices([directTemporaryLine(), groupedTemporaryLine()]);
     const { server, publication } = app();
     const path = "/api/v1/leads/lead-temporary/estimate";
@@ -1925,6 +1952,23 @@ describe("estimator configured catalogue and estimate", { timeout: 30_000 }, () 
       id: directId, itemType: "temporary", subBasketId: null, subBasketName: null,
       mainLineName: "Renamed direct", amountPaise: 2002
     });
+    const reviewsPath = "/api/v1/estimate-item-reviews";
+    for (const lineId of [directId, groupedId]) {
+      await request(server).post(path + "/submit").set(bearer("estimator")).expect(409);
+      expect(publication.publishEstimateToClient).not.toHaveBeenCalled();
+      const requested = await request(server).post(reviewsPath + "/estimates/" + retained.body.data.id + "/requests")
+        .set(bearer("estimator")).send({ kind: "price", lineId,
+          expectedEstimateVersion: retained.body.data.version, idempotencyKey: "test-request-" + lineId }).expect(200);
+      const review = requested.body.data;
+      expect(review).toMatchObject({ lineId, status: "pending" });
+      expect(review).not.toHaveProperty("price");
+      const queue = await request(server).get(reviewsPath + "/inbox").set(bearer("superAdmin")).expect(200);
+      expect(queue.body.data.items).toContainEqual(expect.objectContaining({ id: review.id,
+        price: expect.objectContaining({ amountPaise: lineId === directId ? 2002 : 2703 }) }));
+      await request(server).post(reviewsPath + "/requests/" + review.id + "/decision")
+        .set(bearer("superAdmin")).send({ expectedVersion: review.version,
+          decision: "approve", idempotencyKey: "test-approve-" + lineId }).expect(200);
+    }
     await request(server).post(`${path}/submit`).set(bearer("estimator")).expect(200);
     expect(publication.publishEstimateToClient).toHaveBeenCalledWith(expect.objectContaining({
       estimateId: retained.body.data.id, expectedEstimateVersion: retained.body.data.version

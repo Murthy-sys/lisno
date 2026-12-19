@@ -1,4 +1,10 @@
 export const EXISTING_AUDIT_ACTIONS = [
+  "estimate.brief.updated",
+  "estimate_proposal_scope_confirmed",
+  "estimate_item_review_requested",
+  "estimate_item_review_decided",
+  "estimate_item_review_withdrawn",
+  "estimate_item_review_stale",
   "working_calendar_updated",
   "vendor_payment.acknowledged",
   "sales_design_handoff_acknowledged",

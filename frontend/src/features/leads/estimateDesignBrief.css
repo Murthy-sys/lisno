@@ -1,0 +1,61 @@
+.estimate-brief {
+  --radius-control: 0;
+  max-width: 100%;
+  min-width: 0;
+  margin-block: .7rem;
+  padding-inline: clamp(.75rem,2vw,1.5rem);
+  background: #eeeee7;
+  border-block: 1px solid var(--color-border, #d3d5cd);
+  overflow-wrap: anywhere;
+}
+.estimate-brief[open] { padding-bottom: 1rem; }
+.estimate-brief summary { font-weight: 600; cursor: pointer; padding-block: .75rem; }
+.estimate-brief > summary { font-size: 1.05rem; }
+.estimate-brief :is(p, ul, ol) { margin-block: .4rem; }
+.estimate-brief h4 { margin-block: 1rem .3rem; }
+.estimate-brief :is(ul, ol) { padding-inline-start: 1.25rem; }
+.estimate-brief li { margin-block-end: .4rem; }
+.estimate-brief li > button { margin-inline-start: .5rem; }
+.estimate-brief :is(.ui-button, textarea, input, select) { border-radius: 0; }
+.estimate-brief :is(input:not([type="checkbox"]):not([type="file"]), textarea, select) {
+  min-width: 0;
+  min-height: 42px;
+  max-width: 100%;
+  padding: .55rem;
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+  background: #f7f7f0;
+  border: 1px solid var(--color-border, #d3d5cd);
+}
+.estimate-brief :is(summary, input, select, textarea):focus-visible { outline: 2px solid #25583b; outline-offset: 2px; }
+.estimate-brief fieldset { min-width: 0; margin: .8rem 0; padding: .85rem; border: 1px solid var(--color-border, #d3d5cd); }
+.estimate-brief__fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap: .6rem .85rem; }
+.estimate-brief__fields label { display: grid; gap: .25rem; font-weight: 600; min-width: 0; }
+.estimate-brief__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.estimate-brief [role="alert"] { color: var(--color-error, #8c301f); }
+
+.estimate-brief-container { display: contents; }
+.estimate-plan-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0 1.25rem;
+  min-width: 0;
+  padding-inline: .75rem;
+  border-block: 1px solid var(--est-line);
+  background: #eeeee7;
+}
+.estimate-plan-tools > details { margin: 0; padding-inline: 0; border: 0; }
+.estimate-plan-tools > details[open], .estimate-plan-tools > [role="alert"] { flex-basis: 100%; }
+.estimate-plan-tools > details > summary {
+  display: list-item;
+  padding-block: .65rem;
+  font-size: .875rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.estimate-plan-tools > details > summary:focus-visible { outline: 2px solid #25583b; }
+@media (max-width: 767px), (pointer: coarse) {
+  .estimate-plan-tools > details > summary { min-height: 44px; }
+}

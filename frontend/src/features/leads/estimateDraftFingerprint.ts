@@ -12,6 +12,7 @@ function canonicalJson(value: unknown): string {
 /** Retain input that cannot yet be represented by the saved quotation payload. */
 export function configuredLineEditingFingerprint(line: ConfiguredLineDraft): string {
   return canonicalJson({
+    quantityBasis: line.quantityBasis ?? "manual", quantityParentId: line.quantityParentId, tierPending: Boolean(line.tierPending),
     included: line.included, quantity: line.quantity, rateInput: line.rateInput,
     classification: line.classification ?? "standard", modeTier: line.modeTier ?? "signature",
     customizationType: line.customizationType ?? "standard",
@@ -37,6 +38,7 @@ export function estimateDraftFingerprint(draft: EstimateDraftInput): string {
       source: "configuration", mainLineId: line.mainLineId, roomId: line.roomId,
       roomName: line.roomName, mainBasketId: line.mainBasketId, subBasketId: line.subBasketId,
       revisionId: line.revisionId, uomId: line.uomId, included: line.included,
+      quantityBasis: line.quantityBasis ?? "manual", quantityParentId: line.quantityParentId,
       quantity: line.quantity, ratePaise: line.ratePaise ?? null, modeTier: line.modeTier ?? "signature",
       classification: line.classification ?? "standard", pricingMode: line.pricingMode ?? null,
       customizationType: line.customizationType ?? "standard",

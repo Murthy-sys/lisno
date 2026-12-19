@@ -1,3 +1,4 @@
+import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { selectPickerLine } from "./salesItemPicker.test-fixture";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -98,7 +99,7 @@ function installReads(failFirstRecommendation = false, savedEstimate: unknown = 
         selectedMainBasketIds: input.selectedMainBasketIds,
         lineItems: [{ ...draft.lineItems[0], roomId: input.rooms[0]?.id, roomName: input.rooms[0]?.label }] });
     }
-    if (url.includes("/estimation/catalogue?") && method === "GET") return response(readCatalogue());
+    if (url.includes("/estimation/catalogue?") && method === "GET") return response(withZeroImpactCataloguePolicies(readCatalogue()));
     if (url.includes("/estimation/catalogue/recommendations?") && method === "GET") {
       recommendationReads += 1;
       const ids = new URL(url, "http://localhost").searchParams.get("mainLineIds")?.split(",") ?? [];
@@ -139,12 +140,18 @@ function renderWorkspace() {
   </MemoryRouter>);
 }
 
-async function openBuilder(user: ReturnType<typeof userEvent.setup>, additionalBasketNames: string[] = []) {
+async function openBuilder(user: ReturnType<typeof userEvent.setup>, additionalBasketNames: string[] = [], measured = false) {
   await screen.findByRole("heading", { name: "Main Baskets" });
   await user.click(screen.getByRole("button", { name: "Select rooms" }));
   await user.click(screen.getByRole("checkbox", { name: "Living & Dining" }));
   await user.click(screen.getByRole("checkbox", { name: "Bedroom 1" }));
   await user.click(screen.getByRole("button", { name: "Done" }));
+  if (measured) {
+    const fields = within(screen.getByRole("region", { name: "Room measurements" }));
+    for (const [field, value] of [["length", "25"], ["width", "10"], ["height", "10"]]) {
+      fireEvent.change(fields.getByRole("spinbutton", { name: "Living & Dining " + field + " (ft)" }), { target: { value } });
+    }
+  }
   await user.click(screen.getByRole("button", { name: /^(?:Add|Added) POP \/ Gypsum$/ }));
   for (const name of additionalBasketNames) await user.click(screen.getByRole("button", { name: `Add ${name}` }));
   await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
@@ -182,7 +189,7 @@ describe("estimator automatic required and probable recommendations", () => {
     const user = userEvent.setup();
     const { savedInputs, requests } = installReads(false, null, undefined, false, undefined, true,
       id => id === "line-pop" ? [paintRule(), lightRule()] : []);
-    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
     expect(await screen.findByRole("checkbox", { name: /False ceiling painting/ })).toBeChecked();
     expect(await screen.findByRole("checkbox", { name: /False ceiling functional lights/ })).toBeChecked();
     expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument();
@@ -204,6 +211,7 @@ describe("estimator automatic required and probable recommendations", () => {
     let dialog = await screen.findByRole("dialog", { name: "Probable items" });
     await user.click(within(dialog).getByRole("button", { name: "Ignore False ceiling functional lights" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument());
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Functional Lights/ }), "3");
     await saveDraft(user);
     expect(savedInputs.at(-1)?.lineItems.filter(line => line.included).map(line => line.mainLineId)).toEqual(["line-functional"]);
     await user.click(screen.getByRole("button", { name: /^Probable items/ }));
@@ -220,7 +228,7 @@ describe("estimator automatic required and probable recommendations", () => {
     const user = userEvent.setup();
     const { savedInputs } = installReads(false, null, undefined, false, undefined, true,
       id => id === "line-pop" ? [paintRule(), lightRule({ requirement: "can" })] : []);
-    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
     const dialog = await screen.findByRole("dialog", { name: "Probable items" });
     expect(within(dialog).queryByText("False ceiling painting")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close recommendations" }));
@@ -319,6 +327,129 @@ describe("estimator automatic required and probable recommendations", () => {
     await expectSaveReady();
   });
 
+  it("keeps paint independently re-added through Add items after removing its original suggestion", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    const { savedInputs } = installReads(false, null, undefined, false, undefined, true, id =>
+      id === "line-pop" ? [paintRule({ requirement: "can" })] : []);
+    renderWorkspace();
+    await openBuilder(user, ["Painting"], true);
+    await addItem(user, "POP false ceiling");
+    await user.click(await screen.findByRole("button", { name: "Add False ceiling painting" }));
+    const basis = () => screen.getByRole("combobox", { name: /Quantity source for False ceiling painting/ });
+    expect(basis()).toHaveValue("parent:line-pop");
+    await user.click(selectedItem(/^Include False ceiling painting/));
+    await user.click(screen.getByRole("button", { name: "Add items" }));
+    await user.click(await selectPickerLine(user, "Painting", "Ceiling finish", "False ceiling painting"));
+    const closePicker = screen.queryByRole("button", { name: "Close item picker" });
+    if (closePicker) await user.click(closePicker);
+    expect(basis()).toHaveValue("ceiling");
+    await user.click(selectedItem(/^Include POP false ceiling/));
+    expect(selectedItem(/^Include False ceiling painting/)).toBeChecked();
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.find(line => line.mainLineId === "line-paint")).toMatchObject({
+      included: true, quantity: 250, quantityBasis: "ceiling", recommendationSourceMainLineIds: []
+    });
+  });
+
+  it("updates the suggested paint sources when another compatible item arrives, then keeps the chosen survivor", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    const { savedInputs } = installReads(false, null, undefined, false, undefined, true, id =>
+      ["line-pop", "line-functional"].includes(id) ? [paintRule({ id: "optional-" + id, requirement: "can" })] : []);
+    const rendered = renderWorkspace();
+    await openBuilder(user, [], true);
+    await addItem(user, "POP false ceiling");
+    await user.click(await screen.findByRole("button", { name: "Add False ceiling painting" }));
+    const paint = () => screen.getByRole("spinbutton", { name: /Quantity.*False ceiling painting/ });
+    const basis = () => screen.getByRole("combobox", { name: /Quantity source for False ceiling painting/ });
+    expect(paint()).toHaveValue(250);
+    await addItem(user, "Functional Lights");
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity.*Functional Lights/ }), { target: { value: "190" } });
+    await waitFor(() => expect(within(basis()).getByRole("option", { name: /From Functional Lights/ })).toBeEnabled());
+    expect(basis()).toHaveValue("");
+    expect(paint()).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await user.selectOptions(basis(), "parent:line-functional");
+    expect(paint()).toHaveValue(190);
+    await user.click(selectedItem(/^Include POP false ceiling/));
+    expect(paint()).toHaveValue(190);
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.find(l => l.mainLineId === "line-paint")).toMatchObject({
+      quantity: 190, quantityParentId: "line-functional", recommendationSourceMainLineIds: ["line-functional"]
+    });
+    rendered.unmount();
+    renderWorkspace();
+    await screen.findByRole("checkbox", { name: /False ceiling painting/ });
+    await expectSaveReady();
+    expect(basis()).toHaveValue("parent:line-functional");
+    expect(paint()).toHaveValue(190);
+  });
+
+  it("requires a new quantity source when Sales refreshes a withdrawn paint recommendation", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    let available = true;
+    const { savedInputs } = installReads(false, null, undefined, false, undefined, true, id =>
+      available && id === "line-pop" ? [paintRule({ requirement: "can" })] : []);
+    renderWorkspace();
+    await openBuilder(user, [], true);
+    await addItem(user, "POP false ceiling");
+    await user.click(await screen.findByRole("button", { name: "Add False ceiling painting" }));
+    await saveDraft(user);
+    const quantity = () => screen.getByRole("spinbutton", { name: /Quantity.*False ceiling painting/ });
+    const basis = () => screen.getByRole("combobox", { name: /Quantity source for False ceiling painting/ });
+    expect(quantity()).toHaveValue(250);
+    available = false;
+    await user.click(screen.getByRole("button", { name: "Refresh available items" }));
+    await waitFor(() => expect(quantity()).toHaveValue(null));
+    expect(within(basis()).queryByRole("option", { name: /From POP false ceiling/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await user.selectOptions(basis(), "ceiling");
+    expect(quantity()).toHaveValue(250);
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.find(l => l.mainLineId === "line-paint")).toMatchObject({
+      quantity: 250, quantityBasis: "ceiling", recommendationSourceMainLineIds: []
+    });
+  });
+
+  it("links suggested paint to room and ceiling quantities and keeps the Sales override on reload", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    const { savedInputs } = installReads(false, null, undefined, false, undefined, true,
+      id => id === "line-pop" ? [paintRule({ requirement: "can" })] : []);
+    const rendered = renderWorkspace();
+    await openBuilder(user, [], true);
+    await addItem(user, "POP false ceiling");
+    const dialog = await screen.findByRole("dialog", { name: "Probable items" });
+    await user.click(within(dialog).getByRole("button", { name: "Add False ceiling painting" }));
+    const ceiling = () => screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ });
+    const paint = () => screen.getByRole("spinbutton", { name: /Quantity.*False ceiling painting/ });
+    expect(ceiling()).toHaveValue(250);
+    expect(paint()).toHaveValue(250);
+    fireEvent.change(ceiling(), { target: { value: "200" } });
+    expect(paint()).toHaveValue(200);
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.find(line => line.mainLineId === "line-paint"))
+      .toMatchObject({ quantity: 200, quantityBasis: "parent", quantityParentId: "line-pop" });
+    fireEvent.change(paint(), { target: { value: "175" } });
+    fireEvent.change(ceiling(), { target: { value: "190" } });
+    expect(paint()).toHaveValue(175);
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.find(line => line.mainLineId === "line-paint"))
+      .toMatchObject({ quantity: 175, quantityBasis: "manual" });
+    rendered.unmount();
+    renderWorkspace();
+    await screen.findByRole("checkbox", { name: /False ceiling painting/ });
+    expect(paint()).toHaveValue(175);
+    expect(ceiling()).toHaveValue(190);
+    await user.selectOptions(screen.getByRole("combobox", { name: /Quantity source for False ceiling painting/ }), "parent:line-pop");
+    expect(paint()).toHaveValue(190);
+    await user.selectOptions(screen.getByRole("combobox", { name: /Quantity source for POP false ceiling/ }), "ceiling");
+    expect(ceiling()).toHaveValue(250);
+    expect(paint()).toHaveValue(250);
+  });
+
   it("preserves selected target quantities and origins across save and reload without duplication", async () => {
     const user = userEvent.setup();
     const { savedInputs } = installReads(false, null, undefined, false, undefined, true);
@@ -355,6 +486,65 @@ describe("estimator automatic required and probable recommendations", () => {
     expect(screen.queryByRole("checkbox", { name: /False ceiling painting/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     expect(builderActions.select?.({ mainLineId: "line-paint", basketId: "basket-paint", subBasketId: "sub-paint" })).toBe(false);
+  });
+
+  it("keeps healthy room actions available when a different room has stale required items", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    const { requests, savedInputs } = installReads(false, null, undefined, false, undefined, true, id =>
+      id === "line-functional" ? [paintRule({ targetRevisionVersion: 99 })]
+        : id === "line-pop" ? [paintRule({ available: false,
+          targetDisplay: { name: "False ceiling painting", unavailableReason: "price_not_configured" } }),
+          lightRule({ requirement: "can" })] : []);
+    renderWorkspace();
+    await openBuilder(user, [], true);
+    await user.click(screen.getByRole("button", { name: /^Bedroom 1 / }));
+    await addItem(user, "Functional Lights");
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity.*Functional Lights/ }), { target: { value: "3" } });
+    const recovery = () => within(screen.getByRole("region", { name: "Review required items" }));
+    await screen.findByText("Bedroom 1 · Required items need refresh");
+    expect(recovery().getByRole("button", { name: "Review source · Functional Lights" })).toBeEnabled();
+    expect(screen.queryByRole("checkbox", { name: /False ceiling painting/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Living & Dining / }));
+    await addItem(user, "POP false ceiling");
+    const dialog = await screen.findByRole("dialog", { name: "Probable items" });
+    await user.click(within(dialog).getByRole("button", { name: "Add False ceiling functional lights" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument());
+    expect(selectedItem(/Include False ceiling functional lights in Living/)).toBeChecked();
+    await screen.findByText("A valid price is required. Retry once pricing is available.");
+    expect(recovery().getByRole("button", { name: "Review source · POP false ceiling" })).toBeEnabled();
+    await user.click(recovery().getByRole("button", { name: "Review source · Functional Lights" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Estimate item Functional Lights in Bedroom 1" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(requests.some(request => request.method === "POST")).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Before submitting your estimate" })).not.toBeInTheDocument();
+    await saveDraft(user);
+    expect(savedInputs.at(-1)?.lineItems.filter(line => line.included).map(line => line.mainLineId).sort())
+      .toEqual(["line-functional", "line-light", "line-pop"]);
+  });
+
+  it("protects an already required row while its room has stale evidence and clears the warning on retry", async () => {
+    authState.role = "estimator_sales";
+    const user = userEvent.setup();
+    let stale = false;
+    const { requests } = installReads(false, null, undefined, false, undefined, true, id => id === "line-pop"
+      ? [paintRule({ targetRevisionVersion: stale ? 99 : 1 })] : []);
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
+    expect(await screen.findByRole("checkbox", { name: /False ceiling painting/ })).toBeDisabled();
+    await expectSaveReady();
+    stale = true;
+    await user.click(screen.getByRole("button", { name: /Refresh available items/ }));
+    await screen.findByText("Living & Dining · Required items need refresh");
+    expect(selectedItem(/False ceiling painting/)).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(requests.some(request => request.method === "POST")).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Before submitting your estimate" })).not.toBeInTheDocument();
+    stale = false;
+    await user.click(screen.getByRole("button", { name: "Retry required items" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Review required items" })).not.toBeInTheDocument());
+    await expectSaveReady();
+    expect(selectedItem(/False ceiling painting/)).toBeDisabled();
+    expect(screen.queryByText(/required items need review. Refresh available items/)).not.toBeInTheDocument();
   });
 
   it("does not let unavailable or stale optional target evidence block Save", async () => {
@@ -394,7 +584,7 @@ describe("estimator automatic required and probable recommendations", () => {
       id => id === "line-pop" ? [paintRule({
         available: false, targetDisplay: { name: "False ceiling painting", unavailableReason: "price_not_configured" }
       })] : []);
-    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
     await user.click(screen.getByRole("radio", { name: /Custom item type for .*POP false ceiling/ }));
     await screen.findAllByText(/False ceiling painting is required and needs review/);
     await saveDraft(user);
@@ -517,7 +707,7 @@ describe("estimator automatic required and probable recommendations", () => {
     const user = userEvent.setup();
     const { savedInputs } = installReads(false, null, undefined, false, undefined, true,
       id => id === "line-pop" ? [paintRule({ requirement: "can" })] : id === "line-paint" ? [lightRule()] : []);
-    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
     const dialog = await screen.findByRole("dialog", { name: "Probable items" });
     await user.click(within(dialog).getByRole("button", { name: "Add False ceiling painting" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument());
@@ -598,7 +788,7 @@ describe("estimator automatic required and probable recommendations", () => {
       id => id === "line-pop" ? [paintRule(), lightRule({ requirement: "can" })]
         : id === "line-paint" ? [paintRule({ id: "required-fitting", targetBasketId: "basket-pop", targetSubBasketId: "sub-ceiling",
           targetMainLineId: "line-functional", targetRevisionId: "rev-functional" })] : []);
-    renderWorkspace(); await openBuilder(user); await addItem(user, "POP false ceiling");
+    renderWorkspace(); await openBuilder(user, [], true); await addItem(user, "POP false ceiling");
     const dialog = await screen.findByRole("dialog", { name: "Probable items" });
     await user.click(within(dialog).getByRole("button", { name: "Close recommendations" }));
     await act(async () => release());
@@ -617,12 +807,14 @@ describe("estimator automatic required and probable recommendations", () => {
     let dialog = await screen.findByRole("dialog", { name: "Probable items" });
     await user.click(within(dialog).getByRole("button", { name: "Ignore False ceiling functional lights" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument());
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Functional Lights/ }), "3");
     await user.click(screen.getByRole("button", { name: /Bedroom 1/ }));
     await addItem(user, "POP false ceiling");
     dialog = await screen.findByRole("dialog", { name: "Probable items" });
     expect(within(dialog).getByRole("button", { name: "Add False ceiling painting" })).toBeEnabled();
     expect(within(dialog).queryByRole("button", { name: "Add False ceiling functional lights" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close recommendations" }));
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ }), "120");
     await user.click(screen.getByRole("button", { name: /Living & Dining/ }));
     await expectSaveReady();
     expect(screen.queryByRole("dialog", { name: "Probable items" })).not.toBeInTheDocument();

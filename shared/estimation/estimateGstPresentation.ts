@@ -1,1 +1,1 @@
-export { allocateEstimatePayables, estimatePriceIncludingGst } from "../../backend/src/domain/estimate-gst-presentation.js";
+export { allocateEstimatePayables, estimateGstLabel, estimatePriceIncludingGst } from "../../backend/src/domain/estimate-gst-presentation.js";

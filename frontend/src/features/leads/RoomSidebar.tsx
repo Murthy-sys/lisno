@@ -1,3 +1,4 @@
+import { salesRoomAreaLabel } from "./RoomMeasurements";
 import type { LucideIcon } from "lucide-react";
 import { Pencil } from "lucide-react";
 
@@ -6,6 +7,8 @@ export type RoomSidebarItem = {
   typeId: string;
   label: string;
   sqft: number;
+  length?: number | null;
+  width?: number | null;
   total: number | null;
 };
 
@@ -43,7 +46,7 @@ export function RoomSidebar({
             <span className="min-w-[7rem] flex-1 lg:min-w-0">
               <span className="block truncate font-semibold">{room.label}</span>
               <span className={`block truncate text-xs ${active ? "text-[var(--color-bg)]/80" : "text-[var(--color-text-muted)]"}`}>
-                {room.sqft} sqft · {room.total === null ? "Unavailable" : money(room.total)}
+                {"length" in room ? salesRoomAreaLabel(room) : room.sqft + " sqft"} · {room.total === null ? "Unavailable" : money(room.total)}
               </span>
             </span>
           </button>

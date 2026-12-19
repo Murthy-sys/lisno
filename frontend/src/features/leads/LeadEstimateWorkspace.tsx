@@ -1,10 +1,12 @@
+import { submissionStatus } from "./submissionStatus";
 import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
 import type { EstimateTierComparisonInput } from "../estimates/estimateTierComparisonApi";
 import { ProjectId } from "../../components/projects/ProjectId";
 import { invalidateProjectIdentityQueries } from "../../api/projectNameSync";
 import { useEstimateInHousePricing } from "./useEstimateInHousePricing";
 import { calculateEstimateTotal } from "../../../../shared/estimation/estimateTotalRounding";
-import { allocateEstimatePayables, estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
+import { allocateEstimatePayables, estimatePriceIncludingGst, estimateGstLabel } from "../../../../shared/estimation/estimateGstPresentation";
+import { proposalQuantityPriceDetail } from "../../../../shared/estimation/estimateQuantityPresentation";
 import { ESTIMATE_COMPONENT_PRICING_BASIS } from "../../../../shared/estimation/estimateComponentPricing";
 import { canonicalEstimateDimensions, estimateDimensionRulesEqual } from "../../../../shared/estimation/estimateDimensions";
 import { KNOWLEDGE_MODE_TIER_LABELS } from "../../../../shared/knowledge/knowledgeModeTiers";
@@ -18,9 +20,21 @@ import { EstimateSetupFields } from "../estimates/EstimateSetupFields";
 import { EstimateSetupBaskets, ConfigureSelectionFooter } from "../estimates/EstimateSetupBaskets";
 import { EstimateBuilderArea } from "../estimates/EstimateBuilderArea";
 import { EstimateNavigationGuard } from "../estimates/EstimateNavigationGuard";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { roomGeometry, type RoomMeasurements as MeasurementFields } from "../../../../shared/estimation/roomMeasurements";
+import { RoomMeasurements } from "./RoomMeasurements";
+import { separatePlanRooms, type PlanRoomChange } from "./FloorPlanMeasurementReview";
+import { coveredPlanWork, mappedPlanRows, measuredPlanLine, planItemChoices } from "./floorPlanItems";
+import { planBathroomDefinition } from "./planBathroomTargets";
+import { unmatchedPlanWork } from "./planWorkSuggestions";
+import { PlanFurnitureRows } from "./PlanFurnitureRows";
+import { savedFurniture } from "./planFurniture";
+import { applyFurnitureQuantity, matchRoomFurniture, pendingRoomFurniture } from "./planFurnitureItems";
+import { MeasuredWorkSuggestions } from "./MeasuredWorkSuggestions";
+import { reconnectRecommendationQuantity, resolveQuantities, quantityIssues } from "./estimateQuantityResolver";
+import { RequiredItemRecovery } from "./RequiredItemRecovery";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Armchair, Hammer, Layers, PanelTop, Paintbrush, Sofa, Wrench, Zap } from "lucide-react";
 
 import { ApiError } from "../../api/client";
@@ -50,6 +64,12 @@ import { createConfiguredEstimateViewState } from "./useConfiguredEstimateViewSt
 import { emptyAutomaticBasketIds, inferEmptySavedBasketIds, inferRecommendationOnlyBasketIds, salesCatalogueBrowseBasketIds } from "./salesRecommendationScope";
 import { EstimateRevisionNavigation } from "./EstimateRevisionNavigation";
 import { EstimateRevisionView } from "./EstimateRevisionView";
+import { ClaudeDraftWorkflow } from "./ClaudeDraftWorkflow";
+import { EstimateDesignBrief } from "./EstimateDesignBrief";
+import { EstimateProposalTerms, proposalScopeKey, type SavedScope } from "./EstimateProposalTerms";
+import { EstimateItemReviewPanel, type MissingItemDraft } from "./EstimateItemReviewPanel";
+import { isTemporaryPriceApproved, priceApprovalBlocker, useEstimateItemReviews } from "./estimateItemReviewsApi";
+import { clientEstimateItemName } from "../../../../shared/estimation/estimateClientDescription";
 import { SalesQuotationPdfAction } from "./SalesQuotationPdfAction";
 import { downloadEstimateRevisionPdf, estimateRevisionKeys, estimateRevisionLabel, getEstimateRevision, getEstimateRevisions } from "./estimateRevisionsApi";
 import { configuredLineCanInclude, configuredTierSelectionUnavailableReason, configuredTierUnavailableReason, type ConfiguredTierGroupScope, configuredUsesComponentPricing, configuredComponentPricing, configuredAggregatePricing, configuredInHouseGoverned, configuredPricingSourceKey, configuredDimensionsIssue, configuredInHouseSelectionIssue, buildConfiguredLines, createConfiguredLine, configuredLineAmountPaise, configuredLinePreviewAmountPaise, configuredQuantityUnits, deselectConfiguredRecommendationSources, parseSellingRate, proposedCustomLinePricing, restoreConfiguredLine, updateConfiguredLinePricing, type ConfiguredLineDraft } from "./configuredEstimate";
@@ -57,6 +77,7 @@ import { estimationCatalogueKeys, getEstimationCatalogue, getEstimationCatalogue
 import { MainBasketSelectionCard } from "./MainBasketSelectionCard";
 import { buildRoomRecommendations, partitionRoomRecommendationSources, recommendationLines, recommendationSourceIdentity, type RecommendedLineTarget } from "./roomRecommendations";
 import { estimatorRequiredBy, estimatorRequiredRemovalSources, reconcileEstimatorRequiredSelection } from "./estimatorRecommendationSelection";
+import { syncRecommendationOrigins } from "./syncRecommendationOrigins";
 import { EstimateDeliveryStatus } from "./EstimateDeliveryStatus";
 import { EstimateClientFeedback } from "./EstimateClientFeedback";
 import { EstimatePlanChangeRequests } from "./EstimatePlanChangeRequests";
@@ -108,6 +129,7 @@ function savedRevisionLineInput(line: EstimateLine): EstimateLineInput {
     roomId: line.roomId, mainBasketId: line.mainBasketId, subBasketId: line.subBasketId, mainLineId: line.mainLineId,
     revisionId: line.revisionId, uomId: line.uomId,
     dimensions: line.dimensions, expectedDimensionRule: line.dimensionRule ?? undefined,
+    quantityBasis: line.quantityBasis, quantityParentId: line.quantityParentId,
     recommendationSourceMainLineIds: line.recommendationSourceMainLineIds,
     selectedInHouseComponentIds: line.selectedInHouseComponentIds
   };
@@ -125,7 +147,7 @@ function TabIcon({ tab }: { tab: EstimateTab }) {
 }
 type EstimateTab = "configure" | "builder" | "summary" | "proposal";
 type PublicationAction = "submit" | "send";
-type RoomDraft = { id: string; typeId: string; label: string; icon: string; sqft: number; length: number | null; width: number | null };
+type RoomDraft = Record<string, unknown> & MeasurementFields & { id: string; typeId: string; label: string; icon: string; sqft: number; length: number | null; width: number | null };
 type LineDraft = { id: string; persistedId?: string; catalogueId: string; sectionId: string; sectionLabel: string; roomName: string; specification: string; options: readonly string[]; unit: string; rate: number; quantity: number; included: boolean };
 type BuilderRow = {
   id: string;
@@ -141,10 +163,7 @@ const catalogueRows: BuilderRow[] = estimateBuilderSections.flatMap(
 );
 const money = (value: number) => `₹${value.toLocaleString("en-IN")}`;
 const moneyPaise = (value: number) => money(value / 100);
-const priceIncludingGstLabel = (netPaise: number | null) => {
-  const gross = estimatePriceIncludingGst(netPaise);
-  return gross === null ? "Incomplete" : moneyPaise(gross);
-};
+const selectedItemCountLabel = (count: number) => `${count} selected item${count === 1 ? "" : "s"}`;
 const deliveryCopy: Record<EstimateClientReviewSummary["deliveryStatus"], string> = {
   queued: "Email queued",
   sending: "Email sending",
@@ -197,7 +216,26 @@ function retainProjectNumber<T extends { readonly projectNumber?: string | null 
     : value;
 }
 
+// A lead can request a single review of its attachment. Keep files and extracted
+// data out of browser history, and consume the request before any draft edits.
+function useRequestedPlanDate(leadId: string): string | undefined {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [requested] = useState<string | undefined>(() => {
+    const intent = location.state?.reviewFloorPlan;
+    return intent?.leadId === leadId && typeof intent.uploadedAt === "string" ? intent.uploadedAt : undefined;
+  });
+  useEffect(() => {
+    if (!location.state?.reviewFloorPlan) return;
+    const { reviewFloorPlan, ...remaining } = location.state;
+    const { pathname, search, hash } = location;
+    navigate({ pathname, search, hash }, { replace: true, state: remaining, preventScrollReset: true });
+  }, [location, navigate]);
+  return requested;
+}
+
 function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChange, onExitGuardChange }: EstimateWorkspaceProps & { leadId: string; actorId: string }) {
+  const requestedPlanDate = useRequestedPlanDate(leadId);
   const [drawerLineKey, setDrawerLineKey] = useState<string>();
   const drawerLineRef = useRef<HTMLDivElement>(null);
   const drawerItemsRef = useRef<HTMLDivElement>(null);
@@ -270,7 +308,11 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const recommendationAddedBasketIds = useRef(new Set<string>());
   const [browsedRecommendationBasketsByRoom, setBrowsedRecommendationBasketsByRoom] = useState<Record<string, ReadonlySet<string>>>({});
   const historical = selectedRevisionId !== null;
-  const lead = useQuery({ queryKey: leadKeys.detail(leadId), queryFn: async () => retainProjectNumber(await getLead(leadId), queryClient.getQueryData<Lead>(leadKeys.detail(leadId))) });
+  const lead = useQuery({
+    queryKey: leadKeys.detail(leadId),
+    queryFn: async () => retainProjectNumber(await getLead(leadId), queryClient.getQueryData<Lead>(leadKeys.detail(leadId))),
+    refetchOnMount: requestedPlanDate ? "always" : true
+  });
   const saved = useQuery({ queryKey: leadKeys.estimate(leadId), queryFn: async () => {
     const estimate = await getLeadEstimate(leadId);
     return estimate ? retainProjectNumber(estimate, queryClient.getQueryData<EstimateDraft>(leadKeys.estimate(leadId))) : null;
@@ -307,7 +349,9 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     kind: "sub" | "basket" | "all"; mainBasketId?: string; subBasketId?: string; roomId?: string; label: string;
   } | null>(null);
   const submissionInFlight = useRef(false);
-  const hasConfiguredSaved = Boolean(saved.data?.lineItems.some((line) => line.source === "configuration") || saved.data?.selectedMainBasketIds?.length);
+  const planDate = auth.user?.role === "estimator_sales" ? lead.data?.floorPlan?.uploadedAt : undefined;
+  const hasSavedFurniture = saved.data?.rooms.some(room => savedFurniture(room.planFurniture, planDate)?.items.length);
+  const hasConfiguredSaved = Boolean(hasSavedFurniture || saved.data?.lineItems.some((line) => line.source === "configuration") || saved.data?.selectedMainBasketIds?.length);
   const configuredMode = !saved.data || hasConfiguredSaved || catalogueRequested || Boolean(designerChange);
   const salesRequestActionRef = useRef<HTMLButtonElement>(null);
   const focusSalesRequestAction = useRef(false);
@@ -408,13 +452,14 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const catalogue = useQuery({
     queryKey: estimationCatalogueKeys.ready,
     queryFn: () => getEstimationCatalogue({ includeReadyNonActive: true }),
-    enabled: !saved.isPending && !(saved.isError && saved.data === undefined) && configuredMode,
+    enabled: !saved.isPending && !(saved.isError && saved.data === undefined) && (configuredMode || browseSalesCatalogue),
     staleTime: 60_000,
     refetchOnMount: "always", refetchOnWindowFocus: "always",
     retry: false
   });
   const [tab, setTab] = useState<EstimateTab>(designerChange ? "builder" : "configure");
   const estimateId = saved.data?.id ?? "";
+  const scopeSaving = useIsMutating({ mutationKey: proposalScopeKey(estimateId) }) > 0;
   const hasSavedCustomItems = saved.data?.lineItems.some(line => line.source === "configuration" && line.customizationType === "custom" && line.included) === true;
   const canReadCustomCosting = hasFrontendPermission(auth.authorization ?? null, "estimation.custom_costing.read");
   const customCosting = useCustomCostingWorkspace(estimateId, hasSavedCustomItems && canReadCustomCosting && !historical);
@@ -466,13 +511,35 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const bedroomCount = variableBedroomCount ? parseBedroomCount(bedroomCountInput) : null;
   const bedroomSetupRequired = draftEditable && variableBedroomCount && bedroomCount === null;
   const [rooms, setRooms] = useState<RoomDraft[]>([]);
+  const measurementsRef = useRef<HTMLDetailsElement>(null);
   const [enabledSections, setEnabledSections] = useState<Set<string>>(() => new Set(["FC", "FL", "CA", "PA", "EL", "CV"]));
   const [selectedMainBasketIds, setSelectedMainBasketIds] = useState<Set<string>>(() => new Set());
   const [basketSearch, setBasketSearch] = useState("");
   const basketSearchRef = useRef<HTMLInputElement>(null);
   const [mainBasketClassifications, setMainBasketClassifications] = useState<Map<string, EstimateClassification>>(() => new Map());
   const [lines, setLines] = useState<LineDraft[]>([]);
-  const [configuredDraftLines, setConfiguredLines] = useState<ConfiguredLineDraft[]>([]);
+  const [rawLines, setConfiguredLines] = useState<ConfiguredLineDraft[]>([]);
+  const salesMeasurements = auth.user?.role === "estimator_sales" && !historical && !isExistingRevision && !salesRevision;
+  const measureDraft = salesMeasurements && draftEditable;
+  const configuredDraftLines = useMemo(() => {
+    if (!measureDraft) return rawLines;
+    const resolved = resolveQuantities(rawLines, rooms,
+      saved.data?.lineItems.filter((line): line is ConfiguredEstimateLine => line.source === "configuration"));
+    let changed = false;
+    const adjusted = resolved.map(line => {
+      if (!line.included || line.persistedId || line.tierPending !== undefined || line.sourceMissing) return line;
+      const tiers = (line.applicableTiers ?? []).filter(tier =>
+        !configuredTierUnavailableReason(line, tier, line.pricingMode ?? "sub_vendor"));
+      if (tiers.length <= 1) return line;
+      changed = true;
+      return { ...line, tierPending: true };
+    });
+    return changed ? adjusted : resolved;
+  }, [rawLines, rooms, measureDraft, saved.data?.lineItems]);
+  // Keep dependent calculations in the same editable snapshot used by subsequent functional updates.
+  useLayoutEffect(() => {
+    if (configuredDraftLines !== rawLines) setConfiguredLines(current => current === rawLines ? configuredDraftLines : current);
+  }, [configuredDraftLines, rawLines]);
   useEffect(() => {
     pendingRecommendedLineKeys.current.clear();
     pendingAddedLineKeys.current.clear();
@@ -487,21 +554,50 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       .map(([roomId, ids]) => [roomId, new Set([...ids].filter(id => !emptyAddedBasketIds.has(id)))])));
     setMainBasketClassifications(current => new Map([...current].filter(([id]) => !emptyAddedBasketIds.has(id))));
   }, [configuredDraftLines]);
+  const configuredEditBaselines = useRef(new Map<string, string>());
+  const [claudeReview, setClaudeReview] = useState<EstimateDraftSaveInput["claudeReview"]>();
+  const [missingDraft, setMissingDraft] = useState<MissingItemDraft | null>(null);
+  const reviewSales = !historical && auth.user?.role === "estimator_sales" && !saved.isError;
+  const itemReviews = useEstimateItemReviews(actorId, estimateId, saved.data?.version ?? 0, reviewSales);
   const ordinaryPricedLines = useEstimateInHousePricing(leadId, configuredDraftLines, draftEditable && !privateDraftConflict && !saved.isError, key => { void refreshInHousePrice(key); });
   const configuredLines = useMemo(() => ordinaryPricedLines.map(line => {
+    if (line.itemType === "temporary" && reviewSales) {
+      const baseline = configuredEditBaselines.current.get(line.key);
+      const stored = saved.data?.lineItems.find((row): row is ConfiguredEstimateLine =>
+        row.source === "configuration" && row.id === line.persistedId);
+      const changed = !stored || !stored.included || stored.quantity !== Number(line.quantity) ||
+        stored.revisionId !== line.revisionId || (stored.modeTier ?? "signature") !== (line.modeTier ?? "signature") ||
+        stored.pricingMode !== line.pricingMode || line.tierPending ||
+        baseline !== undefined && baseline !== configuredLineEditingFingerprint(line);
+      return { ...line, temporaryPricePending: changed || line.sourceMissing || line.configurationPricingChanged ||
+        !isTemporaryPriceApproved(line, itemReviews.data?.items ?? []) };
+    }
     const costing = canReadCustomCosting && !historical && !costingDenied(customCosting.error) && customCosting.data?.lines.find(item => item.lineId === line.persistedId);
     return costing && configuredLineIsCustom(line) ? { ...line, customCostingState: costing.state } : line;
-  }), [ordinaryPricedLines, customCosting.data, customCosting.error, historical, canReadCustomCosting]);
+  }), [ordinaryPricedLines, saved.data?.lineItems, reviewSales, itemReviews.data, customCosting.data, customCosting.error, historical, canReadCustomCosting]);
   const [activeRoomId, setActiveRoomId] = useState("");
+  const measuredRoom = measureDraft && planDate ? rooms.find(room => room.id === activeRoomId) : undefined;
+  const planPreviews = useMemo(() => {
+    if (!measuredRoom || !catalogue.data || catalogue.isError) return [];
+    const pending = pendingRoomFurniture(measuredRoom, planDate, configuredLines);
+    return mappedPlanRows(catalogue.data, measuredRoom, configuredLines).map(row => ({
+      ...row, line: applyFurnitureQuantity(row.line, pending, planDate)
+    }));
+  }, [catalogue.data, catalogue.isError, measuredRoom, configuredLines, planDate]);
+  const [reviewTarget, setReviewTarget] = useState<{ roomId: string; mainLineId: string }>();
   const [notice, setNotice] = useState("");
   const [retryError, setRetryError] = useState("");
   const skipSavedHydrationFor = useRef<EstimateDraft | null>(null);
   const hasHydratedSavedEstimate = useRef(false);
+  // Saved rows start as unavailable until matched to the catalogue. Keep that
+  // intermediate state out of the first Sales render, including linked prices.
+  const openingSavedSalesItems = !hasHydratedSavedEstimate.current && measureDraft && configuredMode &&
+    saved.isSuccess && saved.data?.lineItems.some(line => line.source === "configuration");
   const hydratedFingerprint = useRef<string | null>(null);
-  const configuredEditBaselines = useRef(new Map<string, string>());
   const legacyEditBaselines = useRef(new Map<string, LineDraft>());
   const [hydrationRequest, setHydrationRequest] = useState(0);
   const hydrateEstimate = (draft: EstimateDraft | null, preserveView = false, restoringPrivate = false) => {
+    setClaudeReview(undefined);
     if (designerChange) {
       setItemReasons({});
       itemReasonBaselines.current = {};
@@ -565,7 +661,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const savedClassifications = new Map(draft.selectedMainBasketClassifications?.map(({ mainBasketId, classification }) => [mainBasketId, classification]) ?? []);
     setSelectedMainBasketIds(new Set(selectedIds));
     setMainBasketClassifications(new Map(selectedIds.map((id) => [id, savedClassifications.get(id) ?? "standard"])));
-    setConfiguredLines(isExistingRevision && catalogue.data && restoredRooms.length && nextSelectedIds.size
+    setConfiguredLines((isExistingRevision || openingSavedSalesItems) && catalogue.data && restoredRooms.length && nextSelectedIds.size
       ? buildConfiguredLines(catalogue.data, restoredRooms, nextSelectedIds, restoredLines, !draftEditable)
       : restoredLines);
     setLines(draft.lineItems.filter((line) => line.source !== "configuration").map((line, index) => {
@@ -583,7 +679,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       };
     }));
     setActiveRoomId((current) => preserveView && restoredRooms.some((room) => room.id === current) ? current : restoredRooms[0]?.id ?? "");
-    if (draft.lineItems.length && !preserveView) setTab("builder");
+    if (!preserveView && (draft.lineItems.length || restoredRooms.some(room => savedFurniture(room.planFurniture, planDate)?.items.length))) setTab("builder");
   };
 
 
@@ -676,7 +772,9 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const recommendationView = recommendationViews.get(activeRoomId) ?? null;
   const requiredRecommendationState = catalogue.isError && catalogue.error instanceof ApiError && catalogue.error.status === 403
     ? "forbidden" as const
-    : !catalogue.data || catalogue.isError || [...requiredRecommendationViews.values()].some(view => view.stale)
+    // Sales draft recovery handles stale rooms individually. Never let a stale sibling
+    // suppress valid required actions or optional suggestions in the visible room.
+    : !catalogue.data || catalogue.isError || !measureDraft && [...requiredRecommendationViews.values()].some(view => view.stale)
       ? "stale" as const
       : !recommendationSourceIds.length
         ? "ready" as const
@@ -686,9 +784,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
           ? "loading" as const : "ready" as const;
   const recommendationState = recommendationView?.stale && requiredRecommendationState === "ready" ? "stale" : requiredRecommendationState;
   const requiredSelection = useMemo(() => catalogue.data && requiredRecommendationState === "ready"
-    ? reconcileEstimatorRequiredSelection({ catalogue: catalogue.data, rooms, lines: configuredLines,
-      views: requiredRecommendationViews, classifications: mainBasketClassifications }) : null,
-  [catalogue.data, requiredRecommendationState, rooms, configuredLines, requiredRecommendationViews, mainBasketClassifications]);
+    ? reconcileEstimatorRequiredSelection({ catalogue: catalogue.data, rooms,
+      lines: measureDraft ? syncRecommendationOrigins(configuredLines, recommendationViews, requiredRecommendationViews) : configuredLines,
+      views: requiredRecommendationViews, classifications: mainBasketClassifications,
+      pricingModeEditable: measureDraft && pricingModeEditable }) : null,
+  [catalogue.data, requiredRecommendationState, rooms, configuredLines, recommendationViews, requiredRecommendationViews,
+    mainBasketClassifications, measureDraft, pricingModeEditable]);
   const salesDraftCanRetainUnresolved = auth.user?.role === "estimator_sales";
   const reconcilingRequiredSelection = requiredRecommendationState === "loading" ||
     Boolean(requiredSelection && requiredSelection.lines !== configuredLines);
@@ -702,13 +803,21 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       : undefined);
   const draftRequiredItemIssue = salesDraftCanRetainUnresolved && !reconcilingRequiredSelection
     ? undefined : requiredRecommendationIssue;
-  const lastVerifiedRequiredViews = useRef<{ catalogue: typeof catalogue.data; views: typeof requiredRecommendationViews } | null>(null);
+  // A stale room must never add items or unlock a previously verified dependency.
+  // Keep its last good evidence for removal checks only, scoped to this estimate.
+  const lastVerifiedRequiredViews = useRef<typeof requiredRecommendationViews | null>(null);
+  const removalRecommendationViews = useMemo(() => {
+    const views = new Map(requiredRecommendationViews);
+    for (const { id } of rooms) {
+      const view = views.get(id);
+      const verified = lastVerifiedRequiredViews.current?.get(id);
+      if (verified && !verified.stale && (requiredRecommendationState !== "ready" || !view || view.stale)) views.set(id, verified);
+    }
+    return views;
+  }, [rooms, requiredRecommendationViews, requiredRecommendationState]);
   useLayoutEffect(() => {
-    if (requiredRecommendationState === "ready") lastVerifiedRequiredViews.current = { catalogue: catalogue.data, views: requiredRecommendationViews };
-  }, [requiredRecommendationState, catalogue.data, requiredRecommendationViews]);
-  // Pending or failed descendant reads cannot unlock an already verified required row.
-  const removalRecommendationViews = (requiredRecommendationState === "loading" || requiredRecommendationState === "error") && lastVerifiedRequiredViews.current && lastVerifiedRequiredViews.current.catalogue === catalogue.data
-    ? lastVerifiedRequiredViews.current.views : requiredRecommendationViews;
+    if (requiredRecommendationState === "ready") lastVerifiedRequiredViews.current = removalRecommendationViews;
+  }, [requiredRecommendationState, removalRecommendationViews]);
   const requiredBy = useMemo(() => draftEditable && !historical ? estimatorRequiredBy(configuredLines, removalRecommendationViews) : new Map<string, readonly string[]>(),
     [configuredLines, removalRecommendationViews, draftEditable, historical]);
   const optionalContextByTarget = useMemo(() => {
@@ -739,8 +848,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     }
   }, [editable, salesRevision, isExistingRevision, saved.isFetching, requiredSelection, configuredLines, configuredDraftLines, selectedMainBasketIds]);
   const incompleteSelectedConfiguredLines = selectedConfiguredLines.filter((line) => configuredLineAmountPaise(line) === null);
-  const hasIncompleteConfiguredTotal = incompleteSelectedConfiguredLines.length > 0 || roundedTotal === null;
-  const invalidSelectedAmountCount = incompleteSelectedConfiguredLines.filter((line) => !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind !== "blank").length;
+  const pendingPrices = selectedConfiguredLines.filter(line => line.temporaryPricePending);
+  const firstPending = pendingPrices[0];
+  const hiddenFromProposal = new Set(saved.data?.lineItems.filter(line => line.clientVisible === false).map(line => line.id));
+  const unnamedLine = selectedConfiguredLines.find(line => !clientEstimateItemName(line.mainLineName));
+  const hasIncompleteConfiguredTotal = !!firstPending || incompleteSelectedConfiguredLines.length > 0 || roundedTotal === null;
+  const invalidSelectedAmountCount = incompleteSelectedConfiguredLines.filter((line) => !line.tierPending && !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind !== "blank").length;
   const affectsItemDraft = (line: ConfiguredLineDraft) => !isExistingRevision || line.key === drawerLine?.key;
   const isRetainedUnavailableLine = (line: ConfiguredLineDraft) =>
     salesDraftCanRetainUnresolved && Boolean(line.persistedId) && line.sourceMissing;
@@ -751,9 +864,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const quantityUnits = configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included);
     if (configuredUsesComponentPricing(line) || configuredLineIsCustom(line)) return quantityUnits === null;
     return rate.kind === "invalid" || quantityUnits === null ||
-      (rate.kind === "value" && quantityUnits > 0 && configuredLinePreviewAmountPaise(line) === null);
+      (!line.tierPending && rate.kind === "value" && quantityUnits > 0 && (line.included || selectedMainBasketIds.has(line.mainBasketId)) &&
+        configuredLinePreviewAmountPaise(line) === null);
   });
-  const incompleteConfiguredLines = selectedConfiguredLines.filter((line) => !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind === "blank");
+  const incompleteConfiguredLines = selectedConfiguredLines.filter((line) => !line.tierPending && !configuredUsesComponentPricing(line) && parseSellingRate(line.rateInput).kind === "blank");
   const unpricedConfiguredTierLines = incompleteConfiguredLines.filter(line => affectsItemDraft(line) &&
     !isRetainedUnavailableLine(line) && line.rateSource === "configuration" && !configuredLineIsCustom(line));
   const unavailableConfiguredLines = configuredLines.filter((line) =>
@@ -785,9 +899,15 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   };
   const draftInput = (): EstimateDraftSaveInput => {
     const input: EstimateDraftSaveInput = {
+      ...(claudeReview ? { claudeReview } : {}),
       propertyType: effectivePropertyType,
       bedroomCount,
-      rooms, scopes: isExistingRevision || lines.some(line => !isFurnitureVisitFeeLine(line)) ? Array.from(enabledSections) : [],
+      rooms: rooms.map(room => {
+        if (!room.planFurniture || savedFurniture(room.planFurniture, planDate)) return room;
+        const { planFurniture, ...current } = room;
+        return current;
+      }),
+      scopes: isExistingRevision || lines.some(line => !isFurnitureVisitFeeLine(line)) ? Array.from(enabledSections) : [],
       selectedMainBasketIds: Array.from(selectedMainBasketIds),
       selectedMainBasketClassifications: Array.from(selectedMainBasketIds, (mainBasketId) => ({
         mainBasketId, classification: mainBasketClassifications.get(mainBasketId) ?? "standard"
@@ -812,6 +932,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
           id: line.persistedId, catalogueId: line.mainLineId,
           roomId: line.roomId, roomName: line.roomName, mainBasketId: line.mainBasketId,
           subBasketId: line.subBasketId, mainLineId: line.mainLineId, revisionId: line.revisionId,
+          ...(line.quantityBasis && (line.included || line.quantityBasis === "manual") ? { quantityBasis: line.quantityBasis,
+            ...(line.quantityBasis === "parent" ? { quantityParentId: line.quantityParentId } : {}) } : {}),
           ...(line.recommendationSourceMainLineIds !== undefined
             ? { recommendationSourceMainLineIds: line.recommendationSourceMainLineIds } : {}),
           ...(supportsExpandedCatalogue && (!line.persistedId || line.rateSource === "configuration" || line.dimensionsMandatory) && line.itemVersion !== undefined ? { itemVersion: line.itemVersion } : {}),
@@ -840,6 +962,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const baseline = configuredEditBaselines.current.get(line.key);
     return baseline !== undefined && baseline !== configuredLineEditingFingerprint(line);
   });
+  // Excluded previews are never sent to the server. Even after a successful
+  // save, a background refresh must not replace the user's local preview.
+  const hasLocalPreviews = salesMeasurements && configuredLines.some(line =>
+    !line.included && !line.persistedId && configuredEditBaselines.current.has(line.key));
   const hasLegacyItemEdits = lines.some(line => {
     const baseline = legacyEditBaselines.current.get(line.id);
     return baseline && (line.quantity !== baseline.quantity || line.specification !== baseline.specification);
@@ -853,6 +979,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const hasItemReasonChanges = Object.entries(itemReasons).some(([key, reason]) => reason.trim() !==
     (itemReasonBaselines.current[key] ?? ""));
   const hasUnsavedChanges = hasEstimateChanges || hasItemReasonChanges;
+  const itemReviewBlocker = priceApprovalBlocker(pendingPrices, itemReviews, hasUnsavedChanges || !estimateId)
+    ?? (unnamedLine ? "Correct the item description in " + unnamedLine.roomName + " before issue." : null);
   const hasPrivateCandidate = privateDrafts && Boolean(activePrivateDraft.current?.input);
   const hasChangesForSubmission = hasEstimateChanges || hasPrivateCandidate;
   const hasCustomItems = configuredLines.some(line => line.included && configuredLineIsCustom(line));
@@ -862,13 +990,17 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     : customCosting.isPending || customCosting.isFetching ? "Checking Designer custom-cost approvals…"
     : customCosting.isError || !customCosting.data || customCosting.data.estimateVersion !== saved.data?.version ? "Refresh custom costing before sending the estimate."
     : !customCosting.data.readyToSend ? customCosting.data.blockers[0] ?? "Every included Custom item needs current Designer cost approval before sending." : null;
-  const useSavedTotals = Boolean(saved.data && !hasPrivateCandidate && (!draftEditable || !hasEstimateChanges && saved.data.status !== "draft"));
+  const useSavedTotals = !firstPending && Boolean(saved.data && !hasPrivateCandidate && (!draftEditable || !hasEstimateChanges && saved.data.status !== "draft"));
   const totals = useSavedTotals && saved.data ? {
     subtotal: saved.data.subtotalPaise === undefined ? saved.data.subtotal : saved.data.subtotalPaise / 100,
     gst: saved.data.gstPaise === undefined ? saved.data.gst : saved.data.gstPaise / 100,
     total: saved.data.totalPaise === undefined ? saved.data.total : saved.data.totalPaise / 100
   } : { subtotal: subtotalPaise / 100, gst: gstPaise / 100, total: roundedTotal ? roundedTotal.totalPaise / 100 : null };
   const roundOffPaise = useSavedTotals ? saved.data?.roundOffPaise : roundedTotal?.roundOffPaise;
+  const gstLabel = estimateGstLabel(useSavedTotals && saved.data ? {
+    subtotalPaise: saved.data.subtotalPaise ?? Math.round(saved.data.subtotal * 100),
+    gstPaise: saved.data.gstPaise ?? Math.round(saved.data.gst * 100)
+  } : { subtotalPaise, gstPaise });
   const linePayables = useMemo(() => {
     const rows = [
       ...lines.filter(line => line.included).map(line => ({ key: line.id, savedId: line.persistedId, net: Math.round(line.quantity * line.rate) * 100 })),
@@ -904,7 +1036,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       if (browseSalesCatalogue) {
         // A draft can show known line amounts before the full estimate can allocate GST.
         for (const line of configuredLines) {
-          if (!line.included) continue;
+          if (!line.included || line.temporaryPricePending) continue;
           const gross = estimatePriceIncludingGst(configuredLineAmountPaise(line));
           if (gross !== null) allocated.set(line.key, gross);
         }
@@ -915,7 +1047,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     if (amounts) rows.forEach((row, index) => allocated.set(row.key, amounts[index]!));
     return allocated;
   }, [configuredLines, lines, useSavedTotals, saved.data, hasIncompleteConfiguredTotal, browseSalesCatalogue, subtotalPaise, gstPaise]);
-  const savedGrossRates = useMemo(() => {
+  const savedPricing = useMemo(() => {
     if (!useSavedTotals || !saved.data) return undefined;
     const snapshot = saved.data;
     const tax = {
@@ -923,30 +1055,50 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       gstPaise: snapshot.gstPaise ?? Math.round(snapshot.gst * 100)
     };
     const rates = new Map<string, number>();
+    const configuredById = new Map<string, ConfiguredEstimateLine>();
     for (const line of snapshot.lineItems) {
       const rate = line.source === "configuration" && line.ratePaise !== undefined
         ? line.ratePaise : line.rate == null ? null : Math.round(line.rate * 100);
-      if (!line.id || rate === null) continue;
+      if (!line.id) continue;
+      if (line.source === "configuration") configuredById.set(line.id, line);
+      if (rate === null) continue;
       try { rates.set(line.id, allocateEstimatePayables([rate], tax)[0]!); }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
-    return rates;
+    return { rates, configuredById, tax };
   }, [useSavedTotals, saved.data]);
+  const savedGrossRates = savedPricing?.rates;
   const legacyPmc = useSavedTotals && saved.data?.pmcPaymentSummary?.version === 1;
   const pmcVendors = selectedConfiguredLines.filter(line => line.pricingMode === "pmc");
-  const vendorAmounts = pmcVendors.map(line => configuredPmcMargin(line)?.vendorAmountPaise);
+  const vendorAmounts = pmcVendors.map(line => line.temporaryPricePending ? undefined : configuredPmcMargin(line)?.vendorAmountPaise);
   const tentativeVendorTotal = !legacyPmc && vendorAmounts.length > 0
     ? vendorAmounts.every((amount): amount is number => amount !== undefined) ? moneyPaise(vendorAmounts.reduce((sum, amount) => sum + amount, 0)) : "Incomplete"
     : null;
   const payableLabel = legacyPmc && !selectedLines.length && selectedConfiguredLines.length > 0 && selectedConfiguredLines.every(line => line.pricingMode === "pmc" && line.pmcVendorPayable === true)
     ? "Total payable to vendor (incl. GST)" : "Total payable (incl. GST)";
-  const proposalRateLabel = (line: ConfiguredLineDraft) => {
-    const recorded = line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined;
-    return recorded === undefined ? priceIncludingGstLabel(parseSellingRate(line.rateInput).paise) : moneyPaise(recorded);
-  };
   const linePayableLabel = (key: string) => {
     const payable = linePayables.get(key);
     return payable === undefined ? "Incomplete" : moneyPaise(payable);
+  };
+  const renderConfiguredProposalLine = (line: ConfiguredLineDraft) => {
+    const recorded = line.persistedId ? savedPricing?.configuredById.get(line.persistedId) : undefined;
+    const rate = parseSellingRate(line.rateInput);
+    const grossRate = savedPricing && line.persistedId
+      ? savedPricing.rates.get(line.persistedId) ?? null : estimatePriceIncludingGst(rate.paise);
+    const component = recorded ? recorded.pricingBasis !== undefined || Boolean(recorded.aggregatePricing) : configuredUsesComponentPricing(line);
+    const rateLabel = line.temporaryPricePending ? "To be confirmed" : line.tierPending ? "Choose a tier" : component ? "Calculated from components" : grossRate === null && rate.kind === "blank" ? "Rate required"
+      : `${grossRate === null ? "Incomplete" : moneyPaise(grossRate)} per ${line.uomName}`;
+    const detail = component || line.tierPending || line.temporaryPricePending ? null : proposalQuantityPriceDetail(
+      recorded ?? { ...line, ratePaise: rate.paise, amountPaise: configuredLineAmountPaise(line) },
+      grossRate, linePayables.get(line.key), savedPricing?.tax);
+    return <div key={line.key} className={detail ? "estimate-proposal__adjusted-line" : undefined}>
+      <span>{clientEstimateItemName(line.mainLineName) ?? "Description required"}
+        <small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.modeTier ?? "signature"} · {recorded?.quantity ?? line.quantity} {line.uomName} · {rateLabel}</small>
+        {line.pricingMode === "pmc" && !line.tierPending && !line.temporaryPricePending && !legacyPmc ? <PmcProposalAmounts line={line} /> : null}
+      </span>
+      <strong>{line.temporaryPricePending ? "To be confirmed" : linePayableLabel(line.key)}</strong>
+      {detail && <small className="estimate-proposal__price-detail">{detail}</small>}
+    </div>;
   };
   const canStartSubmission = canPublish || canPrepareFirstSubmission || canPrepareSubmission && hasChangesForSubmission;
   useEffect(() => {
@@ -956,7 +1108,9 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       hasHydratedSavedEstimate.current = true;
       return;
     }
-    if (!saved.isSuccess || submissionInFlight.current) return;
+    if (!saved.isSuccess || submissionInFlight.current || (openingSavedSalesItems && catalogue.isPending)) return;
+    // The attachment timestamp comes from the other query. Wait for it before deciding which tab to restore.
+    if (!lead.isSuccess && draft?.rooms.some(room => room.planFurniture)) return;
     if (privateDraftResume && !restoredPrivateDraft.current && draft) {
       const input = privateDraftResume.input;
       if (!input || catalogue.isPending) return;
@@ -986,6 +1140,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
           modeTier: line.modeTier,
           rateSource: line.rateSource,
           pricingBasis: line.pricingBasis,
+          quantityBasis: line.quantityBasis, quantityParentId: line.quantityParentId,
           recommendationSourceMainLineIds: line.recommendationSourceMainLineIds,
           selectedInHouseComponentIds: line.selectedInHouseComponentIds,
           customCostApproval: line.customCostApproval,
@@ -1042,10 +1197,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const firstLoad = !hasHydratedSavedEstimate.current;
     const newerRevision = draft?.version !== workingVersion.current;
     const untouched = !hasItemReasonChanges && (isExistingRevision ? !hasEstimateChanges :
-      hydratedFingerprint.current === localFingerprint && !hasRawConfiguredEdits);
+      hydratedFingerprint.current === localFingerprint && !hasRawConfiguredEdits && !hasLocalPreviews);
     if (!firstLoad && (!newerRevision || !untouched)) return;
     hydrateEstimate(draft ?? null, !firstLoad);
-  }, [saved.data, saved.isSuccess, hydrationRequest, localFingerprint, hasRawConfiguredEdits, hasItemReasonChanges, hasEstimateChanges, isExistingRevision, privateDraftResume, catalogue.data, catalogue.isPending]);
+  }, [saved.data, saved.isSuccess, lead.isSuccess, planDate, hydrationRequest, localFingerprint, hasRawConfiguredEdits, hasLocalPreviews, hasItemReasonChanges, hasEstimateChanges, isExistingRevision, privateDraftResume, catalogue.data, catalogue.isPending, openingSavedSalesItems]);
 
   const refreshSubmittedEstimate = (estimate: EstimateDraft, submittedLeadId: string) => {
     if (resumeVerified && submittedLeadId === leadId) resumeVersion.current = estimate.version;
@@ -1072,6 +1227,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   };
   const rememberDraftSave = (estimate: EstimateDraft, submittedLeadId: string, submittedInput: EstimateDraftSaveInput, submittedLineState: readonly ConfiguredLineDraft[]) => {
     if (resumeVerified && submittedLeadId === leadId) resumeVersion.current = estimate.version;
+    if (submittedInput.claudeReview) setClaudeReview(undefined);
     void queryClient.invalidateQueries({ queryKey: customCostingKeys.all });
     const previousNumber = queryClient.getQueryData<EstimateDraft>(leadKeys.estimate(submittedLeadId))?.projectNumber;
     const cached = queryClient.setQueryData<EstimateDraft>(leadKeys.estimate(submittedLeadId), (current) => ({
@@ -1112,7 +1268,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       .map((line) => [`${line.roomId}\u0000${line.mainLineId}`, line]));
     const submittedState = new Map(submittedLineState.map((line) => [line.key, line]));
     for (const line of submittedLineState) {
-      if (configuredEditBaselines.current.has(line.key) && submittedLines.has(`${line.roomId}\u0000${line.mainLineId}`)) {
+      // New excluded previews stay local and are intentionally absent from the payload.
+      // Rebase from the snapshot taken at save time so later edits still prompt on exit.
+      const excludedPreview = salesMeasurements && !line.included && !line.persistedId;
+      if (configuredEditBaselines.current.has(line.key) && (excludedPreview || submittedLines.has(`${line.roomId}\u0000${line.mainLineId}`))) {
         configuredEditBaselines.current.set(line.key, configuredLineEditingFingerprint(line));
       }
     }
@@ -1120,6 +1279,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       const stored = savedLines.get(`${line.roomId}\u0000${line.mainLineId}`);
       const submitted = submittedLines.get(`${line.roomId}\u0000${line.mainLineId}`);
       const selectionUnchanged = submitted && submitted.included === line.included &&
+        (submitted.quantityBasis ?? "manual") === (line.quantityBasis ?? "manual") &&
+        submitted.quantityParentId === line.quantityParentId &&
         JSON.stringify(submitted.recommendationSourceMainLineIds) ===
           JSON.stringify(line.recommendationSourceMainLineIds);
       const customizationUnchanged = submitted &&
@@ -1325,6 +1486,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   const save = useMutation({
     mutationFn: async () => {
       const submittedLeadId = leadId;
+      if (inputIssue) throw new Error(inputIssue);
       if (draftRequiredItemIssue) throw new Error(draftRequiredItemIssue);
       if (unavailableDraftLines.length) throw new Error("Refresh available items or remove new unavailable selections before saving.");
       if (bedroomSetupRequired) throw new Error("Configure the number of bedrooms before saving.");
@@ -1388,6 +1550,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       };
       if (requiredRecommendationIssue) throw new Error(requiredRecommendationIssue);
       if (bedroomSetupRequired) throw new Error("Configure the number of bedrooms before saving.");
+      if (itemReviewBlocker) throw new Error(itemReviewBlocker);
       if (customCostingBlocker) throw new Error(customCostingBlocker);
       if (configuredLines.some(line => line.included && !configuredLineIsCustom(line) && configuredUsesComponentPricing(line) && !configuredSellingPricing(line))) throw new Error("Complete the In-house component calculation before saving.");
       if (privateDrafts && !hasChangesForSubmission &&
@@ -1563,26 +1726,34 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
 
   const includedItemCount = selectedLines.length + selectedConfiguredLines.length;
   const componentPricingPending = selectedConfiguredLines.some(line => !configuredLineIsCustom(line) && configuredUsesComponentPricing(line) && configuredSellingPricing(line) === null);
-  const hasInvalidInput = roundedTotal === null || invalidDimensionLines.length > 0 || invalidComponentLines.length > 0 || invalidConfiguredLines.length > 0 || changedUomConfiguredLines.length > 0;
+  const measurementIssue = measureDraft ? quantityIssues(configuredLines, rooms)[0] : undefined;
+  const pendingTier = selectedConfiguredLines.find(line => line.tierPending);
+  const inputIssue = measurementIssue ?? (pendingTier ? "Choose a tier for " + pendingTier.mainLineName + " in " + pendingTier.roomName + "." : undefined);
+  const hasInvalidInput = Boolean(inputIssue) || roundedTotal === null || invalidDimensionLines.length > 0 || invalidComponentLines.length > 0 || invalidConfiguredLines.length > 0 || changedUomConfiguredLines.length > 0;
   const hasMissingRate = incompleteConfiguredLines.length > 0;
   const totalLabel = (value: number | null) => value === null || !useSavedTotals && hasIncompleteConfiguredTotal ? "Incomplete" : money(value);
+  const stalePlan = [save.error, submit.error].some(error => error instanceof ApiError && error.code === "STALE_FLOOR_PLAN");
   const estimateVersionConflict = (workingVersion.current !== undefined && saved.data?.version !== undefined && workingVersion.current !== saved.data.version) || [save.error, submit.error].some((error) =>
     error instanceof ApiError && ["ESTIMATE_VERSION_CONFLICT", "ESTIMATE_SOURCE_CONFLICT"].includes(error.code)
   );
-  const draftHasInvalidInput = !isExistingRevision && roundedTotal === null ||
+  const draftHasInvalidInput = Boolean(inputIssue) || !isExistingRevision && roundedTotal === null ||
     [...invalidDimensionLines, ...invalidComponentLines, ...invalidConfiguredLines, ...changedUomConfiguredLines].filter(affectsItemDraft).some(line =>
       !isRetainedUnavailableLine(line) || configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null);
-  const saveDisabled = !editable || Boolean(draftRequiredItemIssue) || bedroomSetupRequired || save.isPending || submit.isPending || draftHasInvalidInput ||
+  const saveDisabled = !editable || scopeSaving || Boolean(draftRequiredItemIssue) || bedroomSetupRequired || save.isPending || submit.isPending || draftHasInvalidInput ||
     draftComponentPricingPending || unpricedConfiguredTierLines.length > 0 || unavailableDraftLines.length > 0 || legacyIncompatibleConfiguredLines.some(affectsItemDraft) ||
     estimateVersionConflict || itemReasonRequired || Boolean(customProposal && customProposal.unitRatePaise === null && proposalRateInput?.trim()) ||
     Boolean(isExistingRevision && drawerLine && (!catalogue.isSuccess || catalogue.isFetching)) || privateDrafts && !drawerLineIdentity;
-  const publicationBlocked = collaborative && (requirements.isPending || requirements.isError || requirements.isFetching || !requirements.data || requirements.data.requirements.some((request) => request.status === "open") ||
-    (lifecycle?.workflowVersion === 2 && lifecycle.phase === "post" && (saved.data?.designPlanStatus !== "approved" || lifecycle.approvedDesignScopeRevision !== lifecycle.designScopeRevision)));
+  const needsDesign = lifecycle?.workflowVersion === 2 && lifecycle.phase === "post";
+  const submissionState = submissionStatus(requirements, !needsDesign ? undefined
+    : saved.data?.designPlanStatus !== "approved" ? "pending"
+    : lifecycle.approvedDesignScopeRevision !== lifecycle.designScopeRevision ? "changed" : undefined);
+  const publicationBlocked = collaborative && Boolean(submissionState.message);
+  const requestsControl = useRef<HTMLButtonElement>(null);
 
   const checklistRequired = auth.user?.role === "estimator_sales";
   const revisionMismatch = quotationWorkflow && revision.data && saved.data &&
     (revision.data.estimateId !== saved.data.id || revision.data.estimateVersion !== saved.data.version);
-  const checklistContextReady = auth.status === "authenticated" && lead.isSuccess && !lead.isFetching &&
+  const checklistContextReady = !scopeSaving && auth.status === "authenticated" && lead.isSuccess && !lead.isFetching &&
     saved.isSuccess && !saved.isFetching && !revisionError && !revisionMismatch &&
     (!quotationWorkflow || canPrepareFirstSubmission || revisionRequired && revision.isSuccess && Boolean(revision.data)) &&
     !saveOutcomeUnknown && !estimateVersionConflict && !navigationSaving &&
@@ -1602,14 +1773,14 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     : itemReasonRequired ? "Enter a reason for this item."
     : null;
   const submitAllowed = !isExistingRevision && !drawerRequirement && !historical && tab !== "configure" && draftEditable && canStartSubmission && editable &&
-    !publicationBlocked && !customCostingBlocker && !requiredRecommendationIssue && !bedroomSetupRequired && includedItemCount > 0 && !hasInvalidInput &&
+    !publicationBlocked && !itemReviewBlocker && !customCostingBlocker && !requiredRecommendationIssue && !bedroomSetupRequired && includedItemCount > 0 && !hasInvalidInput &&
     !componentPricingPending && !hasMissingRate && unavailableConfiguredLines.length === 0 &&
     legacyIncompatibleConfiguredLines.length === 0 && !save.isPending && !submit.isPending && !estimateVersionConflict &&
     (!(checklistRequired || designer) || checklistContextReady &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.save") &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.submit"));
   const sendAllowed = !isExistingRevision && !drawerIdentityMismatch && !drawerRequirement && !historical && tab !== "configure" && saved.data?.status === "ready_for_client" &&
-    canPublish && !customCostingBlocker && !requiredRecommendationIssue && !sendToClient.isPending && !publicationBlocked && !saved.isError &&
+    canPublish && !itemReviewBlocker && !customCostingBlocker && !requiredRecommendationIssue && !sendToClient.isPending && !publicationBlocked && !saved.isError &&
     (!checklistRequired || checklistContextReady &&
       hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.send_client"));
   const publicationBusy = save.isPending || submit.isPending || sendToClient.isPending || salesRevisionAction.isPending ||
@@ -1629,11 +1800,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     (typeof saved.data?.capabilities?.canPublishQuotation !== "boolean" ||
       designer && lifecycle?.phase === "post" && !canPublish &&
       typeof saved.data?.capabilities?.canPrepareQuotationSubmission !== "boolean");
-  const commonPublicationBlocker = publicationBusy ? "Wait for the current estimate action to finish."
+  const commonPublicationBlocker = publicationBusy || scopeSaving ? "Wait for the current estimate action to finish."
     : saveOutcomeUnknown ? "Verify the saved estimate before submitting."
+    : !estimateVersionConflict && revisionMismatch && (saved.isFetching || revision.isFetching) ? contextBlockingReason
     : estimateVersionConflict || revisionMismatch ? "Reload the latest saved estimate before submitting. Your local edits are preserved."
     : saved.isError || revisionError ? "Refresh the estimate updates before submitting. Your local edits are preserved."
-    : drawerRequirement ?? customCostingBlocker ?? requiredRecommendationIssue ?? null;
+    : drawerRequirement ?? inputIssue ?? itemReviewBlocker ?? customCostingBlocker ?? requiredRecommendationIssue ?? null;
   const submitBlockingReason = submitAllowed ? null : commonPublicationBlocker
     ?? (bedroomSetupRequired ? "Enter the number of bedrooms in Setup before submitting."
     : includedItemCount === 0 ? "Select and complete at least one item before submitting."
@@ -1647,10 +1819,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     : unavailableConfiguredLines.length > 0 || legacyIncompatibleConfiguredLines.length > 0
       ? "Refresh available items and resolve the Configuration changes before submitting." + itemCorrection([...unavailableConfiguredLines, ...legacyIncompatibleConfiguredLines])
     : configuredMode && catalogue.isError ? "Retry the catalogue before submitting."
-    : collaborative && requirements.data?.requirements.some(request => request.status === "open")
-      ? "Resolve the open client requests before submitting."
     : !lead.data?.projectId && quotationWorkflow ? contextBlockingReason
-    : publicationBlocked ? "Verify client requests and the current design approval before submitting."
+    : publicationBlocked ? submissionState.message
     : designer && quotationWorkflow && quotationApprovalState === "initial_current" && currentQuotationIsApproved(saved.data) && !hasUnsavedChanges
       ? "Your initial approval is current. There are no quotation changes to submit for Client review."
     : (checklistRequired || designer) && (!hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.save") ||
@@ -1663,9 +1833,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       : "This estimate cannot be submitted with your current access and workflow state. Refresh the estimate to check for updates."
     : "This estimate is not currently available for submission.");
   const sendBlockingReason = sendAllowed ? null : commonPublicationBlocker
-    ?? (collaborative && requirements.data?.requirements.some(request => request.status === "open")
-      ? "Resolve the open client requests before submitting."
-    : publicationBlocked ? "Verify client requests and the current design approval before submitting."
+    ?? (publicationBlocked ? submissionState.message
     : checklistRequired && !checklistContextReady ? contextBlockingReason
     : checklistRequired && !hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.send_client")
       ? "Your current access does not allow sending this estimate to the Client."
@@ -1805,10 +1973,11 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     {drawerCloseDialog}
   </>;
   if (lead.data.stage === "lost") return <AsyncState state="error" message="This estimate is locked. Reopen the Lost lead to continue." />;
+  if (openingSavedSalesItems) return <AsyncState state="loading" message="Loading estimate…" />;
   const leadItem = lead.data;
   const basketSearchTerm = basketSearch.trim().toLowerCase();
   const visibleBaskets = catalogue.data?.items.filter((basket) => basket.name.toLowerCase().includes(basketSearchTerm)) ?? [];
-  const roomControlsDisabled = !editable || Boolean(salesRevision) || save.isPending || submit.isPending;
+  const roomControlsDisabled = !editable || Boolean(salesRevision || claudeReview) || save.isPending || submit.isPending;
   const basketSelectionDisabled = roomControlsDisabled || catalogue.isError || !catalogue.data;
   const roomDefinitions = getEstimateRoomDefinitions(effectivePropertyType, bedroomCount);
   const displayedRoomDefinitions = mergeSelectedRoomDefinitions(roomDefinitions, rooms);
@@ -1864,7 +2033,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     setRooms((current) => current.map((room) => {
       if (room.id !== id) return room;
       const next = { ...room, ...change };
-      if (next.length && next.width) next.sqft = Math.round(next.length * next.width);
+      const floor = roomGeometry(next).floor;
+      next.sqft = floor ?? roomDefinitions.find(definition => definition.typeId === room.typeId)?.sqft ?? 0;
       return next;
     }));
   };
@@ -1930,17 +2100,126 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     setRecommendationOnlyBasketIds(new Set());
     setBrowsedRecommendationBasketsByRoom({});
   };
-  const buildLines = () => {
-    if (!catalogue.data || catalogue.isError || roomControlsDisabled || bedroomSetupRequired || submissionInFlight.current || !rooms.length || !selectedMainBasketIds.size) return;
+  const buildLines = (selection: RoomDraft[] = rooms) => {
+    if (!catalogue.data || catalogue.isError || roomControlsDisabled || bedroomSetupRequired || submissionInFlight.current || !selection.length || !selectedMainBasketIds.size) return;
     setCatalogueRequested(true);
-    setConfiguredLines((previous) => buildConfiguredLines(catalogue.data, rooms, selectedMainBasketIds, previous));
-    setActiveRoomId(current => rooms.some(room => room.id === current) ? current : rooms[0]?.id ?? "");
+    setConfiguredLines((previous) => buildConfiguredLines(catalogue.data, selection, selectedMainBasketIds, previous));
+    setActiveRoomId(current => selection.some(room => room.id === current) ? current : selection[0]?.id ?? "");
     // Continue explicitly accepts the selected Setup scope for normal browsing.
     itemAddedBasketIds.current.clear();
     recommendationAddedBasketIds.current.clear();
     setRecommendationOnlyBasketIds(new Set());
     setBrowsedRecommendationBasketsByRoom({});
     setTab("builder");
+  };
+  const stageReviewedItems = (items: ConfiguredLineDraft[]) => {
+    const keys = new Set(items.map(item => item.key));
+    const baskets = new Set(items.map(item => item.mainBasketId));
+    reconsiderProbableItems([...new Set(items.map(item => item.roomId))]);
+    for (const basket of baskets) if (!selectedMainBasketIds.has(basket)) itemAddedBasketIds.current.add(basket);
+    setSelectedMainBasketIds(previous => new Set([...previous, ...baskets]));
+    setMainBasketClassifications(previous => {
+      const next = new Map(previous);
+      for (const id of baskets) if (!next.has(id)) next.set(id, "standard");
+      return next;
+    });
+    setConfiguredLines(previous => [...previous.filter(line => !keys.has(line.key)), ...items]);
+    setActiveRoomId(items[0]!.roomId);
+    setReviewTarget({ roomId: items[0]!.roomId, mainLineId: items[0]!.mainLineId });
+  };
+  const canImportPlan = measureDraft && !returnTo && leadItem.ownerId === actorId &&
+    leadItem.stage === "estimate_in_progress" && !lead.isFetching && resumeFresh &&
+    hasFrontendPermission(auth.authorization ?? null, "estimation.estimate.save") &&
+    hasFrontendPermission(auth.authorization ?? null, "estimation.lead_floor_plan.read") &&
+    hasFrontendPermission(auth.authorization ?? null, "estimation.lead_floor_plan.manage");
+  const reviewStoredPlan = canImportPlan && (requestedPlanDate !== undefined ||
+    (!saved.data?.rooms.length && !saved.data?.lineItems.length && !rooms.length && !configuredLines.length));
+  const planCatalogue = catalogue.data && !catalogue.isError
+    ? { catalogue: catalogue.data, lines: configuredLines, baskets: selectedMainBasketIds } : undefined;
+  const applyPlanMeasurements = (changes: PlanRoomChange[]) => {
+    if (!measureDraft || roomControlsDisabled || submissionInFlight.current || estimateVersionConflict ||
+        saved.isFetching || catalogue.isFetching) return false;
+    const next = [...rooms];
+    const additions: ConfiguredLineDraft[] = [];
+    const importedRooms: string[] = [];
+    const includePlanLine = (line: ConfiguredLineDraft) => {
+      if (pendingAddedLineKeys.current.has(line.key) || pendingRecommendedLineKeys.current.has(line.key) ||
+        additions.some(item => item.key === line.key)) return false;
+      additions.push({ ...line, classification: mainBasketClassifications.get(line.mainBasketId) ?? "standard" });
+      return true;
+    };
+    let firstPendingRoom: string | undefined;
+    let detected = 0;
+    for (const { id, typeId, length, width, height, itemIds, furniture } of changes) {
+      const index = next.findIndex(room => room.id === id);
+      const definition = [...roomDefinitions, ...separatePlanRooms].find(item => item.typeId === typeId) ?? planBathroomDefinition(typeId);
+      const room = id ? next[index] : definition && {
+        id: typeId + "-" + crypto.randomUUID(), typeId, label: definition.label, icon: ""
+      };
+      if (!room || room.typeId !== typeId || (!id && next.some(item => item.typeId === typeId))) return false;
+      const measured = { ...room, length, width, ...(height !== undefined ? { height } : {}) };
+      const { floor, error } = roomGeometry(measured);
+      if (error || floor == null) return false;
+      importedRooms.push(room.id);
+      const updated: RoomDraft = { ...measured, sqft: floor };
+      if (furniture?.length) {
+        if (!planDate) return false;
+        const { priced, pending } = matchRoomFurniture(updated, updated.planFurniture, planDate, furniture, configuredLines, planCatalogue);
+        detected += furniture.reduce((sum, item) => sum + item.quantity, 0);
+        if (pending) {
+          updated.planFurniture = pending;
+          firstPendingRoom ??= room.id;
+        } else delete updated.planFurniture;
+        if (!priced.every(includePlanLine)) return false;
+      }
+      next[index < 0 ? next.length : index] = updated;
+      if (!itemIds?.length) continue;
+      if (!planCatalogue) return false;
+      // Rebuild against final room IDs and current catalogue before changing any state.
+      const choices = planItemChoices(planCatalogue, measured, itemIds).flatMap(group => group.options);
+      for (const itemId of itemIds) {
+        const line = choices.find(option => option.mainLineId === itemId);
+        if (!line || !includePlanLine(line)) return false;
+      }
+    }
+    if (changes.length) setRooms(next);
+    setCatalogueRequested(true);
+    const reviewItem = additions[0] ?? configuredLines.find(line => line.included && changes.some(change => change.id === line.roomId));
+    if (additions.length) stageReviewedItems(additions);
+    else if (reviewItem) {
+      setActiveRoomId(reviewItem.roomId);
+      setReviewTarget({ roomId: reviewItem.roomId, mainLineId: reviewItem.mainLineId });
+    } else if (importedRooms.length) setActiveRoomId(importedRooms[0]!);
+    if (firstPendingRoom) {
+      setActiveRoomId(firstPendingRoom);
+      setReviewTarget(undefined);
+    }
+    // Keep the quantity editor in front. Optional items remain available in
+    // the toolbar, and required work still goes through normal resolution.
+    if (importedRooms.length) {
+      setRecommendationPopupByRoom(current => {
+        const next = { ...current };
+        for (const id of importedRooms) next[id] = false;
+        return next;
+      });
+    }
+    if (!next.length || bedroomSetupRequired) {
+      setTab("configure");
+      setNotice("Complete the room setup to review item quantities.");
+      return true;
+    }
+    setTab("builder");
+    setNotice(detected ? `${detected} furniture ${detected === 1 ? "piece" : "pieces"} detected. Review quantities in each room before saving.`
+      : additions.length ? `${additions.length} floor plan ${additions.length === 1 ? "item" : "items"} added. Review quantities and tiers before saving.`
+      : changes.length ? "Floor plan measurements applied. Review linked quantities or use Add items." : "");
+    requestAnimationFrame(() => {
+      if (!measurementsRef.current) return;
+      measurementsRef.current.open = !changes.length;
+      if (!changes.length) measurementsRef.current.querySelector("summary")?.focus();
+      else if (firstPendingRoom) workspaceRef.current?.querySelector<HTMLInputElement>(".plan-furniture input")?.focus();
+      else if (!reviewItem) workspaceRef.current?.querySelector<HTMLInputElement>(".configured-estimate-builder__search input")?.focus();
+    });
+    return true;
   };
   const updateLine = (id: string, change: Partial<LineDraft>) => {
     if (!editable || submissionInFlight.current) return;
@@ -1951,12 +2230,24 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     }
     setLines((current) => current.map((line) => line.id === id ? { ...line, ...change } : line));
   };
+  // An excluded suggestion can be selected again as an independent catalogue item.
+  // Drop only its inherited quantity link, preserving explicit edits by Sales.
+  const includeIndependently = (line: ConfiguredLineDraft): ConfiguredLineDraft => {
+    const independent = { ...line, included: true, recommendationSourceMainLineIds: [] };
+    return measureDraft && line.quantityBasis === "parent"
+      ? reconnectRecommendationQuantity(independent, []) : independent;
+  };
   const updateConfiguredLine = (key: string, change: Partial<ConfiguredLineDraft>, availableLine?: ConfiguredLineDraft) => {
     if (!editable || submissionInFlight.current || isExistingRevision && drawerLine?.key !== key) return;
+    const line = configuredLines.find((item) => item.key === key) ?? availableLine;
+    if ((measureDraft || line?.quantityBasis) && !change.quantityBasis &&
+        (change.quantity !== undefined || line?.dimensionsMandatory && change.dimensions !== undefined)) {
+      change = { ...change, quantityBasis: "manual", quantityParentId: undefined };
+    }
+    if (change.quantityBasis && change.quantityBasis !== "parent") change = { ...change, quantityParentId: undefined };
     const editsProposedRate = change.rateInput !== undefined && key === revisionCustomLine?.key;
     if (change.rateInput !== undefined && !editsProposedRate || change.rateSource === "manual") return;
     if (change.included === false && !canRemoveConfiguredLines(new Set([key]))) return;
-    const line = configuredLines.find((item) => item.key === key) ?? availableLine;
     if (salesRevision && (change.included !== undefined || line?.persistedId !== salesRevision.lineId)) return;
     if (isExistingRevision && change.customizationType !== undefined && !canConvertExistingItem) return;
     if (change.customizationType !== undefined && (!line?.included || line.itemType !== "main_line" ||
@@ -2013,12 +2304,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
           customCostApproval: undefined, savedCustomAmountPaise: undefined, savedPmcAmountPaise: undefined, pmcMarginSnapshot: undefined
         };
         return {
-          ...next,
+          ...(change.included && !item.included ? includeIndependently(next) : next),
           // Previously entered proposal rates can follow quantity edits on the same basis.
           ...(key === revisionCustomLine?.key && item.rateSource !== "designer_approved" && configuredLineIsCustom(next) &&
             next.pricingMode === item.pricingMode && next.modeTier === item.modeTier
             ? { rateInput: change.rateInput ?? item.rateInput } : {}),
-          ...(change.included !== undefined && change.included !== item.included
+          ...(change.included === false && item.included
             ? { recommendationSourceMainLineIds: [] } : {}),
           ...((change.quantity !== undefined && !item.dimensionsMandatory || change.dimensionsNeedReview === false) ? { uomNeedsQuantityReview: false, previousUomName: undefined } : {}),
           ...(change.included === true && !item.included && item.classification === undefined
@@ -2029,7 +2320,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     });
   };
   const getTierComparison = (scope: ConfiguredTierGroupScope, group: readonly ConfiguredLineDraft[]) => {
-    if (!group.length || catalogue.isError || catalogue.isFetching || saved.isFetching || group.some(line => line.sourceMissing ||
+    if (!group.length || catalogue.isError || catalogue.isFetching || saved.isFetching || group.some(line => line.itemType === "temporary" || line.tierPending || line.sourceMissing ||
       configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) === null || configuredDimensionsIssue(line) ||
       !Number.isSafeInteger(line.itemVersion ?? line.sourceItemVersion) || !Number.isSafeInteger(line.revisionVersion ?? line.sourceRevisionVersion))) return undefined;
     const stored = new Map(saved.data?.lineItems.filter((line): line is ConfiguredEstimateLine => line.source === "configuration")
@@ -2050,7 +2341,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   };
   const updateAvailableLine = (roomId: string, target: RecommendedLineTarget, change: Partial<ConfiguredLineDraft>) => {
     if (!browseSalesCatalogue || !editable || submissionInFlight.current || !catalogue.data || catalogue.isError ||
-      catalogue.isFetching || roomId !== activeRoomId || !selectedMainBasketIds.has(target.basketId)) return;
+      catalogue.isFetching || saved.isFetching || roomId !== activeRoomId) return;
     const room = rooms.find(room => room.id === roomId);
     if (!room) return;
     const fresh = createConfiguredLine(catalogue.data, room, target);
@@ -2059,7 +2350,16 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     if (!isEstimationLinePriceVisible(existing ?? fresh)) return;
     if (existing && (existing.sourceMissing || existing.mainBasketId !== target.basketId ||
       existing.subBasketId !== target.subBasketId || existing.itemType !== fresh.itemType)) return;
-    updateConfiguredLine(fresh.key, change, fresh);
+    const preview = planPreviews.find(row => row.line.key === fresh.key && row.target.basketId === target.basketId &&
+      row.target.subBasketId === target.subBasketId && row.line.revisionId === fresh.revisionId);
+    if (!selectedMainBasketIds.has(target.basketId)) {
+      if (!preview || existing || roomControlsDisabled || estimateVersionConflict ||
+          (change.included !== true && change.quantity === undefined && change.dimensions === undefined)) return;
+      // Only an explicit selection or edit enters a basket. Reading a list of mapped options is side-effect free.
+      setSelectedMainBasketIds(current => new Set(current).add(target.basketId));
+      setMainBasketClassifications(current => new Map(current).set(target.basketId, "standard"));
+    }
+    updateConfiguredLine(fresh.key, change, preview?.line ?? fresh);
   };
   const addConfiguredLine = (target: RecommendedLineTarget, roomId = activeRoomId) => {
     if (!editable || submissionInFlight.current || !catalogue.data || catalogue.isError || catalogue.isFetching) return false;
@@ -2087,7 +2387,12 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       if (existing?.included) return previous;
       const refreshed = buildConfiguredLines(catalogue.data!, [room], new Set([target.basketId]), [existing ?? fresh])[0];
       if (!refreshed || !configuredLineCanInclude(refreshed)) return previous;
-      const selected = { ...refreshed, included: true, recommendationSourceMainLineIds: [],
+      const mapped = planPreviews.find(row => row.line.key === fresh.key && row.line.revisionId === fresh.revisionId);
+      const fromPlan = !existing && measureDraft && planDate
+        ? mapped?.line ?? measuredPlanLine(refreshed, room) ?? refreshed : refreshed;
+      const independent = includeIndependently(fromPlan);
+      const pending = !existing && measureDraft && pendingRoomFurniture(room, planDate, previous);
+      const selected = { ...(pending ? applyFurnitureQuantity(independent, pending, planDate) : independent),
         classification: refreshed.classification ?? mainBasketClassifications.get(target.basketId) ?? "standard" };
       return existing ? previous.map(line => line.key === fresh.key ? selected : line) : [...previous, selected];
     });
@@ -2139,8 +2444,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       if (existing?.included) return previous;
       const refreshed = buildConfiguredLines(catalogue.data!, [room], new Set([target.basketId]), [existing ?? fresh])[0];
       if (!refreshed || !configuredLineCanInclude(refreshed)) return previous;
-      const selected = { ...refreshed, included: true, recommendationSourceMainLineIds: sourceIds,
-        classification: refreshed.classification ?? mainBasketClassifications.get(target.basketId) ?? "standard" };
+      const selected = reconnectRecommendationQuantity({ ...refreshed, included: true, recommendationSourceMainLineIds: sourceIds,
+        classification: refreshed.classification ?? mainBasketClassifications.get(target.basketId) ?? "standard" }, previous);
       return existing ? previous.map(line => line.key === fresh.key ? selected : line) : [...previous, selected];
     });
     return true;
@@ -2168,7 +2473,22 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     const amount = roomDisplayTotal(rooms.find((room) => room.label === roomName)?.id ?? "");
     return amount === null ? null : amount / 100;
   };
-  const builderRooms: BuilderRoom[] = rooms.map((room) => ({ id: room.id, typeId: room.typeId, label: room.label, sqft: room.sqft }));
+  const activeFurniture = measuredRoom && pendingRoomFurniture(measuredRoom, planDate, configuredLines);
+  const furnitureCounts = new Map<string, number>();
+  let unpricedPieces = 0;
+  if (measureDraft && planDate) for (const room of rooms) {
+    const pending = pendingRoomFurniture(room, planDate, configuredLines);
+    const pieces = pending?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+    if (pieces) furnitureCounts.set(room.id, pieces);
+    unpricedPieces += pieces;
+  }
+  const pricingPending = unpricedPieces > 0 && !includedItemCount;
+  const additionalWork = measuredRoom
+    ? unmatchedPlanWork(measuredRoom, coveredPlanWork(configuredLines, measuredRoom.id)) : [];
+  const builderRooms: BuilderRoom[] = rooms.map(room => ({
+    id: room.id, typeId: room.typeId, label: room.label, sqft: room.sqft,
+    ...(salesMeasurements ? { length: room.length, width: room.width } : {})
+  }));
   const builderSections: BuilderSection[] = estimateBuilderSections
     .filter((section) => enabledSections.has(section.id))
     .map((section) => ({ id: section.id, label: section.label, icon: scopeIcons[section.id] ?? PanelTop }));
@@ -2272,6 +2592,19 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     }
     setNotice("");
   };
+  const scopeConfirmed = async (before: number, { version, confirmation }: SavedScope) => {
+    const key = leadKeys.estimate(leadId);
+    const cached = queryClient.getQueryData<EstimateDraft | null>(key);
+    // Only this acknowledged metadata write can advance the editor without replacing local item previews.
+    if (cached?.id === estimateId && workingVersion.current === before && version === before + 1 &&
+      (cached.version === before || cached.version === version)) {
+      advanceWorkingVersion(before, version);
+      if (cached.version === before) {
+        queryClient.setQueryData<EstimateDraft>(key, { ...cached, version, proposalScope: confirmation, proposalPreview: undefined });
+      }
+    }
+    await Promise.all([saved.refetch(), revisionRequired && lead.data?.projectId && revision.refetch()]);
+  };
   const reloadSavedEstimate = async () => {
     const result = await saved.refetch();
     if (result.isSuccess) {
@@ -2356,7 +2689,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
   };
   const currentTools = <>
     {saved.data ? <StaffEstimateCollaboration compact hasUnsavedQuotationChanges={designer && quotationWorkflow && draftEditable && hasUnsavedChanges} estimate={saved.data} disabled={saved.isFetching || saved.isError || save.isPending || submit.isPending || estimateVersionConflict} onVersionAdvance={advanceWorkingVersion} /> : null}
-    {collaborative && leadItem.projectId ? <StaffEstimateRequirements compact projectId={leadItem.projectId} estimate={saved.data ?? null} disabled={save.isPending || submit.isPending || saved.isFetching || saved.isError || estimateVersionConflict} onVersionAdvance={advanceWorkingVersion} /> : null}
+    {collaborative && leadItem.projectId ? <StaffEstimateRequirements compact buttonRef={requestsControl} projectId={leadItem.projectId} estimate={saved.data ?? null} disabled={save.isPending || submit.isPending || saved.isFetching || saved.isError || estimateVersionConflict} onVersionAdvance={advanceWorkingVersion} /> : null}
   </>;
   const returnToCurrent = () => { revisionFocusPending.current = true; setSelectedRevisionId(null); setHistoricalRoomId(null); setRevisionDownloadError(""); };
   const revisionItems = historyDenied ? [] : revisions.data?.pages.flatMap(page => page.items) ?? [];
@@ -2410,7 +2743,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     }
   };
   const salesPdfAction = auth.user?.role === "estimator_sales" && saved.data && !saved.isError && !saveOutcomeUnknown &&
-    (!historical || selectedSnapshot) && (!saved.data.projectId || leadItem.projectId === saved.data.projectId)
+    (!itemReviewBlocker || historical) && (!historical || selectedSnapshot) && (!saved.data.projectId || leadItem.projectId === saved.data.projectId)
     ? <SalesQuotationPdfAction estimate={saved.data} selectedRevision={selectedSnapshot ?? undefined}
         draftEditable={draftEditable} unsaved={hasUnsavedChanges} />
     : null;
@@ -2418,7 +2751,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     ? selectedSnapshot ? selectedSnapshot.snapshot.totalPaise !== undefined
       ? Number.isSafeInteger(selectedSnapshot.snapshot.totalPaise) && selectedSnapshot.snapshot.totalPaise >= 0 ? moneyPaise(selectedSnapshot.snapshot.totalPaise) : "Unavailable"
       : typeof selectedSnapshot.snapshot.total === "number" && Number.isFinite(selectedSnapshot.snapshot.total) && selectedSnapshot.snapshot.total >= 0 && selectedSnapshot.snapshot.total <= Number.MAX_SAFE_INTEGER / 100 ? money(selectedSnapshot.snapshot.total) : "Unavailable" : historicalDetail.isPending && !historyDenied ? "Loading…" : "Unavailable"
-    : totalLabel(totals.total);
+    : pricingPending ? "Pricing pending" : totalLabel(totals.total);
   const backControl = tab === "configure" ? <Link to={returnTo ?? `/estimator-sales/leads/${leadId}`} className="estimate-workspace__back lead-detail__back-link">{returnTo ? "Back to design plans" : `Back to ${leadItem.clientName}`}</Link> :
     <button type="button" disabled={navigationSaving || save.isPending || submit.isPending || submissionLocked ||
       (!historical && draftEditable && hasUnsavedChanges && saveDisabled)} onClick={() => void editBaskets()}
@@ -2430,7 +2763,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     <nav aria-label="Estimate views" className="estimate-workspace__tabs">{(["builder", "summary", "proposal"] as const).map(value =>
       <button type="button" key={value} disabled={navigationSaving} onClick={() => setTab(value)} aria-pressed={tab === value}><TabIcon tab={value} /> {value === "builder" ? "Estimate Builder" : value === "summary" ? "Summary" : "Proposal"}</button>
     )}</nav>
-    <strong className="estimate-workspace__amount" aria-label={`Estimate amount including GST: ${displayedAmount}`}>{displayedAmount}<small className="estimate-workspace__amount-label" aria-hidden="true">incl. GST</small></strong>
+    <strong className="estimate-workspace__amount" aria-label={pricingPending ? displayedAmount : `Estimate amount including GST: ${displayedAmount}`}>{displayedAmount}
+      {!pricingPending && <small className="estimate-workspace__amount-label" aria-hidden="true">incl. GST</small>}</strong>
     {!historical ? <div className="estimate-workspace__current-tools">{currentTools}{historyDenied ? <button type="button" className="button button--secondary" disabled={revisions.isFetching || saved.isFetching || lead.isFetching} onClick={() => void retryRevisionHistory()}>Retry revisions</button> : null}</div> : null}
     {projectNavigation ? <div className="estimate-workspace__messages">{projectNavigation}</div> : null}
     {projectStatus ? <div className="project-status-header-actions">{projectStatus}</div> : null}
@@ -2502,7 +2836,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     additionRevisionAction.data?.revision.status === "preview" ? additionRevisionAction.data.revision : undefined;
   const additionPreviewAllowed = additionApproval && !existingRevisionInProgress && !publicationBusy &&
     !saveOutcomeUnknown && !estimateVersionConflict && !revisionMismatch &&
-    (costedAdditionReady ? editable && checklistContextReady && !hasUnsavedChanges && !publicationBlocked && !customCostingBlocker &&
+    (costedAdditionReady ? editable && checklistContextReady && !hasUnsavedChanges && !publicationBlocked && !itemReviewBlocker && !customCostingBlocker &&
       !requiredRecommendationIssue && Number.isSafeInteger(requestVersion)
       : submitAllowed && Boolean(drawerLineIdentity && revisionReason));
   const requestAdditionRevision = (action: "preview" | "submit") => {
@@ -2567,7 +2901,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     (Boolean(saved.data.designerDraftContext) || revisionReadyToPublish) &&
     typeof saved.data.version === "number" && Number.isSafeInteger(saved.data.version) && saved.data.version > 0
     ? saved.data : null;
-  const canReviewSavedDraft = reviewableDraft && !publicationBusy && !estimateVersionConflict && !saveOutcomeUnknown;
+  const canReviewSavedDraft = !itemReviewBlocker && reviewableDraft && !publicationBusy && !estimateVersionConflict && !saveOutcomeUnknown;
   const reviewedDraft = canReviewSavedDraft && reviewableDraft.version === reviewedDraftVersion ? reviewableDraft : null;
 
   return <>
@@ -2593,7 +2927,54 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       <header className="estimate-workspace__header"><div className="estimate-workspace__title"><p className="eyebrow">Estimate draft · {leadItem.clientName}</p><h1 id="estimate-title">Configure estimate</h1><p>{leadItem.projectName} · {leadItem.location}<ProjectId className="estimate-workspace__project-number" projectNumber={saved.data?.projectNumber ?? leadItem.projectNumber} /></p></div><div className="project-status-header-actions"><div className="estimate-workspace__summary"><strong>{totalLabel(totals.total)}</strong><span>Total including GST</span></div>{projectStatus}</div></header>
       {projectNavigation}
     </> : <><h1 id="estimate-title" className="sr-only">Estimate workspace</h1>{designerChange ? null : viewControls}</>}
-    {!historical && publicationBlocked ? <p className="estimate-notice" role="status">{quotationWorkflow ? "Resolve client requests before submitting this quotation." : "Submission is unavailable until client requests are resolved and the current design scope is approved for post-estimation."}</p> : null}
+    {measureDraft && <div className={boundedBuilder && leadItem.floorPlan ? "estimate-plan-tools" : "estimate-brief-container"}>
+      <EstimateDesignBrief hidden={tab !== "configure" && tab !== "builder"}
+        key={actorId + ":" + leadId} lead={leadItem} estimate={saved.data ?? null}
+        editable={editable && !claudeReview && !publicationBusy && !saved.isFetching && !estimateVersionConflict}
+        needsSave={hasUnsavedChanges || !estimateId}
+        onOpenRequests={collaborative && leadItem.projectId ? () => requestsControl.current?.click() : undefined}
+        initialPlanReview={reviewStoredPlan ? { uploadedAt: requestedPlanDate } : undefined}
+        planEditor={{ rooms, definitions: roomDefinitions, onApply: applyPlanMeasurements, items: planCatalogue,
+          loadingItems: catalogue.isFetching || lead.isFetching || saved.isFetching, itemsUnavailable: catalogue.isError,
+          openBuilder: canImportPlan && !bedroomSetupRequired && !roomControlsDisabled }}
+        onReviewRoom={roomId => { setActiveRoomId(roomId); setTab("configure"); }}
+        onReviewSetup={() => setTab("configure")}
+        onRequestMissingItem={draft => { setActiveRoomId(draft.roomId); setMissingDraft(draft); setTab("builder"); }}>
+        {tab === "builder" && saved.data && <ClaudeDraftWorkflow key={estimateId + ":" + saved.data.version}
+          actorId={actorId} estimate={saved.data} catalogue={catalogue.data} rooms={rooms} lines={configuredLines}
+          legacyPaise={legacyTotals.subtotal * 100} pricingModeEditable={pricingModeEditable}
+          classifications={mainBasketClassifications}
+          disabled={!editable || publicationBusy || hasUnsavedChanges || estimateVersionConflict || saved.isFetching ||
+            !catalogue.isSuccess || catalogue.isFetching || !!claudeReview || !configuredMode}
+          requestMissing={draft => { setActiveRoomId(draft.roomId); setMissingDraft(draft); }}
+          add={(items, review) => {
+            if (!editable || submissionInFlight.current || hasUnsavedChanges || estimateVersionConflict ||
+                workingVersion.current !== saved.data?.version || claudeReview || items.some(item =>
+                  pendingAddedLineKeys.current.has(item.key) || pendingRecommendedLineKeys.current.has(item.key) ||
+                  configuredLines.some(line => line.key === item.key && (line.included || line.persistedId)))) return false;
+            if (new Set(items.map(item => item.key)).size !== items.length) return false;
+            setClaudeReview(review);
+            stageReviewedItems(items);
+            return true;
+          }} />}
+      </EstimateDesignBrief>
+      {tab === "builder" && rooms.length > 0 && <details ref={measurementsRef} className="sales-room-edit">
+        <summary>Edit room measurements</summary>
+        <RoomMeasurements rooms={rooms} disabled={roomControlsDisabled} onChange={updateRoom} />
+      </details>}
+    </div>}
+    {claudeReview && <div className="estimate-notice" role="status">
+      {claudeReview.selections.length} reviewed items added to Builder. Check required items and save the draft. Save or discard these changes before editing rooms or the brief.
+      <button type="button" className="button button--secondary" disabled={publicationBusy || saved.isFetching}
+        onClick={() => { if (saved.data) hydrateEstimate(saved.data, true); }}>Discard unsaved changes and reload saved estimate</button>
+    </div>}
+    {inputIssue && !(boundedBuilder && measureDraft && leadItem.floorPlan && feedbackReason === inputIssue) &&
+      <p className="estimate-notice" role="status">{inputIssue}</p>}
+    {!historical && publicationBlocked && <div className="estimate-notice" role="status">
+      {submissionState.message}{" "}
+      {submissionState.retry && <button type="button" onClick={() => void requirements.refetch()}>Retry request check</button>}
+      {submissionState.count > 0 && <button type="button" onClick={() => requestsControl.current?.click()}>Review requests</button>}
+    </div>}
     {!historical && revisionError && lead.data?.projectId ? <p role="alert">Quotation updates could not be checked. Your edits are preserved. <button type="button" className="button button--secondary" onClick={() => void revision.refetch()}>Retry updates</button></p> : null}
     {!historical && saved.isRefetchError ? <p role="alert">The saved estimate could not be refreshed. Your local edits are preserved; refresh before continuing.</p> : null}
     {!historical && salesRevision ? <section className="estimate-panel" aria-label="Designer change request">
@@ -2614,6 +2995,7 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
         onRoomsChange={handleRoomsChange} retainedRooms={hasRetainedRooms}
         rooms={rooms.map(room => ({ id: room.id, selectionKey: room.typeId, label: room.label, length: room.length, width: room.width }))}
         onDimensionChange={updateRoom} onRemoveRoom={removeRoom} />
+      {salesMeasurements && rooms.length > 0 && <RoomMeasurements rooms={rooms} disabled={roomControlsDisabled} onChange={updateRoom} />}
       <EstimateSetupBaskets search={basketSearch} onSearchChange={setBasketSearch} searchRef={basketSearchRef} onClearSearch={clearBasketSearch}
         onRefresh={() => void refreshAvailableItems()} refreshing={catalogue.isFetching || saved.isFetching} showTools={configuredMode}>
         {!configuredMode ? <div className="configured-estimate-chooser__state"><p>This estimate contains historical items. You can keep editing them, or add current configured items.</p><button type="button" className="button button--secondary" onClick={() => setCatalogueRequested(true)}>Load configured baskets</button></div> : null}
@@ -2626,8 +3008,8 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
         {configuredMode && catalogue.data ? <div className="configured-estimate-chooser__list">{visibleBaskets.map((basket) => <MainBasketSelectionCard key={basket.id} basket={basket} roomTypeIds={rooms.map(room => room.typeId)} selected={selectedMainBasketIds.has(basket.id)} disabled={basketSelectionDisabled} onToggle={() => toggleMainBasket(basket.id)} />)}</div> : null}
         {configuredMode && (catalogue.data?.items.length ?? 0) > 0 && basketSearchTerm && !visibleBaskets.length ? <p className="configured-estimate-chooser__state" role="status">No baskets match your search.</p> : null}
       </EstimateSetupBaskets>
-      {(saved.data?.lineItems.length ?? 0) > 0 ? <button type="button" className="button button--secondary estimate-continue" disabled={save.isPending || navigationSaving} onClick={() => setTab("builder")}>Return to saved items</button> : null}
-      {configuredMode ? <ConfigureSelectionFooter count={selectedMainBasketIds.size} clearDisabled={basketSelectionDisabled || !selectedMainBasketIds.size} continueDisabled={basketSelectionDisabled || bedroomSetupRequired || !rooms.length || !selectedMainBasketIds.size} onClear={() => clearMainBaskets()} onContinue={buildLines} /> : null}
+      {hasSavedFurniture || (saved.data?.lineItems.length ?? 0) > 0 ? <button type="button" className="button button--secondary estimate-continue" disabled={save.isPending || navigationSaving} onClick={() => setTab("builder")}>Return to saved items</button> : null}
+      {configuredMode ? <ConfigureSelectionFooter count={selectedMainBasketIds.size} clearDisabled={basketSelectionDisabled || !selectedMainBasketIds.size} continueDisabled={basketSelectionDisabled || bedroomSetupRequired || !rooms.length || !selectedMainBasketIds.size} onClear={() => clearMainBaskets()} onContinue={() => buildLines()} /> : null}
     </> : null}
     {!historical && tab !== "builder" && requiredRecommendationIssue ? <div className="configured-estimate-refresh" role="status"><p>{requiredRecommendationIssue}</p><button type="button" className="button button--secondary" disabled={catalogue.isFetching || recommendations.isFetching} onClick={() => void refreshAvailableItems()}>Refresh available items</button></div> : null}
     {!historical && tab !== "configure" && bedroomSetupRequired ? <div className="estimate-bedroom-count-required" role="status"><p>Enter the number of bedrooms in Configure before saving or submitting this estimate. Your saved rooms and items are kept.</p><button type="button" className="button button--secondary" disabled={roomControlsDisabled} onClick={() => { setTab("configure"); requestAnimationFrame(() => bedroomCountRef.current?.focus()); }}>Configure bedrooms</button></div> : null}
@@ -2771,58 +3153,122 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
         <strong>{linePayableLabel(furnitureVisitFee.id)}</strong>
       </div>
     </section> : null}
-    {boundedBuilder ? <EstimateBuilderArea>
+    {boundedBuilder ? <>
       {!catalogue.data ? <p className="estimate-notice" role="status">Current Configuration is unavailable. Saved lines are shown from this estimate's snapshot.</p> : null}
-      <ConfiguredEstimateBuilder
-      filterUnpricedItems={draftEditable && !historical}
-      itemPresentation={browseSalesCatalogue ? "catalogue" : "selected"}
-      browseMainBasketIds={browseSalesCatalogue ? browseMainBasketIds : undefined}
-      onBrowseRecommendationBasket={browseSalesCatalogue ? browseRecommendationBasket : undefined}
-      recommendationPopup={browseSalesCatalogue ? {
-        open: recommendationPopupByRoom[activeRoomId], footerRef,
-        onOpenChange: open => setRecommendationPopupByRoom(current => current[activeRoomId] === open ? current : { ...current, [activeRoomId]: open })
-      } : undefined}
-      onUpdateAvailableLine={updateAvailableLine}
-      navigation={revisionNavigation}
-      viewState={builderViewState}
-      onViewStateChange={setBuilderViewState}
-      rooms={builderRooms}
-      activeRoomId={activeRoomId}
-      onSelectRoom={setActiveRoomId}
-      catalogue={catalogue.data ?? { items: [], ineligibleLineCount: 0 }}
-      selectedMainBasketIds={selectedMainBasketIds}
-      mainBasketClassifications={mainBasketClassifications}
-      lines={configuredLines}
-      materialDemandByLine={saved.data?.materialDemandByLine}
-      onUpdateLine={updateConfiguredLine}
-      renderCustomCostingAction={renderCustomCostingAction}
-      getTierComparison={getTierComparison}
-      tierSuggestionContext={JSON.stringify([actorId, auth.reviewSession?.id, auth.user?.role, leadId])}
-      onAddLine={addConfiguredLine}
-      onRemoveSubBasket={requestSubBasketRemoval}
-      onRefreshAvailableItems={() => void refreshAvailableItems()}
-      refreshingAvailableItems={catalogue.isFetching || saved.isFetching}
-      availableItemsState={catalogue.isError ? "error" : catalogue.isFetching ? "loading" : "ready"}
-      roomTotal={roomDisplayTotal} payables={linePayables} savedGrossRates={savedGrossRates}
-      roomIcons={roomIcons}
-      moneyPaise={moneyPaise}
-      editable={editable && !salesRevision}
-      pricingModeEditable={pricingModeEditable && !salesRevision}
-      recommendationMode={draftEditable ? "probable" : "required"}
-      requiredBy={requiredBy}
-      requiredRecommendationIssue={requiredRecommendationIssue}
-      optionalContextByTarget={optionalContextByTarget}
-      recommendationSourceCount={recommendationSources.length + recommendationSourcePartition.historical.length + Number(recommendationSourcePartition.outdatedDraft)}
-      recommendationState={recommendationState}
-      recommendationView={recommendationView}
-      recommendationContextKey={JSON.stringify([actorId, leadId, activeRoomId, recommendationSelectionByRoom[activeRoomId] ?? 0])}
-      excludedReviewKeys={new Set([...invalidConfiguredLines, ...changedUomConfiguredLines, ...unavailableConfiguredLines, ...legacyIncompatibleConfiguredLines]
-        .filter(line => line.persistedId && !line.included).map(line => line.key))}
-      reviewContextKey={JSON.stringify([actorId, leadId, saved.data?.version ?? null])}
-      onRetryRecommendations={() => void recommendations.refetch()}
-      onSelectRecommendedLine={selectRecommendedLine}
-      onRemoveRecommendedLine={removeRecommendedLine}
-    /></EstimateBuilderArea> : null}
+      {measureDraft && requiredSelection?.recovery.length ? <RequiredItemRecovery
+        selection={requiredSelection} busy={!editable || publicationBusy || saved.isFetching || catalogue.isFetching || recommendations.isFetching}
+        onRefresh={() => void refreshAvailableItems()}
+        onReview={(id, source) => {
+          setRecommendationPopupByRoom(current => ({ ...current, [id]: false }));
+          setActiveRoomId(id);
+          setReviewTarget({ roomId: id, mainLineId: source });
+          const item = configuredLines.find(line => line.roomId === id && line.mainLineId === source);
+          if (item) setNotice("Review " + item.mainLineName + " in " + item.roomName + ".");
+        }}
+        onResolve={line => {
+          if (!editable || submissionInFlight.current || saved.isFetching || !catalogue.data || catalogue.isFetching || recommendations.isFetching) return;
+          if (!selectedMainBasketIds.has(line.mainBasketId)) recommendationAddedBasketIds.current.add(line.mainBasketId);
+          setActiveRoomId(line.roomId);
+          setSelectedMainBasketIds(ids => new Set(ids).add(line.mainBasketId));
+          setMainBasketClassifications(previous => previous.has(line.mainBasketId)
+            ? previous : new Map(previous).set(line.mainBasketId, "standard"));
+          setConfiguredLines(previous => {
+            const selected = { ...line, tierPending: false };
+            return previous.some(item => item.key === line.key)
+              ? previous.map(item => item.key === line.key && !item.included ? selected : item) : [...previous, selected];
+          });
+        }} /> : null}
+      <EstimateBuilderArea>
+        <ConfiguredEstimateBuilder
+          planPreviews={measuredRoom && roomGeometry(measuredRoom).floor != null ? planPreviews : undefined}
+          furnitureCounts={furnitureCounts}
+          planFurniture={reviewSales && measuredRoom && activeFurniture ? <PlanFurnitureRows
+            key={measuredRoom.id + activeFurniture.uploadedAt} room={measuredRoom} items={activeFurniture.items}
+            disabled={roomControlsDisabled || publicationBusy || saved.isFetching || estimateVersionConflict}
+            requestDisabled={Boolean(missingDraft)}
+            onChange={(kind, quantity) => updateRoom(measuredRoom.id, {
+              planFurniture: { ...activeFurniture, items: activeFurniture.items.map(row => row.kind === kind ? { ...row, quantity } : row) }
+            })}
+            onRequest={draft => setMissingDraft(current => current ?? draft)} /> : undefined}
+          onRequestMissingItem={reviewSales ? setMissingDraft : undefined}
+          reviewTarget={reviewTarget}
+          onReviewHandled={() => setReviewTarget(undefined)}
+          salesMeasurements={salesMeasurements}
+          filterUnpricedItems={draftEditable && !historical}
+          itemPresentation={browseSalesCatalogue ? "catalogue" : "selected"}
+          browseMainBasketIds={browseSalesCatalogue ? browseMainBasketIds : undefined}
+          onBrowseRecommendationBasket={browseSalesCatalogue ? browseRecommendationBasket : undefined}
+          recommendationPopup={browseSalesCatalogue ? {
+            open: recommendationPopupByRoom[activeRoomId], footerRef,
+            onOpenChange: open => setRecommendationPopupByRoom(current => current[activeRoomId] === open ? current : { ...current, [activeRoomId]: open })
+          } : undefined}
+          onUpdateAvailableLine={updateAvailableLine}
+          navigation={revisionNavigation}
+          viewState={builderViewState}
+          onViewStateChange={setBuilderViewState}
+          rooms={builderRooms}
+          activeRoomId={activeRoomId}
+          onSelectRoom={setActiveRoomId}
+          catalogue={catalogue.data ?? { items: [], ineligibleLineCount: 0 }}
+          selectedMainBasketIds={selectedMainBasketIds}
+          mainBasketClassifications={mainBasketClassifications}
+          lines={configuredLines}
+          materialDemandByLine={saved.data?.materialDemandByLine}
+          onUpdateLine={updateConfiguredLine}
+          renderCustomCostingAction={renderCustomCostingAction}
+          getTierComparison={getTierComparison}
+          tierSuggestionContext={JSON.stringify([actorId, auth.reviewSession?.id, auth.user?.role, leadId])}
+          onAddLine={addConfiguredLine}
+          onRemoveSubBasket={requestSubBasketRemoval}
+          onRefreshAvailableItems={() => void refreshAvailableItems()}
+          refreshingAvailableItems={catalogue.isFetching || saved.isFetching}
+          availableItemsState={catalogue.isError ? "error" : catalogue.isFetching ? "loading" : "ready"}
+          roomTotal={roomDisplayTotal} payables={linePayables} savedGrossRates={savedGrossRates}
+          roomIcons={roomIcons}
+          moneyPaise={moneyPaise}
+          editable={editable && !salesRevision}
+          pricingModeEditable={pricingModeEditable && !salesRevision}
+          recommendationMode={draftEditable ? "probable" : "required"}
+          requiredBy={requiredBy}
+          requiredRecommendationIssue={requiredRecommendationIssue}
+          optionalContextByTarget={optionalContextByTarget}
+          recommendationSourceCount={recommendationSources.length + recommendationSourcePartition.historical.length + Number(recommendationSourcePartition.outdatedDraft)}
+          recommendationState={recommendationState}
+          recommendationView={recommendationView}
+          recommendationContextKey={JSON.stringify([actorId, leadId, activeRoomId, recommendationSelectionByRoom[activeRoomId] ?? 0])}
+          excludedReviewKeys={new Set([...invalidConfiguredLines, ...changedUomConfiguredLines, ...unavailableConfiguredLines, ...legacyIncompatibleConfiguredLines]
+            .filter(line => line.persistedId && !line.included).map(line => line.key))}
+          reviewContextKey={JSON.stringify([actorId, leadId, saved.data?.version ?? null])}
+          onRetryRecommendations={() => void recommendations.refetch()}
+          onSelectRecommendedLine={selectRecommendedLine}
+          onRemoveRecommendedLine={removeRecommendedLine}
+        />
+      </EstimateBuilderArea>
+      {reviewSales && measuredRoom && <MeasuredWorkSuggestions key={measuredRoom.id} room={measuredRoom}
+        work={additionalWork} disabled={!editable || publicationBusy || saved.isFetching || estimateVersionConflict || Boolean(missingDraft)}
+        onRequest={draft => setMissingDraft(current => current ?? draft)} />}
+      {reviewSales && <EstimateItemReviewPanel reviews={itemReviews} lines={configuredLines} rooms={rooms}
+        editable={editable && !publicationBusy && !saved.isFetching && !estimateVersionConflict && !salesRevision}
+        needsSave={hasUnsavedChanges || !estimateId} missingDraft={missingDraft} onMissingDraftChange={setMissingDraft}
+        onReviewLine={(roomId, mainLineId) => {
+          setActiveRoomId(roomId);
+          setReviewTarget({ roomId, mainLineId });
+        }}
+        onMatch={(target, roomId) => {
+          const room = rooms.find(item => item.id === roomId);
+          const fresh = room && catalogue.data && createConfiguredLine(catalogue.data, room, target);
+          if (!fresh || fresh.revisionId !== target.revisionId) {
+            setNotice("This match is no longer current. Refresh available items and request a new match.");
+            return false;
+          }
+          const added = addConfiguredLine(target, roomId);
+          if (added) {
+            setActiveRoomId(roomId);
+            setReviewTarget({ roomId, mainLineId: target.mainLineId });
+          }
+          return added;
+        }} />}
+    </> : null}
     {!designerChange && !historical && tab === "builder" && builderLines.length ? <div className={!boundedBuilder ? secondaryViewClass : "estimate-workspace__secondary-view estimate-workspace__secondary-view--without-revisions"}>{!boundedBuilder && hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section aria-label="Earlier catalogue items"><h2>Earlier catalogue items</h2><EstimateBuilder
       rooms={builderRooms}
       activeRoomId={activeRoomId}
@@ -2835,8 +3281,36 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       money={money}
       editable={editable && !salesRevision}
     /></section></div> : null}
-    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>Room amounts include GST.</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{lines.filter((line) => !isFurnitureVisitFeeLine(line) && line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length} selected items</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{furnitureVisitFee ? <div className="estimate-summary-row"><strong>{furnitureVisitFee.specification}</strong><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div> : null}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {incompleteConfiguredLines.length} selected items.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {invalidSelectedAmountCount} selected items.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
-    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-proposal"><header><p className="eyebrow">Lisno interior proposal</p><h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p><p>Item prices and amounts include 18% GST.</p></header>{rooms.map((room) => <article key={room.id}><h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>{selectedLines.filter((line) => !isFurnitureVisitFeeLine(line) && line.roomName === room.label).map((line) => <div key={line.id}><span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span><strong>{linePayableLabel(line.id)}</strong></div>)}{selectedConfiguredLines.filter((line) => line.roomId === room.id).map((line) => <div key={line.key}><span>{line.mainLineName}<small>{line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""} · {line.itemType === "temporary" ? "Temporary item" : "Main Line"} · {line.quantity} {line.uomName} · {configuredUsesComponentPricing(line) ? "Calculated from components" : parseSellingRate(line.rateInput).kind === "blank" ? "Rate required" : `${proposalRateLabel(line)} per ${line.uomName}`}</small>{line.pricingMode === "pmc" && !legacyPmc ? <PmcProposalAmounts line={line} /> : null}</span><strong>{linePayableLabel(line.key)}</strong></div>)}</article>)}{furnitureVisitFee ? <article><h3>Services</h3><div><span>{furnitureVisitFee.specification}<small>{furnitureVisitFee.quantity} {furnitureVisitFee.unit}</small></span><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div></article> : null}{hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}{invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>GST @ 18% <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && roundOffPaise !== 0 && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : "+"}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div><p className="estimate-terms">Valid for 30 days. Rates subject to material market changes. Final scope on site measurement. GST as applicable.</p></section></div> : null}
+    {!historical && tab === "summary" ? <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<section className="estimate-panel estimate-summary"><h2>Estimate summary</h2><p>Room amounts include GST.</p>{rooms.map((room) => <div className="estimate-summary-row" key={room.id}><span><RoomIcon typeId={room.typeId} /> <strong>{room.label}</strong><small>{selectedItemCountLabel(lines.filter((line) => !isFurnitureVisitFeeLine(line) && line.roomName === room.label && line.included).length + configuredLines.filter((line) => line.roomId === room.id && line.included).length)}</small></span><strong>{roomTotalLabel(room.id)}</strong></div>)}{furnitureVisitFee ? <div className="estimate-summary-row"><strong>{furnitureVisitFee.specification}</strong><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div> : null}{hasMissingRate ? <p role="status">Total incomplete: enter the selling rate for {selectedItemCountLabel(incompleteConfiguredLines.length)}.</p> : null}{invalidSelectedAmountCount ? <p role="status">Total incomplete: correct the quantity or price for {selectedItemCountLabel(invalidSelectedAmountCount)}.</p> : null}<div className="estimate-total-card">{tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}{!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>{gstLabel} <strong>{totalLabel(totals.gst)}</strong></span></>}{roundOffPaise !== undefined && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : roundOffPaise > 0 ? "+" : ""}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}<span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span></div></section></div> : null}
+    {!historical && tab === "proposal" ? <div className={secondaryViewClass}>
+      {hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}
+      <section className="estimate-panel estimate-proposal">
+        <header><p className="eyebrow">Lisno interior proposal</p>
+          <h2>{leadItem.projectName}</h2><p>Prepared for {leadItem.clientName}</p>
+          <p>Item prices and amounts include {gstLabel}.</p>
+        </header>
+        {rooms.map((room) => <article key={room.id}>
+          <h3><RoomIcon typeId={room.typeId} /> {room.label}</h3>
+          {selectedLines.filter((line) => !isFurnitureVisitFeeLine(line) && !(line.persistedId && hiddenFromProposal.has(line.persistedId)) && line.roomName === room.label).map((line) => <div key={line.id}>
+            <span>{catalogueRows.find((row) => row.id === line.catalogueId)?.description ?? line.catalogueId}<small>{line.specification} · {line.quantity} {line.unit}</small></span>
+            <strong>{linePayableLabel(line.id)}</strong>
+          </div>)}
+          {selectedConfiguredLines.filter(line => line.roomId === room.id && !(line.persistedId && hiddenFromProposal.has(line.persistedId))).map(renderConfiguredProposalLine)}
+        </article>)}
+        {furnitureVisitFee ? <article><h3>Services</h3><div><span>{furnitureVisitFee.specification}<small>{furnitureVisitFee.quantity} {furnitureVisitFee.unit}</small></span><strong>{linePayableLabel(furnitureVisitFee.id)}</strong></div></article> : null}
+        {hasMissingRate ? <p role="status">This proposal is incomplete until every selected item has a selling rate.</p> : null}
+        {invalidSelectedAmountCount ? <p role="status">This proposal is incomplete until the highlighted quantities or prices are corrected.</p> : null}
+        <div className="estimate-total-card">
+          {tentativeVendorTotal !== null ? <span>Tentative vendor price (no GST) <strong>{tentativeVendorTotal}</strong></span> : null}
+          {!legacyPmc && <><span>Sub-total <strong>{totalLabel(totals.subtotal)}</strong></span><span>{gstLabel} <strong>{totalLabel(totals.gst)}</strong></span></>}
+          {roundOffPaise !== undefined && (useSavedTotals || !hasIncompleteConfiguredTotal) ? <span>Round off <strong>{roundOffPaise < 0 ? "−" : roundOffPaise > 0 ? "+" : ""}{moneyPaise(Math.abs(roundOffPaise))}</strong></span> : null}
+          <span>{payableLabel} <strong>{totalLabel(totals.total)}</strong></span>
+        </div>
+        {saved.data && reviewSales ? <EstimateProposalTerms estimate={saved.data} needsSave={hasUnsavedChanges} pricesPending={Boolean(itemReviewBlocker || hasIncompleteConfiguredTotal)}
+          editable={editable && !publicationBusy && !saved.isFetching && !estimateVersionConflict && !salesRevision}
+          onSaved={scopeConfirmed} /> : <p className="estimate-terms">Save the estimate to review its scope and validity.</p>}
+      </section>
+    </div> : null}
     {historical && tab !== "configure" ? <EstimateBuilderArea className="estimate-workspace__history-area">
       {selectedSnapshot ? <EstimateRevisionView revision={selectedSnapshot} view={tab} activeRoomId={historicalRoomId} onSelectRoom={setHistoricalRoomId} navigation={revisionNavigation} /> : <div className={secondaryViewClass}>{hasRevisionNavigation ? <aside className="estimate-workspace__revision-rail">{revisionNavigation}</aside> : null}<div className="estimate-workspace__history-state">
         {historyDenied ? <div role="alert"><p>This revision is no longer available for your current access.</p><button type="button" className="button button--secondary" disabled={revisions.isFetching || saved.isFetching || lead.isFetching} onClick={() => void retryRevisionHistory()}>Retry revisions</button></div> : historicalDetail.isError || historicalDetail.isSuccess && !selectedSnapshot ? <div role="alert"><p>The selected revision could not be loaded.</p><button type="button" className="button button--secondary" onClick={() => void historicalDetail.refetch()}>Retry revision</button></div> : <p role="status">Loading selected revision…</p>}
@@ -2844,8 +3318,10 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
     </EstimateBuilderArea> : null}
     {!historical && tab !== "configure" && !isExistingRevision ? <footer ref={footerRef} className={`estimate-workspace__footer${checklistRequired ? " estimate-workspace__footer--sales" : ""}`}>
       <div>
-        <strong>{displayedAmount === "Incomplete" ? "Total incomplete" : `${displayedAmount} total incl. GST`}</strong>
-        <span>{includedItemCount} selected line {includedItemCount === 1 ? "item" : "items"} across {rooms.length} {rooms.length === 1 ? "room" : "rooms"} · {saved.data?.status?.replaceAll("_", " ") ?? "draft"}</span>
+        <strong>{pricingPending ? displayedAmount : displayedAmount === "Incomplete" ? "Total incomplete" : `${displayedAmount} total incl. GST`}</strong>
+        <span>{!pricingPending && <>{includedItemCount} selected line {includedItemCount === 1 ? "item" : "items"} across {rooms.length} {rooms.length === 1 ? "room" : "rooms"} · </>}
+          {unpricedPieces > 0 && <>{unpricedPieces} unpriced furniture {unpricedPieces === 1 ? "piece" : "pieces"} · </>}
+          {saved.data?.status?.replaceAll("_", " ") ?? "draft"}</span>
         {(draftEditable || saved.data?.status === "ready_for_client" || publicationFeedback?.message) && feedbackReason ? <div id={submitBlockerId} ref={publicationFeedbackRef} tabIndex={-1}
           className="estimate-submit-blocker" role={publicationFeedback ? "alert" : "status"}>
           <p>{feedbackReason}</p>
@@ -2906,7 +3382,18 @@ function LeadEstimateWorkspaceForLead({ leadId, returnTo, actorId, designerChang
       ? "Refresh available items or remove it before saving." : "It can stay in the draft. Refresh available items or remove it before submitting."}</p> : null}
     {changedUomConfiguredLines.length ? <p className="estimate-notice estimate-notice--error" role="alert">Configuration changed a line's unit. Re-enter its quantity in the builder before saving.</p> : null}
     {legacyIncompatibleConfiguredLines.length ? <p className="estimate-notice estimate-notice--error" role="alert">{catalogue.data?.readyNonActiveSupported === false ? "This catalogue service cannot save temporary items yet. Keep this estimate open and refresh after the service is updated." : "Refresh available items before saving temporary items in this estimate."}</p> : null}
-    {estimateVersionConflict && !saveOutcomeUnknown ? <div className="estimate-notice estimate-notice--error" role="alert"><p>This estimate changed elsewhere. Reload the latest saved estimate before editing it again.</p><p>Your local edits are preserved. Review or copy them before reloading.</p><button type="button" className="button button--secondary" onClick={() => void reloadSavedEstimate()}>Reload saved estimate (discard edits)</button></div> : [save.error, submit.error].some((error) => error instanceof ApiError && ["ESTIMATE_CATALOGUE_CHANGED", "ESTIMATE_UOM_CHANGED", "ESTIMATE_CONFIGURATION_UNAVAILABLE", "ESTIMATE_CONFIGURATION_CHANGED"].includes(error.code)) ? <div className="estimate-notice estimate-notice--error" role="alert"><p>Configuration changed since you opened this estimate. Refresh available items and check the selected lines before saving.</p><button type="button" className="button button--secondary" onClick={() => void refreshAvailableItems()}>Refresh catalogue</button></div> : save.isError || submit.isError || sendToClient.isError ? <p className="estimate-notice estimate-notice--error" role="alert"><span>{submit.isError && submissionSaved ? "Your changes are saved, but submission could not be confirmed. Check the latest estimate and retry Submit if it is still editable." : "The estimate action could not be completed. Check the current workflow state and try again."}</span>{[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)?.message ? <span> {[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)!.message}</span> : null}</p> : null}{retryError ? <p className="estimate-notice estimate-notice--error" role="alert">{retryError}</p> : null}{notice ? <p className="estimate-notice" role="status">{notice}</p> : null}
+    {stalePlan && <div className="estimate-notice estimate-notice--error" role="alert">
+      <p>The floor plan changed elsewhere. Copy any furniture counts you need before refreshing. Your estimate lines will stay in place.</p>
+      <button type="button" className="button button--secondary" disabled={lead.isFetching || publicationBusy}
+        onClick={async () => {
+          const current = await lead.refetch();
+          if (!current.isSuccess) return;
+          save.reset();
+          submit.reset();
+          setNotice(current.data.floorPlan ? "Use Documents and brief to read the replacement floor plan." : "The floor plan was removed.");
+        }}>Refresh floor plan</button>
+    </div>}
+    {!stalePlan && (estimateVersionConflict && !saveOutcomeUnknown ? <div className="estimate-notice estimate-notice--error" role="alert"><p>This estimate changed elsewhere. Reload the latest saved estimate before editing it again.</p><p>Your local edits are preserved. Review or copy them before reloading.</p><button type="button" className="button button--secondary" onClick={() => void reloadSavedEstimate()}>Reload saved estimate (discard edits)</button></div> : [save.error, submit.error].some((error) => error instanceof ApiError && ["ESTIMATE_CATALOGUE_CHANGED", "ESTIMATE_UOM_CHANGED", "ESTIMATE_CONFIGURATION_UNAVAILABLE", "ESTIMATE_CONFIGURATION_CHANGED"].includes(error.code)) ? <div className="estimate-notice estimate-notice--error" role="alert"><p>Configuration changed since you opened this estimate. Refresh available items and check the selected lines before saving.</p><button type="button" className="button button--secondary" onClick={() => void refreshAvailableItems()}>Refresh catalogue</button></div> : save.isError || submit.isError || sendToClient.isError ? <p className="estimate-notice estimate-notice--error" role="alert"><span>{submit.isError && submissionSaved ? "Your changes are saved, but submission could not be confirmed. Check the latest estimate and retry Submit if it is still editable." : "The estimate action could not be completed. Check the current workflow state and try again."}</span>{[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)?.message ? <span> {[save.error, submit.error, sendToClient.error].find((error): error is Error => error instanceof Error)!.message}</span> : null}</p> : null)}{retryError ? <p className="estimate-notice estimate-notice--error" role="alert">{retryError}</p> : null}{notice ? <p className="estimate-notice" role="status">{notice}</p> : null}
     </> : null}
     </section>
   </>;

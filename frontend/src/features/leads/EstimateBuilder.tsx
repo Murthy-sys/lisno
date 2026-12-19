@@ -10,6 +10,8 @@ export type BuilderRoom = {
   typeId: string;
   label: string;
   sqft: number;
+  length?: number | null;
+  width?: number | null;
 };
 
 export type BuilderLine = {
@@ -123,7 +125,7 @@ export function EstimateBuilder({
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)] lg:items-start">
         <RoomSidebar
-          rooms={rooms.map((room) => ({ id: room.id, typeId: room.typeId, label: room.label, sqft: room.sqft, total: roomTotal(room.label) }))}
+          rooms={rooms.map((room) => ({ ...room, total: roomTotal(room.label) }))}
           activeRoomId={activeRoomId}
           onSelect={onSelectRoom}
           icons={roomIcons}

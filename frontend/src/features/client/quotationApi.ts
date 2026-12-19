@@ -100,6 +100,7 @@ export interface QuotationPricingModeChoice {
   choices: EstimateTierChoice[];
 }
 export interface QuotationCandidate extends QuotationGrouping {
+  priceReview?: "pending";
   applicableRoomCategories?: readonly RoomCategoryId[];
   classification?: "standard" | "special";
   pricingModeChoices?: QuotationPricingModeChoice[];

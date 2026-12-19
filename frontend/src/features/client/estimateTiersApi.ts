@@ -33,6 +33,7 @@ export interface EstimateTierChoice {
 }
 
 export interface EstimateTierLine {
+  priceReview?: "pending" | "approved";
   customizationType?: "standard" | "custom";
   rateSource?: EstimateRateSource;
   customCostApproval?: CustomCostApprovalReference;
@@ -70,6 +71,7 @@ export interface EstimateTierLine {
 }
 
 export interface EstimateTiersDetail {
+  priceReviewPending?: boolean;
   pmcPaymentSummary?: EstimatePmcPaymentSummary;
   readonly projectNumber?: string | null;
   projectId: string;
@@ -78,6 +80,9 @@ export interface EstimateTiersDetail {
   editingAllowed: boolean;
   editingBlockReason: "review_pending" | "closed" | "not_started" | null;
   totalPaise: number | null;
+  subtotalPaise?: number;
+  gstPaise?: number;
+  provisionalValidUntil?: string;
   roundOffPaise?: number;
   isIncomplete: boolean;
   lines: EstimateTierLine[];

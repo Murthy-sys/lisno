@@ -16,6 +16,14 @@ const props = { currentLine: line, item: draftQuotationItem(line), selected: tru
   canChangePricingMode: false, onTogglePmc: vi.fn(), onChange: vi.fn(), money: (value: number | null) => String(value) };
 
 describe("client estimator description", () => {
+  it("keeps internal placeholder names out of visible and accessible descriptions", () => {
+    const currentLine = { ...line, mainLineName: "Main Line", mainBasketName: "Ceilings", roomMismatch: true };
+    render(<ClientQuotationLine {...props} currentLine={currentLine} />);
+    const row = screen.getByRole("group", { name: "Ceilings Living room" });
+    expect(screen.getByRole("checkbox", { name: "Include Ceilings in Living room" })).toBeEnabled();
+    expect(row).not.toHaveTextContent(/temporary item|main line|custom item/i);
+  });
+
   it("applies the inclusive PMC quantity threshold while preserving the recorded tax-inclusive amount", () => {
     const pmc: QuotationLine = { ...line, pricingMode: "pmc", taxInclusiveAmountPaise: 118001,
       choices: [{ ...line.choices[0]!, vendorRateSchedule: { lowQuantityLimit: "2.50", standardRatePaise: 10_000, lowQuantityRatePaise: 11_500 } }] };

@@ -2,6 +2,16 @@ type RecordedEstimateTax = { subtotalPaise: number; gstPaise: number };
 
 const rate = 18n, percentage = 100n;
 
+/** Label the saved tax without applying it again. Avoid guessing a rate for incomplete or mixed historical records. */
+export function estimateGstLabel({ subtotalPaise, gstPaise }: { subtotalPaise?: number | null; gstPaise?: number | null }): string {
+  if (subtotalPaise == null || gstPaise == null || !Number.isSafeInteger(subtotalPaise) ||
+      !Number.isSafeInteger(gstPaise) || subtotalPaise <= 0 || gstPaise < 0) return "GST";
+  const net = BigInt(subtotalPaise), tax = BigInt(gstPaise);
+  if ((net * rate + percentage / 2n) / percentage === tax) return `GST (${rate}%)`;
+  const recorded = tax * percentage;
+  return recorded % net === 0n && recorded <= net * percentage ? `GST (${recorded / net}%)` : "GST";
+}
+
 /** Unit rates use the current estimate tax, rounded to the nearest paise. */
 export function estimatePriceIncludingGst(netPaise: number | null | undefined): number | null {
   if (typeof netPaise !== "number" || !Number.isSafeInteger(netPaise) || netPaise < 0) return null;

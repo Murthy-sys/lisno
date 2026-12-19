@@ -443,6 +443,7 @@ describe("synthetic enterprise route harness", () => {
     expect((await fetch("/api/v1/leads/lead-1/estimate", { method: "PUT", body: JSON.stringify({ ...initial, expectedVersion: 1, lineItems }) })).status).toBe(200);
     const saved = await read<EstimateDraft>("/leads/lead-1/estimate");
     expect(saved.version).toBe(2);
+    expect(await read("/estimate-item-reviews/estimates/" + saved.id)).toEqual({ items: [], total: 0, estimateVersion: 2 });
     expect(saved.lineItems.filter((line) => line.included)).toHaveLength(5);
     expect(saved.lineItems.filter((line) => line.source === "configuration" && line.mainLineId === "line-cove").every((line) => !line.included)).toBe(true);
     expect(transport.requests.filter((request) => request.unexpected)).toEqual([]);

@@ -69,15 +69,30 @@ function setup(estimate = quotation(), options: { canDecide?: boolean; workspace
 const summary = () => screen.getByRole("region", { name: "Price summary" });
 function expectTotal(value: string) {
   expect(within(summary()).getByText("Total payable inclusive of all charges").nextElementSibling?.textContent).toBe(value);
-  expect(summary().querySelectorAll("dd")).toHaveLength(1);
-  expect(within(summary()).queryByText(/Submitted subtotal|^GST$|^Round off$|PMC payable to|Total PMC estimated value|Other work including GST/)).not.toBeInTheDocument();
+  expect(within(summary()).queryByText(/PMC payable to|Total PMC estimated value|Other work including GST/)).not.toBeInTheDocument();
   expect(screen.getByText("Submitted total including GST").nextElementSibling?.textContent).toBe(value);
 }
 
 describe("Submitted quotation price summary", () => {
-  it("shows only the saved total including GST and round-off beside approval using two decimal places", () => {
+  it("shows the issued expiry and saved whole-scope charges even if item details are hidden", () => {
+    const estimate = quotation();
+    Object.assign(estimate.publishedReview!.snapshot, { proposal: { validUntil: "2027-01-03" }, lineItems: [],
+      subtotalPaise: 20492748, gstPaise: 3688695, roundOffPaise: -43, totalPaise: 24181400 });
+    setup(estimate);
+    expectTotal("₹2,41,814.00");
+    expect(within(summary()).getByText("Valid until").nextElementSibling).toHaveTextContent("3 January 2027");
+    expect(within(summary()).getByText("Subtotal before GST").nextElementSibling).toHaveTextContent("₹2,04,927.48");
+    expect(within(summary()).getByText("GST (18%)").nextElementSibling).toHaveTextContent("₹36,886.95");
+    expect(within(summary()).getByText("Round off").nextElementSibling).toHaveTextContent("−₹0.43");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+  });
+
+  it("shows the saved subtotal, GST and round-off beside approval using two decimal places", () => {
     setup();
     expectTotal("₹425.00");
+    expect(within(summary()).getByText("Subtotal before GST").nextElementSibling).toHaveTextContent("₹360.00");
+    expect(within(summary()).getByText("GST (18%)").nextElementSibling).toHaveTextContent("₹64.80");
+    expect(within(summary()).getByText("Round off").nextElementSibling).toHaveTextContent("+₹0.20");
     expect(summary().compareDocumentPosition(screen.getByRole("button", { name: "Approve quotation" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("button", { name: "View quotation PDF" })).toBeEnabled();
     expect(within(screen.getByRole("article")).getByText("Rate").nextElementSibling).toHaveTextContent("₹360.00");
@@ -114,7 +129,8 @@ describe("Submitted quotation price summary", () => {
     Object.assign(estimate.publishedReview!.snapshot, { subtotalPaise: subtotal, gstPaise: gst, totalPaise: total, roundOffPaise: round });
     setup(estimate);
     expectTotal(payable);
-    expect(within(summary()).queryByText("Round off")).not.toBeInTheDocument();
+    if (round) expect(within(summary()).getByText("Round off").nextElementSibling).toHaveTextContent(`${round < 0 ? "−" : "+"}₹${(Math.abs(round) / 100).toFixed(2)}`);
+    else expect(within(summary()).queryByText("Round off")).not.toBeInTheDocument();
   });
 
   it("uses recorded paise ahead of working and legacy amounts", () => {

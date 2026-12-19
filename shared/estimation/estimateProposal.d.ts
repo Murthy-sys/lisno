@@ -1,3 +1,5 @@
+import type { ProposalWorkCategory } from "../../backend/src/domain/estimate-proposal-scope.js";
+
 export interface ProposalTextSection {
   readonly id: string;
   readonly title: string;
@@ -13,8 +15,11 @@ export interface ProposalPaymentStage {
 }
 
 export interface EstimateProposalTerms {
-  readonly designWorkingDays: number;
-  readonly executionWorkingDays: number;
+  readonly designWorkingDays: number | null;
+  readonly executionWorkingDays: number | null;
+  readonly designApplicable?: boolean;
+  readonly executionApplicable?: boolean;
+  readonly categories?: readonly ProposalWorkCategory[];
   readonly paymentDueWorkingDays: number;
   readonly validityDays: number;
   readonly paymentStages: readonly ProposalPaymentStage[];
@@ -35,8 +40,8 @@ export interface EstimateProposalTerms {
 
 /** Frozen document metadata. Absent on publications made before the proposal template. */
 export interface EstimateProposalMetadata {
-  readonly templateVersion: "lisno-proposal-v1";
-  readonly defaultsVersion: 1;
+  readonly templateVersion: "lisno-proposal-v1" | "lisno-proposal-v2";
+  readonly defaultsVersion: 1 | 2;
   readonly issuedAt: string;
   readonly validUntil: string;
   readonly reference: string;

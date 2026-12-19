@@ -1,0 +1,38 @@
+.sales-draft-pdf {
+  min-inline-size: 0;
+}
+
+.sales-draft-pdf__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sales-draft-pdf__controls select.ui-control {
+  inline-size: auto;
+  margin-inline-start: auto;
+}
+
+.sales-draft-pdf__page {
+  position: relative;
+  max-block-size: 65dvh;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+}
+
+.sales-draft-pdf__page:focus-visible {
+  outline: 2px solid var(--button-primary-bg);
+  outline-offset: 2px;
+}
+
+.sales-draft-pdf__page canvas {
+  max-width: none;
+  height: auto;
+}
+
+.sales-draft-pdf__page canvas[hidden] {
+  display: none;
+}

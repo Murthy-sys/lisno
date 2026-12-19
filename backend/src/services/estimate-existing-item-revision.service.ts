@@ -1,3 +1,4 @@
+import { reconcileEstimateItemReviews } from "./estimate-item-reviews.service.js";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
@@ -542,6 +543,7 @@ export async function decideExistingEstimateRevision(actor: Actor, requestId: st
       source.salesRevisionRequest = undefined;
       decision.publicationEstimateVersion = source.version;
       await source.save({ session });
+      await reconcileEstimateItemReviews(source.toObject(), session, actor.id);
     }
     const updated = await EstimateExistingItemRevisionModel.findOneAndUpdate({ ...filter, status: "pending", version: command.expectedVersion },
       { $set: decision, $inc: { version: 1 } }, { returnDocument: "after", session }).lean();

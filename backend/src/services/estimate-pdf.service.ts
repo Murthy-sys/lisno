@@ -1,6 +1,7 @@
-import { FURNITURE_VISIT_FEE_LABEL, isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
+import { isFurnitureVisitFeeLine } from "../contracts/furniture-visit-fee.js";
+import { clientEstimateDescription } from "../domain/estimate-client-description.js";
 import { estimatePmcPaymentsAreValid, type EstimatePmcPaymentSplit, type EstimatePmcPaymentSummary } from "../domain/estimate-pmc-payment-split.js";
-import { estimatePdfTax, formatPdfPaise, pmcFeeDetails, pdfPayableAmounts, recordedEstimateGrossRate, recordedPaise, vendorOnly } from "./estimate-pdf-pricing.js";
+import { estimatePdfTax, formatPdfPaise, pmcFeeDetails, quantityPriceDetails, pdfPayableAmounts, recordedEstimateGrossRate, recordedPaise, vendorOnly } from "./estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid, type EstimateAggregatePricing } from "../domain/estimate-aggregate-pricing.js";
 import { estimateTotalsReconcile } from "../domain/estimate-total-rounding.js";
 import { estimateComponentLineAmountIsValid, type EstimateComponentPricing, type ESTIMATE_COMPONENT_PRICING_BASIS } from "../domain/estimate-component-pricing.js";
@@ -9,7 +10,9 @@ import { readFile } from "node:fs/promises";
 
 import PDFDocument from "pdfkit";
 import sharp from "sharp";
-import { estimateProposalSchema, type EstimateProposalMetadata } from "../domain/estimate-proposal.js";
+import { estimateProposalSchema, proposalValidityDate, PROPOSAL_VALIDITY_DAYS, type EstimateProposalMetadata } from "../domain/estimate-proposal.js";
+import { estimateGstLabel } from "../domain/estimate-gst-presentation.js";
+import { dateLabel } from "./estimate-proposal-pdf/content.js";
 import { renderEstimateProposalPdf } from "./estimate-proposal-pdf/index.js";
 
 import { estimatePdfCatalogue } from "../domain/estimate-pdf-catalogue.js";
@@ -57,6 +60,7 @@ export interface EstimatePdfLine extends EstimateDimensionMetadata {
 }
 
 export interface EstimatePdfInput {
+  provisional?: boolean;
   pmcPaymentSummary?: EstimatePmcPaymentSummary;
   proposal?: EstimateProposalMetadata;
   id: string;
@@ -257,11 +261,6 @@ function drawTableHeader(doc: PDFKit.PDFDocument, profile: EstimatePdfProfile): 
   doc.y = y + tableHeaderHeight;
 }
 
-function lineDescription(line: EstimatePdfLine): string {
-  if (line.source === "configuration") return line.mainLineName ?? line.mainLineId ?? line.catalogueId;
-  return estimatePdfCatalogue.get(line.catalogueId)?.description ?? line.catalogueId;
-}
-
 function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnType<typeof estimatePdfTax>) {
   if (!estimateDimensionSnapshotValid(line)) throw new Error("The recorded estimate dimensions or calculated quantity are invalid.");
   const measurements = line.dimensions
@@ -269,19 +268,21 @@ function lineCellText(line: EstimatePdfLine, grossAmount: number, tax: ReturnTyp
     : null;
   if (line.modeTier !== undefined && !isKnowledgeModeTier(line.modeTier)) throw new Error("The selected estimate tier is invalid.");
   const tierLabel = line.modeTier === "premium" ? "Premium" : line.modeTier === "functional" ? "Functional" : "Signature";
-  const description = isFurnitureVisitFeeLine(line) ? FURNITURE_VISIT_FEE_LABEL : line.source === "configuration"
-    ? [lineDescription(line), `Tier: ${tierLabel}`, line.itemType === "temporary"
-      ? ["Temporary item", line.subBasketName].filter(Boolean).join(" · ")
-      : line.subBasketName, measurements, ...(line.estimateNotes ?? []), ...pmcFeeDetails(line, "INR")].filter(Boolean).join("\n")
-    : [lineDescription(line), line.specification].filter(Boolean).join("\n");
+  const aggregate = estimateAggregateLineAmountIsValid(line);
+  const grossRate = aggregate || estimateComponentLineAmountIsValid(line) ? null : isFurnitureVisitFeeLine(line) ? grossAmount
+    : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax);
+  const { name, specification } = clientEstimateDescription(line, line.source === "configuration" ? undefined : estimatePdfCatalogue.get(line.catalogueId)?.description);
+  const description = line.source === "configuration"
+    ? [name, `Tier: ${tierLabel}`, line.subBasketName, specification, measurements, ...(line.estimateNotes ?? []), ...pmcFeeDetails(line, "INR"),
+      ...quantityPriceDetails(line, grossRate, grossAmount, tax, "INR")].filter(Boolean).join("\n")
+    : [name, specification].filter(Boolean).join("\n");
   return {
     description,
     room: line.roomName,
     quantity: `${new Intl.NumberFormat("en-IN", {
       maximumFractionDigits: line.source === "configuration" ? 6 : 2
     }).format(line.quantity)} ${line.unit}`,
-    rate: estimateAggregateLineAmountIsValid(line) ? "Included" : estimateComponentLineAmountIsValid(line) ? "From components"
-      : `INR ${formatPdfPaise(isFurnitureVisitFeeLine(line) ? grossAmount : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax))}`,
+    rate: grossRate !== null ? `INR ${formatPdfPaise(grossRate)}` : aggregate ? "Included" : "From components",
     total: `INR ${formatPdfPaise(grossAmount)}`
   };
 }
@@ -758,14 +759,16 @@ function drawEstimateOverview(
 function drawTotals(
   doc: PDFKit.PDFDocument,
   input: EstimatePdfInput,
+  generatedAt: Date,
   profile: EstimatePdfProfile
 ): void {
   const separateVendorPrice = input.pmcPaymentSummary?.version === 2;
-  ensureSpace(doc, 174 + (input.roundOffPaise ? 20 : 0) + (separateVendorPrice ? 60 : 0));
+  const displayTax = input.pmcPaymentSummary?.version !== 1 && !vendorOnly(input);
+  ensureSpace(doc, 174 + (input.roundOffPaise ? 20 : 0) + (displayTax ? 40 : 0) + (separateVendorPrice ? 20 : 0));
   doc.y += 16;
 
-  const labelX = doc.page.width - doc.page.margins.right - 220;
-  const amountX = labelX + 100;
+  const labelX = doc.page.width - doc.page.margins.right - 246;
+  const amountX = labelX + 126;
   const amountWidth = 120;
   const row = (label: string, paise: number, bold = false, signed = false) => {
     const y = doc.y;
@@ -773,7 +776,7 @@ function drawTotals(
       .font(bold ? "Helvetica-Bold" : "Helvetica")
       .fontSize(scaleEstimateTextSize(bold ? 11 : 9.5, profile))
       .fillColor(bold ? colors.ink : colors.muted)
-      .text(label, labelX, y, { width: 100, lineBreak: false })
+      .text(label, labelX, y, { width: 126, lineBreak: false })
       .fillColor(colors.ink)
       .text(signed ? `${paise < 0 ? "-" : "+"}INR ${(Math.abs(paise) / 100).toFixed(2)}` : `INR ${formatPdfPaise(paise)}`, amountX, y, {
         width: amountWidth,
@@ -783,9 +786,10 @@ function drawTotals(
     doc.y = y + (bold ? 24 : 20);
   };
 
-  if (separateVendorPrice) {
-    row("Subtotal", recordedPaise(input.subtotalPaise, input.subtotal));
-    row("GST", recordedPaise(input.gstPaise, input.gst));
+  if (displayTax) {
+    const tax = estimatePdfTax(input);
+    row("Subtotal before GST", tax.subtotalPaise);
+    row(estimateGstLabel(tax), tax.gstPaise);
   }
   if (input.roundOffPaise) row("Round off", input.roundOffPaise, false, true);
   doc
@@ -799,7 +803,9 @@ function drawTotals(
   if (separateVendorPrice) row("Tentative vendor price", input.pmcPaymentSummary!.vendorPayablePaise);
 
   const terms = [
-    "Valid for 30 days.",
+    input.provisional || input.status === "draft"
+      ? `Provisional expiry ${dateLabel(proposalValidityDate(generatedAt, PROPOSAL_VALIDITY_DAYS), true)}. Final dates are set at issue.`
+      : "Refer to the original quotation for its validity period.",
     "Rates are subject to material market changes.",
     "Final scope depends on site measurement.",
     separateVendorPrice ? "Tentative vendor prices are payable directly, without GST." : "Unit rates and amounts include all taxes."
@@ -885,7 +891,8 @@ export function createEstimatePdfService(options?: {
         drawPageHeader(doc, logoPng, profile);
       });
       addDocumentPage(doc);
-      drawEstimateOverview(doc, input, now(), profile);
+      const generatedAt = now();
+      drawEstimateOverview(doc, input, generatedAt, profile);
       doc.y += 8;
 
       for (const group of groupedIncludedLines(input)) {
@@ -917,7 +924,7 @@ export function createEstimatePdfService(options?: {
         doc.y += 8;
       }
 
-      drawTotals(doc, input, profile);
+      drawTotals(doc, input, generatedAt, profile);
       drawPageNumbers(doc, profile);
 
       const projectPart =

@@ -1,4 +1,5 @@
 import { hasGovernedInHousePrice } from "../estimates/estimateAggregatePresentation";
+import { clientEstimateDescription } from "../../../../shared/estimation/estimateClientDescription";
 import { calculateDimensionQuantity, type EstimateDimensions } from "../../../../shared/estimation/estimateDimensions";
 import type { KnowledgeModeTier } from "../../../../shared/knowledge/knowledgeModeTiers";
 import { emptyEstimateDimensions } from "../leads/EstimateDimensionsFields";
@@ -34,6 +35,12 @@ export const draftQuotationItem = (line: QuotationLine, kind: QuotationItemDraft
 export function quotationItemChoices(item: QuotationItemDraft) {
   return item.pricingMode === item.line.pricingMode ? item.line.choices
     : item.line.pricingModeChoices?.find(option => option.pricingMode === item.pricingMode)?.choices ?? [];
+}
+
+export function quotationPricePending(line: QuotationLine, item?: QuotationItemDraft) {
+  if (!line.priceReview) return false;
+  return line.priceReview === "pending" || Boolean(item && (Number(item.quantity) !== line.quantity ||
+    line.dimensionsMandatory && JSON.stringify(item.dimensions) !== JSON.stringify(line.dimensions)));
 }
 
 /** Only explicitly assigned local origins are safe to cascade, including restored saved items. */
@@ -74,16 +81,18 @@ function quotationTierGroupContains(group: Pick<QuotationTierGroupOperation, "ma
 
 export function quotationItemOperation(item: QuotationItemDraft): Exclude<QuotationLineOperation, { kind: "exclude_group" }> {
   const choice = quotationItemChoices(item).find(value => value.modeTier === item.modeTier);
-  if (!item.line.source || item.included && (!choice?.available || !choice.source)) throw new Error(`Refresh the configured options for ${item.line.mainLineName}.`);
+  const { name } = clientEstimateDescription(item.line);
+  const fixedPriceSelection = item.line.priceReview && item.modeTier === item.line.modeTier && item.pricingMode === item.line.pricingMode;
+  if (!item.line.source || item.included && !fixedPriceSelection && (!choice?.available || !choice.source)) throw new Error(`Refresh the configured options for ${name}.`);
   let quantity = Number(item.quantity);
   if (item.included && item.line.dimensionsMandatory) {
     const measured = calculateDimensionQuantity(item.line.dimensionRule, item.dimensions);
-    if (!measured) throw new Error(`Enter valid dimensions for ${item.line.mainLineName}.`);
+    if (!measured) throw new Error(`Enter valid dimensions for ${name}.`);
     quantity = measured.quantity;
   }
-  if (item.included && (!item.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0)) throw new Error(`Enter a positive quantity for ${item.line.mainLineName}.`);
+  if (item.included && (!item.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0)) throw new Error(`Enter a positive quantity for ${name}.`);
   if (item.included && !hasGovernedInHousePrice(choice) && choice?.inHouseComponents && (!item.components.length || item.components.some(id => !choice.inHouseComponents!.some(component => component.id === id && component.available)))) {
-    throw new Error(`Select available components for ${item.line.mainLineName}.`);
+    throw new Error(`Select available components for ${name}.`);
   }
   const source = choice?.source ?? item.line.source;
   if (!item.included && item.kind === "update") return { kind: "update", lineItemId: item.line.id, source, included: false };
@@ -118,6 +127,10 @@ export function quotationDraftOperations(draft: QuotationDraft, tierGroups: read
 
 /** Current choices contain server-calculated selling prices for the saved quantity and components. */
 function quotationConfiguredPriceMatches(line: QuotationLine, source: EstimateTierSource | null | undefined): boolean {
+  if (line.priceReview) return Boolean(source && line.source &&
+    source.revisionId === line.source.revisionId && source.itemVersion === line.source.itemVersion &&
+    source.revisionVersion === line.source.revisionVersion && source.uomId === line.source.uomId &&
+    (line.priceReview === "approved" || line.amountPaise === null && line.ratePaise === null));
   const choice = line.choices.find(value => value.modeTier === line.modeTier);
   return Boolean(source && choice?.available && choice.source &&
     source.revisionId === choice.source.revisionId && source.itemVersion === choice.source.itemVersion &&

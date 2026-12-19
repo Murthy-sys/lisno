@@ -89,6 +89,7 @@ import { KnowledgeItemWorkspacePage } from "../features/ai-estimator-knowledge/K
 import { KnowledgeReusableValuesPage } from "../features/ai-estimator-knowledge/KnowledgeReusableValuesPage";
 import { SuperAdminDashboardPage } from "../features/admin/dashboard/SuperAdminDashboardPage";
 import { ProjectCompletionPage } from "../features/admin/ProjectCompletionPage";
+import { EstimateItemReviewInbox } from "../features/leads/EstimateItemReviewInbox";
 import { SalesPerformancePage } from "../features/sales-performance/SalesPerformancePage";
 import { CaseStudyLibrary } from "../features/case-studies/CaseStudies";
 import { SalesBenchmarksPage } from "../features/sales-benchmarks/SalesBenchmarksPage";
@@ -444,6 +445,7 @@ export function AppRoutes() {
         <Route path="/admin/purchase-orders" element={registeredElement("/admin/purchase-orders", <SuperAdminPurchaseOrdersPage />)} />
         <Route path="/admin/procurement/projects/:projectId/lifecycle" element={registeredElement("/admin/procurement/projects/:projectId/lifecycle", <ProcurementLifecycleOversightPage />)} />
         <Route path="/admin/project-completion" element={registeredElement("/admin/project-completion", <ProjectCompletionPage />)} />
+        <Route path="/admin/estimate-item-reviews" element={registeredElement("/admin/estimate-item-reviews", <EstimateItemReviewInbox />)} />
         <Route path="/admin/sales-performance" element={registeredElement("/admin/sales-performance", <SalesPerformancePage />)} />
         <Route path="/estimator-sales/performance" element={registeredElement("/estimator-sales/performance", <SalesPerformancePage />)} />
         <Route path="/admin/case-studies" element={registeredElement("/admin/case-studies", <CaseStudyLibrary />)} />

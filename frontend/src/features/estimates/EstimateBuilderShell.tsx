@@ -5,6 +5,7 @@ export interface EstimateShellRoom {
   id: string;
   label: string;
   detail?: string;
+  secondaryDetail?: string;
   hasSelectedItems: boolean;
 }
 
@@ -49,6 +50,7 @@ export interface EstimateBuilderShellProps {
   activeRoomId: string;
   onSelectRoom: (id: string) => void;
   selectedCount: number;
+  selectionDetail?: string;
   baskets: readonly { id: string; name: string; detail?: string }[];
   groups: readonly EstimateShellBasket[];
   renderLine: (id: string) => ReactNode;
@@ -92,7 +94,7 @@ const basketGlyph = (name: string): GlyphName => /paint/i.test(name) ? "paint" :
 const itemCount = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 
 /** Presentation only: adapters supply authorized rows, amounts, and mutation callbacks. */
-export function EstimateBuilderShell({ rooms, activeRoomId, onSelectRoom, selectedCount, baskets, groups, renderLine,
+export function EstimateBuilderShell({ rooms, activeRoomId, onSelectRoom, selectedCount, selectionDetail, baskets, groups, renderLine,
   viewState, onViewStateChange, onRefresh, refreshing, navigation, beforeGroups, afterGroups, emptyMessage,
   searchInputRef, toolbarActions, toolbarRef, extraJumpTargets = [], renderEmptyBasket, scrollMode = "pane", selectedItemsOnly = false }: EstimateBuilderShellProps) {
   const { search, setSearch, basketFilter, setBasketFilter, railView, setRailView, collapsedBasketIds,
@@ -157,8 +159,15 @@ export function EstimateBuilderShell({ rooms, activeRoomId, onSelectRoom, select
     <div className="configured-estimate-builder__layout">
       <aside className="configured-estimate-builder__rail" aria-label="Estimate sections">
         {navigation}
-        {selectedItemsOnly ? <p className="configured-estimate-builder__selection-count">{selectedCount} selected {selectedCount === 1 ? "item" : "items"}</p> : <div className="configured-estimate-builder__rail-tabs" role="group" aria-label="Room view"><button type="button" aria-pressed={railView === "section"} onClick={() => setRailView("section")}>By Section</button><button type="button" aria-pressed={railView === "selected"} onClick={() => setRailView("selected")}>Selected ({selectedCount})</button></div>}
-        <nav aria-label="Rooms" className="configured-estimate-builder__rooms">{visibleRooms.map(room => <button type="button" key={room.id} aria-current={room.id === activeRoom?.id ? "true" : undefined} onClick={() => onSelectRoom(room.id)}><span className="configured-estimate-builder__room-icon"><EstimateBuilderGlyph name="room" /></span><span className="configured-estimate-builder__room-copy"><strong>{room.label}</strong>{room.detail ? <small>{room.detail}</small> : null}</span><EstimateBuilderGlyph name="chevron" /></button>)}</nav>
+        {selectedItemsOnly ? <p className="configured-estimate-builder__selection-count">
+          {selectedCount} selected {selectedCount === 1 ? "item" : "items"}
+          {selectionDetail ? <><br /><span>{selectionDetail}</span></> : null}
+        </p> : <div className="configured-estimate-builder__rail-tabs" role="group" aria-label="Room view"><button type="button" aria-pressed={railView === "section"} onClick={() => setRailView("section")}>By Section</button><button type="button" aria-pressed={railView === "selected"} onClick={() => setRailView("selected")}>Selected ({selectedCount})</button></div>}
+        <nav aria-label="Rooms" className="configured-estimate-builder__rooms">{visibleRooms.map(room => <button type="button" key={room.id} aria-current={room.id === activeRoom?.id ? "true" : undefined} onClick={() => onSelectRoom(room.id)}><span className="configured-estimate-builder__room-icon"><EstimateBuilderGlyph name="room" /></span><span className="configured-estimate-builder__room-copy">
+          <strong>{room.label}</strong>
+          {room.detail ? <small>{room.detail}</small> : null}
+          {room.secondaryDetail ? <small>{room.secondaryDetail}</small> : null}
+        </span><EstimateBuilderGlyph name="chevron" /></button>)}</nav>
         {!visibleRooms.length ? <p className="configured-estimate-builder__rail-empty">{selectedItemsOnly ? "Choose rooms in Configure estimate to add items." : "No selected items yet. Choose By Section to add items."}</p> : null}
       </aside>
       <div className="configured-estimate-builder__content">

@@ -1,4 +1,4 @@
-import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
+import { zeroImpactTierPricingFixture, withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { selectPickerLine } from "./salesItemPicker.test-fixture";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -24,7 +24,7 @@ beforeEach(() => { authState.role = "estimator_sales"; });
 const json = (data: unknown) => Response.json({ data: withZeroImpactCataloguePolicies(data) });
 function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false, overrides: Partial<EstimateDraft> = {}, completeRecommendations = false) {
   const rooms = [
-    { id: "living", typeId: "living", label: "Living & Dining", sqft: 200, length: 20, width: 10 },
+    { id: "living", typeId: "living", label: "Living & Dining", sqft: 200, length: 20, width: 10, height: 10 },
     { id: "kitchen", typeId: "kitchen", label: "Kitchen", sqft: 80, length: 10, width: 8 }
   ];
   const catalogue: EstimationCatalogue = { ineligibleLineCount: 0, items: [
@@ -52,6 +52,7 @@ function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false,
   const saves: EstimateDraftInput[] = [];
   const requests: Array<{ method: string; url: string }> = [];
   let catalogueUnavailable = false;
+  let catalogueGate: Promise<void> | undefined;
   let aggregatePreview: EstimateAggregatePricing | null = null;
   const previews: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -59,9 +60,20 @@ function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false,
     requests.push({ method, url });
     if (url.endsWith("/leads/lead")) return json({ id: "lead", clientName: "Client", projectName: "Home", location: "Pune", propertyType: "2BHK" });
     if (url.endsWith("/leads/lead/estimate") && method === "GET") return json(stored);
-    if (url.includes("/estimation/catalogue?")) return catalogueUnavailable
-      ? Response.json({ error: { code: "UNAVAILABLE", message: "Catalogue unavailable" } }, { status: 503 })
-      : json({ ...catalogue, pagination: { total: 2, offset: 0, limit: 100, hasMore: false } });
+    if (url.endsWith("/estimates/estimate/proposal-scope") && method === "PUT") {
+      const { expectedVersion, confirmation } = JSON.parse(String(init?.body)) as {
+        expectedVersion: number; confirmation: NonNullable<EstimateDraft["proposalScope"]>;
+      };
+      if (expectedVersion !== stored.version) return Response.json({ error: { code: "ESTIMATE_VERSION_CONFLICT" } }, { status: 409 });
+      stored = { ...stored, version: expectedVersion + 1, proposalScope: confirmation };
+      return json({ version: stored.version, confirmation });
+    }
+    if (url.includes("/estimation/catalogue?")) {
+      if (catalogueGate) await catalogueGate;
+      return catalogueUnavailable
+        ? Response.json({ error: { code: "UNAVAILABLE", message: "Catalogue unavailable" } }, { status: 503 })
+        : json({ ...catalogue, pagination: { total: 2, offset: 0, limit: 100, hasMore: false } });
+    }
     if (url.includes("/estimation/catalogue/recommendations?")) return json({ sources: completeRecommendations
       ? catalogue.items.flatMap(basket => basket.subBaskets.flatMap(sub => sub.mainLines.map(line => ({ mainLineId: line.mainLineId,
         available: true, revisionId: line.revisionId, itemVersion: line.itemVersion, revisionVersion: line.revisionVersion, rules: [], guidance: [] }))))
@@ -76,6 +88,7 @@ function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false,
       saves.push(body);
       stored = { ...stored, ...body, version: stored.version! + 1,
         lineItems: body.lineItems.map(line => line.source === "configuration" ? { ...savedLine, ...line, id: line.id ?? `saved-${line.mainLineId}`,
+          ...(line.mainLineId === "paint-line" ? { mainLineName: "Wall paint", mainBasketName: "Painting", subBasketName: "Wall finishes" } : {}),
           ...(aggregatePreview && line.pricingMode === "in_house" ? { aggregatePricing: aggregatePreview, inHouseUsage: "estimator" as const,
             inHousePricingState: "ready" as const, configurationPricingChanged: false, sourceItemVersion: aggregatePreview.sourceItemVersion,
             sourceRevisionVersion: aggregatePreview.sourceRevisionVersion, amountPaise: aggregatePreview.totalPaise, amount: aggregatePreview.totalPaise / 100 } : {}) } : line) };
@@ -91,7 +104,9 @@ function setup(status: EstimateDraft["status"] = "draft", withSavedLine = false,
     </Routes></MemoryRouter>);
     return { ...view, client: () => client };
   };
-  return { mount, saves, requests, previews, catalogue, setAggregatePreview: (pricing: EstimateAggregatePricing) => { aggregatePreview = pricing; }, failCatalogue: () => { catalogueUnavailable = true; },
+  return { mount, saves, requests, previews, catalogue, setAggregatePreview: (pricing: EstimateAggregatePricing) => { aggregatePreview = pricing; },
+    failCatalogue: (fail = true) => { catalogueUnavailable = fail; },
+    pauseCatalogue: (gate: Promise<void>) => { catalogueGate = gate; },
     newerSavedRevision: () => { stored = { ...stored, version: stored.version! + 1 }; } };
 }
 
@@ -102,6 +117,114 @@ async function openEmptyBuilder(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Sales direct catalogue browsing", () => {
+  it("waits for the first catalogue read before reporting any missing prices on a saved Sales draft", async () => {
+    const fixture = setup("draft", true, {}, true);
+    let release!: () => void;
+    fixture.pauseCatalogue(new Promise<void>(resolve => { release = resolve; }));
+    fixture.mount();
+    await waitFor(() => expect(fixture.requests.some(({ url }) => url.includes("/estimation/catalogue?"))).toBe(true));
+    expect(screen.queryAllByText(/unavailable|temporary items|Refresh available items|could not be loaded/i)).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading estimate…")).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: /Selling rate/ })).not.toBeInTheDocument();
+    await act(async () => { release(); });
+    expect(await screen.findByRole("checkbox", { name: /Include Gypsum ceiling/ })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: /Selling rate .*Gypsum ceiling/ })).toHaveValue("116.82");
+    expect(screen.queryByText("Loading estimate…")).not.toBeInTheDocument();
+  });
+
+  it("lets Sales retry the first catalogue read after a failure while reopening a saved draft", async () => {
+    const fixture = setup("draft", true, {}, true);
+    const user = userEvent.setup();
+    fixture.failCatalogue();
+    fixture.mount();
+    expect(await screen.findByText(/Available items could not be loaded/)).toBeVisible();
+    expect(screen.queryByText("Loading estimate…")).not.toBeInTheDocument();
+    fixture.failCatalogue(false);
+    await user.click(screen.getByRole("button", { name: "Refresh available items" }));
+    await waitFor(() => expect(screen.queryByText(/Available items could not be loaded/)).not.toBeInTheDocument());
+    expect(await screen.findByRole("checkbox", { name: /Include Gypsum ceiling/ })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: /Selling rate .*Gypsum ceiling/ })).toHaveValue("116.82");
+    expect(fixture.saves).toHaveLength(0);
+  });
+
+  it("resets a saved measured item and keeps later excluded manual edits through reload", async () => {
+    const user = userEvent.setup();
+    const fixture = setup("draft", true, {}, true);
+    const view = fixture.mount();
+    const quantity = () => screen.getByRole("spinbutton", { name: /Quantity .*Gypsum ceiling/ });
+    const include = () => screen.getByRole("checkbox", { name: /Include Gypsum ceiling/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "More options for Gypsum ceiling" }));
+    await user.click(screen.getByRole("button", { name: "Reset quantity" }));
+    expect(quantity()).toHaveValue(200);
+    const save = async (index: number) => {
+      const button = screen.getByRole("button", { name: "Save draft" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+      await waitFor(() => expect(fixture.saves).toHaveLength(index));
+      await waitFor(() => expect(include()).toBeEnabled());
+    };
+    await save(1);
+    expect(fixture.saves[0]!.lineItems[0]).toMatchObject({ quantityBasis: "ceiling", quantity: 200 });
+    await user.click(screen.getByRole("checkbox", { name: /Include Wall paint/ }));
+    await user.click(include());
+    fireEvent.change(quantity(), { target: { value: "175" } });
+    await save(2);
+    expect(fixture.saves[1]!.lineItems[0]).toMatchObject({ included: false, quantityBasis: "manual", quantity: 175 });
+    view.unmount();
+    fixture.mount();
+    await user.click(await screen.findByRole("button", { name: "Add items" }));
+    await user.click(await selectPickerLine(user, "POP / Gypsum", "Ceilings", "Gypsum ceiling"));
+    expect(include()).toBeChecked();
+    expect(quantity()).toHaveValue(175);
+    expect(screen.getByRole("combobox", { name: /Quantity source for Gypsum ceiling/ })).toHaveValue("manual");
+  });
+
+  it("waits for a real tier selection before pricing a new measured item", async () => {
+    const user = userEvent.setup();
+    const fixture = setup("draft", true, {}, true);
+    const wall = fixture.catalogue.items[1]!.subBaskets[0]!.mainLines[0]!;
+    const pricing = zeroImpactTierPricingFixture({ pmc: null, sub_vendor: 3000, in_house: null });
+    Object.assign(wall, { applicableTiers: ["signature", "premium"], itemVersion: 1, revisionVersion: 1,
+      tierPricing: { ...pricing, premium: pricing.signature } });
+    fixture.mount();
+    const include = await screen.findByRole("checkbox", { name: /Include Wall paint/ });
+    await waitFor(() => expect(include).toBeEnabled());
+    await user.click(include);
+    expect(await screen.findByText("Choose a tier to see the price.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Signature tier for .*Wall paint/ })).not.toBeChecked();
+    await user.click(screen.getByRole("radio", { name: /Premium tier for .*Wall paint/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(fixture.saves[0]?.lineItems).toContainEqual(expect.objectContaining({
+      mainLineId: "paint-line", modeTier: "premium", quantityBasis: "walls", quantity: 600
+    })));
+  });
+
+  it("clears excluded preview edits on save but guards subsequent edits", async () => {
+    const user = userEvent.setup();
+    const fixture = setup("draft", true, {}, true);
+    const wall = fixture.catalogue.items[1]!.subBaskets[0]!.mainLines[0]!;
+    const pricing = zeroImpactTierPricingFixture({ pmc: null, sub_vendor: 3000, in_house: null });
+    Object.assign(wall, { showByDefault: false, applicableTiers: ["signature", "premium"],
+      tierPricing: { ...pricing, premium: pricing.signature }, itemVersion: 1, revisionVersion: 1 });
+    fixture.mount();
+    await user.click(await screen.findByRole("button", { name: "Add items" }));
+    await user.click(await selectPickerLine(user, "Painting", "Wall finishes", "Wall paint"));
+    await user.click(await screen.findByRole("checkbox", { name: /Include Wall paint/ }));
+    expect(screen.getByRole("button", { name: "Save and edit baskets" })).toBeVisible();
+    const save = screen.getByRole("button", { name: "Save draft" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await screen.findByText("Estimate draft saved.");
+    expect(fixture.saves[0]?.lineItems).toEqual([expect.objectContaining({ mainLineId: "ceiling" })]);
+    expect(await screen.findByRole("button", { name: "Edit baskets" })).toBeVisible();
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Quantity.*Gypsum ceiling/ }), { target: { value: "12" } });
+    expect(screen.getByRole("button", { name: "Save and edit baskets" })).toBeVisible();
+  });
+
   it("saves independent Main Line labels, preserves them on refresh and removal, and restores them on reload", async () => {
     const user = userEvent.setup();
     const fixture = setup("draft", true, {}, true);
@@ -140,7 +263,7 @@ describe("Sales direct catalogue browsing", () => {
     await waitFor(() => expect(fixture.saves).toHaveLength(2));
     expect(fixture.saves[1]!.lineItems).toEqual(expect.arrayContaining([
       expect.objectContaining({ mainLineId: "ceiling", customizationType: "custom" }),
-      expect.objectContaining({ mainLineId: "paint-line", customizationType: "standard" })
+      expect.objectContaining({ mainLineId: "paint-line", customizationType: "standard", quantity: 600, quantityBasis: "walls" })
     ]));
     await screen.findByText("Estimate draft saved.");
     view.unmount();
@@ -202,13 +325,16 @@ describe("Sales direct catalogue browsing", () => {
       included: true, classification: "special", pricingMode: "in_house", rateSource: "configuration", modeTier: "signature", pricingBasis: "in_house_components_v1",
       aggregatePricing: aggregate, inHouseUsage: "estimator", inHousePricingState: "ready", configurationPricingChanged: true,
       sourceItemVersion: 2, sourceRevisionVersion: 3, rate: null, ratePaise: null, amountPaise: aggregate.totalPaise, amount: aggregate.totalPaise / 100, specification: null };
-    const fixture = setup("client_approved", true, { lineItems: [line] });
+    const fixture = setup("client_approved", true, {
+      lineItems: [line], subtotalPaise: aggregate.totalPaise, gstPaise: 14100, roundOffPaise: -33, totalPaise: 92400,
+      subtotal: aggregate.totalPaise / 100, gst: 141, total: 924
+    });
     Object.assign(fixture.catalogue.items[0]!.subBaskets[0]!.mainLines[0]!, { itemVersion: 2, revisionVersion: 4, inHouseUsage: "estimator", inHousePricingState: "ready" });
     if (state === "missing") fixture.catalogue.items[0]!.subBaskets[0]!.mainLines = [];
     if (state === "unavailable") fixture.failCatalogue();
     fixture.mount();
     const amount = await screen.findByLabelText(/Amount for POP \/ Gypsum, Ceilings, Gypsum ceiling/);
-    await waitFor(() => expect(amount).toHaveTextContent("924.33"));
+    await waitFor(() => expect(amount).toHaveTextContent(/^₹924\.33$/));
     expect(screen.queryByRole("button", { name: "Refresh price for Gypsum ceiling" })).not.toBeInTheDocument();
     expect(fixture.previews).toHaveLength(0);
     expect(fixture.saves).toHaveLength(0);
@@ -337,6 +463,46 @@ describe("Sales direct catalogue browsing", () => {
     expect(screen.getByRole("checkbox", { name: /Wall paint/ })).not.toBeChecked();
   });
 
+  it.each([
+    { external: false, outcome: "uses the confirmed version on the next save" },
+    { external: true, outcome: "blocks a subsequent external version" }
+  ])("preserves excluded previews after scope confirmation and $outcome", async ({ external }) => {
+    const fixture = setup("draft", true, {}, true);
+    const view = fixture.mount();
+    const user = userEvent.setup();
+    fireEvent.change(await screen.findByRole("spinbutton", { name: /Quantity.*Wall paint/ }), { target: { value: "9" } });
+    const save = () => screen.getByRole("button", { name: "Save draft" });
+    await user.click(save());
+    await screen.findByText("Estimate draft saved.");
+    expect(fixture.saves[0]).toMatchObject({ expectedVersion: 1, lineItems: [{ mainLineId: "ceiling" }] });
+    await user.click(screen.getByRole("button", { name: "Proposal" }));
+    await user.click(await screen.findByLabelText("Ceiling"));
+    await user.type(screen.getByLabelText("Execution working days"), "8");
+    await user.click(screen.getByRole("button", { name: "Confirm scope and schedule" }));
+    const key = leadKeys.estimate("lead");
+    await waitFor(() => expect(view.client().getQueryData<EstimateDraft>(key)).toMatchObject({
+      version: 3, proposalScope: { categories: ["ceiling"], executionWorkingDays: 8 }
+    }));
+    expect(await screen.findByLabelText("Execution working days")).toHaveValue(8);
+    expect(screen.queryByText(/This estimate changed elsewhere/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Estimate Builder" }));
+    expect(screen.getByRole("spinbutton", { name: /Quantity.*Wall paint/ })).toHaveValue(9);
+    expect(save()).toBeEnabled();
+    if (external) {
+      fixture.newerSavedRevision();
+      await act(async () => { await view.client().refetchQueries({ queryKey: key, exact: true }); });
+      expect(await screen.findByText(/This estimate changed elsewhere/)).toBeVisible();
+      expect(save()).toBeDisabled();
+      expect(screen.getByRole("spinbutton", { name: /Quantity.*Wall paint/ })).toHaveValue(9);
+      expect(fixture.saves).toHaveLength(1);
+    } else {
+      await user.click(save());
+      await waitFor(() => expect(fixture.saves[1]).toMatchObject({
+        expectedVersion: 3, lineItems: [{ mainLineId: "ceiling" }]
+      }));
+    }
+  });
+
   it("protects excluded preview edits from a newer server revision", async () => {
     const fixture = setup(); const view = fixture.mount(); const user = userEvent.setup();
     await openEmptyBuilder(user);
@@ -374,21 +540,33 @@ describe("Sales direct catalogue browsing", () => {
     expect(screen.queryByRole("button", { name: "Add items" })).not.toBeInTheDocument();
   });
 
-  it.each([false, true])("respects editClosed=%s on a v3 draft retaining its previous approval", async closed => {
-    setup("draft", true, { estimation: {
+  it.each([
+    { role: "estimator_sales", closed: false, editable: false },
+    { role: "estimator_sales", closed: true, editable: false },
+    { role: "designer", closed: false, editable: true },
+    { role: "designer", closed: true, editable: false }
+  ])("respects $role access with editClosed=$closed on a v3 draft retaining its previous approval", async ({ role, closed, editable }) => {
+    authState.role = role;
+    setup("draft", true, { version: 3, estimation: {
       workflowVersion: 3, phase: "post", status: "draft", requirementsVersion: 1,
       editClosedAt: closed ? "2026-11-05T06:00:00Z" : null,
-      preApproval: null, finalApproval: { reviewRoundId: "approved-round", estimateVersion: 1, approvedAt: "2026-11-04T06:00:00Z",
+      preApproval: { reviewRoundId: "initial-round", estimateVersion: 1, approvedAt: "2026-11-02T06:00:00Z" },
+      finalApproval: { reviewRoundId: "approved-round", estimateVersion: 2, approvedAt: "2026-11-04T06:00:00Z",
         requirementsVersion: 1, designReviewRoundId: null, designPlanVersion: null, designScopeRevision: 1 },
       designScopeRevision: 1, approvedDesignScopeRevision: 1, pendingReviewRoundId: null, preparationSnapshotId: null
     } }).mount();
-    await screen.findByRole("checkbox", { name: /Gypsum ceiling/ });
-    if (closed) {
-      expect(screen.getByRole("checkbox", { name: /Gypsum ceiling/ })).toBeDisabled();
-      expect(screen.queryByRole("checkbox", { name: /Wall paint/ })).not.toBeInTheDocument();
+    const ceiling = await screen.findByRole("checkbox", { name: /Include Gypsum ceiling/ });
+    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*Gypsum ceiling/ });
+    expect(ceiling).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /Wall paint/ })).not.toBeInTheDocument();
+    if (editable) {
+      expect(ceiling).toBeEnabled();
+      expect(quantity).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Add items" })).toBeVisible();
     } else {
-      expect(screen.getByRole("checkbox", { name: /Gypsum ceiling/ })).toBeEnabled();
-      expect(screen.getByRole("checkbox", { name: /Wall paint/ })).not.toBeChecked();
+      expect(ceiling).toBeDisabled();
+      expect(quantity).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Add items" })).not.toBeInTheDocument();
     }
   });
 });

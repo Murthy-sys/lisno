@@ -1,6 +1,7 @@
 import { downloadQuotationDraftPdf, QuotationPdfAction } from "../estimates/QuotationPdfViewer";
 import { downloadCurrentSalesQuotationPdf, downloadCustomerRevisionPdf, downloadSavedSalesQuotationPdf, type EstimateRevisionDetail } from "./estimateRevisionsApi";
 import type { EstimateDraft } from "./leadsApi";
+import { SalesDraftPdfPreview } from "./SalesDraftPdfPreview";
 
 export function SalesQuotationPdfAction({ estimate, selectedRevision, draftEditable, unsaved }: {
   estimate: EstimateDraft;
@@ -18,6 +19,7 @@ export function SalesQuotationPdfAction({ estimate, selectedRevision, draftEdita
     if (version === undefined || !Number.isSafeInteger(version) || version < 1) return null;
     return <QuotationPdfAction documentKey={JSON.stringify([status, projectId, id, version])}
       title={`${internalReview ? "Quotation in internal review" : "Draft quotation"} · Version ${version}`}
+      Preview={internalReview ? undefined : SalesDraftPdfPreview}
       note={unsaved ? `The PDF shows saved version ${version}. Your current edits are unsaved.` : undefined}
       getFile={signal => lifecycle?.workflowVersion === 3 && projectId
         ? downloadQuotationDraftPdf(projectId, id, version, signal)

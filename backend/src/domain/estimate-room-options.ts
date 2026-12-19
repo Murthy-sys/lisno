@@ -27,7 +27,12 @@ export function isRoomCategoryId(value: unknown): value is RoomCategoryId {
 
 export function roomCategoryForType(typeId: string | null | undefined): RoomCategoryId | undefined {
   if (typeof typeId !== "string") return undefined;
+  // A measured plan can label these areas separately from the combined setup rooms.
+  if (typeId === "dining") return "living";
+  if (typeId === "utility") return "balcony";
   if (typeId === "master" || /^bedroom[1-9]\d*$/.test(typeId)) return "bedroom";
+  const neutralBathroom = /^plan_bath_([1-9]\d?)$/.exec(typeId);
+  if (neutralBathroom && Number(neutralBathroom[1]) <= MAX_BEDROOM_COUNT) return "bathroom";
   if (typeId === "bath_c" || typeId === "bath_m" || /^bath_bedroom[1-9]\d*$/.test(typeId)) return "bathroom";
   if (/^balcony_bedroom[1-9]\d*$/.test(typeId)) return "balcony";
   return isRoomCategoryId(typeId) ? typeId : undefined;

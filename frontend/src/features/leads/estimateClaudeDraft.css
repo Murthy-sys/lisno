@@ -1,0 +1,12 @@
+.estimate-claude { margin-top: 1rem; border-block-start: 1px solid var(--color-border, #d3d5cd); }
+.estimate-claude h5 { margin-block: 1.1rem .45rem; font-size: 1rem; }
+.estimate-claude__room { padding-block: .6rem; border-block-end: 1px solid var(--color-border, #d3d5cd); }
+.estimate-claude dl { display: grid; gap: .65rem; margin-block: .6rem; }
+.estimate-claude dt { font-weight: 600; }
+.estimate-claude dd { white-space: pre-wrap; margin-inline-start: 0; }
+.estimate-claude__consent { display: flex; align-items: center; gap: .6rem; font-weight: 600; min-height: 44px; }
+.estimate-claude__consent input[type=checkbox] { height: 1.2rem; width: 1.2rem; flex: 0 0 1.2rem; accent-color: #3d5132; }
+.estimate-claude fieldset { margin-inline: 0; background: #f7f7f0; }
+.estimate-claude legend { font-weight: 600; }
+.estimate-claude button { white-space: normal; }
+.estimate-claude .estimate-brief__actions { margin-top: .75rem; }

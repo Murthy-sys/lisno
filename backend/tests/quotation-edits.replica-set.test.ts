@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { startMongoReplicaSet } from "./helpers/mongo-replica-set.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { createQuotationService } from "../src/services/quotation.service.js";
+import { estimateItemReviews } from "../src/services/estimate-item-reviews.service.js";
 import { quotationMandatoryTargets, quotationVisibleRecommendationSources } from "../src/services/quotation-recommendations.service.js";
 import { EstimateClientReviewRoundModel } from "../src/models/EstimateClientReviewRound.js";
 import { createAuditService } from "../src/services/audit.service.js";
@@ -150,7 +151,7 @@ describe("saved quotation draft PDF", () => {
       : (await readSavedQuotationPdf(sales, null, identity.estimateId, identity.expectedVersion, pdf)).bytes;
     const input = generate.mock.calls[0]![0];
     expect(input).toMatchObject({ id: identity.estimateId, version: 1, status: "draft", totalPaise: 12980,
-      includedPayablesPaise: [4720, 7080], proposal: { templateVersion: "lisno-proposal-v1",
+      includedPayablesPaise: [4720, 7080], proposal: { templateVersion: "lisno-proposal-v2",
         reference: scope === "project" ? "Lisno000063" : identity.estimateId, preparedBy: "Team Lisno" } });
     const document = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: false }).promise;
     try {
@@ -244,6 +245,15 @@ describe("quotation pricing-mode changes", () => {
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { designPlanDesignerId: designer.id, "estimation.phase": "post",
       "estimation.preApproval": { reviewRoundId: "initial-approved", estimateVersion: 1, approvedAt: new Date().toISOString() } } });
   }
+
+  it("withholds overall totals and the tax basis of other PMC lines when a hidden item needs review", async () => {
+    await eligibleModes();
+    await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.2.itemType": "temporary" } });
+    const saved = await service.save(client, "tier-project", modeChange("pmc"));
+    expect(saved).toMatchObject({ isIncomplete: true, totalPaise: null, priceReviewPending: true });
+    expect(saved.lines[0]).toMatchObject({ pricingMode: "pmc", ratePaise: 615 });
+    expect(JSON.stringify(saved)).not.toMatch(/pmcPaymentSplit|pmcPaymentSummary|taxBasis|subtotalPaise|line-hidden/);
+  });
 
   it("projects safe mode-specific choices and changes Client modes without touching another room or hidden lines", async () => {
     await eligibleModes();
@@ -509,11 +519,11 @@ describe("quotation pricing-mode changes", () => {
   });
 });
 
-async function recommendationLine(id: string, input: { visible?: boolean; basketId?: string; subBasketId?: string; priced?: boolean } = {}) {
+async function recommendationLine(id: string, input: { visible?: boolean; basketId?: string; subBasketId?: string; priced?: boolean; itemType?: "temporary" } = {}) {
   const basketId = input.basketId ?? "tier-basket";
   const subBasketId = input.subBasketId ?? "tier-sub";
   await MainLine.collection.insertOne({ _id: id as never, name: id, basketId, subBasketId,
-    itemType: "main_line", status: "active", version: 1, activeRevisionId: `revision-${id}`, displayOrder: 1 });
+    itemType: input.itemType ?? "main_line", status: "active", version: 1, activeRevisionId: `revision-${id}`, displayOrder: 1 });
   await Revision.collection.insertOne({ _id: `revision-${id}` as never, mainLineId: id, status: "active", revisionNumber: 1, version: 1 });
   await Section.collection.insertMany([
     { _id: `overview-${id}` as never, mainLineId: id, revisionId: `revision-${id}`, sectionKey: "overview", applicability: "configured", version: 1,
@@ -735,6 +745,18 @@ describe("Client inline non-negotiable recommendations", () => {
       targetMainLineId: null, targetSubBasketId: "targets-sub" })]);
     const result = await service.recommendations(client, "tier-project", recommendationRead());
     expect(result).toMatchObject({ total: 1, reviewMessage: expect.any(String), items: [{ candidate: { mainLineId: "target-priced" } }] });
+  });
+
+  it("retains required recommendations without returning unreviewed prices or tier alternatives", async () => {
+    await recommendationLine("target", { itemType: "temporary" });
+    await recommendationRules("visible", [mustRule("target", { targetType: "temporary" })]);
+    const result = await service.recommendations(client, "tier-project", recommendationRead());
+    expect(result.items).toMatchObject([{ candidate: { mainLineId: "target", priceReview: "pending",
+      pricingModeChoices: [], choices: [{ available: true, ratePaise: null, amountPaise: null }] } }]);
+    const saved = await service.save(client, "tier-project", { expectedVersion: 1, operations: [addRecommendation()] });
+    expect(saved.lines.find(line => line.mainLineId === "target")).toMatchObject({ amountPaise: null,
+      priceReview: "pending", choices: [], recommendationSourceMainLineIds: ["visible"] });
+    expect(saved.totalPaise).toBeNull();
   });
 
   it("uses the latest draft source rules and rejects stale current identities", async () => {
@@ -1223,6 +1245,37 @@ const addBasketItem = (basketId = "floor-basket", roomId = "Room1") => ({ kind: 
   quantity: 2, modeTier: "signature" as const });
 
 describe("Client additions across all eligible baskets", () => {
+  it("withholds unreviewed prices and totals while allowing edits, then reveals only the approved amount until a change", async () => {
+    await extraBasket();
+    const admin: PublicUser = { id: "price-admin", role: "super_admin", name: "Reviewer", email: "admin@tier.invalid" };
+    await UserModel.create({ _id: admin.id, ...admin, emailNormalized: admin.email, passwordHash: "synthetic-only", active: true });
+    await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "rooms.0.typeId": "kitchen" } });
+    const candidate = (await service.items(client, "tier-project", { mainBasketId: "floor-basket" })).items[0]!;
+    expect(candidate).toMatchObject({ priceReview: "pending", pricingModeChoices: [],
+      choices: [{ available: true, ratePaise: null, amountPaise: null }] });
+    const draft = await service.save(client, "tier-project", { expectedVersion: 1, operations: [addBasketItem()] });
+    const pending = draft.lines.find(line => line.mainLineId === candidate.mainLineId)!;
+    expect(pending).toMatchObject({ priceReview: "pending", ratePaise: null, amountPaise: null, choices: [], pricingModeChoices: [] });
+    expect(JSON.stringify(pending)).not.toMatch(/taxInclusive|pmcPaymentSplit|componentPricing|vendorRateSchedule|3210|6420/);
+    expect(draft).toMatchObject({ priceReviewPending: true, totalPaise: null, isIncomplete: true, editingAllowed: true });
+    for (const field of ["roundOffPaise", "subtotalPaise", "gstPaise", "pmcPaymentSummary"]) expect(draft).not.toHaveProperty(field);
+    expect((await service.save(client, "tier-project", quantityChange(2, 4))).lines[0]).toMatchObject({ quantity: 4, amountPaise: 8000 });
+    const review = await estimateItemReviews.request(sales, "tier-estimate", { kind: "price", lineId: pending.id,
+      expectedEstimateVersion: 3, idempotencyKey: "submit-floor" });
+    expect((await service.detail(client, "tier-project")).totalPaise).toBeNull();
+    await estimateItemReviews.decide(admin, review.id, { decision: "approve", expectedVersion: 1, idempotencyKey: "approve-floor" });
+    const approved = await service.detail(client, "tier-project");
+    expect(approved.totalPaise).toBeGreaterThan(0);
+    expect(approved.lines.find(line => line.id === pending.id)).toMatchObject({ priceReview: "approved",
+      ratePaise: 3210, amountPaise: 6420, choices: [], pricingModeChoices: [] });
+    const update = { kind: "update" as const, lineItemId: pending.id, source: candidate.source };
+    await expect(service.save(client, "tier-project", { expectedVersion: 3, operations: [{ ...update, pricingMode: "pmc" }] }))
+      .rejects.toMatchObject({ code: "QUOTATION_CONFIGURATION_CHANGED" });
+    const revised = await service.save(client, "tier-project", { expectedVersion: 3, operations: [{ ...update, quantity: 3 }] });
+    expect(revised.totalPaise).toBeNull();
+    expect(revised.lines.find(line => line.id === pending.id)).toMatchObject({ priceReview: "pending", ratePaise: null, amountPaise: null });
+  });
+
   it("browses unselected basket hierarchies and filters before pagination without revealing hidden items", async () => {
     await extraBasket();
     await extraBasket("private-basket", false);
@@ -1260,8 +1313,9 @@ describe("Client additions across all eligible baskets", () => {
     await expect(service.items(other, "tier-project")).rejects.toMatchObject({ status: 404 });
     await expect(service.save(client, "other-project", { expectedVersion: 7, operations: [addBasketItem()] })).rejects.toMatchObject({ status: 404 });
     const result = await service.save(client, "tier-project", { expectedVersion: 1, operations: [addBasketItem()] });
-    expect(result).toMatchObject({ estimateVersion: 2, pricedRevision: 2, totalPaise: 20600, roundOffPaise: 44, reviewState: "awaiting_staff_review" });
+    expect(result).toMatchObject({ estimateVersion: 2, pricedRevision: 2, totalPaise: null, isIncomplete: true, reviewState: "awaiting_staff_review" });
     const saved = (await EstimateModel.findById("tier-estimate").lean())!;
+    expect(saved).toMatchObject({ totalPaise: 20600, roundOffPaise: 44 });
     expect(saved.selectedMainBasketIds).toEqual(["tier-basket", "floor-basket"]);
     expect(saved.selectedMainBasketClassifications).toEqual([
       { mainBasketId: "tier-basket", classification: "special" }, { mainBasketId: "floor-basket", classification: "standard" }
@@ -1414,8 +1468,11 @@ describe("Client quotation setup parity", () => {
     const added = await service.save(client, "tier-project", { expectedVersion: 2, operations: [
       { kind: "add", mainLineId: candidate.mainLineId, roomId: newRoom.id, source: candidate.source, quantity: 2 }
     ] });
-    expect(added.lines.find(line => line.roomId === newRoom.id)).toMatchObject({ roomName: "Kitchen", quantity: 2, amountPaise: 6420 });
-    expect(added.totalPaise).toBe(20600);
+    expect(added.lines.find(line => line.roomId === newRoom.id)).toMatchObject({ roomName: "Kitchen", quantity: 2, priceReview: "pending", amountPaise: null });
+    expect(added.totalPaise).toBeNull();
+    const priced = (await EstimateModel.findById("tier-estimate").lean())!;
+    expect(priced.lineItems.find(line => line.roomId === newRoom.id)).toMatchObject({ quantity: 2, amountPaise: 6420 });
+    expect(priced.totalPaise).toBe(20600);
   });
 
   it("does not change estimate, review, audit or Configuration on exact no-op, including old missing metadata", async () => {
@@ -1656,7 +1713,9 @@ describe("atomic sub-basket tier choices", () => {
       _id: `${section.sectionKey}-direct` as never, mainLineId: "direct", revisionId: "revision-direct" })));
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $push: { lineItems: { ...before.lineItems[0], id: "direct-line", mainLineId: "direct", catalogueId: "direct",
       itemType: "temporary", subBasketId: null, revisionId: "revision-direct", quantity: 1, amountPaise: 2000, amount: 20 } } });
-    const result = await service.save(client, "tier-project", { expectedVersion: 1, operations: [await groupTier(null)] });
+    const command = { expectedVersion: 1, operations: [await groupTier(null)] };
+    await expect(service.save(client, "tier-project", command)).rejects.toMatchObject({ code: "QUOTATION_CONFIGURATION_CHANGED" });
+    const result = await service.save(sales, "tier-project", command);
     expect(result.lines.find(line => line.id === "direct-line")).toMatchObject({ modeTier: "premium", amountPaise: 5000 });
     const saved = (await EstimateModel.findById("tier-estimate").lean())!;
     expect(saved.lineItems.slice(0, 3)).toEqual(before.lineItems);

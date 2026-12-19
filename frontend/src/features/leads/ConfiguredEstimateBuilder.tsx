@@ -15,21 +15,25 @@ import { useConfiguredEstimateViewState, type ConfiguredEstimateViewState } from
 import type { LucideIcon } from "lucide-react";
 
 import { EstimatePricingModeControl } from "../estimates/EstimatePricingModeControl";
+import { salesRoomAreaLabel } from "./RoomMeasurements";
+import { canLinkDimensions, roomDimensionBasis, suggestedQuantityChange } from "./estimateQuantityResolver";
 import { SalesEstimateItemPicker } from "./SalesEstimateItemPicker";
+import type { MissingItemDraft } from "./EstimateItemReviewPanel";
 import { EstimateSelectionPagination } from "../estimates/EstimateItemPicker";
 import type { EstimateRecommendationsPopup } from "../estimates/EstimateRecommendations";
 import type { EstimationCatalogue } from "./estimationCatalogueApi";
 import type { EstimateClassification, EstimatePricingMode } from "./leadsApi";
 import { configuredInHouseGoverned, createConfiguredLine, configuredLineCanInclude, configuredPmcMargin, configuredModeBaseRate, configuredTierPricing, formatRateInput, configuredTierGroupKey, configuredLineInTierGroup, type ConfiguredTierGroupScope, configuredAttributedAmountPaise, configuredUsesComponentPricing, configuredDimensionsIssue, configuredInHouseSelectionIssue, configuredLineAmountPaise, configuredLinePreviewAmountPaise, configuredLowQuantityImpact, configuredLowQuantityPolicyUnavailable, configuredTierUnavailableReason, configuredTierSelectionUnavailableReason, configuredQuantityUnits, parseSellingRate, type ConfiguredLineDraft } from "./configuredEstimate";
 import { EstimateInHouseComponents } from "./EstimateInHouseComponents";
-import { configuredCustomPriceIsCurrent, configuredLineIsCustom } from "./configuredEstimate";
+import { quantityUnitKind, type QuantityBasis } from "../../../../shared/estimation/roomMeasurements";
+import { configuredCustomPriceIsCurrent, configuredLineIsCustom, estimatePricingModeLabels } from "./configuredEstimate";
 import { customCostingStateLabels } from "./CustomCostingPanel";
 import { EstimatorRecommendations, type RecommendationReadState } from "./EstimatorRecommendations";
 import { recommendationTargetIdentity, type RoomRecommendationView, type RecommendedLineTarget } from "./roomRecommendations";
 import { EstimateBuilderShell, type EstimateShellBasket } from "../estimates/EstimateBuilderShell";
 import { EstimateLineActions, EstimateLineChoice, EstimateLineLayout, EstimateLineTierNotes, EstimateLineTierOptions } from "../estimates/EstimateLineRow";
 import { EstimateLineTierDetails } from "../estimates/EstimateLineTierDetails";
-import { buildSalesEstimateCatalogue } from "./salesEstimateCatalogue";
+import { buildSalesEstimateCatalogue, type SalesEstimateCatalogueRow } from "./salesEstimateCatalogue";
 import { estimationLinePricingMode, isEstimationLinePriceVisible } from "./estimationCatalogueVisibility";
 
 interface Room {
@@ -37,6 +41,8 @@ interface Room {
   typeId: string;
   label: string;
   sqft: number;
+  length?: number | null;
+  width?: number | null;
 }
 
 type PmcToggleTarget = { pricingMode: EstimatePricingMode; classification: EstimateClassification };
@@ -47,15 +53,21 @@ export const getPmcToggleTarget = (line: ConfiguredLineDraft): PmcToggleTarget =
 const itemCount = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 const vendorCurrency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 
+const unpricedPiecesLabel = (count = 0) => count > 0 ? `${count} unpriced ${count === 1 ? "piece" : "pieces"}` : undefined;
+
 export function ConfiguredEstimateBuilder({
-  rooms, activeRoomId, onSelectRoom, catalogue, selectedMainBasketIds, mainBasketClassifications, lines,
+  salesMeasurements = false, planFurniture, furnitureCounts, planPreviews, rooms, activeRoomId, onSelectRoom, catalogue, selectedMainBasketIds, mainBasketClassifications, lines,
   onUpdateLine, getTierComparison, tierSuggestionContext, onRefreshAvailableItems, refreshingAvailableItems, availableItemsState = "ready", roomTotal, payables, savedGrossRates, moneyPaise, editable, pricingModeEditable = editable,
   recommendationSourceCount = 0, recommendationState = "ready", recommendationView = null,
-  onRetryRecommendations = () => {}, onSelectRecommendedLine = () => false, onRemoveRecommendedLine = () => false, onAddLine, recommendationContextKey,
-  navigation, viewState, onViewStateChange, onRemoveSubBasket, excludedReviewKeys, reviewContextKey = "current",
+  onRetryRecommendations = () => {}, onSelectRecommendedLine = () => false, onRemoveRecommendedLine = () => false, onAddLine, onRequestMissingItem, recommendationContextKey,
+  navigation, viewState, onViewStateChange, onRemoveSubBasket, excludedReviewKeys, reviewContextKey = "current", reviewTarget, onReviewHandled,
   itemPresentation = "selected", onUpdateAvailableLine, recommendationPopup, browseMainBasketIds, onBrowseRecommendationBasket, filterUnpricedItems = editable,
   recommendationMode = "required", requiredBy, requiredRecommendationIssue, optionalContextByTarget, renderCustomCostingAction, materialDemandByLine
 }: {
+  salesMeasurements?: boolean;
+  planFurniture?: ReactNode;
+  planPreviews?: readonly SalesEstimateCatalogueRow[];
+  furnitureCounts?: ReadonlyMap<string, number>;
   rooms: readonly Room[];
   activeRoomId: string;
   onSelectRoom: (id: string) => void;
@@ -93,11 +105,14 @@ export function ConfiguredEstimateBuilder({
   onSelectRecommendedLine?: (target: RecommendedLineTarget) => boolean | void;
   onRemoveRecommendedLine?: (target: RecommendedLineTarget) => boolean | void;
   onAddLine?: (target: RecommendedLineTarget) => boolean | void;
+  onRequestMissingItem?: (draft: MissingItemDraft) => void;
   navigation?: ReactNode;
   viewState?: ConfiguredEstimateViewState;
   onViewStateChange?: Dispatch<SetStateAction<ConfiguredEstimateViewState>>;
   excludedReviewKeys?: ReadonlySet<string>;
   reviewContextKey?: string;
+  reviewTarget?: { roomId: string; mainLineId: string };
+  onReviewHandled?: () => void;
   itemPresentation?: "selected" | "catalogue";
   /** Draft discovery remains filtered during temporary edit locks; saved historical views opt out. */
   filterUnpricedItems?: boolean;
@@ -106,8 +121,7 @@ export function ConfiguredEstimateBuilder({
   recommendationPopup?: Pick<EstimateRecommendationsPopup, "open" | "onOpenChange" | "footerRef">;
   onUpdateAvailableLine?: (roomId: string, target: RecommendedLineTarget, change: Partial<ConfiguredLineDraft>) => void;
 }) {
-  const { state, setState, search, setSearch, basketFilter, setBasketFilter,
-    setCollapsedBasketIds, setCollapsedSubBasketIds } = useConfiguredEstimateViewState(viewState, onViewStateChange);
+  const { state, setState, search, basketFilter } = useConfiguredEstimateViewState(viewState, onViewStateChange);
   const recommendationFallbackFocusRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -119,13 +133,16 @@ export function ConfiguredEstimateBuilder({
     : refreshingAvailableItems || availableItemsState === "loading" ? "Loading current pricing."
     : undefined;
   const selectedCount = lines.filter(line => line.included).length;
+  const unpricedPieces = furnitureCounts ? rooms.reduce((total, room) => total + (furnitureCounts.get(room.id) ?? 0), 0) : 0;
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? rooms[0];
   const roomLines = lines.filter(line => line.roomId === activeRoom?.id && line.included);
+  const pendingTiers = roomLines.filter(line => line.tierPending);
   const infoBasket = tierInfo ? catalogue.items.find(basket => basket.id === tierInfo.scope.mainBasketId && selectedMainBasketIds.has(basket.id)) : undefined;
   const infoSubBasket = infoBasket?.subBaskets.find(subBasket => subBasket.id === tierInfo?.scope.subBasketId);
   const infoLines = tierInfo ? lines.filter(line => configuredLineInTierGroup(line, tierInfo.scope)) : [];
   const infoOpen = Boolean(tierInfo && tierSuggestionContext && tierInfo.context === tierSuggestionContext &&
-    tierInfo.scope.roomId === activeRoom?.id && infoBasket && (tierInfo.scope.subBasketId === null || infoSubBasket) && infoLines.length);
+    tierInfo.scope.roomId === activeRoom?.id && infoBasket && (tierInfo.scope.subBasketId === null || infoSubBasket) &&
+    infoLines.length && !infoLines.some(line => line.temporaryPricePending));
   useEffect(() => { if (tierInfo && !infoOpen) setTierInfo(null); }, [tierInfo, infoOpen]);
   const browseCatalogue = itemPresentation === "catalogue";
   const currentTargets = useMemo(() => new Map(catalogue.items.flatMap(basket => [
@@ -143,9 +160,22 @@ export function ConfiguredEstimateBuilder({
   const applicableRoomLines = roomLines.filter(line => !line.roomMismatch);
   const ordinaryRoomLines = filterUnpricedItems ? applicableRoomLines.filter(hasVisiblePrice) : applicableRoomLines;
   const browsableBaskets = browseMainBasketIds ?? selectedMainBasketIds;
-  const catalogueRows = useMemo(() => browseCatalogue && activeRoom
-    ? buildSalesEstimateCatalogue({ catalogue, room: activeRoom, selectedMainBasketIds, browseMainBasketIds: browsableBaskets, lines }) : [],
-  [browseCatalogue, catalogue, activeRoom, selectedMainBasketIds, browsableBaskets, lines]);
+  const catalogueRows = useMemo(() => {
+    if (!browseCatalogue || !activeRoom) return [];
+    const ordinary = buildSalesEstimateCatalogue({
+      catalogue, room: activeRoom, selectedMainBasketIds, browseMainBasketIds: browsableBaskets, lines,
+      // Opening a basket for one measured room must not introduce generic defaults in every other room.
+      previewItem: planPreviews ? () => false : undefined
+    });
+    if (!planPreviews?.length) return ordinary;
+    const byKey = new Map(ordinary.map(row => [row.line.key, row]));
+    for (const row of planPreviews) {
+      if (row.line.roomId !== activeRoom.id || !row.isPreview || byKey.get(row.line.key)?.isPreview === false ||
+          (selectedMainBasketIds.has(row.target.basketId) && !browsableBaskets.has(row.target.basketId))) continue;
+      byKey.set(row.line.key, row);
+    }
+    return Array.from(byKey.values());
+  }, [browseCatalogue, catalogue, activeRoom, selectedMainBasketIds, browsableBaskets, lines, planPreviews]);
   const [retainedReview, setRetainedReview] = useState<{ context: string; keys: Set<string> }>(() => ({ context: reviewContextKey, keys: new Set() }));
   useEffect(() => { setRetainedReview({ context: reviewContextKey, keys: new Set() }); }, [reviewContextKey]);
   const inlineEditContext = JSON.stringify([reviewContextKey, activeRoom?.id, search, basketFilter]);
@@ -168,10 +198,19 @@ export function ConfiguredEstimateBuilder({
   const availableRoomLines = browseCatalogue ? catalogueRows.filter(row => !displayedReviewKeys.has(row.line.key)).map(row => row.line) : ordinaryRoomLines;
   const showCataloguePlaceholders = browseCatalogue && (refreshingAvailableItems || availableItemsState !== "ready");
   const basketsWithRows = new Set(availableRoomLines.filter(line => !line.sourceMissing).map(line => line.mainBasketId));
-  const visibleBaskets = catalogue.items.filter(basket => selectedMainBasketIds.has(basket.id) &&
-    (basketsWithRows.has(basket.id) || showCataloguePlaceholders && browsableBaskets.has(basket.id)));
+  const visibleBaskets = catalogue.items.filter(basket => basketsWithRows.has(basket.id)
+    ? selectedMainBasketIds.has(basket.id) || planPreviews?.some(row => row.target.basketId === basket.id)
+    : showCataloguePlaceholders && selectedMainBasketIds.has(basket.id) && browsableBaskets.has(basket.id));
   const [groupOffsets, setGroupOffsets] = useState<Record<string, number>>({});
-  const itemToReveal = useRef<{ roomId: string; target: RecommendedLineTarget } | null>(null);
+  const itemToReveal = useRef<{ roomId: string; target: RecommendedLineTarget; focusKey?: string } | null>(null);
+  const handledReview = useRef<typeof reviewTarget>(undefined);
+  const [focusKey, setFocusKey] = useState<string>();
+  const sourceRow = useRef<HTMLDivElement>(null);
+  const sourceRowProps = (line: ConfiguredLineDraft, className?: string) => salesMeasurements && line.included ? {
+    className: className ? `${className} sales-source-row` : "sales-source-row",
+    role: "group", tabIndex: -1, "aria-label": `Estimate item ${line.mainLineName} in ${line.roomName}`,
+    ref: line.key === focusKey ? sourceRow : undefined
+  } : { className };
   const browseFocus = useRef<{ roomId: string; basketId: string; trigger: HTMLButtonElement; fallback: HTMLButtonElement | null } | null>(null);
   useLayoutEffect(() => {
     const pending = browseFocus.current;
@@ -195,11 +234,49 @@ export function ConfiguredEstimateBuilder({
     const target = pending.target;
     const group = availableRoomLines.filter(line => line.mainBasketId === target.basketId && line.subBasketId === target.subBasketId);
     const index = group.findIndex(line => line.mainLineId === target.mainLineId && line.included);
-    if (index < 0) return;
+    // A historical or unavailable source can be rendered in a separate review section.
+    if (index < 0 && !pending.focusKey) return;
     itemToReveal.current = null;
+    if (pending.focusKey) setFocusKey(pending.focusKey);
+    if (index < 0) return;
     const key = `${target.basketId}:${target.subBasketId ?? "direct"}`;
     setGroupOffsets(current => ({ ...current, [key]: Math.floor(index / 20) * 20 }));
   }, [activeRoom?.id, availableRoomLines]);
+  const revealItem = (target: RecommendedLineTarget, reviewKey?: string) => {
+    if (!activeRoom) return;
+    itemToReveal.current = { roomId: activeRoom.id, target, focusKey: reviewKey };
+    setState(current => {
+      const collapsedBasketIds = new Set(current.collapsedBasketIds);
+      const collapsedSubBasketIds = new Set(current.collapsedSubBasketIds);
+      collapsedBasketIds.delete(target.basketId);
+      if (target.subBasketId) collapsedSubBasketIds.delete(`${target.basketId}:${target.subBasketId}`);
+      return { ...current, search: "", basketFilter: "all", collapsedBasketIds, collapsedSubBasketIds };
+    });
+  };
+  useEffect(() => {
+    if (!reviewTarget || reviewTarget === handledReview.current || reviewTarget.roomId !== activeRoom?.id) return;
+    handledReview.current = reviewTarget;
+    const source = roomLines.find(line => line.mainLineId === reviewTarget.mainLineId);
+    if (source) revealItem({ mainLineId: source.mainLineId, basketId: source.mainBasketId, subBasketId: source.subBasketId }, source.key);
+    onReviewHandled?.();
+  }, [reviewTarget, activeRoom?.id]);
+  // Run after the shell resets its scroll pane and the correct catalogue page has mounted.
+  useEffect(() => {
+    if (!focusKey) return;
+    const row = sourceRow.current;
+    if (row && !row.closest("[hidden], [inert]")) {
+      row.focus({ preventScroll: true });
+      // Preserve the room list and workspace header when an imported row
+      // already fits. The inner pane can still scroll to reveal that row.
+      const bounds = row.getBoundingClientRect();
+      const toolbar = toolbarRef.current?.getBoundingClientRect();
+      const footer = recommendationPopup?.footerRef.current?.getBoundingClientRect();
+      const fits = toolbar && footer && toolbar.top >= 0 && bounds.top >= toolbar.bottom &&
+        bounds.bottom <= Math.min(footer.top, window.innerHeight);
+      row.scrollIntoView?.({ block: fits ? "nearest" : "center", inline: "nearest" });
+    }
+    setFocusKey(undefined);
+  }, [focusKey]);
   const availableTargets = useMemo(() => catalogue.items.flatMap(basket => [
     ...(basket.directTemporaryItems ?? []).map(item => ({ item, basket, subBasket: null })),
     ...basket.subBaskets.flatMap(subBasket => [...subBasket.mainLines, ...(subBasket.temporaryItems ?? [])].map(item => ({ item, basket, subBasket })))
@@ -221,23 +298,29 @@ export function ConfiguredEstimateBuilder({
       onUpdateLine(existing.key, { included: true }); return true;
     })();
     if (accepted === false) return false;
-    itemToReveal.current = { roomId: activeRoom.id, target: item.target };
-    setSearch(""); setBasketFilter("all");
-    setCollapsedBasketIds(current => { const next = new Set(current); next.delete(item.target.basketId); return next; });
-    setCollapsedSubBasketIds(current => { const next = new Set(current); next.delete(`${item.target.basketId}:${item.target.subBasketId}`); return next; });
+    revealItem(item.target);
     return true;
   };
   const visibleBasketFilter = visibleBaskets.some(basket => basket.id === basketFilter) ? basketFilter : "all";
   const query = search.trim().toLocaleLowerCase();
+  const noPlanMatches = Boolean(planPreviews && !planPreviews.length && !availableRoomLines.length &&
+    availableItemsState === "ready" && !refreshingAvailableItems && activeRoom && !query);
+  const requestMissing = activeRoom && editable && onRequestMissingItem ? (category?: string) => {
+    const text = search.trim() || undefined;
+    onRequestMissingItem({ roomId: activeRoom.id, query: text, description: text,
+      category: category ?? visibleBaskets.find(basket => basket.id === visibleBasketFilter)?.name });
+  } : undefined;
   const matches = (line: ConfiguredLineDraft) => !query || [line.mainLineName, line.mainBasketName, line.subBasketName, line.uomName]
     .some(value => value?.toLocaleLowerCase().includes(query));
   const attributedSubtotalLabel = (basketId: string, subBasketId?: string | null) => {
+    if (roomLines.some(line => line.temporaryPricePending && line.mainBasketId === basketId &&
+      (subBasketId === undefined || line.subBasketId === subBasketId))) return "Incomplete";
     const amount = configuredAttributedAmountPaise(roomLines, basketId, subBasketId, payables);
     return amount === null ? "Incomplete" : moneyPaise(amount);
   };
   const roomAmountLabel = (roomId: string) => {
     const amount = roomTotal(roomId);
-    return amount === null || lines.some(line => line.roomId === roomId && configuredLineAmountPaise(line) === null)
+    return amount === null || lines.some(line => line.roomId === roomId && (line.included && line.temporaryPricePending || configuredLineAmountPaise(line) === null))
       ? "Incomplete" : moneyPaise(amount);
   };
   const browseCountLabel = (groupLines: readonly ConfiguredLineDraft[]) => `${groupLines.filter(line => line.included).length} selected · ${groupLines.length} shown`;
@@ -262,7 +345,7 @@ export function ConfiguredEstimateBuilder({
     const scope = { roomId: activeRoom.id, mainBasketId, subBasketId };
     // Use the full included group, independent of search, collapsed state, or pagination.
     const included = lines.filter(line => configuredLineInTierGroup(line, scope));
-    if (!included.length) return undefined;
+    if (!included.length || included.some(line => line.itemType === "temporary")) return undefined;
     const comparison = getTierComparison?.(scope, included);
     return <EstimateSubBasketModes comparisonOnly inline={inline} label={`${name} in ${activeRoom.label}`} value="mode" options={[]}
       onChange={() => {}} comparison={comparison}
@@ -271,7 +354,8 @@ export function ConfiguredEstimateBuilder({
   const groupInfoControl = (mainBasketId: string, subBasketId: string | null, name: string) => {
     if (!activeRoom || !tierSuggestionContext || !getTierComparison) return undefined;
     const scope = { roomId: activeRoom.id, mainBasketId, subBasketId };
-    if (!lines.some(line => configuredLineInTierGroup(line, scope))) return undefined;
+    const included = lines.filter(line => configuredLineInTierGroup(line, scope));
+    if (!included.length || included.some(line => line.itemType === "temporary")) return undefined;
     return <EstimateTierInfoButton label={`${name} in ${activeRoom.label}`} onClick={event => {
       tierInfoTriggerRef.current = event.currentTarget;
       setTierInfo({ context: tierSuggestionContext, scope });
@@ -285,7 +369,7 @@ export function ConfiguredEstimateBuilder({
   const catalogueGroups: EstimateShellBasket[] = (activeRoom ? visibleBaskets : [])
     .filter(basket => visibleBasketFilter === "all" || visibleBasketFilter === basket.id)
     .map(basket => {
-      const compact = browseCatalogue && !browsableBaskets.has(basket.id);
+      const compact = browseCatalogue && selectedMainBasketIds.has(basket.id) && !browsableBaskets.has(basket.id);
       const directLines = availableRoomLines.filter(line => line.mainBasketId === basket.id && line.itemType === "temporary" && line.subBasketId === null && !line.sourceMissing);
       const directPage = pageGroup(directLines, `${basket.id}:direct`, `Direct ${basket.name}`);
       const basketLines = availableRoomLines.filter(line => line.mainBasketId === basket.id && !line.sourceMissing);
@@ -346,18 +430,13 @@ export function ConfiguredEstimateBuilder({
     if (!source || !isMainLineApplicableToRoom(source.applicableRoomCategories, activeRoom?.typeId) || !isEstimationLinePriceVisible(source)) return false;
     const accepted = onSelectRecommendedLine(target);
     if (accepted === false) return false;
-    if (activeRoom) itemToReveal.current = { roomId: activeRoom.id, target };
-    setSearch(""); setBasketFilter("all");
-    setCollapsedBasketIds(current => { const next = new Set(current); next.delete(target.basketId); return next; });
-    if (target.subBasketId) setCollapsedSubBasketIds(current => {
-      const next = new Set(current); next.delete(`${target.basketId}:${target.subBasketId}`); return next;
-    });
+    revealItem(target);
     return accepted;
   };
   const byId = new Map(lines.map(line => [line.key, line]));
   for (const row of catalogueRows) byId.set(row.line.key, row.line);
   const suggestionGroups: EstimateTierSuggestionGroup[] = [];
-  const eligibleInfoLines = infoOpen ? infoLines.filter(line => !line.sourceMissing && !line.uomNeedsQuantityReview &&
+  const eligibleInfoLines = infoOpen ? infoLines.filter(line => line.itemType !== "temporary" && !line.sourceMissing && !line.uomNeedsQuantityReview &&
     !configuredDimensionsIssue(line) && configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) !== null &&
     Number.isSafeInteger(line.itemVersion ?? line.sourceItemVersion) && Number.isSafeInteger(line.revisionVersion ?? line.sourceRevisionVersion)) : [];
   if (infoOpen && tierInfo && getTierComparison && !refreshingAvailableItems && availableItemsState === "ready") {
@@ -396,13 +475,13 @@ export function ConfiguredEstimateBuilder({
     const materials = line.included && line.persistedId ? materialDemandByLine?.[line.persistedId] : null;
     const displayedMaterials = materials?.snapshots.filter(item =>
       Number(item.approvedWorkQuantity) === Number(line.quantity) && item.workUomId === line.uomId);
-    const row = <><ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
+    const row = <><ConfiguredLineRow salesRoomLines={salesMeasurements ? roomLines : undefined} grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} inheritedClassification={mainBasketClassifications?.get(line.mainBasketId)} editable={Boolean(rowEditable)}
       requiredBy={requiredBy?.get(line.key)}
       tierEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready" && !selectionBlocked}
       customizationEditable={Boolean(rowEditable) && !refreshingAvailableItems && availableItemsState === "ready"}
       onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
       <MaterialRequirements items={displayedMaterials} issues={materials?.issues} /></>;
-    return browseCatalogue ? <div onFocusCapture={() => setFocusedInlineLine({ context: inlineEditContext, key: id })}
+    return browseCatalogue ? <div {...sourceRowProps(line)} onFocusCapture={() => setFocusedInlineLine({ context: inlineEditContext, key: id })}
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedInlineLine(current => current?.key === id ? null : current);
       }}>{row}</div> : row;
@@ -421,8 +500,15 @@ export function ConfiguredEstimateBuilder({
     onRetry={onRetryRecommendations} onRefresh={onRefreshAvailableItems} onSelect={selectRecommendedLine}
   /> : null;
   const renderBuilder = (suggestions: ReadonlyMap<string, EstimateTierSuggestionState>) => <><EstimateBuilderShell selectedItemsOnly
-    rooms={rooms.map(room => ({ id: room.id, label: room.label, detail: `${room.sqft} sqft · ${roomAmountLabel(room.id)} ${payables ? "incl. GST" : "before GST"}`,
-      hasSelectedItems: lines.some(line => line.roomId === room.id && line.included) }))}
+    rooms={rooms.map(room => {
+      const hasSelectedItems = lines.some(line => line.roomId === room.id && line.included);
+      const secondaryDetail = unpricedPiecesLabel(furnitureCounts?.get(room.id));
+      const area = salesMeasurements ? salesRoomAreaLabel(room) : room.sqft + " sqft";
+      const detail = secondaryDetail && !hasSelectedItems ? area
+        : `${area} · ${roomAmountLabel(room.id)} ${payables ? "incl. GST" : "before GST"}`;
+      return { id: room.id, label: room.label, detail, secondaryDetail, hasSelectedItems };
+    })}
+    selectionDetail={unpricedPiecesLabel(unpricedPieces)}
     activeRoomId={activeRoomId} onSelectRoom={onSelectRoom} selectedCount={selectedCount}
     baskets={visibleBaskets.map(basket => ({ id: basket.id, name: basket.name,
       detail: `${browseCatalogue ? `${roomLines.filter(line => line.mainBasketId === basket.id && !line.sourceMissing).length} selected` : itemCount(roomLines.filter(line => line.mainBasketId === basket.id && !line.sourceMissing).length)} · ${attributedSubtotalLabel(basket.id)}` }))}
@@ -438,12 +524,27 @@ export function ConfiguredEstimateBuilder({
       ...(unavailableNew.length ? [{ id: "unavailable-selections", label: "Unavailable selections" }] : [])
     ]}
     beforeGroups={<>
-      <p className="configured-estimate-line__message">{payables ? "Room and basket amounts include all taxes." : "Room and basket subtotals are before GST."}</p>
+      {planFurniture}
+      {salesMeasurements && editable && pendingTiers.length > 0 ? <div className="sales-line-tier-bulk" role="group" aria-label="Apply tier to unpriced items">
+        <strong>Set tier for pending items in {activeRoom?.label}</strong>
+        {KNOWLEDGE_MODE_TIERS.map(tier => {
+          const eligible = pendingTiers.filter(line => !line.sourceMissing && !line.roomMismatch &&
+            !suggestions.get(configuredTierGroupKey(line))?.selectionBlocked &&
+            !configuredTierUnavailableReason(line, tier, estimationLinePricingMode(line)));
+          return <button type="button" key={tier} disabled={!eligible.length || refreshingAvailableItems || availableItemsState !== "ready"}
+            onClick={() => eligible.forEach(line => updateVisibleLine(line.key, { modeTier: tier, rateSource: "configuration" }))}>
+            {KNOWLEDGE_MODE_TIER_LABELS[tier]} ({eligible.length})
+          </button>;
+        })}
+      </div> : null}
+      <p className="configured-estimate-line__message">{noPlanMatches && activeRoom
+        ? `No eligible items are assigned specifically to ${activeRoom.label}. Use Add items to see other permitted choices.`
+        : payables ? "Room and basket amounts include all taxes." : "Room and basket subtotals are before GST."}</p>
       {requiredRecommendationIssue ? <div role="status" className="estimate-selection">
         <p>{requiredRecommendationIssue}</p>
         <button type="button" className="button button--secondary" disabled={refreshingAvailableItems} onClick={onRefreshAvailableItems}>Refresh required items</button>
       </div> : null}
-      <ExcludedEstimateReview modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} lines={reviewLines} requiredCount={reviewLines.filter(line => excludedReviewKeys?.has(line.key)).length} contextKey={reviewContextKey}
+      <ExcludedEstimateReview salesRoomLines={salesMeasurements ? roomLines : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} lines={reviewLines} requiredCount={reviewLines.filter(line => excludedReviewKeys?.has(line.key)).length} contextKey={reviewContextKey}
         canIncludeLine={line => !line.roomMismatch && hasVisiblePrice(line)}
         editable={editable && (!browseCatalogue || !refreshingAvailableItems && availableItemsState === "ready")} onUpdateLine={(key, change) => {
           const line = byId.get(key);
@@ -468,12 +569,12 @@ export function ConfiguredEstimateBuilder({
             message: !item.canAdd ? "No usable financial tier is configured for this item." : incompatible ? "This saved item's Configuration grouping changed. Review it before adding it again." : undefined };
         })}
         state={availableItemsState} refreshing={refreshingAvailableItems}
-        onRetry={onRefreshAvailableItems} onAdd={addItem} /> : null}
+        onRetry={onRefreshAvailableItems} onAdd={addItem} onRequestMissingItem={requestMissing} /> : null}
       {recommendationPopup ? null : recommendations}
-      <EstimateSubBasketAmounts lines={roomLines} />
+      <EstimateSubBasketAmounts lines={roomLines.filter(line => !line.temporaryPricePending)} />
     </>}
     renderEmptyBasket={basket => browseCatalogue && !browsableBaskets.has(basket.id)
-      ? <p className="configured-estimate-basket__empty">No items selected in this room.</p>
+      ? <p className="configured-estimate-basket__empty">No items selected in this basket.</p>
       : browseCatalogue && (basket.subBaskets.length > 0 || basket.beforeLines) ? null
       : <div className="configured-estimate-basket__empty">
       <p>{browseCatalogue && reviewLines.some(line => line.roomId === activeRoom?.id && line.mainBasketId === basket.id)
@@ -481,14 +582,16 @@ export function ConfiguredEstimateBuilder({
       <button type="button" className="button button--secondary" disabled={refreshingAvailableItems} onClick={onRefreshAvailableItems}>Refresh available items</button>
     </div>}
     afterGroups={<>
+        {query && !catalogueGroups.length && requestMissing && availableItemsState === "ready" && !refreshingAvailableItems
+          ? <button type="button" className="button button--secondary" onClick={() => requestMissing()}>Request missing item</button> : null}
         {mismatchedRoomLines.length > 0 ? <section className="configured-estimate-basket" aria-label="Room applicability review">
           <h2>Room applicability review</h2>
           <p>These selections are outside the rooms allowed by the current Main Line configuration.</p>
           {mismatchedRoomLines.map(line => {
             const amount = configuredLineAmountPaise(line);
-            return <div className="configured-estimate-saved-line" key={line.key}>
+            return <div {...sourceRowProps(line, "configured-estimate-saved-line")} key={line.key}>
               <strong>{line.mainLineName}</strong>
-              <p>Quantity: {line.quantity} {line.uomName} · Before GST: {amount === null ? "Incomplete" : moneyPaise(amount)}</p>
+              <p>Quantity: {line.quantity} {line.uomName} · Before GST: {line.temporaryPricePending ? "To be confirmed" : amount === null ? "Incomplete" : moneyPaise(amount)}</p>
               <ConfiguredLineCustomization line={line} disabled />
               {requiredBy?.get(line.key)?.length ? <p>Required by {requiredBy.get(line.key)!.join(", ")}.</p> : null}
               <button type="button" className="button button--secondary" disabled={!editable || Boolean(requiredBy?.get(line.key)?.length)} onClick={() => onUpdateLine(line.key, { included: false })}>
@@ -500,9 +603,9 @@ export function ConfiguredEstimateBuilder({
         {unpricedSelections.length ? <section className="configured-estimate-basket"
           aria-label="Items without a positive base price" data-estimate-jump-target="unpriced-selections">
           <header><h2>Items without a positive base price</h2><span>The current tier or pricing method has no usable configured price. Your selections and saved prices are preserved for review.</span></header>
-          {unpricedSelections.map(line => <div className="configured-estimate-saved-line" key={line.key}>
+          {unpricedSelections.map(line => <div {...sourceRowProps(line, "configured-estimate-saved-line")} key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} requiredBy={requiredBy?.get(line.key)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} customizationEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} selectionEditable={line.included} onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow salesRoomLines={salesMeasurements ? roomLines : undefined} grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} requiredBy={requiredBy?.get(line.key)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} customizationEditable={editable && !refreshingAvailableItems && availableItemsState === "ready"} selectionEditable={line.included} onUpdateLine={updateVisibleLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unselected.length ? <section
@@ -511,9 +614,9 @@ export function ConfiguredEstimateBuilder({
           data-estimate-jump-target="unselected-items"
         >
           <header><h2>Unselected saved items</h2><span>Recheck the Main Basket to edit or include these items.</span></header>
-          {unselected.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
+          {unselected.map((line) => <div {...sourceRowProps(line, "configured-estimate-saved-line")} key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={false} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow salesRoomLines={salesMeasurements ? roomLines : undefined} grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={false} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unavailableSaved.length ? <section
@@ -522,9 +625,9 @@ export function ConfiguredEstimateBuilder({
           data-estimate-jump-target="saved-items"
         >
           <header><h2>Saved items</h2><span>Unavailable in current Configuration</span></header>
-          {unavailableSaved.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
+          {unavailableSaved.map((line) => <div {...sourceRowProps(line, "configured-estimate-saved-line")} key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow salesRoomLines={salesMeasurements ? roomLines : undefined} grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
         {unavailableNew.length ? <section
@@ -533,13 +636,13 @@ export function ConfiguredEstimateBuilder({
           data-estimate-jump-target="unavailable-selections"
         >
           <header><h2>Unavailable selections</h2><span>Refresh available items or uncheck these new lines before saving.</span></header>
-          {unavailableNew.map((line) => <div className="configured-estimate-saved-line" key={line.key}>
+          {unavailableNew.map((line) => <div {...sourceRowProps(line, "configured-estimate-saved-line")} key={line.key}>
             <p>{line.subBasketName ? `${line.mainBasketName} / ${line.subBasketName}` : line.mainBasketName}</p>
-            <ConfiguredLineRow grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+            <ConfiguredLineRow salesRoomLines={salesMeasurements ? roomLines : undefined} grossRatePaise={line.persistedId ? savedGrossRates?.get(line.persistedId) : undefined} customCostingAction={renderCustomCostingAction?.(line)} payablePaise={payables && line.included ? payables.get(line.key) ?? null : undefined} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
           </div>)}
         </section> : null}
     </>}
-    emptyMessage={!catalogueGroups.length && !unselected.length && !unpricedSelections.length && !unavailableSaved.length && !unavailableNew.length
+    emptyMessage={!noPlanMatches && (!planFurniture || query) && !catalogueGroups.length && !unselected.length && !unpricedSelections.length && !unavailableSaved.length && !unavailableNew.length
       ? !selectedMainBasketIds.size ? "Select a Main Basket to choose items."
         : !activeRoom ? "Select a room to see its available items."
         : query ? `No ${browseCatalogue ? "available" : "selected"} items match “${search.trim()}”.`
@@ -569,10 +672,11 @@ function ConfiguredTierSuggestionLoader({ context, groups, children }: {
 }
 
 /** Keep only blocking excluded rows discoverable until a complete correction is entered. */
-function ExcludedEstimateReview({ lines, requiredCount, contextKey, editable, modeChangeRestriction, onUpdateLine, moneyPaise, onFinish, getPmcToggleTarget, canIncludeLine }: {
+function ExcludedEstimateReview({ salesRoomLines, lines, requiredCount, contextKey, editable, modeChangeRestriction, onUpdateLine, moneyPaise, onFinish, getPmcToggleTarget, canIncludeLine }: {
   modeChangeRestriction?: string;
   getPmcToggleTarget: (line: ConfiguredLineDraft) => PmcToggleTarget;
   lines: readonly ConfiguredLineDraft[];
+  salesRoomLines?: readonly ConfiguredLineDraft[];
   requiredCount: number;
   contextKey: string;
   editable: boolean;
@@ -592,7 +696,7 @@ function ExcludedEstimateReview({ lines, requiredCount, contextKey, editable, mo
       <p>{line.roomName} · {line.mainBasketName}{line.subBasketName ? ` / ${line.subBasketName}` : ""}</p>
       {line.sourceMissing ? <p role="status">This saved item is unavailable in current Configuration. Refresh available items or review its saved basket.</p> : null}
       {!canIncludeLine(line) && !line.sourceMissing ? <p role="status">No usable price is configured for this tier and pricing method. Choose an available tier or update Configuration before adding this item again.</p> : null}
-      <ConfiguredLineRow modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable} selectionEditable={canIncludeLine(line)} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
+      <ConfiguredLineRow salesRoomLines={salesRoomLines} modeChangeRestriction={modeChangeRestriction} getPmcToggleTarget={getPmcToggleTarget} line={line} editable={editable} tierEditable={editable} selectionEditable={canIncludeLine(line)} onUpdateLine={onUpdateLine} moneyPaise={moneyPaise} />
     </div>)}
     <EstimateSelectionPagination total={lines.length} offset={pageOffset} onChange={setOffset}
       disabled={false} label="Excluded review pages" />
@@ -646,13 +750,59 @@ function ConfiguredLineCustomization({ line, disabled, onChange, showCostingStat
   </fieldset>;
 }
 
-export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy, customCostingAction, proposedCustomPricing, existingRevisionPricing = false }: {
+function QuantitySource({ line, roomLines, disabled, onChange }: {
+  line: ConfiguredLineDraft;
+  roomLines: readonly ConfiguredLineDraft[];
+  disabled: boolean;
+  onChange: (change: Partial<ConfiguredLineDraft>) => void;
+}) {
+  const unit = quantityUnitKind(line.uomName);
+  const parents = unit && line.recommendationSourceMainLineIds?.length
+    ? roomLines.filter(parent => parent.included && parent.roomId === line.roomId && parent.key !== line.key &&
+        line.recommendationSourceMainLineIds?.includes(parent.mainLineId) && quantityUnitKind(parent.uomName) === unit)
+    : [];
+  const source = line.quantityBasis ?? "manual";
+  const hasParent = parents.some(parent => parent.mainLineId === line.quantityParentId);
+  const selection = source === "parent" ? hasParent ? "parent:" + line.quantityParentId : "" : source;
+  const label = "Quantity source for " + line.mainLineName + " in " + line.roomName;
+  const surface = roomDimensionBasis(line);
+  if (surface && !parents.length && source !== "parent") return <label className="sales-line-basis">Quantity source
+    <select aria-label={label} value={source === surface ? surface : "manual"} disabled={disabled}
+      onChange={event => onChange({ quantityBasis: event.target.value === surface ? surface : "manual", quantityParentId: undefined })}>
+      <option value="manual">Item dimensions</option>
+      <option value={surface}>Room {surface}</option>
+    </select>
+  </label>;
+  if (!unit || line.dimensionsMandatory && (!canLinkDimensions(line) || !parents.length && source !== "parent"))
+    return <div className="sales-line-basis">Quantity source<strong>{line.dimensionsMandatory ? "Item dimensions" : "Manual"}</strong></div>;
+  return <label className="sales-line-basis">Quantity source
+    <select aria-label={label} value={selection} disabled={disabled} onChange={event => {
+      const choice = event.target.value;
+      if (choice.startsWith("parent:")) onChange({ quantityBasis: "parent", quantityParentId: choice.slice(7) });
+      else onChange({ quantityBasis: choice as QuantityBasis, quantityParentId: undefined });
+    }}>
+      {!selection ? <option value="" disabled>Choose source</option> : null}
+      <option value="manual">{line.dimensionsMandatory ? "Item dimensions" : "Manual"}</option>
+      {line.dimensionsMandatory ? null : unit === "area" ? <>
+        <option value="floor">Floor</option>
+        <option value="ceiling">Ceiling</option>
+        <option value="walls">Net walls</option>
+      </> : <option value="perimeter">Perimeter</option>}
+      {parents.map(parent => <option key={parent.key} value={"parent:" + parent.mainLineId}>
+        From {parent.mainLineName} ({Number.isFinite(parent.quantity) ? parent.quantity + " " + parent.uomName : "pending"})
+      </option>)}
+    </select>
+  </label>;
+}
+
+export function ConfiguredLineRow({ salesRoomLines, line, payablePaise, grossRatePaise, inheritedClassification = "standard", editable, selectionEditable = editable, tierEditable = false, customizationEditable = false, modeChangeRestriction, onUpdateLine, moneyPaise, getPmcToggleTarget, requiredBy, customCostingAction, proposedCustomPricing, existingRevisionPricing = false }: {
   modeChangeRestriction?: string;
   getPmcToggleTarget: (line: ConfiguredLineDraft) => PmcToggleTarget;
   line: ConfiguredLineDraft;
   inheritedClassification?: EstimateClassification;
   payablePaise?: number | null;
   grossRatePaise?: number;
+  salesRoomLines?: readonly ConfiguredLineDraft[];
   editable: boolean;
   selectionEditable?: boolean;
   requiredBy?: readonly string[];
@@ -664,6 +814,11 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
   proposedCustomPricing?: { amountPaise: number | null; issue: string | null; rateInput: string };
   existingRevisionPricing?: boolean;
 }) {
+  const sales = Boolean(salesRoomLines);
+  // Catalogue previews do not yet have a saved line or a review decision.
+  const pricePending = line.temporaryPricePending ?? (sales && line.itemType === "temporary" && !line.persistedId);
+  // Preview pricing remains pending when an unpriced row is unchecked.
+  const tierPending = line.tierPending;
   const customizationDisabled = !editable || !customizationEditable || !line.included || line.sourceMissing || Boolean(line.roomMismatch);
   const custom = configuredLineIsCustom(line);
   const customPending = custom && !line.customCostHistorical && !configuredCustomPriceIsCurrent(line);
@@ -687,18 +842,19 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
   const standardRate = Boolean(liveSellingScopes?.some(scope => scope.lowQuantity !== undefined));
   const displayPriceOverflow = netUnitPrice !== null && grossUnitPrice === null || amount !== null && payablePaise === undefined && grossAmount === null ||
     proposedCustomPricing !== undefined && proposedCustomPricing.amountPaise !== null && grossAmount === null;
-  const amountTooLarge = displayPriceOverflow || !lowQuantityPolicyUnavailable && !custom && !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
-    && configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) !== null;
-  const quantityInvalid = configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null;
-  const rateRequired = !custom && !componentCalculated && line.included && rate.kind === "blank";
-  const rateInvalid = !componentCalculated && rate.kind === "invalid";
+  const amountTooLarge = !pricePending && !tierPending && (displayPriceOverflow || !lowQuantityPolicyUnavailable && !custom && !componentCalculated && !line.uomNeedsQuantityReview && !configuredDimensionsIssue(line) && amount === null && rate.kind === "value"
+    && configuredQuantityUnits(line.quantity, line.uomDecimalScale, true) !== null);
+  const blankExcludedPreview = sales && !line.included && !line.persistedId && Number.isNaN(line.quantity);
+  const quantityInvalid = !blankExcludedPreview && configuredQuantityUnits(line.quantity, line.uomDecimalScale, line.included) === null;
+  const rateRequired = !tierPending && !custom && !componentCalculated && line.included && rate.kind === "blank";
+  const rateInvalid = !tierPending && !componentCalculated && rate.kind === "invalid";
   const label = `${line.mainBasketName}${line.subBasketName ? `, ${line.subBasketName}` : ""}, ${line.mainLineName} in ${line.roomName}`;
   const sourceStatus = line.persistedId ? line.sourceItemStatus : line.itemStatus;
   const inputId = `rate-${encodeURIComponent(line.key)}`;
   const proposalRateBasis = line.pricingMode === "pmc" ? "vendor" : "selling";
   const classification = line.classification ?? inheritedClassification;
   const pmcTarget = getPmcToggleTarget(line);
-  const pmcUnavailableReason = modeChangeRestriction
+  const pmcUnavailableReason = modeChangeRestriction ?? (tierPending ? "Choose a tier before switching pricing method." : null)
     ?? (line.sourceMissing ? "Current Configuration for this main line is unavailable."
       : line.roomMismatch ? "This main line does not apply to this room."
       : !editable ? "This item is read-only."
@@ -717,21 +873,25 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
       (referenceMode !== line.pricingMode ? modeChangeRestriction : null) ?? revisionTierIssue(value) }));
   const tierAvailabilityId = `${inputId}-tier-availability`;
   const showTierControl = line.included || editable && tierEditable && Boolean(line.persistedId);
-  const selectedTier = existingRevisionPricing || line.rateSource === "configuration" || line.rateSource === "designer_approved" ? line.modeTier ?? "signature" : null;
+  const selectedTier = tierPending ? null : existingRevisionPricing || line.rateSource === "configuration" || line.rateSource === "designer_approved" ? line.modeTier ?? "signature" : null;
   const unavailableStandard = existingRevisionPricing && custom && referenceMode
     ? configuredTierUnavailableReason(line, line.modeTier ?? "signature", referenceMode) : null;
   const required = line.included && Boolean(requiredBy?.length);
-  const step = 10 ** -line.uomDecimalScale;
+  const quantityScale = 10 ** line.uomDecimalScale;
+  const step = 1 / quantityScale;
   const quantityEditable = editable && !line.sourceMissing;
   const changeQuantity = (direction: -1 | 1) => {
-    const units = Math.round((Number.isFinite(line.quantity) ? line.quantity : 0) / step);
+    const units = Number.isFinite(line.quantity) ? Math.round(line.quantity * quantityScale) : 0;
     const minimum = line.included ? 1 : 0;
-    onUpdateLine(line.key, { quantity: Math.max(minimum, units + direction * 10 ** line.uomDecimalScale) * step });
+    // Divide by the integer scale so the result has the same precision as a typed quantity.
+    onUpdateLine(line.key, { quantity: Math.max(minimum, units + direction * quantityScale) / quantityScale });
   };
-  return <EstimateLineLayout included={line.included} inlineControls
+  return <EstimateLineLayout included={line.included} inlineControls={!sales} className={sales ? "sales-estimate-line" : ""}
     choice={<EstimateLineChoice name={line.mainLineName} unit={line.uomName} included={line.included} disabled={!editable || !selectionEditable || required || !line.included && !configuredLineCanInclude(line)}
       accessibleLabel={`Include ${line.mainLineName} in ${line.roomName}${required ? `, required by ${requiredBy!.join(", ")}` : ""}`}
-      onToggle={included => onUpdateLine(line.key, { included })} />}
+      onToggle={included => onUpdateLine(line.key, { included })}>
+      {sales && line.included ? <small>{referenceMode ? estimatePricingModeLabels[referenceMode] : "Pricing pending"} · {line.uomName}</small> : null}
+    </EstimateLineChoice>}
     tier={showTierControl ? <EstimateLineTierOptions label={label} groupName={`line-tier-${line.key}`}
       value={selectedTier}
       options={tierOptions} disabled={!editable || !tierEditable || line.sourceMissing} availabilityId={tierAvailabilityId}
@@ -743,27 +903,46 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
       onTogglePmc={() => { if (!pmcUnavailableReason) onUpdateLine(line.key, getPmcToggleTarget(line)); }}
       onChange={() => {}} /> : null}
     fields={<>
+      {salesRoomLines && line.included ? <QuantitySource line={line} roomLines={salesRoomLines}
+        disabled={!quantityEditable} onChange={change => onUpdateLine(line.key, change)} /> : null}
       {line.dimensionsMandatory ? <div className="configured-estimate-line__quantity configured-estimate-line__quantity--calculated"><span>Qty</span><output aria-label={`Quantity (${line.uomName}) for ${label}`}>{Number.isFinite(line.quantity) && !configuredDimensionsIssue(line) ? line.quantity : "Pending"}</output></div> : <label className="configured-estimate-line__quantity"><span>Qty</span><span className="configured-estimate-line__stepper"><button type="button" aria-label={`Decrease quantity for ${label}`} disabled={!quantityEditable || !Number.isFinite(line.quantity) || line.quantity <= (line.included ? step : 0)} onClick={() => changeQuantity(-1)}>−</button><input type="number" min={line.included ? step : 0} step={step} value={Number.isFinite(line.quantity) ? line.quantity : ""} disabled={!quantityEditable} aria-label={`Quantity (${line.uomName}) for ${label}`} aria-invalid={quantityInvalid || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined} onChange={(event) => onUpdateLine(line.key, { quantity: event.target.value === "" ? Number.NaN : Number(event.target.value) })} /><button type="button" aria-label={`Increase quantity for ${label}`} disabled={!quantityEditable} onClick={() => changeQuantity(1)}>+</button></span></label>}
-      {proposedCustomPricing ? <label className="configured-estimate-line__rate" htmlFor={inputId}>
+      {pricePending ? <div className="configured-estimate-line__rate"><span>Rate</span>
+        <output aria-label={`Selling rate for ${label}`}>To be confirmed</output>
+      </div> : proposedCustomPricing ? <label className="configured-estimate-line__rate" htmlFor={inputId}>
         <span>{line.pricingMode === "pmc" ? "Vendor rate before GST" : "Selling rate before GST"} (₹/{line.uomName})</span>
         <input id={inputId} type="text" inputMode="decimal" value={proposedCustomPricing.rateInput} disabled={!editable || line.sourceMissing}
           aria-label={`Proposed Custom ${proposalRateBasis} rate before GST (₹/${line.uomName}) for ${label}`}
           aria-invalid={rateInvalid || rate.kind === "value" && rate.paise <= 0}
           aria-describedby={proposedCustomPricing.issue ? `${inputId}-proposal-message` : undefined}
           onChange={event => onUpdateLine(line.key, { rateInput: event.target.value })} />
-      </label> : <label className="configured-estimate-line__rate" htmlFor={inputId}><span aria-hidden="true">{standardRate ? "Standard rate" : "Rate"}</span><span className="sr-only">{aggregateOnly ? "Price including margin" : "Selling rate"} (₹/{line.uomName}) for {label}, including 18% GST</span><input id={inputId} type="text" inputMode="decimal" value={displayPriceOverflow ? "Too large" : rateInvalid ? line.rateInput : formatRateInput(grossUnitPrice)} disabled aria-label={`${aggregateOnly ? "Price including margin" : "Selling rate"}${standardRate ? " (standard, before low quantity impact)" : ""} (₹/${line.uomName}) for ${label}, including 18% GST`} aria-invalid={rateInvalid || rateRequired || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : rateInvalid || rateRequired ? `${inputId}-message` : undefined} /></label>}
-      <div className="configured-estimate-line__amount"><span>{includedPmc ? "Lisno total incl. GST" : "Total"}{line.included ? "" : " · Not included"}</span><output aria-label={line.included ? `Amount for ${label}, including 18% GST` : `Preview amount for ${label}, including 18% GST, not included in totals`} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined}>{amountTooLarge ? "Too large" : grossAmount === null ? "Pending" : moneyPaise(grossAmount)}</output></div>
+      </label> : <label className="configured-estimate-line__rate" htmlFor={inputId}><span aria-hidden="true">{standardRate ? "Standard rate" : "Rate"}</span><span className="sr-only">{aggregateOnly ? "Price including margin" : "Selling rate"} (₹/{line.uomName}) for {label}, including 18% GST</span><input id={inputId} type="text" inputMode="decimal" value={tierPending ? "Pending" : displayPriceOverflow ? "Too large" : rateInvalid ? line.rateInput : formatRateInput(grossUnitPrice)} disabled aria-label={`${aggregateOnly ? "Price including margin" : "Selling rate"}${standardRate ? " (standard, before low quantity impact)" : ""} (₹/${line.uomName}) for ${label}, including 18% GST`} aria-invalid={rateInvalid || rateRequired || amountTooLarge} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : rateInvalid || rateRequired ? `${inputId}-message` : undefined} /></label>}
+      <div className="configured-estimate-line__amount"><span>{includedPmc ? "Lisno total incl. GST" : "Total"}{line.included ? "" : " · Not included"}</span><output aria-label={line.included ? `Amount for ${label}, including 18% GST` : `Preview amount for ${label}, including 18% GST, not included in totals`} aria-describedby={amountTooLarge ? `${inputId}-amount-overflow` : undefined}>{pricePending ? "To be confirmed" : tierPending ? "Pending" : amountTooLarge ? "Too large" : grossAmount === null ? "Pending" : moneyPaise(grossAmount)}</output></div>
       <EstimateLineActions name={line.mainLineName} disabled={!editable || !selectionEditable || required || !line.included && !configuredLineCanInclude(line)} included={line.included}
         onToggle={() => onUpdateLine(line.key, { included: !line.included })}
-        onResetQuantity={line.dimensionsMandatory || !quantityEditable ? undefined : () => onUpdateLine(line.key, { quantity: 1 })} />
+        onResetQuantity={line.dimensionsMandatory || !quantityEditable || sales && !line.included ? undefined : () =>
+          onUpdateLine(line.key, salesRoomLines
+            ? suggestedQuantityChange(line, new Map(salesRoomLines.map(item => [item.key, item])))
+            : { quantity: 1 })} />
     </>}>
+    {line.included && tierPending ? <p className="configured-estimate-line__message" role="status">Choose a tier to see the price.</p> : null}
+    {sales && line.included && line.dimensionsMandatory && line.quantityBasis === "parent" && configuredDimensionsIssue(line)
+      ? <p className="configured-estimate-line__message error" role="status">
+        {line.quantityParentId ? "Enter item dimensions to confirm coverage. The source has no matching measurements."
+          : "Choose a source item or enter item dimensions."}
+      </p> : null}
+    {sales && line.included && !line.dimensionsMandatory && !Number.isFinite(line.quantity)
+      ? <p className="configured-estimate-line__message error" role="status">
+        {line.quantityBasis === "parent" ? "Choose a matching source item or enter a manual quantity."
+          : line.quantityBasis && line.quantityBasis !== "manual" ? "Complete the room measurements or enter a manual quantity."
+          : "Enter a quantity in " + line.uomName + " to confirm this item."}
+      </p> : null}
     {custom && line.included && line.itemType === "main_line" ? customCostingAction : null}
     {required ? <p className="configured-estimate-line__message">Required by {requiredBy!.join(", ")}. Remove the source item first to exclude this item.</p> : null}
-    {includedPmc && !proposedCustomPricing ? <p className="configured-estimate-line__message configured-estimate-line__vendor-payable">
+    {!pricePending && !tierPending && includedPmc && !proposedCustomPricing ? <p className="configured-estimate-line__message configured-estimate-line__vendor-payable">
       Tentative vendor payable amount without GST: {pmcMargin?.vendorAmountPaise != null ? vendorCurrency.format(pmcMargin.vendorAmountPaise / 100) : "Unavailable"}
     </p> : null}
-    {lowQuantityPolicyUnavailable ? <p className="configured-estimate-line__message" role="status">Low quantity pricing needs review. Refresh the current Configuration before saving.</p> : null}
-    {lowQuantityImpact && lowQuantityImpact.amountPaise > 0 ? <p className="configured-estimate-line__message">Low quantity impact included{lowQuantityImpact.scope === "lisno_fee" ? " in Lisno fee" : ""}: {moneyPaise(lowQuantityImpact.amountPaise)} before GST.</p> : null}
+    {!tierPending && lowQuantityPolicyUnavailable ? <p className="configured-estimate-line__message" role="status">Low quantity pricing needs review. Refresh the current Configuration before saving.</p> : null}
+    {!pricePending && !tierPending && lowQuantityImpact && lowQuantityImpact.amountPaise > 0 ? <p className="configured-estimate-line__message">Low quantity impact included{lowQuantityImpact.scope === "lisno_fee" ? " in Lisno fee" : ""}: {moneyPaise(lowQuantityImpact.amountPaise)} before GST.</p> : null}
     {line.included && selectedTier ? <EstimateLineTierDetails rowKey={line.key} label={label} tier={selectedTier}
       description={line.sourceMissing || !(line.applicableTiers ?? ["signature"]).includes(selectedTier) ? null : line.tierDescriptions?.[selectedTier]} /> : null}
     {showTierControl ? <EstimateLineTierNotes options={tierOptions} id={tierAvailabilityId} /> : null}
@@ -780,7 +959,7 @@ export function ConfiguredLineRow({ line, payablePaise, grossRatePaise, inherite
       displayedIssue={editable ? configuredInHouseSelectionIssue(line) : undefined} /> : null}
     {proposedCustomPricing?.issue ? <p id={`${inputId}-proposal-message`} className="configured-estimate-line__message">{proposedCustomPricing.issue}</p> : null}
     {!proposedCustomPricing && (rateRequired || rateInvalid) ? <p id={`${inputId}-message`} className="configured-estimate-line__message error">{rateRequired ? "Configured price unavailable" : "Saved price is invalid. Choose an available configured tier."}</p> : null}
-    {quantityInvalid && !line.dimensionsMandatory ? <p className="configured-estimate-line__message error">Quantity must match {line.uomName} precision.</p> : null}
+    {quantityInvalid && !line.dimensionsMandatory && (!sales || Number.isFinite(line.quantity)) ? <p className="configured-estimate-line__message error">Quantity must match {line.uomName} precision.</p> : null}
     {amountTooLarge ? <p id={`${inputId}-amount-overflow`} className="configured-estimate-line__message error">Amount too large for this quantity and price.</p> : null}
     {line.uomNeedsQuantityReview && !line.sourceMissing && !line.dimensionsMandatory ? <p className="configured-estimate-line__message" role="alert">Unit changed{line.previousUomName ? ` from ${line.previousUomName}` : ""} to {line.uomName}. Re-enter the quantity for this unit.</p> : null}
   </EstimateLineLayout>;

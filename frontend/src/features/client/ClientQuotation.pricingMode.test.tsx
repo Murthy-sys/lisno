@@ -86,13 +86,29 @@ function setup(initial = quotation(), options: { readOnly?: boolean; candidate?:
 const toggleName = "PMC pricing mode for Storage in Living Room";
 
 describe("Client quotation pricing modes", () => {
+  it("keeps pending prices and totals unconfirmed without blocking changes to another item", async () => {
+    const detail = quotation();
+    detail.lines.push({ ...detail.lines[0]!, id: "floor-light", mainLineId: "light", mainLineName: "Floor lamp",
+      priceReview: "pending", ratePaise: null, amountPaise: null, taxInclusiveAmountPaise: undefined, choices: [], pricingModeChoices: [] });
+    Object.assign(detail, { totalPaise: null, isIncomplete: true, priceReviewPending: true });
+    setup(detail);
+    const row = await screen.findByRole("group", { name: "Floor lamp Living Room" });
+    expect(within(row).getAllByText("To be confirmed")).toHaveLength(2);
+    expect(within(row).queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.getByText(/The total is incomplete/)).toBeVisible();
+    expect(screen.getByRole("switch", { name: toggleName })).toBeEnabled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Increase quantity for Storage in Living Room" }));
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
   it("keeps keyboard order aligned with the reference row and leaves Client type and rate read-only", async () => {
     const user = userEvent.setup();
     const { saves } = setup();
     const row = await screen.findByRole("group", { name: "Storage Living Room" });
     expect(within(row).getByText("Special")).toBeVisible();
     expect(within(row).queryByRole("radio", { name: /(?:Standard|Special)/ })).not.toBeInTheDocument();
-    expect(within(row).getByText("Rate incl. GST (₹/Unit)")).toBeVisible();
+    expect(within(row).getByText("Standard rate incl. GST (₹/Unit)")).toBeVisible();
     expect(within(row).getAllByRole("spinbutton")).toHaveLength(1);
     within(row).getByRole("checkbox", { name: "Include Storage in Living Room" }).focus();
     await user.tab();

@@ -89,6 +89,8 @@ export interface ConfiguredEstimateLineInput {
   subBasketId: string | null;
   mainLineId: string;
   recommendationSourceMainLineIds?: string[];
+  quantityBasis?: import("../../../../shared/estimation/roomMeasurements").QuantityBasis;
+  quantityParentId?: string;
   revisionId: string;
   itemVersion?: number;
   revisionVersion?: number;
@@ -142,6 +144,7 @@ export interface ConfiguredEstimateLine extends Omit<ConfiguredEstimateLineInput
 }
 
 export interface LegacyEstimateLine extends LegacyEstimateLineInput {
+  clientVisible?: boolean;
   id?: string;
   amount?: number;
   amountPaise?: number;
@@ -160,6 +163,8 @@ export interface EstimateDraftInput {
   lineItems: EstimateLineInput[];
 }
 export interface EstimateDraftSaveInput extends EstimateDraftInput {
+  claudeReview?: { jobId: string; fingerprint: string;
+    selections: import("../../../../backend/src/contracts/estimate-claude").ClaudeDraftSelection[] };
   designerAdditionPreview?: true;
   designerAdditionProposalDigest?: string;
   designerDraftContext?: { mode: "add" | "edit"; reason: string; line: { roomId: string; mainLineId: string } | { lineId: string } };
@@ -234,6 +239,8 @@ export interface EstimationLifecycle {
   preparationSnapshotId: string | null;
 }
 export interface EstimateDraft extends Omit<EstimateDraftInput, "lineItems"> {
+  proposalScope?: import("../../../../shared/estimation/estimateProposalScope").ProposalScopeConfirmation;
+  proposalPreview?: import("../../../../shared/estimation/estimateProposal").EstimateProposalMetadata;
   materialDemandByLine?: Readonly<Record<string, MaterialDemandProjection>>;
   furnitureVisitFeeChange?: "added" | "removed";
   currentFurnitureVisitQuote?: { sourceReviewRoundId: string; estimateVersion: number; snapshot: EstimateClientReviewSnapshot };

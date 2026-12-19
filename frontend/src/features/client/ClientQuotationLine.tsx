@@ -1,12 +1,13 @@
 import { savedEstimateLinePayablePaise, PmcPaymentLine } from "../estimates/estimatePmcPaymentPresentation";
 import { parseScaledQuantity } from "../../../../shared/knowledge/knowledgeSlabRate";
 import { calculateDimensionQuantity } from "../../../../shared/estimation/estimateDimensions";
+import { clientEstimateDescription } from "../../../../shared/estimation/estimateClientDescription";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
 import { EstimateLineTierDetails } from "../estimates/EstimateLineTierDetails";
 import { EstimateLineActions, EstimateLineChoice, EstimateLineLayout } from "../estimates/EstimateLineRow";
 import { EstimateDimensionsFields } from "../leads/EstimateDimensionsFields";
 import { EstimatePricingModeControl } from "../estimates/EstimatePricingModeControl";
-import { quotationItemChoices, type QuotationItemDraft } from "./clientQuotationDraft";
+import { quotationItemChoices, quotationPricePending, type QuotationItemDraft } from "./clientQuotationDraft";
 import type { QuotationLine } from "./quotationApi";
 import { hasGovernedInHousePrice, lineAggregatePrice } from "../estimates/estimateAggregatePresentation";
 
@@ -24,7 +25,8 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
   money: (paise: number | null) => string;
 }) {
   const line = item.line;
-  const label = `${currentLine.mainLineName} in ${currentLine.roomName}`;
+  const { name } = clientEstimateDescription(currentLine);
+  const label = `${name} in ${currentLine.roomName}`;
   const unavailable = !currentLine.source;
   const blocked = disabled || unavailable || grouped || Boolean(currentLine.roomMismatch && !currentLine.included);
   const fieldsDisabled = blocked || !selected || Boolean(currentLine.roomMismatch);
@@ -40,8 +42,9 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
   const measured = line.dimensionsMandatory ? calculateDimensionQuantity(line.dimensionRule, item.dimensions) : null;
   const schedule = item.pricingMode === "pmc" && choice?.available ? choice.vendorRateSchedule : undefined;
   const quantityForPrice = line.dimensionsMandatory ? String(measured?.quantity ?? "") : item.quantity;
-  const quantityPricePending = item.pricingMode !== "pmc" && (item.kind === "add" || Number(quantityForPrice) !== currentLine.quantity);
-  let unitRatePaise = choice?.ratePaise ?? null;
+  const pending = quotationPricePending(currentLine, item);
+  const quantityPricePending = !pending && item.pricingMode !== "pmc" && (item.kind === "add" || Number(quantityForPrice) !== currentLine.quantity);
+  let unitRatePaise = currentLine.priceReview === "approved" ? currentLine.ratePaise : choice?.ratePaise ?? null;
   if (useRecordedPmcRate && currentLine.pricingMode === "pmc" && item.kind === "update") {
     unitRatePaise = currentLine.ratePaise;
   } else if (schedule) {
@@ -58,7 +61,7 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
     item.modeTier === currentLine.modeTier && (useRecordedPmcRate || quantity === currentLine.quantity && !line.dimensionsMandatory);
   const grossUnitRate = unchangedSavedRate && currentLine.taxInclusiveRatePaise !== undefined
     ? currentLine.taxInclusiveRatePaise : estimatePriceIncludingGst(unitRatePaise);
-  const feeRate = item.pricingMode === "pmc" && (useRecordedPmcRate ? currentLine.pmcPaymentSplit?.version === 2 : schedule?.marginBps !== undefined);
+  const feeRate = item.pricingMode === "pmc" && (useRecordedPmcRate || currentLine.priceReview ? currentLine.pmcPaymentSplit?.version === 2 : schedule?.marginBps !== undefined);
   const rateLabel = feeRate ? "Lisno fee rate" : item.pricingMode === "pmc" && !useRecordedPmcRate ? "Vendor rate" : "Standard rate";
   const changeQuantity = (direction: -1 | 1) => {
     if (fieldsDisabled) return;
@@ -68,8 +71,8 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
     const precision = Math.max(0, (coefficient?.split(".")[1]?.length ?? 0) - Number(exponent));
     if (next > 0 && Number.isFinite(next)) onChange({ quantity: String(Number(next.toFixed(Math.min(100, precision)))) });
   };
-  return <EstimateLineLayout included={selected} label={`${currentLine.mainLineName} ${currentLine.roomName}`} className="client-quotation__line"
-    choice={<EstimateLineChoice name={currentLine.mainLineName} unit={line.uomName} included={selected} disabled={blocked}
+  return <EstimateLineLayout included={selected} label={`${name} ${currentLine.roomName}`} className="client-quotation__line"
+    choice={<EstimateLineChoice name={name} unit={line.uomName} included={selected} disabled={blocked}
       accessibleLabel={`Include ${label}`} onToggle={included => onChange({ included })} />}
     type={selected ? <div className="configured-estimate-line__readonly"><span>Type</span><strong>{currentLine.classification === "standard" ? "Standard" : currentLine.classification === "special" ? "Special" : "Not recorded"}</strong></div> : null}
     pricing={selected ? <EstimatePricingModeControl mode={item.pricingMode} label={label} groupName={`client-line-pricing-mode-${line.id}`}
@@ -83,15 +86,15 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
           <input aria-label={`Quantity for ${label} ${line.uomName}`} type="number" inputMode="decimal" min="0" step="any" value={item.quantity} disabled={fieldsDisabled} onChange={event => onChange({ quantity: event.target.value })} />
           <button type="button" aria-label={`Increase quantity for ${label}`} disabled={fieldsDisabled} onClick={() => changeQuantity(1)}>+</button>
         </span></label>}
-      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${rateLabel} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{quantityPricePending ? "After save" : governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(grossUnitRate)}</output></div>
-      <div className="configured-estimate-line__amount"><span>{item.kind === "update" ? "Saved amount" : "Amount"} incl. GST</span><output aria-label={`${item.kind === "update" ? "Saved amount" : "Amount"} including GST for ${label}`}>{item.kind === "update" ? money(savedEstimateLinePayablePaise(currentLine)) : "After save"}</output></div>
+      <div className="configured-estimate-line__rate client-quotation__price"><span>{governed ? "Price incl. GST" : `${rateLabel} incl. GST (₹/${line.uomName})`}</span><output className={components ? "client-quotation__component-rate" : undefined} aria-label={`Configured price including GST for ${label}`}>{pending ? "To be confirmed" : quantityPricePending ? "After save" : governed ? money(estimatePriceIncludingGst(aggregate?.totalPaise)) : components ? "From components" : money(grossUnitRate)}</output></div>
+      <div className="configured-estimate-line__amount"><span>{item.kind === "update" ? "Saved amount" : "Amount"} incl. GST</span><output aria-label={`${item.kind === "update" ? "Saved amount" : "Amount"} including GST for ${label}`}>{pending ? "To be confirmed" : item.kind === "update" ? money(savedEstimateLinePayablePaise(currentLine)) : "After save"}</output></div>
       <EstimateLineActions name={label} disabled={blocked} included={selected} onToggle={() => onChange({ included: !selected })}
         {...(!line.dimensionsMandatory && selected && !fieldsDisabled ? { onResetQuantity: () => onChange({ quantity: "1" }) } : {})} />
     </>}>
-    {selected ? <PmcPaymentLine value={currentLine.pmcPaymentSplit} /> : null}
+    {selected && !pending ? <PmcPaymentLine value={currentLine.pmcPaymentSplit} /> : null}
     {selected ? <EstimateLineTierDetails rowKey={line.id} label={label} tier={item.modeTier}
       description={unavailable ? null : choice?.description} details={undefined} /> : null}
-    {currentLine.roomMismatch ? <p className="configured-estimate-line__message" role="status">Review this saved item. Its Main Line no longer applies to {currentLine.roomName}.</p> : null}
+    {currentLine.roomMismatch ? <p className="configured-estimate-line__message" role="status">Review this saved item. It no longer applies to {currentLine.roomName}.</p> : null}
     {unavailable ? <p className="configured-estimate-line__message" role="status">This saved item is unavailable in the current Configuration. Your team must review it before you can edit or remove it. Saved amounts are unchanged.</p> : null}
     {selected && line.dimensionsMandatory ? line.dimensionRule
       ? <EstimateDimensionsFields label={label} dimensions={item.dimensions} rule={line.dimensionRule} quantityUnit={line.uomName} disabled={fieldsDisabled} onChange={dimensions => onChange({ dimensions })} />
@@ -103,6 +106,6 @@ export function ClientQuotationLine({ item, currentLine, selected, disabled, use
         <input type="checkbox" checked={item.components.includes(component.id)} disabled={fieldsDisabled || !component.available && !item.components.includes(component.id)} onChange={event => onChange({ components: event.target.checked ? [...item.components, component.id] : item.components.filter(id => id !== component.id) })} />
         <span className="client-quotation__component-copy"><span>{component.label}</span>{!component.available ? <span className="client-quotation__component-status">(unavailable)</span> : null}</span>
       </label>)}</fieldset> : null}
-    </> : <p className="configured-estimate-line__classification-readonly client-quotation__line-status">{grouped || item.included !== line.included ? "Removed when you save." : item.kind === "add" ? "Select this Main Line to add it to the room." : "Not included. Select it to restore the saved choices."}</p>}
+    </> : <p className="configured-estimate-line__classification-readonly client-quotation__line-status">{grouped || item.included !== line.included ? "Removed when you save." : item.kind === "add" ? "Select this item to add it to the room." : "Not included. Select it to restore the saved choices."}</p>}
   </EstimateLineLayout>;
 }

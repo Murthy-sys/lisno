@@ -1,5 +1,5 @@
 import { pmcPricingFixture, profitPricingFixture } from "./configuredEstimate.test-fixture";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -80,6 +80,49 @@ function fixture(withDimensions = false) {
 }
 
 describe("Sales estimate tier persistence", () => {
+  it("keeps a new measured item unpriced across Sales views until its tier is selected", async () => {
+    const data = fixture();
+    data.source.showByDefault = true;
+    const stored = data.stored();
+    data.updateStored({ ...stored, rooms: [...stored.rooms,
+      { id: "kitchen", typeId: "kitchen", label: "Kitchen", length: 25, width: 10, height: 10, sqft: 250 }] });
+    const user = userEvent.setup();
+    data.mount();
+    await user.click(await screen.findByRole("button", { name: /Kitchen.*250 sqft/ }));
+    const include = await screen.findByRole("checkbox", { name: /Include Ceiling in Kitchen/ });
+    await waitFor(() => expect(include).toBeEnabled());
+    await user.click(include);
+    expect(await screen.findByRole("spinbutton", { name: /Quantity .*Ceiling in Kitchen/ })).toHaveValue(250);
+    expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue("Pending");
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(data.saves).toHaveLength(0);
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && init.method !== "GET")).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Proposal" }));
+    const kitchen = () => screen.getByRole("heading", { name: "Kitchen" }).closest("article")!;
+    expect(kitchen()).toHaveTextContent("250 sq ft");
+    expect(kitchen()).toHaveTextContent("Incomplete");
+    expect(kitchen()).not.toHaveTextContent(/₹|At listed rate/);
+    expect(kitchen()).toHaveTextContent(/choose a tier/i);
+    expect(screen.queryByText(/correct the highlighted rate or quantity before saving/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/highlighted quantities or prices/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Summary" }));
+    for (const name of ["Living & Dining", "Kitchen"]) {
+      const room = screen.getByText(name, { selector: "strong" }).closest<HTMLElement>(".estimate-summary-row")!;
+      expect(within(room).getByText("1 selected item")).toBeVisible();
+    }
+    expect(screen.queryByText(/correct the quantity or price/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Estimate Builder" }));
+    await user.click(screen.getByRole("radio", { name: /Premium tier for .*Ceiling in Kitchen/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Proposal" }));
+    expect(kitchen()).toHaveTextContent(/₹29\.50? per sq ft/);
+    expect(within(kitchen()).getByText("₹7,375")).toBeVisible();
+    expect(kitchen()).not.toHaveTextContent(/choose a tier|incomplete|At listed rate/i);
+  });
+
   it("shows the vendor payable separately and reconciles the Lisno fee rate, row, room and estimate totals", async () => {
     const data = fixture();
     const tier = data.source.tierPricing!.signature!;

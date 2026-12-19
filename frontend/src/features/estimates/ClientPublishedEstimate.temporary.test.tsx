@@ -28,8 +28,11 @@ describe("published temporary estimate items", () => {
     expect(within(review).getByText("Painting")).toBeVisible();
     expect(within(review).getByText("Site protection")).toBeVisible();
     expect(within(review).getByText("Finish sample")).toBeVisible();
-    expect(within(review).getByText("Painting · Temporary item · Living room")).toBeVisible();
-    expect(within(review).getByText("Decorative paints · Temporary item · Living room")).toBeVisible();
+    expect(within(review).getByText("Painting · Living room")).toBeVisible();
+    expect(within(review).getByText("Decorative paints · Living room")).toBeVisible();
+    expect(review).toHaveTextContent("₹100.06");
+    expect(within(review).getByText("₹2", { selector: "strong" })).toBeVisible();
+    expect(review).not.toHaveTextContent(/Temporary item|Custom item|Main Line|temporary-direct|temporary-grouped/i);
     expect(within(review).queryByText(/Sub Basket/)).not.toBeInTheDocument();
     expect(within(review).getByText("₹120.43")).toBeVisible();
   });

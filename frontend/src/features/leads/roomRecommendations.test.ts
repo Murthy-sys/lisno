@@ -53,7 +53,8 @@ describe("room recommendations", () => {
       rule({ id: "optional-paint", requirement: "can" })] })) };
     const view = buildRoomRecommendations({ catalogue: current, lines: sourceLines, recommendations: response, roomId: "room-one", roomTypeId: "kitchen" });
     expect(view.stale).toBe(false);
-    expect(view.decisions.find(item => item.kind === "main_line")).toMatchObject({ available: false, target: null, unavailableReason: "room_incompatible" });
+    expect(view.decisions.find(item => item.kind === "main_line")).toMatchObject({ available: false, target: null,
+      unavailableReason: "room_incompatible", basketName: "Painting", subBasketName: "Ceiling finish" });
     expect(view.decisions.find(item => item.kind === "sub_basket")).toMatchObject({ unavailableChildCount: 1, unavailableReason: "room_incompatible" });
     expect(recommendationLines(view.decisions).map(line => line.target.mainLineId)).toEqual(["line-accent"]);
     const bedroom = buildRoomRecommendations({ catalogue: current, lines: sourceLines, recommendations: response, roomId: "room-one", roomTypeId: "bedroom2" });
@@ -101,7 +102,8 @@ describe("room recommendations", () => {
       rules: [{ ...unavailable, ...(index ? { targetBasketId: "basket-duplicate", targetSubBasketId: "sub-other" } : {}) }] })) };
     const view = buildRoomRecommendations({ catalogue, lines: sourceLines, roomId: "room-one", recommendations: response });
     expect(view.decisions).toHaveLength(1);
-    expect(view.decisions[0]).toMatchObject({ name: "Related item unavailable", available: false, target: null });
+    expect(view.decisions[0]).toMatchObject({ name: "Related item unavailable", available: false, target: null,
+      basketName: null, subBasketName: null });
     expect(view.decisions[0]!.unavailableReason).toBeUndefined();
     expect(recommendationLines(view.decisions)).toEqual([]);
   });
@@ -212,7 +214,8 @@ describe("room recommendations", () => {
     const incompatible = buildRoomRecommendations({ catalogue: current, lines: sourceLines, roomId: "room-one", roomTypeId: "kitchen",
       recommendations: response, includeProbable: true });
     expect(incompatible.stale).toBe(false);
-    expect(incompatible.decisions[0]).toMatchObject({ requirement: "can", available: false, unavailableReason: "room_incompatible" });
+    expect(incompatible.decisions[0]).toMatchObject({ requirement: "can", available: false,
+      unavailableReason: "room_incompatible", basketName: "Painting", subBasketName: "Ceiling finish" });
     expect(recommendationLines(incompatible.decisions)).toEqual([]);
   });
 

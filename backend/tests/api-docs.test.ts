@@ -214,8 +214,8 @@ describe("OpenAPI and Swagger UI", () => {
     const schemas = componentSchemas();
     expect(schemas.ClientEstimateSnapshot).toHaveProperty("properties.proposal.$ref", "#/components/schemas/EstimateProposalMetadata");
     expect(schemas.ClientEstimateSnapshot!.required).not.toContain("proposal");
-    expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.templateVersion.enum", ["lisno-proposal-v1"]);
-    expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.defaultsVersion.enum", [1]);
+    expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.templateVersion.enum", ["lisno-proposal-v1", "lisno-proposal-v2"]);
+    expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.defaultsVersion.enum", [1, 2]);
     expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.terms.properties.paymentStages.minItems", 5);
     expect(schemas.EstimateProposalMetadata).toHaveProperty("properties.terms.additionalProperties", false);
   });

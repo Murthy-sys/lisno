@@ -1,3 +1,7 @@
+import { SalesSurveyInvitationModel } from "../src/models/SalesSurveyInvitation.js";
+import { EstimateItemReviewModel } from "../src/models/EstimateItemReview.js";
+import { EstimateBriefModel } from "../src/models/EstimateBrief.js";
+import { EstimateClaudeJobModel } from "../src/models/EstimateClaudeJob.js";
 import { ProcurementRequestFinancialReviewModel } from "../src/models/ProcurementRequestFinancialReview.js";
 import { ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel } from "../src/models/ProcurementMilestonePaymentRequest.js";
 import { VendorExecutionReportReviewModel } from "../src/models/VendorExecutionReportReview.js";
@@ -601,10 +605,11 @@ describe("production server bootstrap", () => {
 
   it("initializes every application index before repository creation and listen", async () => {
     const events: string[] = [];
-    const paymentModels = [ProcurementRequestFinancialReviewModel, ProcurementMilestonePaymentRequestModel,
+    const initialModels = [EstimateItemReviewModel, EstimateBriefModel, EstimateClaudeJobModel,
+      ProcurementRequestFinancialReviewModel, ProcurementMilestonePaymentRequestModel,
       ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel,
       ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel];
-    for (const model of paymentModels) vi.spyOn(model, "init").mockImplementation(async () => {
+    for (const model of initialModels) vi.spyOn(model, "init").mockImplementation(async () => {
       events.push(model.modelName + "-index"); return model as never;
     });
     vi.spyOn(ProjectProcurementItemModel, "init").mockImplementation(async () => {
@@ -614,7 +619,7 @@ describe("production server bootstrap", () => {
     const executionModels = [ProcurementBasketSourceReconciliationModel, ProjectClientInvitationModel, ProjectInitiationReceiptModel, EstimateRequirementModel, EstimatePreparationSnapshotModel, ProjectFinanceBaselineRevisionModel, VendorAccessIntentModel, ProcurementVendorInvitationIntentModel, VendorExecutionStateModel, VendorExecutionEventModel,
       VendorExecutionReviewModel, VendorExecutionReportReviewModel, ExecutionChangeEventModel, ...executionDeliveryModels];
     for (const model of executionModels) vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
-    const chatModels = [ChatNotificationModel, ProjectChatAttachmentModel, ProjectChatMessageModel, ProjectChatEventModel, ProjectChatStateModel, ProjectChatReadStateModel, ProjectChatParticipantAssignmentModel, ProjectChatOperationModel, ProjectChatIssueHistoryModel, ...projectAssistantModels];
+    const chatModels = [ChatNotificationModel, SalesSurveyInvitationModel, ProjectChatAttachmentModel, ProjectChatMessageModel, ProjectChatEventModel, ProjectChatStateModel, ProjectChatReadStateModel, ProjectChatParticipantAssignmentModel, ProjectChatOperationModel, ProjectChatIssueHistoryModel, ...projectAssistantModels];
     for (const model of chatModels) vi.spyOn(model, "init").mockImplementation(async () => { events.push(model.modelName + "-index"); return model as never; });
     const server = fakeServer();
     vi.spyOn(UserModel, "init").mockImplementation(async () => {
@@ -783,7 +788,7 @@ describe("production server bootstrap", () => {
 
     expect(events).toEqual([
       "connect",
-      ...paymentModels.map(model => model.modelName + "-index"),
+      ...initialModels.map(model => model.modelName + "-index"),
       "ProcurementBasketSourceReconciliation-index",
       "project-procurement-index",
       ...chatModels.map((model) => model.modelName + "-index"),

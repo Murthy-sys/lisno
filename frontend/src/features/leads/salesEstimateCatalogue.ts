@@ -11,13 +11,15 @@ export interface SalesEstimateCatalogueRow {
 }
 
 /** Display-only rows for one room; callers materialize a draft only after an explicit edit. */
-export function buildSalesEstimateCatalogue({ catalogue, room, selectedMainBasketIds, browseMainBasketIds = selectedMainBasketIds, lines }: {
+export function buildSalesEstimateCatalogue({ catalogue, room, selectedMainBasketIds, browseMainBasketIds = selectedMainBasketIds, lines, previewItem = item => item.showByDefault === true }: {
   catalogue: EstimationCatalogue;
   room: ConfiguredEstimateRoom;
   selectedMainBasketIds: ReadonlySet<string>;
   /** Selected baskets absent from this set display only their included room items. */
   browseMainBasketIds?: ReadonlySet<string>;
   lines: readonly ConfiguredLineDraft[];
+  /** Plan review also offers measurable items normally found through Add items. */
+  previewItem?: (item: EstimationCatalogueMainLine | EstimationCatalogueTemporaryItem) => boolean;
 }): SalesEstimateCatalogueRow[] {
   const basketCounts = new Map<string, number>();
   const sourceCounts = new Map<string, number>();
@@ -68,7 +70,7 @@ export function buildSalesEstimateCatalogue({ catalogue, room, selectedMainBaske
       if (!line.included && !browseMainBasketIds.has(target.basketId)) return [];
       return [{ line, target, isPreview: false }];
     }
-    if (!browseMainBasketIds.has(target.basketId) || item.showByDefault !== true || !isEstimationLinePriceVisible(item)) return [];
+    if (!browseMainBasketIds.has(target.basketId) || !previewItem(item) || !isEstimationLinePriceVisible(item)) return [];
     const line = createConfiguredLine(catalogue, room, target);
     return line ? [{ line, target, isPreview: true }] : [];
   });

@@ -1,5 +1,7 @@
 import { useMilestoneFeedback } from "../../components/feedback/FeedbackProvider";
 import { isFurnitureVisitFeeLine } from "../../../../shared/projects/furnitureVisitFee";
+import { clientEstimateDescription } from "../../../../shared/estimation/estimateClientDescription";
+import { ClientEstimateCharges } from "./ClientEstimateCharges";
 import { pmcQuotationLineAmount, savedEstimateLinePayablePaise, clientEstimateMoney, clientEstimateTotal, PmcPaymentSummary, PmcPaymentLine } from "./estimatePmcPaymentPresentation";
 export { clientEstimateMoney } from "./estimatePmcPaymentPresentation";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
@@ -29,9 +31,8 @@ type SubmittedEstimateLine = EstimateClientReviewSnapshot["lineItems"][number];
 const legacyCatalogue = new Map<string, { description: string; sectionId: string }>(estimateBuilderSections.flatMap(section =>
   section.rows.map(row => [row.id, { description: row.description, sectionId: section.id }] as const)));
 
-function submittedItemName(item: SubmittedEstimateLine) {
-  if (item.source === "configuration") return item.mainLineName ?? (item.itemType === "temporary" ? "Temporary item" : "Main Line");
-  return isFurnitureVisitFeeLine(item) ? item.specification : legacyCatalogue.get(item.catalogueId)?.description ?? item.catalogueId;
+function submittedDescription(item: SubmittedEstimateLine) {
+  return clientEstimateDescription(item, item.source === "configuration" ? undefined : legacyCatalogue.get(item.catalogueId)?.description);
 }
 
 export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onPdfVerificationError, summaryLayout = false }: { summaryLayout?: boolean; estimate: EstimateQueueItem; decisionBlocked?: boolean; onPdfVerificationError?: () => void }) {
@@ -81,7 +82,7 @@ export function ClientPublishedEstimate({ estimate, decisionBlocked = false, onP
       {!summaryLayout && metadata}
       {highlightedChange ? <div className="client-commercial-review__requested-item" role="note" aria-label="Item awaiting your approval">
         <strong>{highlightedChange.label}</strong>
-        <span>{submittedItemName(highlightedChange.item)} · {highlightedChange.item.roomName}</span>
+        <span>{submittedDescription(highlightedChange.item).name} · {highlightedChange.item.roomName}</span>
       </div> : null}
       <p className="client-commercial-review__title">{[review.snapshot.clientName, review.snapshot.location].filter(Boolean).join(" · ")}</p>
       <p className="client-commercial-review__hint">{displayedItemCount ? `${displayedItemCount} ${displayedItemCount === 1 ? "item" : "items"} shown · ` : ""}GST included</p>
@@ -114,9 +115,9 @@ export function PreEstimateComparison({ estimate }: { estimate: EstimateQueueIte
   const quotationWorkflow = (after?.workflowVersion ?? estimate.workflowVersion) === 3;
   if (!before || !after || !changes) return <p role="status">The comparison with your approved pre-estimate is unavailable. Ask your team to verify it before approving.</p>;
   const describe = (line: EstimateClientReviewSnapshot["lineItems"][number] | undefined) => line
-    ? `${line.mainLineName ?? line.specification ?? "Estimate item"} · ${line.roomName} · ${line.quantity} ${line.uomName ?? line.unit}${line.dimensions ? ` · Dimensions ${line.dimensions.length} × ${line.dimensions.width} × ${line.dimensions.height}${line.dimensionRule ? ` ${line.dimensionRule.inputUnit}` : ""} (L × W × H)` : ""}`
+    ? `${submittedDescription(line).name} · ${line.roomName} · ${line.quantity} ${line.uomName ?? line.unit}${line.dimensions ? ` · Dimensions ${line.dimensions.length} × ${line.dimensions.width} × ${line.dimensions.height}${line.dimensionRule ? ` ${line.dimensionRule.inputUnit}` : ""} (L × W × H)` : ""}`
     : "Item details unavailable";
-  const row = (snapshot: EstimateClientReviewSnapshot, id: string) => snapshot.lineItems.find((line) => line.id === id);
+  const row = (snapshot: EstimateClientReviewSnapshot, id: string) => snapshot.lineItems.find((line) => line.id === id && line.included && line.clientVisible !== false);
   return <div className="client-commercial-state" aria-label="Changes from pre-estimate">
     <strong>{quotationWorkflow ? changes.noChanges ? "No changes from pre-design approval" : "Changes from your pre-design approval" : changes.noChanges ? "No changes from pre-estimate" : "Changes from your approved pre-estimate"}</strong>
     <p>{quotationWorkflow ? "Pre-design approved quotation" : "Pre-estimate"} {clientEstimateMoney(clientEstimateTotal(before.snapshot))} · {quotationWorkflow ? "Designer-revised quotation" : "Final submitted estimate"} {clientEstimateMoney(clientEstimateTotal(after.snapshot))}</p>
@@ -138,9 +139,8 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false, highlighted
   snapshot: EstimateClientReviewSnapshot; summaryLayout?: boolean; highlightedChange?: { lineId: string; label: string };
 }) {
   const included = snapshot.lineItems.filter((item) => item.included && item.clientVisible !== false);
-  const configuredDetails = (item: typeof included[number]) => item.itemType === "temporary"
-    ? `${item.subBasketId === null ? item.mainBasketName ?? "Configured items" : item.subBasketName ?? "Sub Basket"} · Temporary item · ${item.roomName}`
-    : `${item.subBasketName ?? "Sub Basket"}${item.customizationType === "custom" ? " · Custom item" : ""} · ${item.roomName}`;
+  const configuredDetails = (item: typeof included[number]) =>
+    [item.subBasketName ?? item.mainBasketName, item.roomName].filter(Boolean).join(" · ");
   const groups: Array<{ id: string; label: string; items: typeof included }> = [];
   for (const item of included) {
     const legacySection = item.source === "configuration" ? undefined : legacyCatalogue.get(item.catalogueId)?.sectionId;
@@ -181,15 +181,23 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false, highlighted
         <summary className="ui-expansion-trigger"><span>{group.label}</span><strong>{clientEstimateMoney(groupAmount(group.items))}</strong></summary>
         <div className="client-commercial-lines">
           {group.items.map((item, index) => {
+            const { name, specification } = submittedDescription(item);
             const highlight = highlightedChange && item.id === highlightedChange.lineId ? highlightedChange : undefined;
             return <div className={highlight ? "client-commercial-line client-commercial-line--requested" : "client-commercial-line"} key={`${item.catalogueId}:${item.roomName}:${index}`}>
-              <div><strong>{submittedItemName(item)}</strong>{highlight ? <span className="client-commercial-line__requested-label">{highlight.label}</span> : null}<span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>{item.source === "configuration" ? <span>Configuration tier: {summaryLayout ? <span className="client-commercial-line__tier">{KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}{item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}{item.specification && !isFurnitureVisitFeeLine(item) ? <span>{item.specification}</span> : null}{item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}</div>
+              <div><strong>{name}</strong>
+                {highlight ? <span className="client-commercial-line__requested-label">{highlight.label}</span> : null}
+                <span>{item.source === "configuration" ? configuredDetails(item) : item.roomName}</span>
+                {item.source === "configuration" ? <span>Configuration tier: {summaryLayout ? <span className="client-commercial-line__tier">{KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : KNOWLEDGE_MODE_TIER_LABELS[item.modeTier ?? "signature"]}</span> : null}
+                {item.dimensions ? <span>Dimensions: {item.dimensions.length} × {item.dimensions.width} × {item.dimensions.height}{item.dimensionRule ? ` ${item.dimensionRule.inputUnit}` : ""} (L × W × H){item.dimensionsMandatory ? " · Quantity = L × W" : " · Recorded measurements"}</span> : null}
+                {specification ? <span>{specification}</span> : null}
+                {item.estimateNotes?.map((note, noteIndex) => <span key={noteIndex}>{note}</span>)}
+              </div>
               <div className="client-commercial-line__quantity"><span>{usesAggregatePrice(item) ? "Price including margin" : item.taxInclusiveRatePaise !== undefined ? item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate incl. GST" : "Quantity / rate incl. GST" : item.pmcPaymentSplit?.version === 2 ? "Quantity / Lisno fee rate before GST" : item.pmcPaymentSplit !== undefined ? "Quantity / vendor rate before GST" : "Quantity / rate"}</span><span>{item.quantity} {item.source === "configuration" ? item.uomName ?? item.unit : item.unit}{usesAggregatePrice(item)
                 ? lineAggregatePrice(item, item) ? ` · ${clientEstimateMoney(lineAggregatePrice(item, item)!.totalPaise / 100)}` : " · Price unavailable"
                 : <> × {pricing(item) ? "Calculated from components" : item.taxInclusiveRatePaise !== undefined ? item.taxInclusiveRatePaise === null ? "Rate unavailable" : clientEstimateMoney(item.taxInclusiveRatePaise / 100) : item.rate === null ? "Rate unavailable" : clientEstimateMoney(item.ratePaise === undefined || item.ratePaise === null ? item.rate : item.ratePaise / 100)}</>}</span></div>
               <strong className="client-commercial-line__amount">{amountPaise(item) === null ? "Amount unavailable" : clientEstimateMoney(amountPaise(item)! / 100)}</strong>
               <PmcPaymentLine value={item.pmcPaymentSplit} />
-              {pricing(item) ? <EstimateComponentBreakdown pricing={pricing(item)!} label={item.mainLineName ?? "Main Line"} /> : null}
+              {pricing(item) ? <EstimateComponentBreakdown pricing={pricing(item)!} label={name} /> : null}
             </div>;
           })}
         </div>
@@ -197,10 +205,7 @@ function PublishedEstimateDetails({ snapshot, summaryLayout = false, highlighted
       {!included.length ? <p>No item details are available for this quotation.</p> : null}
       <PmcPaymentSummary value={snapshot.pmcPaymentSummary} />
       <dl className="client-commercial-totals" aria-label={summaryLayout ? "Quotation totals" : undefined}>
-        {snapshot.pmcPaymentSummary?.version !== 1 ? <><div><dt>Subtotal</dt><dd>{clientEstimateMoney(snapshot.subtotalPaise === undefined ? snapshot.subtotal : snapshot.subtotalPaise / 100)}</dd></div>
-        <div><dt>GST</dt><dd>{clientEstimateMoney(snapshot.gstPaise === undefined ? snapshot.gst : snapshot.gstPaise / 100)}</dd></div>
-        {snapshot.roundOffPaise !== undefined && snapshot.roundOffPaise !== 0 ? <div><dt>Round off</dt><dd>{snapshot.roundOffPaise < 0 ? "−" : "+"}{clientEstimateMoney(Math.abs(snapshot.roundOffPaise) / 100)}</dd></div> : null}
-        </> : null}
+        <ClientEstimateCharges value={snapshot} money={paise => clientEstimateMoney(paise / 100)} />
         <div><dt>Total including GST</dt><dd>{clientEstimateMoney(clientEstimateTotal(snapshot))}</dd></div>
       </dl>
     </div>

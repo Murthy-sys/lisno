@@ -126,6 +126,12 @@ async function selectItems(user: ReturnType<typeof userEvent.setup>, count = 1) 
   await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
   await user.click(await screen.findByRole("checkbox", { name: /Ceiling finish/ }));
   if (count === 2) await user.click(screen.getByRole("checkbox", { name: /Wall finish/ }));
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  for (const name of [/Quantity.*Ceiling finish/, /Quantity.*Wall finish/].slice(0, count)) {
+    const quantity = screen.getByRole("spinbutton", { name });
+    expect(quantity).toHaveValue(null);
+    await user.type(quantity, "1");
+  }
 }
 
 async function openAndComplete(user: ReturnType<typeof userEvent.setup>) {

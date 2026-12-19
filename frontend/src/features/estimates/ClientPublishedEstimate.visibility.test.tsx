@@ -191,9 +191,9 @@ describe("client screen visibility projection", () => {
     expect(screen.getByText("Submitted total including GST").nextElementSibling).toHaveTextContent("₹102.00");
     expect(screen.getByText("Total payable inclusive of all charges").nextElementSibling).toHaveTextContent("₹102.00");
     const summary = screen.getByRole("region", { name: "Price summary" });
-    expect(within(summary).queryByText("GST")).not.toBeInTheDocument();
-    expect(within(summary).queryByText("Round off")).not.toBeInTheDocument();
-    expect(summary.querySelectorAll("dd")).toHaveLength(1);
+    expect(within(summary).getByText("GST (18%)").nextElementSibling).toHaveTextContent("₹15.60");
+    expect(within(summary).getByText("Round off").nextElementSibling).toHaveTextContent("−₹0.24");
+    expect(summary.querySelectorAll("dd")).toHaveLength(4);
     expect(screen.getByText("Rate").nextElementSibling).toHaveTextContent("₹100.00");
   });
   it.each([undefined, 48])("preserves published totals and only displays recorded round off (%s)", roundOffPaise => {
@@ -402,7 +402,7 @@ it("shows separate vendor prices and charges only the two saved Lisno fees in th
   expect(items.map(el => el.textContent)).toEqual(["15%", "20%"]);
   const summary = within(screen.getByLabelText("PMC payment breakdown"));
   expect(summary.getByText("Tentative vendor price (no GST)").nextElementSibling).toHaveTextContent("₹200");
-  expect(screen.getByText("Subtotal").nextElementSibling).toHaveTextContent("₹35");
+  expect(screen.getByText("Subtotal before GST").nextElementSibling).toHaveTextContent("₹35");
   expect(screen.getByText("Total including GST").nextElementSibling).toHaveTextContent(/^₹41$/);
   await userEvent.click(screen.getByRole("button", { name: "Approve estimate" }));
   expect(within(screen.getByRole("dialog")).getByText("Total including GST").nextElementSibling).toHaveTextContent(/^₹41$/);

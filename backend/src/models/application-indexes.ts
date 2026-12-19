@@ -75,7 +75,14 @@ import { VendorOnboardingRequestModel } from "./VendorOnboardingRequest.js";
 import { VendorKpiRequestModel } from "./VendorKpiRequest.js";
 import { VendorInductionDraftModel, VendorInductionQuestionnaireModel, VendorInductionRequestModel, VendorInductionSubmissionModel, VendorInductionReviewModel } from "./VendorInduction.js";
 
+import { EstimateItemReviewModel } from "./EstimateItemReview.js";
+import { EstimateClaudeJobModel } from "./EstimateClaudeJob.js";
+import { EstimateBriefModel } from "./EstimateBrief.js";
+
 export async function initializeApplicationIndexes(): Promise<void> {
+  await EstimateItemReviewModel.init();
+  await EstimateBriefModel.init();
+  await EstimateClaudeJobModel.init();
   for (const model of [ProcurementRequestFinancialReviewModel, ProcurementMilestonePaymentRequestModel, ProcurementMilestonePaymentRequestRevisionModel, ProcurementMilestonePaymentRequestDecisionModel, ProcurementMilestonePaymentActivationModel, ProcurementMilestonePaymentRequestSubmissionModel]) await model.init();
   await ProcurementBasketSourceReconciliationModel.init();
   await ProjectProcurementItemModel.init();

@@ -41,7 +41,7 @@ const workflow: DesignWorkflowView = {
 
 type FollowUpPayload = { type: LeadActivity["type"]; outcome: NonNullable<LeadActivity["outcome"]>; note: string | null; stage?: LeadStage; expectedStage: LeadStage; nextActionType?: LeadActivity["nextActionType"]; nextActionDate?: string | null; lostReason?: Lead["lostReason"]; competitorName?: string | null };
 
-function mockLeadApi(leads: Lead[], { role = "estimator_sales" as "estimator_sales" | "designer", followUpPermissions = ["estimation.lead_activity.read", "estimation.lead_activity.create"] } = {}) {
+function mockLeadApi(leads: Lead[], { planReview = false, role = "estimator_sales" as "estimator_sales" | "designer", followUpPermissions = ["estimation.lead_activity.read", "estimation.lead_activity.create"] } = {}) {
   tokenStorage.set("sales-token");
   const api: {
     requests: Array<{ url: string; method: string }>;
@@ -49,6 +49,8 @@ function mockLeadApi(leads: Lead[], { role = "estimator_sales" as "estimator_sal
     followUps: Array<{ url: string; payload: FollowUpPayload }>;
     activities: Record<string, LeadActivity[]>;
     read?: (lead: Lead) => Response | Promise<Response>;
+    upload?: (lead: Lead) => Response;
+    fetchEstimate?: () => Response | Promise<Response>;
     patch?: (lead: Lead, value: LeadStage) => Response | Promise<Response>;
     post?: (lead: Lead, payload: FollowUpPayload) => Response | Promise<Response>;
     listActivities?: (lead: Lead) => Response | Promise<Response>;
@@ -60,8 +62,11 @@ function mockLeadApi(leads: Lead[], { role = "estimator_sales" as "estimator_sal
     if (url === "/api/v1/auth/me") return Response.json({ data: { id: "sales-1", name: "Sales", email: "sales@example.com", role } });
     if (url === "/api/v1/auth/authorization") return Response.json({ data: authorizationFor(role, [
       ...authorizationFor(role).permissions, "design.plan_response_tasks.read", "projects.design_workflow.read",
+      ...(planReview ? ["estimation.lead.update", "estimation.estimate.save"] as const : []),
       ...(followUpPermissions as Array<"estimation.lead_activity.read" | "estimation.lead_activity.create">)
     ]) });
+    const uploadLead = method === "PUT" && leads.find(item => url === `/api/v1/leads/${item.id}/floor-plan`);
+    if (uploadLead && api.upload) return api.upload(uploadLead);
     const activityLead = leads.find((item) => url.startsWith(`/api/v1/leads/${item.id}/activities`));
     if (activityLead && method === "GET") {
       if (api.listActivities) return api.listActivities(activityLead);
@@ -102,7 +107,7 @@ function mockLeadApi(leads: Lead[], { role = "estimator_sales" as "estimator_sal
     }
     if (url.startsWith("/api/v1/leads?")) return Response.json({ data: { items: leads, pagination: { limit: 20, offset: 0, total: leads.length, hasMore: false } } });
     if (url === "/api/v1/estimates") return Response.json({ data: [] });
-    if (leads.some((item) => url === `/api/v1/leads/${item.id}/estimate`)) return Response.json({ data: null });
+    if (leads.some((item) => url === `/api/v1/leads/${item.id}/estimate`)) return api.fetchEstimate?.() ?? Response.json({ data: null });
     if (url === "/api/v1/projects/project-cedar/estimate-requirements") return Response.json({ data: { projectId: "project-cedar", requirementsVersion: 0, estimateVersion: null, phase: "pre", editingAllowed: true, editingBlockReason: null, canResolve: false, requirements: [], mainBaskets: [], rooms: [], indicativeTotalPaise: null, pricingComplete: false } });
     if (url.startsWith("/api/v1/estimation/catalogue?")) return Response.json({ data: {
       items: [], pagination: { limit: 100, offset: 0, total: 0, hasMore: false }, ineligibleLineCount: 0
@@ -159,6 +164,118 @@ function expectLatestLayout(lead: Lead, action: string | null) {
   expect(screen.queryByRole("heading", { name: "Initial payment" })).not.toBeInTheDocument();
   expect(screen.queryByText(paymentIssue)).not.toBeInTheDocument();
 }
+
+describe("Lead floor plan measurement review", () => {
+  const stored = { fileName: "stored.pdf", mimeType: "application/pdf" as const, sizeBytes: 4, uploadedAt: "2026-12-16T06:00:00.000Z" };
+  const replacement = { ...stored, fileName: "updated.pdf", uploadedAt: "2026-12-17T07:00:00.000Z" };
+  const file = () => new File(["%PDF"], replacement.fileName, { type: replacement.mimeType });
+
+  // Stop at the route boundary so the workspace cannot consume the one-time request.
+  function Destination() {
+    const { pathname, state } = useLocation();
+    return <output aria-label="Estimate destination">{JSON.stringify({ pathname, state })}</output>;
+  }
+
+  async function setup(lead: Lead, access: "owner" | "read-only" | "designer" = "owner", fetchEstimate?: () => Promise<Response>) {
+    const user = userEvent.setup();
+    const api = mockLeadApi([lead], { role: access === "designer" ? "designer" : "estimator_sales", planReview: access === "owner" });
+    api.fetchEstimate = fetchEstimate;
+    api.upload = current => {
+      current.floorPlan = replacement;
+      return Response.json({ data: { floorPlan: replacement } });
+    };
+    renderWithQuery(<MemoryRouter initialEntries={[`/estimator-sales/leads/${lead.id}`]}>
+      <AuthProvider><Routes>
+        <Route path="/estimator-sales/leads/:leadId" element={<LeadDetail returnTo={access === "designer" ? "/designer/design-plans" : undefined} />} />
+        <Route path="/estimator-sales/leads/:leadId/estimate" element={<Destination />} />
+      </Routes></AuthProvider>
+    </MemoryRouter>);
+    const section = within(await screen.findByRole("region", { name: "Site and scope" }));
+    return { api, section, user };
+  }
+
+  async function expectReview(lead: Lead, uploadedAt: string) {
+    const destination = await screen.findByLabelText("Estimate destination");
+    expect(JSON.parse(destination.textContent!)).toEqual({
+      pathname: `/estimator-sales/leads/${lead.id}/estimate`,
+      state: { reviewFloorPlan: { leadId: lead.id, uploadedAt } }
+    });
+  }
+
+  it("opens a stored plan on request without writing to the in-progress lead", async () => {
+    const lead = makeLead({ projectId: null, stage: "estimate_in_progress", floorPlan: stored });
+    const { api, section, user } = await setup(lead);
+    await user.click(section.getByRole("button", { name: "Read measurements" }));
+    await expectReview(lead, stored.uploadedAt);
+    expect(api.requests.filter(request => request.method !== "GET")).toEqual([]);
+  });
+
+  it.each([false, true])("opens the newly saved plan automatically on an in-progress lead (replacement %s)", async replace => {
+    const lead = makeLead({ projectId: null, stage: "estimate_in_progress", floorPlan: replace ? stored : null });
+    const { api, section, user } = await setup(lead);
+    await user.upload(section.getByLabelText("Floor plan file"), file());
+    await expectReview(lead, replacement.uploadedAt);
+    expect(api.requests.filter(request => request.method !== "GET")).toEqual([
+      { method: "PUT", url: `/api/v1/leads/${lead.id}/floor-plan` }
+    ]);
+  });
+
+  it("waits for an in-flight estimate check before reviewing an upload", async () => {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const lead = makeLead({ projectId: null, stage: "estimate_in_progress", estimationWorkflowVersion: 3, floorPlan: stored });
+    const { section, user } = await setup(lead, "owner", async () => {
+      await waiting;
+      return Response.json({ data: null });
+    });
+    expect(section.getByRole("button", { name: "Read measurements" })).toBeDisabled();
+    await user.upload(section.getByLabelText("Floor plan file"), file());
+    expect(screen.queryByLabelText("Estimate destination")).toBeNull();
+    release();
+    await expectReview(lead, replacement.uploadedAt);
+  });
+
+  it("keeps a post-approval quote out of measurement review", async () => {
+    const lead = makeLead({ projectId: null, stage: "estimate_in_progress", estimationWorkflowVersion: 3, floorPlan: stored });
+    const { section } = await setup(lead, "owner", async () =>
+      Response.json({ data: { status: "draft", estimation: { phase: "post", workflowVersion: 3 } } }));
+    await waitFor(() => expect(section.queryByRole("button", { name: "Read measurements" })).toBeNull());
+  });
+
+  it("stays on the lead with the previous attachment when a replacement fails", async () => {
+    const lead = makeLead({ projectId: null, stage: "estimate_in_progress", floorPlan: stored });
+    const { api, section, user } = await setup(lead);
+    api.upload = () => Response.json({ error: { code: "INVALID_FILE", message: "Invalid file." } }, { status: 400 });
+    await user.upload(section.getByLabelText("Floor plan file"), file());
+    expect(await section.findByRole("button", { name: "Retry upload" })).toBeEnabled();
+    expect(section.getByText(stored.fileName)).toBeVisible();
+    expect(screen.queryByLabelText("Estimate destination")).toBeNull();
+    expect(api.updates).toEqual([]);
+  });
+
+  it.each(["new_lead", "contacted"] as const)("starts a %s lead only when Sales explicitly requests review", async stage => {
+    const lead = makeLead({ projectId: null, stage });
+    const { api, section, user } = await setup(lead);
+    await user.upload(section.getByLabelText("Floor plan file"), file());
+    const start = await section.findByRole("button", { name: "Start estimate and review plan" });
+    expect(api.updates).toEqual([]);
+    expect(lead.stage).toBe(stage);
+    expect(screen.queryByLabelText("Estimate destination")).toBeNull();
+    await user.click(start);
+    await expectReview(lead, replacement.uploadedAt);
+    expect(api.updates).toEqual([{ url: `/api/v1/leads/${lead.id}`, payload: { stage: "estimate_in_progress" } }]);
+  });
+
+  it.each([
+    ["lost", "owner"], ["nurture", "owner"], ["estimate_in_progress", "read-only"], ["estimate_in_progress", "designer"]
+  ] as const)("does not offer review on %s for %s access", async (stage, access) => {
+    const lead = makeLead({ projectId: null, stage, floorPlan: stored });
+    const { api, section } = await setup(lead, access);
+    expect(section.getByText(stored.fileName)).toBeVisible();
+    expect(section.queryByRole("button", { name: /Read measurements|Start estimate and review plan/ })).toBeNull();
+    expect(api.updates).toEqual([]);
+  });
+});
 
 describe("Lead details", () => {
   it("shows one status-and-owner chip in the linked lead header without opening the drawer", async () => {

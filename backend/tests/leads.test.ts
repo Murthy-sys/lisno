@@ -1,3 +1,4 @@
+import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
 import express from "express";
 import request from "supertest";
@@ -409,6 +410,7 @@ describe("lead and owner-estimate route characterizations", () => {
   it("attaches only the safe current client-review summary to an estimator read", async () => {
     const { app, reviews } = setupEstimateRouteCollaborators();
     const estimate = estimateFixture();
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-31T18:45:00Z"));
     vi.spyOn(EstimateModel, "findOne").mockReturnValue(query(estimate) as never);
     reviews.currentSummaryForEstimate.mockResolvedValue(CLIENT_REVIEW_SUMMARY);
 
@@ -422,7 +424,9 @@ describe("lead and owner-estimate route characterizations", () => {
       "estimate-draft"
     );
     expect(response.body).toEqual({
-      data: { ...estimateDto(estimate), isIncomplete: false, clientReview: CLIENT_REVIEW_SUMMARY }
+      data: { ...estimateDto(estimate), isIncomplete: false, clientReview: CLIENT_REVIEW_SUMMARY,
+        proposalPreview: createEstimateProposal({ issuedAt: new Date("2026-12-31T18:30:00Z"),
+          estimateId: estimate._id, projectNumber: null, lineItems: estimate.lineItems }) }
     });
     expect(JSON.stringify(response.body)).not.toMatch(
       /recipient|decisionNote|storageReference|filename|proof/i

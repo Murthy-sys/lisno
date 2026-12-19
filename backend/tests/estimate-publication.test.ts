@@ -1,3 +1,4 @@
+import * as itemReviews from "../src/services/estimate-item-reviews.service.js";
 import { AuthorizationCoordinationModel } from "../src/models/AuthorizationCoordination.js";
 import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -409,7 +410,7 @@ describe("ordinary transactional Estimate publication", () => {
     await harness.publication.publishEstimateToClient(publicationInput());
     const rendered = harness.pdf.generate.mock.calls[0]![0];
     const snapshot = harness.createRound.mock.calls[0]![0][0].estimateSnapshot;
-    expect(rendered.proposal).toEqual(createEstimateProposal({ issuedAt: NOW, estimateId: ESTIMATE_ID, projectNumber: "Lisno000027" }));
+    expect(rendered.proposal).toEqual(createEstimateProposal({ issuedAt: NOW, lineItems: estimate().lineItems, estimateId: ESTIMATE_ID, projectNumber: "Lisno000027" }));
     expect(snapshot.proposal).toEqual(rendered.proposal);
     expect(snapshot.proposal).not.toBe(rendered.proposal);
     expect(snapshot.proposal).toMatchObject({ issuedAt: NOW.toISOString(), validUntil: "2026-09-08", preparedBy: "Team Lisno" });
@@ -456,6 +457,8 @@ describe("ordinary transactional Estimate publication", () => {
     expect(raced.events).toContain("storage:delete:new-snapshot-1.pdf");
   });
   it("freezes source provenance for a direct temporary line and keeps it out of the Client view", async () => {
+    // The replica-set suite covers the real request and decision. This harness has no database.
+    const ready = vi.spyOn(itemReviews, "assertEstimateItemReviewsReady").mockResolvedValue(undefined);
     const direct = {
       id: "temporary-line", source: "configuration", itemType: "temporary",
       catalogueId: "temporary-a", roomId: "room-a", roomName: "Living Room",
@@ -475,6 +478,7 @@ describe("ordinary transactional Estimate publication", () => {
     });
     const harness = setupHarness({ estimate: inputEstimate });
     await harness.publication.publishEstimateToClient(publicationInput({ expectedStatus: "ready_for_client" }));
+    expect(ready).toHaveBeenCalledTimes(2);
     const roundInput = harness.createRound.mock.calls[0]?.[0][0];
     expect(roundInput.estimateSnapshot.lineItems[0]).toMatchObject({
       itemType: "temporary", subBasketId: null, subBasketName: null,
@@ -514,7 +518,7 @@ describe("ordinary transactional Estimate publication", () => {
 
     expect(harness.pdf.generate).toHaveBeenCalledOnce();
     expect(harness.pdf.generate).toHaveBeenCalledWith({
-      proposal: createEstimateProposal({ issuedAt: NOW, estimateId: ESTIMATE_ID }),
+      proposal: createEstimateProposal({ issuedAt: NOW, lineItems: estimate().lineItems, estimateId: ESTIMATE_ID }),
       id: ESTIMATE_ID,
       version: 3,
       status: "sent_to_client",

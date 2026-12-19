@@ -65,16 +65,28 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
   const estimateLabel = parked && !estimate.isSuccess ? "Open estimate" : estimateStarted ? "Continue estimate" : "Start estimate";
   // The server returns a lead only to its owner among Sales users; this guards a mismatched identity.
   const viewingAsOwner = !user || !item.ownerId || item.ownerId === user.id;
-  const openEstimate = () => {
+  const lifecycle = estimate.data?.estimation;
+  const quotation = lifecycle?.workflowVersion === 3 || item.estimationWorkflowVersion === 3;
+  const pastApproval = quotation ? lifecycle?.phase === "post" || Boolean(lifecycle?.preApproval) : Boolean(lifecycle?.finalApproval);
+  const reviewableDraft = !pastApproval && !lifecycle?.editClosedAt && (!estimate.data ||
+    ["draft", "designer_changes_requested", "client_changes_requested"].includes(lifecycle?.status ?? estimate.data.status));
+  const canReviewPlan = user?.role === "estimator_sales" && item.ownerId === user.id &&
+    canManageFloorPlan && canViewFloorPlan && hasFrontendPermission(authorization, "estimation.estimate.read") &&
+    hasFrontendPermission(authorization, "estimation.estimate.save") && reviewableDraft &&
+    (item.stage === "estimate_in_progress" || (!estimateStarted && !parked && item.stage !== "lost" && canUpdateLead));
+  const openEstimate = (uploadedAt?: string) => {
     if (stage.isPending) return;
     const destination = `/estimator-sales/leads/${leadId}/estimate`;
+    const enter = () => uploadedAt
+      ? navigate(destination, { state: { reviewFloorPlan: { leadId, uploadedAt } } })
+      : navigate(destination);
     // "Start estimate" may change the stage only from a pre-estimate stage; a Nurture lead leaves Nurture through a follow-up.
     if (estimateStarted || parked || returnTo) {
-      navigate(destination);
+      enter();
       return;
     }
     // The keyed detail's observer drops this callback if the user leaves this lead.
-    stage.mutate({ value: "estimate_in_progress", openEstimate: true }, { onSuccess: () => navigate(destination) });
+    stage.mutate({ value: "estimate_in_progress", openEstimate: true }, { onSuccess: enter });
   };
   const stageControl = (
     <Field id="lead-detail-stage" label="Lead stage">
@@ -96,7 +108,7 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
         // A Lost lead has no next action; the last one stays on its follow-up history only.
         nextAction={item.stage === "lost" ? "" : item.nextAction}
         buttonLabel={stage.isPending && stage.variables.openEstimate ? "Opening…" : estimateLabel}
-        onContinue={openEstimate}
+        onContinue={() => openEstimate()}
         buttonDisabled={stage.isPending}
         closedSummary={item.stage === "lost" ? (
           <dl className="lead-lost-summary" aria-label="Lost lead">
@@ -177,6 +189,10 @@ function LeadDetailContent({ leadId, returnTo }: { leadId: string; returnTo?: st
         canEdit={canUpdateLead && viewingAsOwner}
         canViewFloorPlan={canViewFloorPlan}
         canManageFloorPlan={canManageFloorPlan && viewingAsOwner}
+        reviewPlan={canReviewPlan ? {
+          startEstimate: !estimateStarted, disabled: stage.isPending || estimate.isFetching || estimate.isError,
+          open: plan => openEstimate(plan.uploadedAt)
+        } : undefined}
       />
       {followUp && canLogFollowUp ? <LeadFollowUpDialog
         lead={item}

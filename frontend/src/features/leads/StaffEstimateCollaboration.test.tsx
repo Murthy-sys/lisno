@@ -229,8 +229,24 @@ describe("Staff request resolution", () => {
     renderWithQuery(<StaffEstimateRequirements projectId="project-one" estimate={{ ...estimate, lineItems: [line, { ...line, id: "other-room", roomId: "room-two", mainLineName: "Other room item" }, { ...line, id: "other-basket", mainBasketId: "lighting", mainLineName: "Other basket item" }] }} onVersionAdvance={advance} />);
     return { state, advance };
   }
+  it("omits resolution guidance when there are no client requests", async () => {
+    setup({ requirements: [] });
+    await userEvent.click(await screen.findByText("Client requirements · 0 open · 0 total"));
+    expect(screen.getByText("No client requirements have been added.")).toBeVisible();
+    expect(screen.queryByText(/Resolve each open request/)).not.toBeInTheDocument();
+  });
+
+  it("keeps resolved history without asking Sales to resolve it again", async () => {
+    setup({ editingAllowed: false, editingBlockReason: "review_pending",
+      requirements: [{ ...detail.requirements[0]!, status: "included", lineItemIds: ["line-one"] }] });
+    await userEvent.click(await screen.findByText("Client requirements · 0 open · 1 total"));
+    expect(screen.getByText("Add tall storage.")).toBeVisible();
+    expect(screen.queryByText(/Resolve each open request|Withdraw the pending estimate review/)).not.toBeInTheDocument();
+  });
+
   it("links only matching saved items and submits strict collection/item version fences", async () => {
     const { state, advance } = setup();
+    expect(await screen.findByText(/Resolve each open request/)).toBeVisible();
     server.use(http.post("/api/v1/projects/project-one/estimate-requirements/request-one/resolve", async ({ request }) => {
       expect(await request.json()).toEqual({ expectedRequirementsVersion: 3, expectedVersion: 2, status: "included", lineItemIds: ["line-one"], reason: "" });
       state.detail = { ...state.detail, requirementsVersion: 4, estimateVersion: 8, requirements: [{ ...state.detail.requirements[0]!, status: "included", lineItemIds: ["line-one"], version: 3 }] };

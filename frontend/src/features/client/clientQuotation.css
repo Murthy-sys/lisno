@@ -17,6 +17,7 @@
 .client-quotation__identity h2 { font: var(--type-heading-3); }
 .client-quotation__identity > p, .client-quotation__header dt { color: var(--color-text-muted); font-size: var(--text-sm); }
 .client-quotation__header dl { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.client-quotation__header dl > div { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: baseline; }
 .client-quotation__header dd { margin: 0; font: var(--type-heading-3); font-variant-numeric: tabular-nums; }
 .client-quotation__review-status { color: var(--color-text-muted); font-size: var(--text-sm); }
 .client-quotation .client-quotation__price output { text-align: center; overflow-wrap: anywhere; white-space: normal; }
@@ -169,8 +170,9 @@
 .client-quotation--submitted .client-quotation__price-summary dt { overflow-wrap: anywhere; }
 .client-quotation--submitted .client-quotation__price-summary dd { margin: 0; text-align: start; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .client-quotation--submitted .client-quotation__payable > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); }
-.client-quotation--submitted .client-quotation__payable dt { font-weight: 600; }
-.client-quotation--submitted .client-quotation__payable dd { font-size: var(--text-xl); }
+.client-quotation--submitted .client-quotation__payable > div:last-child dt { font-weight: 600; }
+.client-quotation--submitted .client-quotation__payable > div:last-child dd { font-size: var(--text-xl); }
+.client-quotation--submitted .client-quotation__payable > div:not(:last-child) { font-size: var(--text-sm); }
 .client-quotation--submitted .client-commercial-decision__actions { padding-block: var(--space-2); }
 @media (max-width: 767px) {
   .client-quotation.client-quotation--submitted.client-quotation--workspace .client-quotation__review-footer,

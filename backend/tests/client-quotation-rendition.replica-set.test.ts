@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { fileURLToPath } from "node:url";
 import { sha256Hex, type EstimateClientReviewSnapshot } from "../src/domain/estimate-client-review.js";
+import { proposalScopeFingerprint } from "../src/domain/estimate-proposal-scope.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
 import { ClientQuotationRenditionModel } from "../src/models/ClientQuotationRendition.js";
 import { createClientQuotationProjectionService } from "../src/services/client-quotation-projection.service.js";
@@ -44,8 +45,11 @@ describe("immutable client quotation renditions", () => {
   it("renders and caches frozen proposal terms without changing historical artifacts or applying current defaults", async () => {
     const h = harness();
     const legacy = await h.renditions.readForRound(round);
-    const captured = createEstimateProposal({ issuedAt: new Date("2026-08-24T18:45:00Z"), projectNumber: "Lisno000063", estimateId: round.estimateId });
-    const proposal = { ...captured, terms: { ...captured.terms, designWorkingDays: 34 } };
+    const proposal = createEstimateProposal({
+      issuedAt: new Date("2026-08-24T18:45:00Z"), projectNumber: "Lisno000063", estimateId: round.estimateId,
+      lineItems: source.lineItems,
+      confirmation: { scopeFingerprint: proposalScopeFingerprint(source.lineItems), categories: ["design", "ceiling"], designWorkingDays: 34 }
+    });
     const newRound = { ...round, _id: "round-b", estimateVersion: 5, estimateSnapshot: { ...source, proposal } };
     const original = structuredClone(newRound);
     const [first, second] = await Promise.all([h.renditions.readForRound(newRound), h.renditions.readForRound(newRound)]);
@@ -53,6 +57,7 @@ describe("immutable client quotation renditions", () => {
     const rendered = JSON.parse(first.bytes.toString());
     expect(rendered.proposal).toEqual(proposal);
     expect(rendered.proposal.terms.designWorkingDays).toBe(34);
+    expect(rendered.proposal.terms.workflow).toContainEqual(expect.objectContaining({ id: "design", timing: "34 working days" }));
     expect(rendered.proposal.issuedAt).toBe("2026-08-24T18:45:00.000Z");
     expect(rendered.totalPaise).toBe(354_000);
     expect(first.bytes.toString()).not.toContain("PRIVATE");

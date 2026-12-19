@@ -1,5 +1,7 @@
+import { reconcileEstimateItemReviews, unapprovedEstimatePriceIds } from "./estimate-item-reviews.service.js";
 import { assertNoDirectApprovedEstimateChanges } from "./estimate-existing-item-revision.service.js";
 import { designerDraftRecoveryRequired, hasUnreleasedDesignerDraft, readSharedEstimateWithoutDesignerDraft } from "./estimate-designer-draft-visibility.js";
+import { proposalValidityDate, PROPOSAL_VALIDITY_DAYS } from "../domain/estimate-proposal.js";
 import { approvedRevisionCustomSelling, revisionCustomApprovalId } from "./estimate-revision-custom-pricing.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals, customCostCurrentFields, customCostPricingContext, approvedCustomCostSelling } from "./estimate-custom-costing-pricing.js";
@@ -227,10 +229,18 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
   const projectId = String(context.project._id);
   const projectNumber = (await readProjectNumbers([projectId], session)).get(projectId) ?? null;
   const savedLines: Row[] = (estimate?.lineItems ?? []).filter((line: Row) => line.source === "configuration" && line.included);
-  const payables = savedPayables(estimate);
   const presentedLines: Row[] = options.includeExcluded
     ? (estimate?.lineItems ?? []).filter((line: Row) => line.source === "configuration") : savedLines;
   const current = await resolveEstimatorCatalogueLines(presentedLines.map(line => String(line.mainLineId)), session);
+  // Validate the full saved scope, including hidden work. Even a visible PMC split
+  // can contain the whole estimate's tax basis, revealing a pending amount.
+  const pending = context.client && estimate ? await unapprovedEstimatePriceIds(estimate, current, session) : new Set<string>();
+  const needsApproval = (line: Row) => context.client &&
+    (line.itemType === "temporary" || current.get(line.mainLineId)?.line.itemType === "temporary");
+  const unapproved = (line: Row) => needsApproval(line) &&
+    (!line.included || line.itemType !== "temporary" || pending.has(line.id));
+  const withholdTotals = pending.size > 0 || savedLines.some(unapproved);
+  const payables = savedPayables(estimate);
   // An unresolved current source cannot establish client visibility. Keep its cost in the total,
   // but let staff repair it without exposing a formerly visible line to the client.
   const lines = [];
@@ -248,6 +258,8 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
         !isCustomCostLine(line) && (!source || !await currentEstimateComponentPricingMatches(line, source, session))) {
         staleComponents.add(String(line.id));
       }
+      const restricted = needsApproval(savedLine);
+      const hidePrice = unapproved(savedLine);
       lines.push({ id: String(line.id), mainLineId: String(line.mainLineId), mainLineName: source?.line.name ?? line.mainLineName,
         roomId: line.roomId, mainBasketId: line.mainBasketId, mainBasketName: source?.mainBasketName ?? line.mainBasketName,
         subBasketId: line.subBasketId ?? null, subBasketName: source?.subBasketName ?? line.subBasketName ?? null,
@@ -257,22 +269,26 @@ export async function presentEstimateTiers(context: Awaited<ReturnType<typeof es
         ...(canonicalEstimateDimensions(line.dimensions) ? { dimensions: canonicalEstimateDimensions(line.dimensions)! } : {}),
         dimensionsNeedReview: source ? dimensionsNeedReview(line, source) : true,
         customizationType: line.customizationType, rateSource: line.rateSource, customCostApproval: line.customCostApproval,
-        pricingMode: modeOf(line), modeTier: tierOf(line), ratePaise: validMoney(line.ratePaise) ? line.ratePaise : null,
-        amountPaise: validMoney(line.amountPaise) ? line.amountPaise : null,
-        ...(readEstimatePmcPaymentSplit(line.pmcPaymentSplit) ? { pmcPaymentSplit: readEstimatePmcPaymentSplit(line.pmcPaymentSplit)! } : {}),
-        ...(estimateComponentLineAmountIsValid(line) ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing: line.componentPricing } : {}),
-        ...(line.selectedInHouseComponentIds === undefined ? {} : { selectedInHouseComponentIds: line.selectedInHouseComponentIds }),
-        ...(payables?.amountsById.has(String(line.id)) ? { taxInclusiveAmountPaise: payables.amountsById.get(String(line.id))! } : {}),
-        ...(payables && line.included && validMoney(line.ratePaise) ? { taxInclusiveRatePaise: recordedEstimateGrossRate(line.ratePaise, payables.tax) } : {}),
-        choices: await estimateTierChoices({ ...line, _customCostEstimateId: estimate?._id }, source, session) });
+        ...(restricted && { priceReview: hidePrice ? "pending" as const : "approved" as const }),
+        pricingMode: modeOf(line), modeTier: tierOf(line), ratePaise: !hidePrice && validMoney(line.ratePaise) ? line.ratePaise : null,
+        amountPaise: !hidePrice && validMoney(line.amountPaise) ? line.amountPaise : null,
+        ...(!hidePrice && !withholdTotals && readEstimatePmcPaymentSplit(line.pmcPaymentSplit) ? { pmcPaymentSplit: readEstimatePmcPaymentSplit(line.pmcPaymentSplit)! } : {}),
+        ...(!hidePrice && estimateComponentLineAmountIsValid(line) ? { pricingBasis: ESTIMATE_COMPONENT_PRICING_BASIS, componentPricing: line.componentPricing } : {}),
+        ...(!restricted && line.selectedInHouseComponentIds !== undefined && { selectedInHouseComponentIds: line.selectedInHouseComponentIds }),
+        ...(!hidePrice && payables?.amountsById.has(String(line.id)) ? { taxInclusiveAmountPaise: payables.amountsById.get(String(line.id))! } : {}),
+        ...(!hidePrice && payables && line.included && validMoney(line.ratePaise) ? { taxInclusiveRatePaise: recordedEstimateGrossRate(line.ratePaise, payables.tax) } : {}),
+        choices: restricted ? [] : await estimateTierChoices({ ...line, _customCostEstimateId: estimate?._id }, source, session) });
     }
   const totalPaise = estimate?.totalPaise ?? (typeof estimate?.total === "number" ? Math.round(estimate.total * 100) : null);
   const editState = editing(context);
   return projectEstimateInHouseResponse({ projectId, projectNumber, estimateId: estimate ? String(estimate._id) : null,
-    estimateVersion: estimate?.version ?? null, ...editState, totalPaise: validMoney(totalPaise) ? totalPaise : null,
-    ...(estimate?.roundOffPaise === undefined ? {} : { roundOffPaise: Number(estimate.roundOffPaise) }),
-    ...(readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary) ? { pmcPaymentSummary: readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary)! } : {}),
-    isIncomplete: staleCustom.size > 0 || staleComponents.size > 0 || Boolean(estimate?.isIncomplete) || !!estimate && !estimatePmcPaymentsAreValid(estimate as any, { requirePmcSplit: true }) || savedLines.some(line => {
+    estimateVersion: estimate?.version ?? null, ...editState, totalPaise: !withholdTotals && validMoney(totalPaise) ? totalPaise : null,
+    ...(!withholdTotals && payables?.tax),
+    ...(withholdTotals && { priceReviewPending: true }),
+    ...(estimate && editState.editingAllowed ? { provisionalValidUntil: proposalValidityDate(new Date(), PROPOSAL_VALIDITY_DAYS) } : {}),
+    ...(withholdTotals || estimate?.roundOffPaise === undefined ? {} : { roundOffPaise: Number(estimate.roundOffPaise) }),
+    ...(!withholdTotals && readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary) ? { pmcPaymentSummary: readEstimatePmcPaymentSummary(estimate?.pmcPaymentSummary)! } : {}),
+    isIncomplete: withholdTotals || staleCustom.size > 0 || staleComponents.size > 0 || Boolean(estimate?.isIncomplete) || !!estimate && !estimatePmcPaymentsAreValid(estimate as any, { requirePmcSplit: true }) || savedLines.some(line => {
       const source = current.get(line.mainLineId);
       if (editState.editingAllowed && (line.pricingMode === "pmc" || line.rateSource === "configuration") &&
         line.pricingBasis !== ESTIMATE_COMPONENT_PRICING_BASIS && !isCustomCostLine(line)) {
@@ -327,6 +343,8 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
         const source = current.get(line.mainLineId);
         if (context.client && source?.line.clientVisible === false) return notFound();
         if (!source) return unavailable();
+        if (context.client && change.kind === "tier" &&
+          (line.itemType === "temporary" || source.line.itemType === "temporary")) return unavailable();
         if (source.line.revisionId !== input.revisionId || source.line.itemVersion !== input.itemVersion ||
           source.line.revisionVersion !== input.revisionVersion || source.line.uom.id !== input.uomId || line.uomId !== input.uomId ||
           source.line.basketId !== line.mainBasketId || source.line.subBasketId !== line.subBasketId) {
@@ -483,6 +501,7 @@ export function createEstimateTiersService({ audit }: { audit: AuditService }) {
         const saved = await EstimateModel.findOneAndUpdate({ _id: estimate._id, version: input.expectedVersion },
           { $set: values, ...(pmcPayments.pmcPaymentSummary ? {} : { $unset: { pmcPaymentSummary: "" } }), $inc: { version: 1 } }, { session, returnDocument: "after", runValidators: true }).lean() as Row | null;
         if (!saved) return changed();
+        await reconcileEstimateItemReviews(saved, session, actor.id);
         for (const event of auditEvents) await audit.appendInMongoTransaction(event, session);
         result = await presentEstimateTiers({ ...context, estimate: saved }, session);
       });

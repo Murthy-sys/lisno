@@ -4,7 +4,9 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
 import { createEstimatePdfService } from "../src/services/estimate-pdf.service.js";
 import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-split.js";
-import { proposalPayments } from "../src/domain/estimate-proposal.js";
+import { calculateEstimateSellingBreakdown, calculateEstimateStandardSellingAmountPaise } from "../src/domain/estimate-profit.js";
+import { createEstimateProposal, proposalPayments } from "../src/domain/estimate-proposal.js";
+import { proposalScopeFingerprint } from "../src/domain/estimate-proposal-scope.js";
 import { renderEstimateProposalPdf } from "../src/services/estimate-proposal-pdf/index.js";
 import { money, proposalGroups } from "../src/services/estimate-proposal-pdf/content.js";
 import { pmcProposalFixture, proposalFixture } from "./fixtures/estimate-proposal.js";
@@ -23,6 +25,170 @@ async function readPdf(bytes: Buffer) {
 }
 
 describe("reference proposal booklet", () => {
+  it("reconciles saved tax and payment amounts for non-carpentry scope without promising design or a standard timeline", async () => {
+    const fixture = proposalFixture();
+    const line = { ...fixture.lineItems[0], mainLineName: "Ceiling painting", mainBasketName: "Painting", specification: null,
+      quantity: 1, rate: 204927.48, ratePaise: 20492748, amount: 204927.48, amountPaise: 20492748 };
+    const proposal = createEstimateProposal({ estimateId: fixture.id, issuedAt: new Date("2026-12-19T08:00:00Z"),
+      lineItems: [line], confirmation: { categories: ["ceiling", "painting"], scopeFingerprint: proposalScopeFingerprint([line]) } });
+    const input = { ...fixture, proposal, lineItems: [line], subtotal: 204927.48, subtotalPaise: 20492748,
+      gst: 36886.95, gstPaise: 3688695, total: 241814, totalPaise: 24181400, roundOffPaise: -43 };
+    for (const provisional of [false, true]) {
+      const pdf = await readPdf(await renderEstimateProposalPdf({ ...input, provisional }));
+      const price = pdf.pages.find(text => text.includes("Your project price"))!;
+      expect(price).toContain("Subtotal before GST ₹ 2,04,927.48");
+      expect(price).toContain("GST (18%) ₹ 36,886.95");
+      expect(price).toContain("Round off -₹ 0.43");
+      expect(price).toContain("Total payable ₹ 2,41,814");
+      expect(pdf.text).toContain(`${provisional ? "Provisional expiry" : "Valid until"} 3 January 2027`);
+      expect(pdf.text).toContain("To be confirmed after scope review");
+      expect(pdf.text).not.toMatch(/factory|woodwork|wardrobe|shutter|plywood|carpentry|hinge|material standards|21 working days|60 working days|30 days|\bnull\b/i);
+      const schedule = pdf.pages.find(text => text.includes("Payment schedule"))!;
+      const paymentClause = proposal.terms.clauses.find(clause => clause.id === "payments")!.body;
+      expect(schedule).toContain(paymentClause);
+      expect(pdf.pages.find(text => text.includes("Terms & specifications"))).toContain(paymentClause);
+      expect(pdf.text).not.toContain("same number of days");
+      const stages = proposalPayments(input.totalPaise, proposal.terms.paymentStages);
+      expect(stages.reduce((total, stage) => total + stage.amountPaise, 0)).toBe(input.totalPaise);
+      for (const stage of stages) expect(schedule).toContain(money(stage.amountPaise));
+      expect(pdf.pages.at(-1)).toContain(money(stages[0].amountPaise));
+      for (const bound of pdf.bounds) expect(bound.x + bound.width, bound.text).toBeLessThan(550);
+    }
+  });
+
+  it("flows a long saved payment clause safely even when the stages fit the standard layout", async () => {
+    const fixture = proposalFixture(), terms = fixture.proposal.terms;
+    const body = "The saved milestone terms apply to the agreed work. ".repeat(35) + "PAYMENT END";
+    fixture.proposal = { ...fixture.proposal, terms: { ...terms,
+      clauses: terms.clauses.map(row => row.id === "payments" ? { ...row, body } : row) } };
+    const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
+    expect(pdf.text.match(/PAYMENT END/gu)).toHaveLength(2);
+    for (const bound of pdf.bounds) expect(bound.y, bound.text).toBeGreaterThan(20);
+  });
+
+  it("uses only the saved due period when a payment clause is absent", async () => {
+    const fixture = proposalFixture();
+    const terms = fixture.proposal.terms;
+    fixture.proposal = { ...fixture.proposal, terms: { ...terms, paymentDueWorkingDays: 1,
+      clauses: terms.clauses.filter(clause => clause.id !== "payments") } };
+    const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
+    expect(pdf.pages.find(text => text.includes("Payment schedule"))).toContain("Each payment is due within 1 working day of its milestone.");
+    expect(pdf.text).not.toMatch(/same number of days|Late payments may pause/);
+  });
+
+  it("renders confirmed mixed work, relevant specifications and verified durations", async () => {
+    const fixture = proposalFixture();
+    const lineItems = fixture.lineItems.slice(0, 2);
+    const proposal = createEstimateProposal({ estimateId: fixture.id, issuedAt: new Date("2026-12-19T08:00:00Z"), lineItems,
+      confirmation: { categories: ["carpentry", "design", "painting"], scopeFingerprint: proposalScopeFingerprint(lineItems),
+        designWorkingDays: 9, executionWorkingDays: 28 } });
+    const pdf = await readPdf(await renderEstimateProposalPdf({ ...fixture, proposal, lineItems }));
+    expect(pdf.pages[1].replace(/\s/g, "")).toContain("9WORKINGDAYSFORDESIGN");
+    expect(pdf.pages[1].replace(/\s/g, "")).toContain("28WORKINGDAYSFOREXECUTION");
+    expect(pdf.text).toContain("Coordinate carpentry delivery and fitting");
+    expect(pdf.text).toContain("Premium plywood");
+    expect(pdf.text).not.toContain("To be confirmed after scope review");
+  });
+
+  it("prints only client-facing work details for mixed temporary and regular items in all profiles", async () => {
+    const fixture = proposalFixture();
+    fixture.lineItems = fixture.lineItems.slice(0, 2).map((line, index) => ({
+      ...line, itemType: index ? "main_line" : "temporary", modeTier: "premium",
+      mainLineName: index ? "Feature wall" : "Ceiling paint", specification: "Two coats of emulsion",
+      staffNote: "private estimate note", approvalReason: "private decision"
+    }));
+    const subtotal = fixture.lineItems.reduce((sum, line) => sum + line.amountPaise!, 0);
+    const gst = Math.round(subtotal * .18);
+    Object.assign(fixture, { subtotalPaise: subtotal, gstPaise: gst, totalPaise: subtotal + gst,
+      subtotal: subtotal / 100, gst: gst / 100, total: (subtotal + gst) / 100 });
+    const { proposal, ...plain } = fixture;
+    for (const document of [fixture, plain]) {
+      for (const profile of ["standard", "compact_client_delivery"] as const) {
+        const pdf = await readPdf((await createEstimatePdfService().generate(document, { profile })).bytes);
+        expect(pdf.text).toContain("Ceiling paint");
+        expect(pdf.text).toContain("Feature wall");
+        expect(pdf.text).toContain("Two coats of emulsion");
+        expect(pdf.text).toContain("Tier: Premium");
+        expect(pdf.text).not.toMatch(/temporary item|custom item|main line|config-0|private estimate note|private decision/i);
+      }
+    }
+  });
+
+  it("reconciles printed quantity pricing to the exact saved tax-inclusive amount in both PDF formats", async () => {
+    const fixture = proposalFixture();
+    const standard = { ...fixture.lineItems[0], roomName: "Kitchen", specification: null,
+      rateSource: "configuration" as const, pricingMode: "sub_vendor" as const };
+    const lineItems = [
+      { ...standard, mainLineName: "Cove", itemType: "temporary" as const, unit: "Rft", uomCode: "Rft",
+        quantity: 40, rate: 100, ratePaise: 10000, amount: 4600, amountPaise: 460000 },
+      { ...standard, mainLineName: "POP false ceiling", dimensionsMandatory: true, uomId: "area", uomDecimalScale: 2,
+        dimensionRule: { formula: "length_width", inputUnit: "ft", quantityUnit: "sq_ft", uomId: "area", decimalScale: 2 } as const,
+        dimensions: { length: "12", width: "8", height: "10" },
+        quantity: 96, rate: 115.38, ratePaise: 11538, amount: 12184.62, amountPaise: 1218462 }
+    ];
+    const input = { ...fixture, lineItems, subtotal: 16784.62, gst: 3021.23, total: 19806,
+      subtotalPaise: 1678462, gstPaise: 302123, totalPaise: 1980600, roundOffPaise: 15 };
+    const groups = proposalGroups(input);
+    expect(groups[0].amountPaise).toBe(1980585);
+    expect(groups[0].lines).toMatchObject([
+      { quantity: "40", rate: "118", amountPaise: 542800 },
+      { quantity: "96", rate: "136.15", amountPaise: 1437785 }
+    ]);
+    const { proposal, ...plain } = input;
+    for (const [document, currency] of [[input, "₹"], [plain, "INR"]] as const) {
+      const pdf = await readPdf((await createEstimatePdfService().generate(document)).bytes);
+      expect(pdf.text).toContain(`At listed rate ${currency} 4,720 + quantity adjustment ${currency} 708 = ${currency} 5,428`);
+      expect(pdf.text).toContain(`At listed rate ${currency} 13,070.40 + quantity adjustment ${currency} 1,307.45 = ${currency} 14,377.85`);
+      expect(pdf.text).not.toMatch(/markup|base cost|profit|margin/i);
+      for (const bound of pdf.bounds) expect(bound.x + bound.width, bound.text).toBeLessThan(554);
+    }
+  });
+
+  it("labels accumulated unit-rate precision as rounding in both PDFs for a 579 sq ft line with zero surcharge", async () => {
+    const fixture = proposalFixture();
+    const scope = [{ baseRatePaise: 12500, profitBps: 3000, lowQuantity: { limit: "0", impactBps: 0 } }];
+    const ratePaise = calculateEstimateStandardSellingAmountPaise(scope, 1, 2)!;
+    const price = calculateEstimateSellingBreakdown(scope, 579, 2)!;
+    expect(price.lowQuantityImpactPaise).toBe(0);
+    const line = { ...fixture.lineItems[0], rateSource: "configuration" as const, pricingMode: "sub_vendor" as const,
+      mainLineName: "Wall finish", specification: null, quantity: 579, ratePaise, rate: ratePaise / 100,
+      amountPaise: price.totalPaise, amount: price.totalPaise / 100 };
+    const input = { ...fixture, lineItems: [line], subtotalPaise: 10339286, gstPaise: 1861071, totalPaise: 12200400,
+      subtotal: 103392.86, gst: 18610.71, total: 122004, roundOffPaise: 43 };
+    const { proposal, ...plain } = input;
+    for (const [document, currency] of [[input, "₹"], [plain, "INR"]] as const) {
+      const pdf = await readPdf((await createEstimatePdfService().generate(document)).bytes);
+      expect(pdf.text).toContain(`At listed rate ${currency} 1,22,001.09 + rounding ${currency} 2.48 = ${currency} 1,22,003.57`);
+      expect(pdf.text).not.toContain("quantity adjustment");
+    }
+    // A previous line may move a single paise of the estimate's recorded GST onto this one.
+    const adjacent = proposalGroups({ ...input, includedPayablesPaise: [12200358] })[0].lines[0];
+    expect(adjacent.paymentBreakdown).toEqual(["At listed rate ₹ 1,22,001.09 + rounding ₹ 2.49 = ₹ 1,22,003.58"]);
+  });
+
+  it("bounds signed rate rounding and uses a neutral label for unexplained tax allocations", () => {
+    const fixture = proposalFixture();
+    const detail = (quantity: number, ratePaise: number, amountPaise: number, payable: number) =>
+      proposalGroups({ ...fixture, includedPayablesPaise: [payable], lineItems: [{ ...fixture.lineItems[0],
+        rateSource: "configuration", quantity, ratePaise, amountPaise }] })[0].lines[0].paymentBreakdown;
+    expect(detail(10, 13462, 134615, 158846)).toEqual(["At listed rate ₹ 1,588.50 - rounding ₹ 0.04 = ₹ 1,588.46"]);
+    expect(detail(3, 100, 302, 356)).toEqual(["At listed rate ₹ 3.54 + quantity adjustment ₹ 0.02 = ₹ 3.56"]);
+    expect(detail(3, 100, 300, 356)).toEqual(["At listed rate ₹ 3.54 + adjustment ₹ 0.02 = ₹ 3.56"]);
+  });
+
+  it("distinguishes allocation rounding and signed adjustments from standard prices and split payments", () => {
+    const fixture = proposalFixture(), line = fixture.lineItems[0];
+    const quoted = (quantity: number, ratePaise: number, amountPaise: number, payable: number) =>
+      proposalGroups({ ...fixture, includedPayablesPaise: [payable], lineItems: [{ ...line, quantity, ratePaise, amountPaise }] })[0].lines[0];
+    expect(quoted(1.235, 100, 124, 147).paymentBreakdown).toEqual(["At listed rate ₹ 1.46 + rounding ₹ 0.01 = ₹ 1.47"]);
+    expect(quoted(1.005, 85, 85, 100).paymentBreakdown).toEqual(["At listed rate ₹ 1.01 - rounding ₹ 0.01 = ₹ 1"]);
+    expect(quoted(1.005, 100, 101, 119).paymentBreakdown).toBeUndefined();
+    expect(quoted(2, 100, 200, 235).paymentBreakdown).toEqual(["At listed rate ₹ 2.36 - rounding ₹ 0.01 = ₹ 2.35"]);
+    expect(quoted(2, 100, 150, 177).paymentBreakdown).toEqual(["At listed rate ₹ 2.36 - adjustment ₹ 0.59 = ₹ 1.77"]);
+    expect(quoted(40, 10000, 400000, 472000).paymentBreakdown).toBeUndefined();
+    expect(proposalGroups(pmcProposalFixture())[0].lines[0].paymentBreakdown?.join(" ")).not.toContain("At listed rate");
+  });
+
   it("renders a furniture measurement visit in Services with its GST-inclusive payable", async () => {
     const fixture = { ...proposalFixture(), subtotal: 3000, subtotalPaise: 300_000, gst: 540, gstPaise: 54_000,
       total: 3540, totalPaise: 354_000, roundOffPaise: 0,
@@ -42,7 +208,8 @@ describe("reference proposal booklet", () => {
         total: totalPaise / 100, totalPaise, roundOffPaise });
       const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
       const investment = pdf.pages.find(text => text.includes("Total payable"))!;
-      expect(investment).not.toMatch(/\bGST\b/);
+      expect(investment).toContain("Subtotal before GST");
+      expect(investment).toContain(money(gstPaise));
       expect(investment).toContain(money(totalPaise));
       if (roundOffPaise) {
         expect(investment).toContain(`${roundOffPaise < 0 ? "-" : "+"}${money(Math.abs(roundOffPaise))}`);
@@ -57,10 +224,10 @@ describe("reference proposal booklet", () => {
     const { bytes } = await createEstimatePdfService().generate(fixture);
     const pdf = await readPdf(bytes);
     expect(pdf.pages).toHaveLength(12);
-    ["A home,", "Dear Ananya Rao,", "Scope of work", "Detailed estimate", "Detailed estimate, continued", "Detailed estimate, continued", "Your project price", "Payment schedule", "From first sketch to handover", "What's not included", "Terms & specifications", "Let's begin"].forEach((title, i) => expect(pdf.pages[i]).toContain(title));
+    ["A home,", "Dear Ananya Rao,", "Scope of work", "Detailed estimate", "Detailed estimate, continued", "Detailed estimate, continued", "Your project price", "Payment schedule", "Your project timeline", "What's not included", "Terms & specifications", "Let's begin"].forEach((title, i) => expect(pdf.pages[i]).toContain(title));
     expect(pdf.text).toContain(fixture.proposal.reference);
     expect(pdf.pages[6]).toContain(money(fixture.totalPaise!));
-    expect(pdf.pages[6]).not.toContain(money(fixture.gstPaise!, false));
+    expect(pdf.pages[6]).toContain(money(fixture.gstPaise!, false));
     for (const stage of proposalPayments(fixture.totalPaise!, fixture.proposal.terms.paymentStages)) expect(pdf.pages[7]).toContain(money(stage.amountPaise));
     expect(pdf.text).not.toContain("BY YOU");
     for (const bound of pdf.bounds) { expect(bound.x, bound.text).toBeGreaterThanOrEqual(45); expect(bound.x + bound.width, bound.text).toBeLessThan(550); expect(bound.y, bound.text).toBeGreaterThan(20); expect(bound.y, bound.text).toBeLessThan(820); }
@@ -107,7 +274,7 @@ describe("reference proposal booklet", () => {
     expect(investment).toContain("Total PMC estimated value ₹ 2,655");
     expect(pdf.pages[1]).toContain("₹ 2,655");
     expect(pdf.pages.at(-1)).toContain("Total customer payable, including all taxes ₹ 2,655");
-    expect(pdf.text).not.toMatch(/Booking advance|Five stages|stage 01|stage 02|PAYMENT STAGES/);
+    expect(pdf.text).not.toMatch(/Booking advance|Five stages|stage 01|stage 02|PAYMENT STAGES|Late payments may pause/);
     expect(pdf.text).toContain("No PMC payment dates are specified in this proposal.");
     for (const bound of pdf.bounds) { expect(bound.y, `${bound.page}: ${bound.text}`).toBeGreaterThan(20); expect(bound.x + bound.width, bound.text).toBeLessThan(550); }
   });
@@ -136,6 +303,10 @@ describe("reference proposal booklet", () => {
 
   it("uses only non-PMC work for mixed milestones and retains a separate signed adjustment", async () => {
     const fixture = pmcProposalFixture(true);
+    const savedClause = "Milestones are due within 3 working days. We will agree on any revised dates with you.";
+    const terms = fixture.proposal.terms;
+    fixture.proposal = { ...fixture.proposal, terms: { ...terms,
+      clauses: terms.clauses.map(row => row.id === "payments" ? { ...row, body: savedClause } : row) } };
     const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
     const investment = pdf.pages.find(text => text.includes("Your project price"))!;
     expect(investment).toContain("Non-PMC work ₹ 295.15");
@@ -143,6 +314,8 @@ describe("reference proposal booklet", () => {
     expect(investment).toContain("Total customer payable ₹ 2,950");
     const schedule = pdf.pages.filter(text => text.includes("Non-PMC payment schedule")).join(" ");
     expect(schedule).toContain("Five stages apply only to non-PMC work of ₹ 295.15");
+    expect(schedule).toContain(savedClause);
+    expect(pdf.pages.find(text => text.includes("Terms & specifications"))).toContain(savedClause);
     for (const stage of proposalPayments(29515, fixture.proposal.terms.paymentStages)) expect(schedule).toContain(money(stage.amountPaise));
     expect(pdf.pages.at(-1)).toContain("Booking advance (non-PMC stage 01) ₹ 29.51");
     expect(pdf.pages.at(-1)).toContain("Total customer payable, including all taxes ₹ 2,950");
@@ -158,7 +331,7 @@ describe("reference proposal booklet", () => {
     expect(pdf.text).toContain("PMC payable to Lisno ₹ 472");
     expect(pdf.text).toContain("PMC payable to vendors ₹ 2,183");
     expect(pdf.text).toContain("Total customer payable ₹ 2,950");
-    expect(pdf.text).toContain("Area totals cover visible items; these payables cover the complete estimate.");
+    expect(pdf.text).toContain("Area totals cover visible items. The full price covers the complete estimate.");
   });
   it("continues long PMC detail without losing the saved split and rejects invalid present evidence", async () => {
     const fixture = pmcProposalFixture();
@@ -193,7 +366,7 @@ describe("reference proposal booklet", () => {
     fixture.lineItems = [{ ...fixture.lineItems[0], mainLineName: "Café cabinet", quantity: 1, ratePaise: 12345, amountPaise: 12345, rate: 1, amount: 1 }];
     fixture.subtotalPaise = 12345; fixture.gstPaise = 2222; fixture.totalPaise = 14567;
     const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
-    expect(pdf.text).toContain("Renée"); expect(pdf.text).toContain("नमन"); expect(pdf.text).toContain("Café cabinet"); expect(pdf.text).toContain("₹ 145.67"); expect(pdf.text).not.toContain("123.45");
+    expect(pdf.text).toContain("Renée"); expect(pdf.text).toContain("नमन"); expect(pdf.text).toContain("Café cabinet"); expect(pdf.text).toContain("₹ 145.67"); expect(pdf.text).toContain("Subtotal before GST ₹ 123.45");
   });
   it("continues unusually long frozen workflow and commercial terms within page bounds", async () => {
     const fixture = proposalFixture(), terms = fixture.proposal.terms;
@@ -201,12 +374,13 @@ describe("reference proposal booklet", () => {
     fixture.proposal = { ...fixture.proposal, terms: { ...terms,
       clauses: terms.clauses.map((row, i) => i ? row : { ...row, body }),
       exclusions: terms.exclusions.map((row, i) => i ? row : { ...row, body }),
-      materials: terms.materials.map((row, i) => i ? row : { ...row, specification: body }),
+      materials: [{ area: "Saved finish", specification: body }],
       workflow: terms.workflow.map((row, i) => i ? row : { ...row, steps: [body, body] }),
       paymentStages: terms.paymentStages.map((row, i) => i ? row : { ...row, description: body, trigger: body })
     } };
     const pdf = await readPdf(await renderEstimateProposalPdf(fixture));
     expect(pdf.text.match(/COMMERCIAL END/gu)?.length).toBe(7);
+    expect(pdf.text.match(/Late payments may pause work and move the timeline/gu)).toHaveLength(2);
     for (const bound of pdf.bounds) { expect(bound.y, bound.text).toBeGreaterThan(20); expect(bound.x + bound.width, bound.text).toBeLessThan(550); }
   });
   it("bounds long group and client/project identities and rejects pathological room labels", async () => {

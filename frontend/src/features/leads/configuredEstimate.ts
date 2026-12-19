@@ -18,6 +18,7 @@ export interface ConfiguredEstimateRoom {
 }
 
 export interface ConfiguredLineDraft {
+  temporaryPricePending?: boolean;
   key: string;
   persistedId?: string;
   pmcPricing?: EstimationTierPricing["pmcPricing"];
@@ -62,6 +63,9 @@ export interface ConfiguredLineDraft {
   subBasketName: string | null;
   mainLineId: string;
   recommendationSourceMainLineIds?: string[];
+  quantityBasis?: import("../../../../shared/estimation/roomMeasurements").QuantityBasis;
+  quantityParentId?: string;
+  tierPending?: boolean;
   mainLineName: string;
   hasConfiguredBasePrice?: boolean;
   basePriceAvailability?: EstimationBasePriceAvailability;
@@ -226,6 +230,7 @@ export function updateConfiguredLinePricing(
   }
   const classification = line.classification ?? inheritedClassification;
   const explicitTypeOrMode = change.classification !== undefined || change.pricingMode !== undefined;
+  if (change.modeTier !== undefined) change = { ...change, tierPending: false };
   const tierChanged = change.modeTier !== undefined && change.modeTier !== (line.modeTier ?? "signature");
   const nextMode = change.classification === "standard" ? "sub_vendor" : change.pricingMode ??
     (classification === "standard" ? "sub_vendor" : line.pricingMode);
@@ -449,6 +454,7 @@ export function configuredLowQuantityPolicyUnavailable(line: ConfiguredLineDraft
 }
 
 export function configuredLinePreviewAmountPaise(line: ConfiguredLineDraft): number | null {
+  if (line.tierPending) return null;
   if (configuredLineIsCustom(line) && line.customCostHistorical) return line.savedCustomAmountPaise ?? null;
   if (configuredLineIsCustom(line)) return configuredCustomPriceIsCurrent(line) && !configuredDimensionsIssue(line)
     ? line.savedCustomAmountPaise ?? null : null;
@@ -536,6 +542,8 @@ export function restoreConfiguredLine(line: ConfiguredEstimateLine): ConfiguredL
     subBasketName: line.subBasketName,
     mainLineId: line.mainLineId,
     recommendationSourceMainLineIds: line.recommendationSourceMainLineIds,
+    quantityBasis: line.quantityBasis,
+    quantityParentId: line.quantityParentId,
     mainLineName: line.mainLineName,
     estimateNotes: line.estimateNotes,
     revisionId: line.revisionId,
@@ -720,6 +728,9 @@ export function buildConfiguredLines(
         ? formatRateInput(configuredModeBaseRate({ ...selectedFresh, selectedInHouseComponentIds: saved.selectedInHouseComponentIds }, saved.pricingMode)) : saved.rateInput,
       included: saved.included,
       recommendationSourceMainLineIds: saved.recommendationSourceMainLineIds,
+      tierPending: saved.tierPending,
+      quantityBasis: saved.quantityBasis,
+      quantityParentId: saved.quantityParentId,
       classification: saved.classification,
       ...(saved.itemType === "main_line" ? { customizationType: saved.customizationType ?? "standard" } : {}),
       customCostApproval: saved.customCostApproval,

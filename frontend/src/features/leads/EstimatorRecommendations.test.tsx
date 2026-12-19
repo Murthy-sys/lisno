@@ -116,6 +116,21 @@ describe("probable estimator recommendations", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("shows the verified basket for a room-incompatible probable item and keeps Add disabled", async () => {
+    const incompatible = { ...directView.decisions[0]!, available: false, target: null, unavailableReason: "room_incompatible" as const };
+    const view = { ...directView, decisions: [incompatible] };
+    const props = { ...defaults, mode: "probable" as const, view, selectionFeedback: { contextKey: "room-living" },
+      popup: { open: true, onOpenChange: vi.fn(), toolbarRef: { current: null }, footerRef: { current: null }, fallbackFocusRef: { current: null } } };
+    const { rerender } = render(<EstimatorRecommendations {...props} />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Probable items" }));
+    expect(dialog.getByRole("button", { name: "Add Accent finish" })).toBeDisabled();
+    expect(dialog.getByText("This probable item is not configured for this room.")).toBeVisible();
+    expect(dialog.getByText("Painting / Ceiling finish")).toBeVisible();
+
+    rerender(<EstimatorRecommendations {...props} state="stale" view={{ ...view, stale: true }} />);
+    expect(dialog.queryByText("Painting / Ceiling finish")).not.toBeInTheDocument();
+  });
+
   it("can finish ignoring an unavailable probable item despite its availability message", async () => {
     const user = userEvent.setup();
     const unavailable = { ...directView.decisions[0]!, available: false, target: null, unavailableReason: "price_not_configured" as const };

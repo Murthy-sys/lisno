@@ -44,7 +44,7 @@ function fixture() {
   const lines: ConfiguredLineDraft[] = [
     ...mainLines.map((item, index) => ({ ...line(item.mainLineId, "finishes", index === 0 ? 2 : index === 21 ? 5 : 1), included: index < 22 })),
     line("finish-0", "finishes", 17, rooms[1]),
-    line("wall-finish", "walls", 3), line("direct-work", null, 4)
+    line("wall-finish", "walls", 3), { ...line("direct-work", null, 4), temporaryPricePending: true }
   ];
   return { catalogue, lines };
 }
@@ -125,8 +125,10 @@ describe("Configured estimate Sub Basket information scope", () => {
     expect(Array.from(header.querySelectorAll("button"))).toEqual([disclosure, info, comparison, remove]);
     expect(group.querySelectorAll(".estimate-sub-basket-modes")).toHaveLength(1);
     expect(comparison.parentElement?.tagName).toBe("SPAN");
-    const directComparison = screen.getByRole("button", { name: "Check tier comparison for Direct items in Interiors in Living Room" });
-    expect(directComparison.parentElement?.tagName).toBe("DIV");
+    const direct = within(screen.getByRole("region", { name: "Direct items in Interiors" }));
+    expect(direct.getByRole("checkbox", { name: "Include Direct work in Living Room" })).toBeChecked();
+    expect(direct.queryByRole("button", { name: /Check tier comparison/ })).not.toBeInTheDocument();
+    expect(direct.queryByRole("button", { name: /Tier price information/ })).not.toBeInTheDocument();
 
     await user.click(comparison);
     const dialog = screen.getByRole("dialog", { name: "Price comparison: Interiors, Finishes in Living Room" });
@@ -171,17 +173,34 @@ describe("Configured estimate Sub Basket information scope", () => {
     expect(data.onUpdateLine).not.toHaveBeenCalled();
   });
 
-  it("separates Direct items and an unequal Sub Basket while information reads leave the draft unchanged", async () => {
+  it("withholds direct temporary prices during review and never offers alternative tier prices after approval", () => {
+    const data = setup();
+    const direct = () => within(screen.getByRole("region", { name: "Direct items in Interiors" }));
+    expect(direct().getByLabelText(/Selling rate for Interiors, Direct work/)).toHaveTextContent("To be confirmed");
+    expect(direct().getByLabelText(/Amount for Interiors, Direct work/)).toHaveTextContent("To be confirmed");
+    expect(direct().queryByRole("button", { name: /Check tier comparison|Tier price information/ })).not.toBeInTheDocument();
+    data.update({ lines: data.lines.map(line => line.mainLineId === "direct-work"
+      ? { ...line, persistedId: "saved-direct", temporaryPricePending: false } : line) });
+    expect(direct().getByRole("checkbox", { name: "Include Direct work in Living Room" })).toBeChecked();
+    expect(direct().queryByRole("button", { name: /Check tier comparison|Tier price information/ })).not.toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+    expect(data.onUpdateLine).not.toHaveBeenCalled();
+  });
+
+  it("separates two priced Sub Baskets from temporary direct work without changing the draft", async () => {
     const user = userEvent.setup(); const data = setup();
-    await user.click(screen.getByRole("button", { name: "Tier price information for Direct items in Interiors in Living Room" }));
-    let dialog = screen.getByRole("dialog", { name: "Tier prices: Interiors, Direct items in Living Room" });
+    data.update({ lines: data.lines.filter(line => line.subBasketId !== "finishes" || line.mainLineId === "finish-21")
+      .map(line => line.mainLineId === "finish-21" ? { ...line, quantity: 4 } : line) });
+    await user.click(mainTrigger());
+    let dialog = screen.getByRole("dialog", { name: "Tier prices: Interiors, Finishes in Living Room" });
     await waitFor(() => expect(within(dialog).getAllByText("₹33 / sq ft; ₹132 for 4 sq ft, excluding GST.")).toHaveLength(3));
-    expect(read.mock.calls[0]![0].input).toMatchObject({ subBasketId: null, lines: [{ mainLineId: "direct-work", quantity: 4 }] });
+    expect(read.mock.calls[0]![0].input).toMatchObject({ subBasketId: "finishes", lines: [{ mainLineId: "finish-21", quantity: 4 }] });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Tier price information for Interiors, Walls in Living Room" }));
     dialog = screen.getByRole("dialog", { name: "Tier prices: Interiors, Walls in Living Room" });
     await waitFor(() => expect(within(dialog).getAllByText("₹77 / sq ft; ₹231 for 3 sq ft, excluding GST.")).toHaveLength(3));
     expect(read.mock.calls.at(-1)![0].input).toMatchObject({ subBasketId: "walls", lines: [{ mainLineId: "wall-finish", quantity: 3 }] });
+    expect(read).toHaveBeenCalledTimes(2);
     expect(data.onUpdateLine).not.toHaveBeenCalled();
   });
 

@@ -21,6 +21,7 @@ export function quotationCandidateRows(candidates: readonly QuotationCandidate[]
       source: candidate.source, dimensionsMandatory: candidate.dimensionsMandatory, dimensionRule: candidate.dimensionRule,
       uomName: candidate.uomName, choices: candidate.choices, pricingMode: candidate.pricingMode, modeTier: candidate.modeTier,
       classification: candidate.classification, pricingModeChoices: candidate.pricingModeChoices,
+      ...(candidate.priceReview && { priceReview: candidate.priceReview }),
       ratePaise: null, amountPaise: null, quantity: 1 }];
   });
 }

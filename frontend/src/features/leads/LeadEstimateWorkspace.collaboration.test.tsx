@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { pmcPricingFixture, withZeroImpactCataloguePolicies, zeroImpactTierPricingFixture } from "./configuredEstimate.test-fixture";
 import { selectPickerLine } from "./salesItemPicker.test-fixture";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -65,7 +65,7 @@ function setup(value: EstimateDraft = structuredClone(estimate), requests = stru
     }),
     http.get("/api/v1/projects/project-one/estimate-requirements", () => HttpResponse.json({ data: state.requests })),
     http.get("/api/v1/projects/project-one/quotation/revision", () => HttpResponse.json({ data: { estimateId: state.estimate.id, estimateVersion: state.estimate.version, pricedRevision: state.estimate.estimation?.pricedRevision, status: state.estimate.status, phase: state.estimate.estimation?.phase } })),
-    http.get("/api/v1/estimation/catalogue", () => HttpResponse.json({ data: { ...catalogue, pagination: { total: 1, hasMore: false, offset: 0, limit: 100 } } })),
+    http.get("/api/v1/estimation/catalogue", () => HttpResponse.json({ data: { ...withZeroImpactCataloguePolicies(catalogue), pagination: { total: 1, hasMore: false, offset: 0, limit: 100 } } })),
     http.get("/api/v1/estimation/catalogue/recommendations", () => HttpResponse.json({ data: { sources: catalogue?.items.flatMap(basket => [
       ...(basket.directTemporaryItems ?? []), ...basket.subBaskets.flatMap(group => [...group.mainLines, ...(group.temporaryItems ?? [])])
     ]).map(line => ({ mainLineId: line.mainLineId, available: true, revisionId: line.revisionId,
@@ -952,7 +952,13 @@ describe("Collaborative estimate workspace", () => {
     await screen.findByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ });
     await waitFor(() => expect(data.getClient().isFetching()).toBe(0));
     const row = () => screen.getByRole("spinbutton", { name: /Quantity.*Visible finish.*Living Room/ }).closest(".configured-estimate-line") as HTMLElement;
-    expect(within(row()).queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
+    const expectStandardItem = () => {
+      const item = within(row());
+      expect(item.getByRole("radio", { name: /^Standard item type/ })).toBeChecked();
+      expect(item.getByRole("radio", { name: /^Custom item type/ })).not.toBeChecked();
+      expect(item.queryByRole("radio", { name: /^Special item type/ })).not.toBeInTheDocument();
+    };
+    expectStandardItem();
     await user.clear(within(row()).getByRole("spinbutton"));
     await user.type(within(row()).getByRole("spinbutton"), "19");
     expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toBeDisabled();
@@ -960,8 +966,8 @@ describe("Collaborative estimate workspace", () => {
     data.state.estimate = { ...data.state.estimate, capabilities: { ...data.state.estimate.capabilities!, canChangePricingMode: true } };
     await user.click(screen.getByRole("button", { name: "Refresh available items" }));
     await waitFor(() => expect(within(row()).getByRole("switch", { name: /PMC pricing mode/ })).toBeEnabled());
-    expect(within(row()).queryByText("Type", { exact: true })).not.toBeInTheDocument();
-    expect(within(row()).queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
+    expectStandardItem();
+    expect(within(row()).getByRole("switch", { name: /PMC pricing mode/ })).not.toBeChecked();
     expect(within(row()).getByRole("spinbutton")).toHaveValue(19);
     expect(within(row()).getByRole("textbox", { name: /Selling rate/ })).toHaveValue("114.76");
     expect(data.saves).toEqual([]);
@@ -1533,8 +1539,10 @@ describe("Collaborative estimate workspace", () => {
     const { state, getClient, saves } = setup(draft, structuredClone(requirements), catalogue);
     const quantity = () => screen.getByRole("spinbutton", { name: /quantity.*internal finish.*living room/i });
     await userEvent.click(await screen.findByRole("checkbox", { name: /Internal finish/ }));
+    expect(quantity()).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await userEvent.type(quantity(), "7");
     await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
-    await userEvent.clear(quantity()); await userEvent.type(quantity(), "7");
     await userEvent.click(screen.getByRole("checkbox", { name: /Internal finish/ }));
     await userEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText("Estimate draft saved.");
@@ -1726,7 +1734,7 @@ describe("Collaborative estimate workspace", () => {
     const data = setup({ ...estimate, estimation: { ...estimate.estimation!, approvedDesignScopeRevision: 1 } });
     const submit = await screen.findByRole("button", { name: "Submit" });
     expect(submit).toBeEnabled(); await userEvent.click(submit);
-    expect(submit).toHaveAccessibleDescription(/Verify client requests and the current design approval/);
+    expect(submit).toHaveAccessibleDescription(/Revised design approval is required/);
     expect(data.saves).toEqual([]); expect(data.submits).toEqual([]);
     expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
   });
@@ -2065,8 +2073,8 @@ it("keeps a saved Custom amount before edits and reprices a Standard change thro
   const mainLine = catalogue.items[0]!.subBaskets[0]!.mainLines.find(line => line.mainLineId === "visible")!;
   mainLine.applicableTiers = ["signature", "premium"];
   mainLine.tierPricing = {
-    signature: { pmcPricing: pmcPricingFixture(2000), modeBaseRatesPaise: { pmc: 2000, sub_vendor: 2000, in_house: null } },
-    premium: { pmcPricing: pmcPricingFixture(3000), modeBaseRatesPaise: { pmc: 3000, sub_vendor: 4500, in_house: null } },
+    signature: zeroImpactTierPricingFixture({ pmc: 2000, sub_vendor: 2000, in_house: null }).signature,
+    premium: zeroImpactTierPricingFixture({ pmc: 3000, sub_vendor: 4500, in_house: null }).signature,
   };
   draft.existingItemRevisionBaseline = { lineItems: structuredClone(draft.lineItems) };
   draft.existingItemRevisionInventory = { lineItems: structuredClone(draft.lineItems) };
@@ -2085,9 +2093,11 @@ it("keeps a saved Custom amount before edits and reprices a Standard change thro
   const pmc = screen.getByRole("switch", { name: /PMC pricing mode.*Visible finish.*Living Room/ });
   await user.click(pmc);
   expect(pmc).toBeChecked();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent(/^₹9\.44$/);
   expect(screen.getByRole("radio", { name: /^Functional/ })).toBeDisabled();
   await user.click(screen.getByRole("radio", { name: /^Premium/ }));
   expect(screen.getByRole("radio", { name: /^Premium/ })).toBeChecked();
+  expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent(/^₹14\.16$/);
   await user.click(pmc);
   expect(pmc).not.toBeChecked();
   expect(screen.getByLabelText(/Amount for.*Visible finish.*Living Room/)).toHaveTextContent("₹106.2");

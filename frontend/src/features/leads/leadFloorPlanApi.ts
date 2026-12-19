@@ -11,6 +11,6 @@ export async function uploadLeadFloorPlan(leadId: string, file: File): Promise<L
 }
 
 /** Fetches the stored file through the authenticated endpoint; there is no public URL. */
-export const downloadLeadFloorPlan = (leadId: string) => apiClient.getBlob(path(leadId));
+export const downloadLeadFloorPlan = (leadId: string, signal?: AbortSignal) => apiClient.getBlob(path(leadId), { signal });
 
 export const removeLeadFloorPlan = (leadId: string) => apiClient.delete<{ floorPlan: null }>(path(leadId));

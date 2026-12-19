@@ -1,0 +1,57 @@
+.estimate-reviews {
+  --radius-control: 0;
+  color: var(--color-text, #232b3d);
+  background: #eeeee7;
+  border-block: 1px solid var(--color-border, #d3d5cd);
+  padding: clamp(.8rem, 2vw, 1.35rem);
+  margin-block: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.estimate-reviews--inbox { max-width: 72rem; margin-inline: auto; }
+.estimate-reviews :is(h1, h2, h3, p, dl) { margin: .35rem 0; }
+.estimate-reviews h3 { margin-block-start: 1rem; }
+.estimate-reviews article h2 { font-size: 1.05rem; }
+.estimate-reviews :is(article, .estimate-reviews__actions, dl) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+.estimate-reviews :is(article, header) { justify-content: space-between; }
+.estimate-reviews article { padding-block: .85rem; border-block-start: 1px solid var(--color-border, #d3d5cd); }
+.estimate-reviews article > div:first-child { flex: 1 1 19rem; min-width: 0; }
+.estimate-reviews dt { font-size: .87rem; color: var(--color-text-muted, #596276); }
+.estimate-reviews dd { margin: .2rem 0; }
+.estimate-reviews__decision, .estimate-reviews__form { flex: 1 1 100%; min-width: 0; display: grid; gap: .6rem; }
+.estimate-reviews__decision > button { justify-self: start; }
+.estimate-reviews__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .65rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.estimate-reviews__wide { grid-column: 1 / -1; }
+.estimate-reviews label { font-weight: 600; display: grid; gap: .3rem; min-width: 0; }
+.estimate-reviews :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+  padding: .5rem;
+  border: 1px solid var(--color-border, #d3d5cd);
+  background: #f7f7f0;
+}
+.estimate-reviews :is(input, textarea, select, .ui-button) { border-radius: 0; }
+.estimate-reviews :is(input, textarea, select):focus-visible { outline: 2px solid #25583b; outline-offset: 2px; }
+.estimate-reviews [role="alert"] { color: var(--color-error, #8c301f); }
+.estimate-reviews .ui-button, .estimate-reviews .ui-button__content { max-width: 100%; white-space: normal; }
+@media (max-width: 38rem) {
+  .estimate-reviews article > div { flex-basis: 100%; }
+  .estimate-reviews .ui-button { min-height: 44px; }
+}

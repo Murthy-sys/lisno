@@ -52,6 +52,8 @@ const estimateLineSchema = new Schema({
   mainBasketId: { type: String, default: null }, subBasketId: { type: String, default: null },
   mainLineId: { type: String, default: null }, revisionId: { type: String, default: null },
   recommendationSourceMainLineIds: { type: [String], default: undefined },
+  quantityBasis: { type: String, enum: ["manual", "floor", "ceiling", "walls", "perimeter", "parent"] },
+  quantityParentId: { type: String, maxlength: 128 },
   sourceItemStatus: { type: String, enum: ["draft", "active", "inactive"] },
   sourceRevisionStatus: { type: String, enum: ["draft", "active"] },
   sourceItemVersion: { type: Number, min: 1, validate: Number.isSafeInteger },
@@ -103,6 +105,11 @@ const designerDraftContextSchema = new Schema({
 }, { _id: false });
 
 const estimateSchema = new Schema({
+  proposalScope: { type: new Schema({
+    scopeFingerprint: { type: String, required: true },
+    categories: { type: [String], required: true },
+    designWorkingDays: Number, executionWorkingDays: Number
+  }, { _id: false, strict: "throw" }), default: undefined },
   estimation: { type: estimationLifecycleSchema, default: undefined },
   _id: { type: String, required: true }, leadId: { type: String, ref: "Lead", required: true, unique: true }, ownerId: { type: String, ref: "User", required: true },
   version: { type: Number, required: true, default: 1 },
@@ -124,6 +131,7 @@ const estimateSchema = new Schema({
   selectedMainBasketIds: { type: [String], required: true, default: [] },
   selectedMainBasketClassifications: { type: [selectedMainBasketClassificationSchema], default: undefined },
   salesDesignHandoff: { type: Schema.Types.Mixed, default: undefined, select: false },
+  salesPlanFurniture: { type: [Schema.Types.Mixed], default: undefined, select: false },
   salesRevisionRequest: { type: Schema.Types.Mixed, default: undefined, select: false },
   designerDraftContext: { type: designerDraftContextSchema, default: undefined, select: false },
   pendingDesignerAddition: { type: new Schema({

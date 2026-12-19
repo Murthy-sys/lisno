@@ -23,6 +23,7 @@ import { capturePasswordResetTokenBeforeRouterMount } from "../auth/passwordRese
 import { authorizationFor } from "../test/authFixtures";
 import { renderApp } from "../test/render";
 import { superAdminDashboardOverviewFixture } from "../features/admin/dashboard/dashboardFixtures";
+import { zeroImpactTierPricingFixture } from "../features/leads/configuredEstimate.test-fixture";
 import { AppProviders } from "./providers";
 import { ROUTE_REGISTRY } from "./routeRegistry";
 import { AppRoutes, createAppBrowserRouter, roleHomeContentFor } from "./router";
@@ -81,7 +82,10 @@ const estimatorSales = {
 const estimatorCatalogue = {
   items: [{ id: "basket-joinery", name: "Joinery", displayOrder: 1, subBaskets: [{
     id: "sub-wardrobes", basketId: "basket-joinery", name: "Wardrobes", displayOrder: 1,
-    mainLines: [{ id: "line-carcass", mainLineId: "line-carcass", basketId: "basket-joinery", subBasketId: "sub-wardrobes", name: "Wardrobe carcass", displayOrder: 1, revisionId: "revision-1", uom: { id: "uom-sqft", code: "SQFT", name: "sq ft", decimalScale: 2 } }]
+    mainLines: [{ id: "line-carcass", mainLineId: "line-carcass", basketId: "basket-joinery", subBasketId: "sub-wardrobes",
+      name: "Wardrobe carcass", displayOrder: 1, showByDefault: true, revisionId: "revision-1", itemVersion: 1, revisionVersion: 1,
+      tierPricing: zeroImpactTierPricingFixture({ sub_vendor: 8005, pmc: null, in_house: null }),
+      uom: { id: "uom-sqft", code: "SQFT", name: "sq ft", decimalScale: 2 } }]
   }] }],
   pagination: { limit: 100, offset: 0, total: 1, hasMore: false }, ineligibleLineCount: 0
 };
@@ -146,6 +150,27 @@ const knowledgeConfigurationPaths = [
   "/admin/configuration/estimation/reusable-values",
   "/admin/configuration/estimation/workflow-timelines"
 ] as const;
+
+const itemReviewPath = "/admin/estimate-item-reviews";
+const itemReviewInbox = "/api/v1/estimate-item-reviews/inbox";
+const additionalProtectedPaths: readonly string[] = [
+  "/inspections", "/projects/:projectId/inspections",
+  "/execution", "/projects/:projectId/estimations", "/projects/:projectId/execution",
+  "/project-messages", "/project-manager/leaderboard", "/project-manager/bonus", "/projects/:projectId/messages",
+  "/designer/design-plans", "/designer/cost-approval-history", "/designer/custom-costing", "/designer/custom-costing/:estimateId",
+  "/estimator-sales/performance", "/projects/:projectId/quotation",
+  "/vendor", "/vendor/projects", "/vendor/projects/:projectId",
+  knowledgeConfigurationPaths[0],
+  "/admin/procurement", "/admin/procurement/material-configuration", "/admin/procurement/vendors",
+  "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle",
+  "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/material-configuration",
+  "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
+  ...knowledgeConfigurationPaths.slice(1),
+  ...clientResponsePaths,
+  "/admin/design-approvals", itemReviewPath, "/admin/sales-performance", "/admin/case-studies", "/admin/sales-benchmarks",
+  ...procurementPaths,
+  ...financePaths
+];
 
 const estimateResponsePermissions = [
   "estimation.client_response_tasks.read",
@@ -301,6 +326,7 @@ function installAuthorizationSession(
     if (path === "/api/v1/auth/authorization") {
       return Response.json({ data: authorizationFor(role, permissions) });
     }
+    if (path === `${itemReviewInbox}?limit=20&offset=0`) return Response.json({ data: { items: [], total: 0 } });
     if (path.startsWith("/api/v1/designer/custom-costing-history?") || path.startsWith("/api/v1/designer/custom-costing-requests?")) {
       return Response.json({ data: { items: [], pagination: { limit: 20, offset: 0, total: 0, hasMore: false } } });
     }
@@ -625,7 +651,7 @@ describe("role landing staging contract", () => {
 
 describe("public invitation route", () => {
   it("mounts directly while staying outside the protected registry", async () => {
-    expect(ROUTE_REGISTRY).toHaveLength(57);
+    expect(ROUTE_REGISTRY).toHaveLength(historicalProtectedPaths.length + additionalProtectedPaths.length);
     expect(ROUTE_REGISTRY.map(({ path }) => path)).not.toContain(
       "/accept-invitation"
     );
@@ -826,47 +852,44 @@ describe("registered permission routes", () => {
     expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith("/api/v1/designer/custom-costing-history"))).toBe(false);
   });
 
+  it("opens the estimate review inbox for a Super Admin with decision permission", async () => {
+    installAuthorizationSession("super_admin", ["estimation.item_reviews.decide"]);
+    renderApp([itemReviewPath]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Estimate item reviews (0)" })).toBeVisible();
+    expect(screen.getByText("No open reviews on this page.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Estimate item reviews" })).toHaveAttribute("aria-current", "page");
+    const requests = vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => apiRequestPath(input).startsWith(itemReviewInbox));
+    expect(requests).toHaveLength(1);
+    expect(apiRequestPath(requests[0]![0])).toBe(`${itemReviewInbox}?limit=20&offset=0`);
+  });
+
+  it.each([
+    ["super_admin", []],
+    ["estimator_sales", ["estimation.item_reviews.manage"]],
+    ["admin", ["estimation.item_reviews.decide"]],
+    ["client", ["estimation.item_reviews.decide"]]
+  ] as const)("denies the estimate review inbox to %s without the required role and permission", async (role, permissions) => {
+    installAuthorizationSession(role, permissions);
+    renderApp([itemReviewPath]);
+    expect(await screen.findByRole("heading", { name: /access denied/i })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Estimate item reviews" })).not.toBeInTheDocument();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([input]) => apiRequestPath(input).startsWith(itemReviewInbox))).toBe(false);
+  });
+
   it("adds workflow, finance, and isolated knowledge configuration routes while preserving both Client route contracts", () => {
     const paths = ROUTE_REGISTRY.map(({ path }) => path);
     const additions = paths.filter(
       (path) => !(historicalProtectedPaths as readonly string[]).includes(path)
     );
 
-    expect(paths).toHaveLength(historicalProtectedPaths.length + 36);
-    expect(additions).toEqual([
-      "/execution", "/projects/:projectId/estimations", "/projects/:projectId/execution",
-      "/project-messages", "/project-manager/leaderboard", "/project-manager/bonus", "/projects/:projectId/messages",
-      "/designer/design-plans",
-      "/designer/cost-approval-history",
-      "/designer/custom-costing", "/designer/custom-costing/:estimateId",
-      "/projects/:projectId/quotation",
-      "/vendor",
-      knowledgeConfigurationPaths[0],
-      "/admin/procurement", "/admin/procurement/material-configuration", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/material-configuration", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
-      ...knowledgeConfigurationPaths.slice(1),
-      ...clientResponsePaths,
-      "/admin/design-approvals",
-      ...procurementPaths,
-      ...financePaths
-    ]);
-    expect(paths.filter(
-      (path) => ![
-        "/execution", "/projects/:projectId/estimations", "/projects/:projectId/execution",
-        "/project-manager/leaderboard", "/project-manager/bonus",
-        "/project-messages", "/projects/:projectId/messages",
-        "/designer/design-plans",
-        "/designer/cost-approval-history",
-        "/designer/custom-costing", "/designer/custom-costing/:estimateId",
-        "/projects/:projectId/quotation",
-        "/vendor",
-        ...knowledgeConfigurationPaths,
-        "/admin/procurement", "/admin/procurement/material-configuration", "/admin/procurement/vendors", "/admin/procurement/vendors/:vendorId", "/admin/purchase-orders", "/admin/procurement/projects/:projectId/lifecycle", "/admin/project-completion", "/procurement", "/work-order-approvals", "/procurement/material-configuration", "/procurement/vendors", "/procurement/vendors/:vendorId", "/procurement/requests",
-        ...clientResponsePaths,
-        "/admin/design-approvals",
-        ...procurementPaths,
-        ...financePaths
-      ].includes(path)
-    )).toEqual(historicalProtectedPaths);
+    expect(paths).toHaveLength(historicalProtectedPaths.length + additionalProtectedPaths.length);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(additions).toEqual(additionalProtectedPaths);
+    expect(paths.filter(path => !additionalProtectedPaths.includes(path))).toEqual(historicalProtectedPaths);
+    expect(ROUTE_REGISTRY.find(route => route.path === itemReviewPath)).toMatchObject({
+      permission: "estimation.item_reviews.decide", presentationRoles: ["super_admin"],
+      navigation: { roles: ["super_admin"], item: { label: "Estimate item reviews", to: itemReviewPath, end: true } }
+    });
     expect(ROUTE_REGISTRY.filter(({ path }) => path.startsWith("/client")))
       .toEqual([
         {
@@ -1476,6 +1499,7 @@ describe("protected role routing", () => {
     await user.click(screen.getByRole("button", { name: /continue to item selection/i }));
     expect(await screen.findByRole("region", { name: /Estimate items/i })).toBeVisible();
     expect(screen.getByText("Wardrobe carcass")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /Wardrobe carcass/ })).toBeEnabled();
   });
 
   it("restores saved rooms and selected estimate items when an estimator reopens an estimate", async () => {
@@ -1500,7 +1524,8 @@ describe("protected role routing", () => {
     expect(await screen.findByRole("region", { name: "Earlier catalogue items" })).toBeVisible();
     expect(screen.getByRole("checkbox", { name: /FC01/i })).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Summary" }));
-    expect(screen.getByText("₹22,420")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Estimate summary" })).toBeVisible();
+    expect(within(screen.getByText("Total payable (incl. GST)")).getByText("₹22,420")).toBeVisible();
   });
 
   it("restores a persisted token through /auth/me before showing the role home", async () => {

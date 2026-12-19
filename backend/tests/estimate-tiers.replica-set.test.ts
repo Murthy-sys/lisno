@@ -2,6 +2,7 @@ import express from "express";
 import request from "supertest";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createEstimateTiersRouter } from "../src/routes/estimate-tiers.js";
+import { createEstimatesRouter } from "../src/routes/estimates.js";
 import { errorHandler } from "../src/middleware/errors.js";
 import { compareProjectEstimateTiers, estimateTierComparisonSchema, renderEstimateTierComparisonPdf } from "../src/services/estimate-tier-comparison.service.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -517,6 +518,45 @@ describe("sub-basket comparisons and atomic legacy tier batches", () => {
   const comparison = (overrides: Record<string, unknown> = {}) => ({ expectedVersion: 1, mainBasketId: "tier-basket", subBasketId: "tier-sub", roomId: "Room1",
     lines: [{ mainLineId: "visible", lineItemId: "line-one", revisionId: "revision-visible", itemVersion: 1, revisionVersion: 1,
       uomId: "tier-uom", quantity: 3, pricingMode: "sub_vendor", modeTier: "signature", ...overrides }] });
+
+  it.each(["saved", "catalogue"])("blocks temporary %s prices in lead and project comparison JSON and PDF", async origin => {
+    const auth = { authenticate: async (token: string) => token === "sales" ? sales : client } as never;
+    const app = express();
+    const audit = createAuditService(createMongoRepository());
+    const leads = { get: async () => ({ ownerId: sales.id }) } as never;
+    const unused = {} as never;
+    app.use(express.json());
+    app.use("/api/v1", createEstimateTiersRouter(auth, audit));
+    app.use("/api/v1", createEstimatesRouter(auth, leads, unused, unused, audit, unused, unused, unused, unused));
+    app.use(errorHandler);
+    if (origin === "saved") {
+      await EstimateModel.collection.updateOne({ _id: "tier-estimate" as never }, { $set: { "lineItems.0.itemType": "temporary" } });
+    } else {
+      await MainLine.collection.updateOne({ _id: "visible" as never }, { $set: { itemType: "temporary" } });
+    }
+    const lead = "/api/v1/leads/tier-lead/estimate/tier-comparison";
+    const project = "/api/v1/projects/tier-project/estimate-tier-comparison";
+    const altered = comparison({ lineItemId: undefined, quantity: 9, modeTier: "premium" });
+    await expect(compareProjectEstimateTiers(client, "tier-project", altered))
+      .rejects.toMatchObject({ code: "ESTIMATE_TEMPORARY_TIER_COMPARISON_UNAVAILABLE" });
+    for (const path of [lead, project]) {
+      for (const suffix of ["", "/pdf"]) {
+        await request(app).post(path + suffix).set("Authorization", "Bearer client").send(altered).expect(403);
+        const response = await request(app).post(path + suffix).set("Authorization", "Bearer sales").send(altered).expect(409);
+        expect(response.body.error.code).toBe("ESTIMATE_TEMPORARY_TIER_COMPARISON_UNAVAILABLE");
+        expect(response.text).not.toMatch(/ratePaise|amountPaise|subtotalPaise|%PDF/u);
+      }
+    }
+    if (origin === "saved") {
+      const otherRoom = { ...comparison({ lineItemId: "line-two" }), roomId: "Room2" };
+      await request(app).post(project).set("Authorization", "Bearer sales").send(otherRoom).expect(200);
+    } else {
+      // Unsaved lead requests have no line item to consult.
+      const unsaved = { ...comparison({ lineItemId: undefined }), expectedVersion: undefined };
+      await request(app).post(lead.replace("tier-lead", "new-lead")).set("Authorization", "Bearer sales").send(unsaved).expect(409);
+    }
+    expect(await AuditEventModel.countDocuments()).toBe(0);
+  });
 
   it("compares current manual prices with configured tier prices without writes or margin leakage", async () => {
     await EstimateModel.updateOne({ _id: "tier-estimate" }, { $set: { "lineItems.0.rateSource": "manual", "lineItems.0.ratePaise": 1234 } });

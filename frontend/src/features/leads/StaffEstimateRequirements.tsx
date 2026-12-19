@@ -12,6 +12,7 @@ import "./staffEstimateCollaboration.css";
 const labels: Record<EstimateRequirement["status"], string> = { open: "Open", included: "Included", declined: "Declined", superseded: "Replaced", withdrawn: "Withdrawn" };
 
 interface StaffEstimateRequirementsProps {
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
   projectId: string; estimate: EstimateDraft | null; disabled?: boolean; onVersionAdvance?: (before: number, after: number) => void; compact?: boolean;
 }
 
@@ -21,7 +22,8 @@ export function StaffEstimateRequirements(props: StaffEstimateRequirementsProps)
 
 function CompactEstimateRequirements(props: StaffEstimateRequirementsProps) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = props.buttonRef ?? localRef;
   const query = useQuery({ queryKey: estimateRequirementsKeys.detail(props.projectId), queryFn: () => getEstimateRequirements(props.projectId) });
   const count = query.data?.requirements.filter(request => request.status === "open").length ?? 0;
   if (query.isPending || !query.isError && !query.data?.requirements.length) return null;
@@ -71,8 +73,8 @@ function EstimateRequirementsContent({ projectId, estimate, disabled = false, on
   const locked = disabled || query.isFetching || !detail.canResolve || command.isPending;
   return <div ref={sectionRef} tabIndex={-1} className="staff-estimate-flow" aria-label="Client estimate requests">
     <details className="ui-expansion-panel staff-estimate-requests" open={expanded || openCount > 0 || undefined}><summary className="ui-expansion-trigger">Client requirements · {openCount} open · {detail.requirements.length} total</summary>
-      <p>Resolve each open request against saved estimate items before submission. Save new items before linking them.</p>
-      {!detail.editingAllowed ? <p role="status">{detail.editingBlockReason === "review_pending" ? "Withdraw the pending estimate review before resolving requests." : "The estimate is closed for changes. Request history remains available."}</p> : null}
+      {openCount > 0 && detail.canResolve && detail.editingAllowed && <p>Resolve each open request against saved estimate items before submission. Save new items before linking them.</p>}
+      {openCount > 0 && !detail.editingAllowed ? <p role="status">{detail.editingBlockReason === "review_pending" ? "Withdraw the pending estimate review before resolving requests." : "The estimate is closed for changes. Request history remains available."}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {!detail.requirements.length ? <p>No client requirements have been added.</p> : detail.requirements.map((request, index) => <article className="staff-estimate-request" key={request.id}>
         <div className="staff-estimate-flow__heading"><h3>{detail.mainBaskets.find((basket) => basket.id === request.mainBasketId)?.name ?? "Previous Main Basket"}</h3><span>{labels[request.status]}</span></div>

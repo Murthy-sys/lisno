@@ -39,6 +39,17 @@ const tier = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${
 beforeEach(() => vi.clearAllMocks());
 
 describe("client working estimate tiers", () => {
+  it("keeps unreviewed prices out of tier choices, comparisons and payable totals", async () => {
+    const detail = fixture();
+    Object.assign(detail, { priceReviewPending: true, isIncomplete: true, totalPaise: null });
+    Object.assign(detail.lines[0]!, { priceReview: "pending", ratePaise: null, amountPaise: null,
+      taxInclusiveAmountPaise: undefined, choices: [] });
+    setup(detail);
+    expect(await screen.findAllByText("To be confirmed")).toHaveLength(2);
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByText(/₹/)).not.toBeInTheDocument();
+  });
+
   it("replaces the selected tier paragraph without exposing headings or retaining missing wording", async () => {
     const detail = fixture();
     detail.lines[0]!.choices[0]!.description = "Signature ceiling finish.";

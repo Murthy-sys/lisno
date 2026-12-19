@@ -12,7 +12,7 @@ export function details(pdf: ProposalDocument, groups: ProposalGroup[], separate
     pdf.addPage();
     pdf.label("Estimate", page.left, 53);
     pdf.text(pageIndex++ ? "Detailed estimate, continued" : "Detailed estimate", page.left, 71, page.widthInside, 20, { font: "heading", lineHeight: 24 });
-    pdf.text(separateVendorPrices ? "Quotation amounts include applicable GST. Tentative vendor prices are payable separately without GST." : "Itemised scope, quantities and recorded prices. All unit rates and amounts are in Indian rupees and include all taxes.", page.left, 101, page.widthInside, 8.5, { color: palette.muted, lineHeight: 13 });
+    pdf.text(separateVendorPrices ? "Unit rates and amounts include applicable GST. Tentative vendor prices are payable separately without GST." : "Itemised scope and quantities. Unit rates and amounts are in Indian rupees and include GST.", page.left, 101, page.widthInside, 8.5, { color: palette.muted, lineHeight: 13 });
     y = 128;
   };
   const groupHeader = (group: ProposalGroup, index: number, continued: boolean) => {

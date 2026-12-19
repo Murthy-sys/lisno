@@ -1,6 +1,7 @@
-import { FURNITURE_VISIT_FEE_LABEL, isFurnitureVisitFeeLine } from "../../contracts/furniture-visit-fee.js";
+import { isFurnitureVisitFeeLine } from "../../contracts/furniture-visit-fee.js";
+import { clientEstimateDescription } from "../../domain/estimate-client-description.js";
 import { allocateEstimatePayables } from "../../domain/estimate-gst-presentation.js";
-import { recordedPaise, formatPdfPaise, pmcFeeDetails, estimatePdfTax, pdfPayableAmounts, recordedEstimateGrossRate } from "../estimate-pdf-pricing.js";
+import { recordedPaise, formatPdfPaise, pmcFeeDetails, quantityPriceDetails, estimatePdfTax, pdfPayableAmounts, recordedEstimateGrossRate } from "../estimate-pdf-pricing.js";
 import { estimateAggregateLineAmountIsValid } from "../../domain/estimate-aggregate-pricing.js";
 import { estimateTotalsReconcile } from "../../domain/estimate-total-rounding.js";
 import type { EstimatePdfInput, EstimatePdfLine } from "../estimate-pdf.service.js";
@@ -33,15 +34,14 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
   if (component && !aggregate && !estimateComponentLineAmountIsValid(line)) throw new TypeError("The proposal has invalid saved component amounts.");
   if (line.source === "configuration" && (!Number.isSafeInteger(line.amountPaise) || !component && !Number.isSafeInteger(line.ratePaise))) throw new TypeError("The proposal needs complete saved configured prices.");
   const furnitureVisitFee = isFurnitureVisitFeeLine(line);
-  const title = furnitureVisitFee ? FURNITURE_VISIT_FEE_LABEL : line.source === "configuration" ? line.mainLineName || line.mainLineId || line.catalogueId : estimatePdfCatalogue.get(line.catalogueId)?.description || line.catalogueId;
+  const { name: title, specification } = clientEstimateDescription(line, line.source === "configuration" ? undefined : estimatePdfCatalogue.get(line.catalogueId)?.description);
   const details: string[] = [];
   if (ungrouped && line.roomName) details.push(`Room: ${line.roomName}`);
   if (line.source === "configuration") {
-    if (line.itemType === "temporary") details.push("Temporary item");
     if (line.mainBasketName || line.subBasketName) details.push([line.mainBasketName, line.subBasketName].filter(Boolean).join(" · "));
     if (line.modeTier) details.push(`Tier: ${line.modeTier[0].toUpperCase()}${line.modeTier.slice(1)}`);
   }
-  if (line.specification && !furnitureVisitFee) details.push(line.specification);
+  if (specification) details.push(specification);
   if (line.dimensions) details.push(`L ${line.dimensions.length} × W ${line.dimensions.width} × H ${line.dimensions.height}${line.dimensionRule ? ` ${line.dimensionRule.inputUnit}` : ""}`);
   details.push(...line.estimateNotes ?? []);
   if (component && !aggregate) {
@@ -55,14 +55,16 @@ function row(line: EstimatePdfLine, ungrouped: boolean, grossAmount: number, tax
     });
   }
   const split = line.pmcPaymentSplit;
+  const grossRate = aggregate || component ? null : furnitureVisitFee ? grossAmount
+    : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax);
   const paymentBreakdown = split?.version === 2 ? pmcFeeDetails(line, "₹") : split ? [
     `PMC estimated value: ${money(split.totalPayablePaise)}`,
     `Payable to Lisno · ${split.marginBps / 100}% of estimated value: ${money(split.lisnoPayablePaise)}`,
     `Payable to vendor · remaining ${(10000 - split.marginBps) / 100}%: ${money(split.vendorPayablePaise)}`,
     "Percentage applied before tax; amounts include all taxes."
-  ] : undefined;
-  const rate = aggregate ? "Included" : component ? "Components" : money(furnitureVisitFee ? grossAmount : recordedEstimateGrossRate(recordedPaise(line.ratePaise, line.rate), tax), false);
-  return { title, description: details.join(" · "), ...(paymentBreakdown ? { paymentBreakdown } : {}), unit: line.uomCode || line.unit,
+  ] : quantityPriceDetails(line, grossRate, grossAmount, tax, "₹");
+  const rate = grossRate !== null ? money(grossRate, false) : aggregate ? "Included" : "Components";
+  return { title, description: details.join(" · "), ...(paymentBreakdown.length ? { paymentBreakdown } : {}), unit: line.uomCode || line.unit,
     quantity: new Intl.NumberFormat("en-IN", { maximumFractionDigits: line.source === "configuration" ? 6 : 2 }).format(line.quantity),
     rate: split?.version === 1 ? `Vendor\n${rate}` : rate, amountPaise: split?.version === 1 ? split.totalPayablePaise : grossAmount };
 }

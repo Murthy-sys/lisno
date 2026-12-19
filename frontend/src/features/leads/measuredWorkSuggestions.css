@@ -1,0 +1,27 @@
+.measured-work {
+  min-width: 0;
+  margin-block: .5rem;
+  color: var(--est-ink);
+  overflow-wrap: anywhere;
+}
+.measured-work summary {
+  padding-block: .7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.measured-work p { margin: 0 0 .5rem; color: var(--est-muted); }
+.measured-work ul { list-style: none; margin: 0; padding: 0; }
+.measured-work li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  border-top: 1px solid var(--est-line);
+  padding-block: .5rem;
+}
+.measured-work li span { flex: 1 1 13rem; }
+.measured-work strong { font-variant-numeric: tabular-nums; }
+.measured-work :is(summary, button):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+@media (max-width: 38rem), (pointer: coarse) {
+  .measured-work :is(summary, button) { min-height: 44px; }
+}

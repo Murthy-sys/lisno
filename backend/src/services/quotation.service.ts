@@ -1,3 +1,7 @@
+import { reconcileEstimateItemReviews } from "./estimate-item-reviews.service.js";
+import { quotationMeasurementChanges } from "./quotation-measurements.js";
+import { validateQuantityLinks } from "./estimate-quantity-links.js";
+import { mergeMeasuredRooms } from "../domain/estimate-quantities.js";
 import { assertNoDirectApprovedEstimateChanges } from "./estimate-existing-item-revision.service.js";
 import { isCustomCostLine } from "../domain/estimate-custom-costing.js";
 import { assertCurrentPmcDraftBasis, normalizeCustomCostLine, customCostEstimateTotals } from "./estimate-custom-costing-pricing.js";
@@ -11,7 +15,7 @@ import mongoose, { type ClientSession } from "mongoose";
 import { z } from "zod";
 import { KNOWLEDGE_MODE_TIERS, type KnowledgeModeTier } from "../domain/ai-estimator-knowledge-mode-tiers.js";
 import { selectedInHouseBaseRate } from "../domain/ai-estimator-knowledge-in-house-components.js";
-import { canonicalEstimateDimensions, calculateDimensionQuantity, estimateLineDimensionsValid } from "../domain/estimate-dimensions.js";
+import { canonicalEstimateDimensions, calculateDimensionQuantity, estimateDimensionRulesEqual, estimateLineDimensionsValid } from "../domain/estimate-dimensions.js";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, estimateComponentLineAmountIsValid } from "../domain/estimate-component-pricing.js";
 import { clientQuotationEditable, effectiveCommercialStatus } from "../domain/estimation-lifecycle.js";
 import { ESTIMATE_PRICING_MODES, calculateEstimateSellingAmountPaise } from "../domain/estimate-mode-pricing.js";
@@ -25,7 +29,7 @@ import { estimateAmountFor, estimateTierScope, fenceEstimateTierSource, presentE
 import { estimatorCatalogueTierPricing, fenceEstimateInHouseComponentReferences, resolveEstimatorCatalogueLines } from "./estimator-catalogue.service.js";
 import { resolveEstimateComponentPricing, resolveEstimateInHouseSelection } from "./estimate-component-pricing.service.js";
 import { configureQuotation, quotationConfigureSchema, quotationVisibleOverview, readQuotationSetup, visibleQuotationSources } from "./quotation-setup.service.js";
-import { quotationCandidateFor, quotationClassification, quotationPricingModeChoices, quotationMandatoryTargets, quotationSavedMode as savedMode,
+import { quotationCandidateAvailable, quotationCandidateFor, quotationClassification, quotationPricingModeChoices, quotationMandatoryTargets, quotationSavedMode as savedMode,
   quotationSourceGrouping as grouping, quotationSourceIdentity as sourceIdentity,
   quotationVisibleRecommendationSources, readQuotationRecommendations } from "./quotation-recommendations.service.js";
 import { quotationApprovalPublicFields, resolveCurrentQuotationApproval } from "./quotation-approval-state.service.js";
@@ -181,7 +185,7 @@ async function present(context: Awaited<ReturnType<typeof contextFor>>, session?
     const safeOrigins = origins?.every((id: string) => visible.has(id) && !estimate.lineItems.some((row: Row) => row.mainLineId === id && row.clientVisible === false))
       ? origins : undefined;
     const classification = saved?.classification ?? quotationClassification(estimate, line.mainLineId, saved?.mainBasketId);
-    const pricingModeChoices = saved ? await quotationPricingModeChoices({ ...saved, classification, _customCostEstimateId: estimate._id }, source, session) : [];
+    const pricingModeChoices = saved && !line.priceReview ? await quotationPricingModeChoices({ ...saved, classification, _customCostEstimateId: estimate._id }, source, session) : [];
     presented.push({ ...line, roomId: saved?.roomId ?? null, included: saved?.included === true,
       ...(detail.editingAllowed && saved && source &&
         !isMainLineApplicableToRoom(source.line.applicableRoomCategories, roomTypes.get(saved.roomId) as string | undefined)
@@ -230,6 +234,11 @@ async function pricedLine(estimateId: string, prior: Row, source: Source, operat
   next.included = operation.kind === "update" ? operation.included ?? prior.included : true;
   next.quantity = operation.quantity ?? prior.quantity ?? 1;
   if (operation.dimensions) next.dimensions = canonicalEstimateDimensions(operation.dimensions);
+  const dimensionsEdited = operation.dimensions && !isDeepStrictEqual(next.dimensions, canonicalEstimateDimensions(prior.dimensions));
+  if (prior.quantityBasis && (dimensionsEdited || operation.quantity !== undefined && operation.quantity !== prior.quantity)) {
+    next.quantityBasis = "manual";
+    delete next.quantityParentId;
+  }
   if (!next.included) {
     delete next.componentPricing;
     delete next.pricingBasis;
@@ -372,7 +381,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
       const parsed = quotationRecommendationQuerySchema.safeParse(input);
       if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Choose valid recommendation sources and page.");
       const context = await contextFor(actor, projectId);
-      return readQuotationRecommendations(context.estimate!, parsed.data);
+      return readQuotationRecommendations(context.estimate!, parsed.data, context.client);
     },
     async items(actor: PublicUser, projectId: string, input: { roomId?: string; search?: string; limit?: number; offset?: number;
       mainBasketId?: string; subBasketId?: string } = {}) {
@@ -395,8 +404,8 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
           .toLocaleLowerCase().includes(input.search.trim().toLocaleLowerCase())) continue;
         if (estimate.lineItems.some((line: Row) => line.mainLineId === source.line.mainLineId &&
           line.clientVisible !== undefined && line.clientVisible !== true)) continue;
-        const candidate = await quotationCandidateFor(estimate, source);
-        if (candidate.pricingModeChoices.some(option => option.choices.some(choice => choice.available))) candidates.push(candidate);
+        const candidate = await quotationCandidateFor(estimate, source, context.client);
+        if (quotationCandidateAvailable(candidate)) candidates.push(candidate);
       }
       candidates.sort((a, b) => a.name.localeCompare(b.name) || a.mainLineId.localeCompare(b.mainLineId));
       return { items: candidates.slice(offset, offset + limit), total: candidates.length, limit, offset };
@@ -420,13 +429,43 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
           const setupOperation = parsed.data.operations.find(operation => operation.kind === "configure");
           if (setupOperation && !context.client) return missing();
           const setupChanges = setupOperation ? await configureQuotation(estimate, setupOperation, session) : null;
-          let lineItems: Row[] = structuredClone(setupChanges?.lineItems ?? estimate.lineItems);
+          const { lineItems: setupLines, ...setupMembership } = setupChanges ?? {};
+          const rooms = setupChanges ? mergeMeasuredRooms(setupChanges.rooms, estimate.rooms) : estimate.rooms;
+          let lineItems: Row[] = structuredClone(setupLines ?? estimate.lineItems);
           const addedBasketIds = new Set<string>();
           const touched = new Set<string>();
           const groupOperations = parsed.data.operations.filter(operation => operation.kind === "exclude_group");
           const operations: LineOperation[] = parsed.data.operations.filter(operation => operation.kind !== "exclude_group" && operation.kind !== "set_group_tier" && operation.kind !== "configure");
           const resolved = new Map<string, Source>();
           const visible = new Set<string>();
+          const fenced = new Set<string>();
+          if (setupChanges) {
+            // A setup command cannot include item operations. Reconcile removals first,
+            // then send changed automatic inputs through the normal price and permission checks.
+            await reconcileRecommendationOrigins(estimate, lineItems, [], session, fenced);
+            const edits = quotationMeasurementChanges(estimate.rooms, rooms, lineItems);
+            if (edits.size) {
+              const ids = [...new Set([...edits.keys()].map(line => String(line.mainLineId)))];
+              const sources = await quotationVisibleRecommendationSources(estimate, session, ids);
+              for (const [line, values] of edits) {
+                const source = sources.get(line.mainLineId);
+                if (!source || !line.id || line.clientVisible !== undefined && line.clientVisible !== true ||
+                  line.rateSource !== "configuration" || isCustomCostLine(line) ||
+                  line.revisionId !== source.line.revisionId || line.sourceItemVersion !== source.line.itemVersion ||
+                  line.sourceRevisionVersion !== source.line.revisionVersion || line.uomDecimalScale !== source.line.uom.decimalScale ||
+                  Boolean(line.dimensionsMandatory) !== source.line.dimensionsMandatory ||
+                  line.dimensionsMandatory && !estimateDimensionRulesEqual(line.dimensionRule, source.line.dimensionRule)) {
+                  throw new ApiError(409, "ESTIMATE_QUANTITY_CONFLICT", "Ask Sales to review linked items before resizing this room.");
+                }
+                resolved.set(line.mainLineId, source);
+                visible.add(line.mainLineId);
+                // Update only the transaction's working copy. An explicit quantity on
+                // the user operation would incorrectly convert this to a manual override.
+                Object.assign(line, values);
+                operations.push({ kind: "update", lineItemId: line.id, source: sourceIdentity(source) });
+              }
+            }
+          }
           if (groupOperations.length) {
             const sources = await visibleQuotationSources(estimate, session);
             const members = groupMembers(estimate, sources);
@@ -491,7 +530,6 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
             }
             if (operations.length > 1000) throw new ApiError(400, "VALIDATION_ERROR", "Change at most 1000 quotation items per save.");
           }
-          const fenced = new Set<string>();
           const recommendationChanges: Array<{ operation: LineOperation; mainLineId: string; roomId: string }> = [];
           for (const operation of operations) {
             let index = operation.kind === "update" ? lineItems.findIndex(line => line.id === operation.lineItemId) :
@@ -503,6 +541,14 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
               line.clientVisible !== undefined && line.clientVisible !== true)) return missing();
             const source = resolved.get(mainLineId) ?? (await resolveEstimatorCatalogueLines([mainLineId], session)).get(mainLineId);
             if (!source || (!visible.has(mainLineId) && !await clientVisible(source, session)) || prior?.clientVisible === false) return missing();
+            if (context.client && (source.line.itemType === "temporary" || prior?.itemType === "temporary")) {
+              const tier = prior ? prior.modeTier ?? "signature" : (await quotationCandidateFor(estimate, source, true)).modeTier;
+              if (operation.modeTier !== undefined && operation.modeTier !== tier ||
+                operation.pricingMode !== undefined && operation.pricingMode !== (prior?.pricingMode ?? savedMode(estimate, mainLineId)) ||
+                operation.selectedInHouseComponentIds !== undefined) return unavailable();
+              // An omitted tier on a new item must not silently select a different price.
+              if (!prior) operation.modeTier = tier;
+            }
             resolved.set(mainLineId, source);
             visible.add(mainLineId);
             if (Object.entries(sourceIdentity(source)).some(([key, value]) => operation.source[key as keyof typeof operation.source] !== value)) unavailable();
@@ -547,7 +593,8 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
               addedBasketIds.add(source.line.basketId);
             }
           }
-          await reconcileRecommendationOrigins(estimate, lineItems, recommendationChanges, session, fenced);
+          if (!setupChanges) await reconcileRecommendationOrigins(estimate, lineItems, recommendationChanges, session, fenced);
+          await validateQuantityLinks(rooms ?? [], lineItems, session);
           assertEstimatePricingModeChanges(actor, estimate, context.project, lineItems);
           // An item and its required parent scope commit together; browsing adds no scope.
           const scopeChanges = addedBasketIds.size ? {
@@ -558,7 +605,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
                 .map(mainBasketId => ({ mainBasketId, classification: "standard" }))
             ]
           } : null;
-          const membershipChanges = { ...setupChanges, ...scopeChanges };
+          const membershipChanges = setupChanges ? { ...setupMembership, rooms } : { ...scopeChanges };
           assertCurrentPmcDraftBasis(lineItems);
           let subtotalPaise = 0;
           for (const line of lineItems.filter(line => line.included)) {
@@ -601,6 +648,7 @@ export function createQuotationService({ audit }: { audit: AuditService }) {
               $push: { reviews: { actorId: actor.id, action: context.client ? "client_quotation_saved" : "quotation_saved", note: "", occurredAt: now } } },
             { session, returnDocument: "after", runValidators: true }).lean() as Row | null;
           if (!saved) conflict();
+          await reconcileEstimateItemReviews(saved!, session, actor.id);
           await audit.appendInMongoTransaction({ actorId: actor.id, action: "quotation_saved", entityType: "estimate", entityId: String(estimate._id),
             occurredAt: now.toISOString(), oldValues: { estimateVersion: estimate.version, pricedRevision: estimate.estimation.pricedRevision },
             newValues: { estimateVersion: saved!.version, pricedRevision: saved!.estimation.pricedRevision, physicalChange, operationCount: parsed.data.operations.length, ...(setupOperation ? { setupChanged: true } : {}) } }, session);

@@ -263,7 +263,7 @@ describe("estimate PDF service", () => {
       lineItems: [
         {
           source: "configuration", itemType: "temporary", catalogueId: "direct-a",
-          roomName: "Living room", specification: null, unit: "nos", quantity: 1,
+          roomName: "Living room", specification: "Matt protective coating", unit: "nos", quantity: 1,
           rate: 70.03, ratePaise: 7_003, included: true, amount: 70.03, amountPaise: 7_003,
           mainBasketId: "basket-a", mainBasketName: "Painting", subBasketId: null,
           subBasketName: null, mainLineId: "direct-a", mainLineName: "Custom finish"
@@ -281,7 +281,8 @@ describe("estimate PDF service", () => {
     expect(result.text).toContain("Painting");
     expect(result.text).toContain("Custom finish");
     expect(result.text).toContain("Accent coat");
-    expect(result.text).toContain("Temporary item");
+    expect(result.text).toContain("Matt protective coating");
+    expect(result.text).not.toMatch(/temporary item|custom item|main line|direct-a|grouped-b/i);
     expect(result.text).toContain("Ceilings");
     expect(result.text).not.toMatch(/null|undefined/u);
     expect(result.text).toContain("INR 143.08");
@@ -344,10 +345,12 @@ describe("estimate PDF service", () => {
     expect(pdf.text).toContain("Living room");
     expect(pdf.text).toContain("INR 112.1");
     expect(pdf.text).toContain("INR 11,210");
-    expect(pdf.text).not.toContain("Subtotal");
+    expect(pdf.text).toContain("Subtotal before GST");
+    expect(pdf.text).toContain("GST (18%)");
     expect(pdf.text).not.toContain("GST @");
     expect(pdf.text).toContain("Total payable");
-    expect(pdf.text).toContain("Valid for 30 days");
+    expect(pdf.text).not.toContain("Valid for 30 days");
+    expect(pdf.text).toContain("original quotation for its validity period");
     expect(pdf.text).toContain("Rates are subject to material market changes");
     expect(pdf.text).toContain("Final scope depends on site measurement");
     expect(pdf.text).toContain("Unit rates and amounts include all taxes");

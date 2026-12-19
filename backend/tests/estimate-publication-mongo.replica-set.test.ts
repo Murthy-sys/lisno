@@ -1,6 +1,10 @@
 import { buildEstimatePmcPayments } from "../src/domain/estimate-pmc-payment-split.js";
 import { newQuotationLifecycle } from "../src/domain/estimation-lifecycle.js";
 import { createEstimateProposal } from "../src/domain/estimate-proposal.js";
+import { EstimateItemReviewModel } from "../src/models/EstimateItemReview.js";
+import { customCostCurrentFields } from "../src/services/estimate-custom-costing-pricing.js";
+import { estimateItemReviews } from "../src/services/estimate-item-reviews.service.js";
+import { resolveEstimatorCatalogueLines } from "../src/services/estimator-catalogue.service.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { insertProjectInitiationDefault } from "./helpers/project-initiation-defaults.js";
 
@@ -72,6 +76,7 @@ beforeAll(async () => {
     LeadModel.syncIndexes(),
     LeadStageTransitionModel.syncIndexes(),
     EstimateModel.syncIndexes(),
+    EstimateItemReviewModel.syncIndexes(),
     EstimateClientReviewRoundModel.syncIndexes(),
     EstimateClientResponseProofModel.syncIndexes(),
     AuditEventModel.syncIndexes()
@@ -447,13 +452,19 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
   it("persists exactly the rendered proposal metadata and retains it through detail and delivery retries", async () => {
     const fixture = await seedPublication();
     await LeadModel.collection.updateOne({ _id: fixture.leadId }, { $set: { projectNumber: "Lisno000047" } });
+    const original = (await EstimateModel.findById(fixture.estimateId).lean())!;
     const storage = createReviewStorage();
     const mail = createSequencedMailer([{ kind: "failed", failureCode: "MAIL_TEMPORARY_FAILURE" }, { kind: "sent" }]);
     let clock = new Date("2026-12-31T18:45:00Z");
     const harness = createHarness({ storage: storage.storage, mailer: mail.mailer, now: () => new Date(clock) });
     const published = await harness.publication.publishEstimateToClient(publicationInput(fixture));
     const stored = await selectedRound(published.clientReview.id);
-    const expected = createEstimateProposal({ issuedAt: clock, projectNumber: "Lisno000047", estimateId: fixture.estimateId });
+    const expected = createEstimateProposal({ issuedAt: clock, projectNumber: "Lisno000047", estimateId: fixture.estimateId,
+      lineItems: original.lineItems });
+    expect(expected).toMatchObject({
+      templateVersion: "lisno-proposal-v2", defaultsVersion: 2, reference: "Lisno000047", issuedAt: clock.toISOString(),
+      terms: { validityDays: 15, materials: [{ area: "Living Room", specification: "Premium finish" }] }
+    });
     expect(harness.pdfInputs[0].proposal).toEqual(expected);
     expect(stored!.estimateSnapshot.proposal).toEqual(expected);
     expect(expected.validUntil).toBe("2027-01-16");
@@ -465,6 +476,7 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     expect(harness.pdfInputs).toHaveLength(1);
     expect(await EstimateClientReviewRoundModel.countDocuments()).toBe(1);
     expect((await selectedRound(published.clientReview.id))!.estimateSnapshot.proposal).toEqual(expected);
+    expect(mail.attachments).toHaveLength(2);
     expect(mail.attachments.every(bytes => bytes.equals(originalBytes))).toBe(true);
     expect(storage.objects.get(stored!.pdfStorageReference)).toEqual(originalBytes);
   });
@@ -492,8 +504,10 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
     await AiEstimatorKnowledgeSectionModel.collection.insertOne({
       _id: "publication-advanced", mainLineId: "publication-main-line", revisionId: "publication-revision",
       sectionKey: "advanced", applicability: "configured", payload: { pmcMarginBps: 2000, subVendorMarginBps: 0, modeCalculations: {
-        pmc: { baseRatePaise: 10_000, lowQuantityLimit: "0", impactBps: 0 }, sub_vendor: { baseRatePaise: 10_000 },
-        in_house_labor: { baseRatePaise: 3001, startingMarkupBps: 0 }, in_house_material: { baseRatePaise: 6999, startingMarkupBps: 0 }
+        pmc: { baseRatePaise: 10_000, lowQuantityLimit: "0", impactBps: 0 },
+        sub_vendor: { baseRatePaise: 10_000, lowQuantityLimit: "0", impactBps: 0 },
+        in_house_labor: { baseRatePaise: 3001, startingMarkupBps: 0, lowQuantityLimit: "0", impactBps: 0 },
+        in_house_material: { baseRatePaise: 6999, startingMarkupBps: 0, lowQuantityLimit: "0", impactBps: 0 }
       } }
     } as never);
     await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: {
@@ -675,24 +689,45 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
   });
 
   it("freezes configured classifications in the published round independently of item type and money", async () => {
-    const fixture = await seedPublication({ total: 197.10, estimateStatus: "ready_for_client" });
+    const fixture = await seedPublication({ total: 197 });
+    await AiEstimatorKnowledgeBasketModel.collection.insertOne({
+      _id: "basket-a" as never, name: "Painting", displayOrder: 1, status: "active", version: 1
+    });
+    await AiEstimatorKnowledgeUomModel.collection.insertOne({
+      _id: "uom-nos" as never, name: "Number", code: "NOS", decimalScale: 0, status: "active", version: 1
+    });
+    await AiEstimatorKnowledgeMainLineModel.collection.insertOne({
+      _id: "temporary-a" as never, basketId: "basket-a", subBasketId: null, name: "Special coating", displayOrder: 1,
+      itemType: "temporary", status: "active", version: 1, activeRevisionId: "revision-temporary-a"
+    });
+    await AiEstimatorKnowledgeRevisionModel.collection.insertOne({
+      _id: "revision-temporary-a" as never, mainLineId: "temporary-a", status: "active", version: 1, revisionNumber: 1
+    });
+    const section = { mainLineId: "temporary-a", revisionId: "revision-temporary-a", version: 1, applicability: "configured" };
+    await AiEstimatorKnowledgeSectionModel.collection.insertMany([
+      { ...section, _id: "temp-overview" as never, sectionKey: "overview",
+        payload: { uomId: "uom-nos", applicableTiers: ["signature"], clientVisible: true } },
+      { ...section, _id: "temp-pricing" as never, sectionKey: "advanced", payload: { subVendorMarginBps: 0,
+        modeCalculations: { sub_vendor: { baseRatePaise: 7_003, lowQuantityLimit: "0", impactBps: 0 } } } }
+    ]);
+    const source = (await resolveEstimatorCatalogueLines(["temporary-a"])).get("temporary-a")!;
     const selectedMainBasketClassifications = [
       { mainBasketId: "basket-a", classification: "special" },
       { mainBasketId: "basket-b", classification: "standard" },
       { mainBasketId: "basket-c", classification: "special" }
     ];
     await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: {
+      rooms: [{ id: "room-one", typeId: "living", label: "Living room" }, { id: "room-two", typeId: "master", label: "Bedroom" }],
       selectedMainBasketIds: ["basket-a", "basket-b", "basket-c"],
       selectedMainBasketClassifications,
       lineItems: [
         {
           id: "estimate-line-temporary", source: "configuration", itemType: "temporary",
           classification: "special", catalogueId: "temporary-a", roomId: "room-one",
-          roomName: "Living room", specification: null, unit: "nos", rate: 70.03,
+          roomName: "Living room", specification: null, rate: 70.03,
           ratePaise: 7_003, quantity: 1, included: true, amount: 70.03, amountPaise: 7_003,
-          mainBasketId: "basket-a", subBasketId: null, mainLineId: "temporary-a",
-          revisionId: "revision-temporary-a", uomId: "uom-nos", mainBasketName: "Painting",
-          subBasketName: null, mainLineName: "Special coating", uomName: "Number"
+          mainLineId: "temporary-a", ...customCostCurrentFields(source), customizationType: "standard",
+          modeTier: "signature", pricingMode: "sub_vendor", rateSource: "configuration"
         },
         {
           id: "estimate-line-main", source: "configuration", itemType: "main_line",
@@ -701,15 +736,32 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
           ratePaise: 4_850, quantity: 2, included: true, amount: 97, amountPaise: 9_700,
           mainBasketId: "basket-b", subBasketId: "sub-b", mainLineId: "main-b",
           revisionId: "revision-main-b", uomId: "uom-sqft", mainBasketName: "Joinery",
-          subBasketName: "Cabinets", mainLineName: "Main Line", uomName: "Square feet"
+          subBasketName: "Cabinets", mainLineName: "Bedroom wardrobe shutters", uomName: "Square feet"
         }
       ],
       subtotal: 167.03, gst: 30.07, total: 197,
       subtotalPaise: 16_703, gstPaise: 3_007, totalPaise: 19_700, roundOffPaise: -10
     } });
     const storage = createReviewStorage();
-    const harness = createHarness({ storage: storage.storage, mailer: createSequencedMailer().mailer,
-      now: () => new Date(BASE_TIME) });
+    const mail = createSequencedMailer();
+    const harness = createHarness({ storage: storage.storage, mailer: mail.mailer, now: () => new Date(BASE_TIME) });
+    const review = await estimateItemReviews.request(ESTIMATOR, fixture.estimateId, {
+      kind: "price", lineId: "estimate-line-temporary", expectedEstimateVersion: fixture.estimateVersion, idempotencyKey: "request-coating"
+    });
+    await expect(harness.publication.publishEstimateToClient(publicationInput(fixture))).rejects.toMatchObject({
+      status: 409, code: "ESTIMATE_ITEM_APPROVAL_REQUIRED", fields: { lineId: "estimate-line-temporary", roomId: "room-one" }
+    });
+    expect(harness.pdfInputs).toHaveLength(0);
+    expect(storage.saved).toHaveLength(0);
+    expect(mail.calls).toHaveLength(0);
+    expect(await EstimateClientReviewRoundModel.countDocuments()).toBe(0);
+    const administrator: PublicUser = { id: "task12-super-admin", name: "Price reviewer",
+      email: "task12-super-admin@example.test", role: "super_admin" };
+    const approved = await estimateItemReviews.decide(administrator, review.id, {
+      decision: "approve", expectedVersion: review.version, idempotencyKey: "approve-coating"
+    });
+    expect(approved).toMatchObject({ status: "approved", price: { amountPaise: 7_003, ratePaise: 7_003 } });
+    await EstimateModel.updateOne({ _id: fixture.estimateId }, { $set: { status: "ready_for_client" } });
     const published = await harness.publication.publishEstimateToClient({
       ...publicationInput(fixture), expectedStatus: "ready_for_client"
     });
@@ -718,7 +770,8 @@ describe("Estimate publication and delivery on a Mongo replica set", () => {
       selectedMainBasketClassifications,
       lineItems: [
         { id: "estimate-line-temporary", itemType: "temporary", classification: "special", amountPaise: 7_003 },
-        { id: "estimate-line-main", itemType: "main_line", classification: "standard", amountPaise: 9_700 }
+        { id: "estimate-line-main", itemType: "main_line", mainLineName: "Bedroom wardrobe shutters",
+          classification: "standard", amountPaise: 9_700 }
       ],
       subtotalPaise: 16_703, gstPaise: 3_007, totalPaise: 19_700, roundOffPaise: -10
     });

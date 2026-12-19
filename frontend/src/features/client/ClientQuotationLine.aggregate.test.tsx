@@ -25,13 +25,16 @@ describe("governed quotation line", () => {
     expect(screen.queryByText("Hidden panel")).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: /Components/ })).not.toBeInTheDocument();
     expect(screen.getByText("Price incl. GST")).toBeVisible();
-    expect(screen.getByLabelText("Configured price including GST for Ceiling in Living")).toHaveTextContent("₹924.33");
+    expect(screen.getByLabelText("Configured price including GST for Ceiling in Living")).toHaveTextContent("After save");
     expect(screen.getByRole("spinbutton", { name: "Quantity for Ceiling in Living sq ft" })).toHaveValue(3);
-    expect(screen.getByText(/calculated for the saved quantity/)).toBeVisible();
+    expect(screen.getByText(/Save your changes to calculate the price for this quantity/)).toBeVisible();
+    view.rerender(<ClientQuotationLine {...props} item={draftQuotationItem(legacy)} currentLine={governed} />);
+    expect(screen.getByLabelText("Configured price including GST for Ceiling in Living")).toHaveTextContent("₹924.33");
+    expect(screen.queryByText("Hidden panel")).not.toBeInTheDocument();
   });
 
   it("does not disclose cached components when explicit aggregate evidence is invalid", () => {
-    render(<ClientQuotationLine {...props} currentLine={{ ...governed, choices: [{ ...governed.choices[0]!, amountPaise: 1, inHouseComponents: legacy.choices[0]!.inHouseComponents }] }} />);
+    render(<ClientQuotationLine {...props} item={draftQuotationItem(legacy)} currentLine={{ ...governed, choices: [{ ...governed.choices[0]!, amountPaise: 1, inHouseComponents: legacy.choices[0]!.inHouseComponents }] }} />);
     expect(screen.getByLabelText("Configured price including GST for Ceiling in Living")).toHaveTextContent("Unavailable");
     expect(screen.queryByText("Hidden panel")).not.toBeInTheDocument();
   });

@@ -54,8 +54,8 @@ describe("Sales active-room catalogue presentation", () => {
 
   it("retains explicit saved and unsaved room edits when defaults are switched off", () => {
     const current = catalogue();
-    const saved = { ...draft(current), persistedId: "saved-living", included: true, quantity: 3, rateInput: "79" };
-    const unsaved = { ...draft(current, kitchen), included: false, quantity: 7, rateInput: "44" };
+    const saved = { ...draft(current), persistedId: "saved-living", included: true, quantity: 3, rateSource: "manual" as const, rateInput: "79" };
+    const unsaved = { ...draft(current, kitchen), included: false, quantity: 7, rateSource: "manual" as const, rateInput: "44" };
     const before = structuredClone([saved, unsaved]);
     current.items[0]!.subBaskets[0]!.mainLines[0]!.showByDefault = false;
     expect(project(current).some(row => row.target.mainLineId === "gypsum")).toBe(false);
@@ -77,7 +77,7 @@ describe("Sales active-room catalogue presentation", () => {
       source.hasConfiguredBasePrice = false;
       source.modeBaseRatesPaise = { pmc: 0, sub_vendor: 0, in_house: 0 };
     }
-    const selectedLine = { ...draft(current), included: true, persistedId: "saved-line", quantity: 3, rateInput: "79" };
+    const selectedLine = { ...draft(current), included: true, persistedId: "saved-line", quantity: 3, rateSource: "manual" as const, rateInput: "79" };
     const before = structuredClone(selectedLine);
     expect(project(current, [selectedLine]).map(row => row.target.mainLineId)).toEqual(["paint"]);
     expect(project(current, [selectedLine], kitchen).map(row => row.target.mainLineId)).toEqual(["paint"]);
@@ -130,7 +130,7 @@ describe("Sales active-room catalogue presentation", () => {
       classification: "special", quantity: 7.25, rateInput: "123.45", rateSource: "manual", pricingMode: "in_house",
       modeTier: "signature", dimensions: { length: "1", width: "2", height: "3" }, selectedInHouseComponentIds: ["frame"],
       recommendationSourceMainLineIds: ["origin"] };
-    const otherRoom: ConfiguredLineDraft = { ...draft(current, kitchen), included: true, quantity: 11, rateInput: "44" };
+    const otherRoom: ConfiguredLineDraft = { ...draft(current, kitchen), included: true, quantity: 11, rateSource: "manual", rateInput: "44" };
     const rows = project(current, [saved, otherRoom]);
     expect(rows.find(row => row.target.mainLineId === "gypsum")).toEqual({
       target: { mainLineId: "gypsum", basketId: "pop", subBasketId: "ceiling" }, line: saved, isPreview: false
@@ -145,11 +145,11 @@ describe("Sales active-room catalogue presentation", () => {
     const current = catalogue();
     current.items[0]!.subBaskets[0]!.mainLines.push(line("sibling"));
     current.items[0]!.subBaskets[1]!.mainLines.push(line("other-group", "pop", "empty"));
-    const chosen: ConfiguredLineDraft = { ...draft(current), included: true, quantity: 3, rateInput: "75",
+    const chosen: ConfiguredLineDraft = { ...draft(current), included: true, quantity: 3, rateSource: "manual", rateInput: "75",
       recommendationSourceMainLineIds: ["living-source"], itemVersion: 7, revisionVersion: 9 };
     const otherRoom: ConfiguredLineDraft = { ...createConfiguredLine(current, kitchen,
       { mainLineId: "sibling", basketId: "pop", subBasketId: "ceiling" })!, included: true,
-      quantity: 2, rateInput: "44", recommendationSourceMainLineIds: ["kitchen-source"] };
+      quantity: 2, rateSource: "manual", rateInput: "44", recommendationSourceMainLineIds: ["kitchen-source"] };
     const browse = new Set(["painting"]);
     const drafts = [chosen, otherRoom];
     const before = structuredClone(drafts);
@@ -172,7 +172,7 @@ describe("Sales active-room catalogue presentation", () => {
     const current = catalogue();
     current.items[0]!.subBaskets[0]!.mainLines.push(line("sibling"), line("never-selected"));
     current.items[0]!.subBaskets[1]!.mainLines.push(line("other-group", "pop", "empty"));
-    const chosen: ConfiguredLineDraft = { ...draft(current), included: true, quantity: 3, rateInput: "75",
+    const chosen: ConfiguredLineDraft = { ...draft(current), included: true, quantity: 3, rateSource: "manual", rateInput: "75",
       recommendationSourceMainLineIds: ["source"] };
     const excluded: ConfiguredLineDraft = { ...createConfiguredLine(current, living,
       { mainLineId: "sibling", basketId: "pop", subBasketId: "ceiling" })!, persistedId: "saved-excluded",

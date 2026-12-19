@@ -1,0 +1,20 @@
+.proposal-terms {
+  --radius-control: 0;
+  margin-block: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.proposal-terms :is(h3, h4, p, dl) { margin-block: .55rem; }
+.proposal-terms fieldset { min-width: 0; margin: .8rem 0 1.25rem; padding: 1rem; background: #eeeee7; border: 1px solid var(--color-border, #d3d5cd); }
+.proposal-terms legend { font-weight: 600; }
+.proposal-terms__categories, .proposal-terms__days, .proposal-terms dl { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; align-items: end; }
+.proposal-terms__categories label { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; }
+.proposal-terms__categories input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: #3d5132; }
+.proposal-terms__days label { display: grid; gap: .3rem; }
+.proposal-terms__days input { padding: .5rem; min-height: 42px; background: #f7f7f0; border: 1px solid var(--color-border, #d3d5cd); max-width: 100%; }
+.proposal-terms :is(input, .ui-button) { border-radius: 0; }
+.proposal-terms :is(input, summary):focus-visible { outline: 2px solid #25583b; outline-offset: 2px; }
+.proposal-terms dd { margin: .25rem 0 0; font-weight: 600; }
+.proposal-terms details { border-block-start: 1px solid var(--color-border, #d3d5cd); }
+.proposal-terms summary { cursor: pointer; padding-block: .7rem; font-weight: 600; }
+.proposal-terms li { margin-block: .6rem; }
+.proposal-terms [role="alert"] { color: var(--color-error, #8c301f); }

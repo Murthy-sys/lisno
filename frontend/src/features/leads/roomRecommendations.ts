@@ -108,6 +108,7 @@ export interface RoomRecommendationView {
   decisions: RecommendationDecision[];
   guidance: RecommendationGuidanceView[];
   historicalSources: Array<{ mainLineId: string; name: string }>;
+  staleSources?: Array<{ mainLineId: string; name: string }>;
   stale: boolean;
 }
 
@@ -173,11 +174,11 @@ export function partitionRoomRecommendationSources({ catalogue, lines, roomId }:
   catalogue: EstimationCatalogue;
   lines: readonly ConfiguredLineDraft[];
   roomId: string;
-}): { current: ConfiguredLineDraft[]; historical: Array<{ mainLineId: string; name: string }>; outdatedDraft: boolean } {
+}): { current: ConfiguredLineDraft[]; historical: Array<{ mainLineId: string; name: string }>; outdatedDraft: boolean; outdatedSources: Map<string, string> } {
   const locations = catalogueLocations(catalogue);
   const current: ConfiguredLineDraft[] = [];
   const historical: Array<{ mainLineId: string; name: string }> = [];
-  let outdatedDraft = false;
+  const outdatedSources = new Map<string, string>();
   for (const line of lines) {
     if (line.roomId !== roomId || !line.included) continue;
     const location = (locations.get(line.mainLineId) ?? []).find((candidate) =>
@@ -189,9 +190,9 @@ export function partitionRoomRecommendationSources({ catalogue, lines, roomId }:
     }
     if (!line.sourceMissing && location && lineMatchesCatalogue(line, location)) current.push(line);
     else if (line.persistedId) historical.push({ mainLineId: line.mainLineId, name: line.mainLineName });
-    else outdatedDraft = true;
+    else outdatedSources.set(line.mainLineId, line.mainLineName);
   }
-  return { current, historical, outdatedDraft };
+  return { current, historical, outdatedDraft: outdatedSources.size > 0, outdatedSources };
 }
 
 function matchingTarget(
@@ -234,7 +235,7 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
   const decisions = new Map<string, RecommendationDecision>();
   const decisionTargets = new Map<string, string>();
   const guidance: RecommendationGuidanceView[] = [];
-  let stale = partition.outdatedDraft;
+  const staleSources = partition.outdatedSources;
 
   for (const line of activeSources) {
     const source = responseSources.get(line.mainLineId);
@@ -242,10 +243,11 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
       candidate.basketId === line.mainBasketId && candidate.subBasketId === line.subBasketId
     );
     if (!source || !location || !responseMatchesCatalogue(location, source)) {
-      stale = true;
+      staleSources.set(line.mainLineId, line.mainLineName);
       continue;
     }
     const sourceName = location.item.name;
+    const markStale = () => staleSources.set(line.mainLineId, sourceName);
     for (const item of source.guidance) {
       guidance.push({ id: item.id, sourceId: source.mainLineId, sourceName, name: item.name, reason: item.reason });
     }
@@ -280,7 +282,7 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
           if (!canSelectTarget(childLocation.item) && !isSelected(child.mainLineId, rule.targetBasketId, rule.targetSubBasketId)) return [];
           if (child.revisionId !== childLocation.item.revisionId ||
             child.revisionVersion !== childLocation.item.revisionVersion ||
-            child.itemVersion !== childLocation.item.itemVersion) stale = true;
+            child.itemVersion !== childLocation.item.itemVersion) markStale();
           return [{
             target: { mainLineId: child.mainLineId, basketId: rule.targetBasketId, subBasketId: rule.targetSubBasketId },
             name: childLocation.item.name,
@@ -289,9 +291,10 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
           }];
         }) : [];
       const available = rule.targetKind === "main_line" ? Boolean(target) : Boolean(rule.available && subBasket);
-      if (rule.available && rule.targetKind === "main_line" && (!targetLocation || !targetVersionMatches(targetLocation.item, rule))) stale = true;
+      const verifiedLocation = targetLocation && targetVersionMatches(targetLocation.item, rule) ? targetLocation : null;
+      if (rule.available && rule.targetKind === "main_line" && !verifiedLocation) markStale();
       if (rule.available && rule.targetKind === "sub_basket") {
-        if (!subBasket || (rule.children ?? []).some(child => !matchingTarget(locations, child.mainLineId, rule.targetBasketId, rule.targetSubBasketId))) stale = true;
+        if (!subBasket || (rule.children ?? []).some(child => !matchingTarget(locations, child.mainLineId, rule.targetBasketId, rule.targetSubBasketId))) markStale();
         else {
           const catalogueChildIds = new Set([...subBasket.mainLines, ...(subBasket.temporaryItems ?? [])]
             .filter(child => isMainLineApplicableToRoom(child.applicableRoomCategories, roomTypeId) &&
@@ -299,7 +302,7 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
             .map(child => child.mainLineId));
           const responseChildIds = new Set(children.map(child => child.target.mainLineId));
           if (catalogueChildIds.size !== responseChildIds.size ||
-            [...catalogueChildIds].some((id) => !responseChildIds.has(id))) stale = true;
+            [...catalogueChildIds].some((id) => !responseChildIds.has(id))) markStale();
         }
       }
       const expectedChildren = rule.children?.length ?? 0;
@@ -317,8 +320,8 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
         kind: rule.targetKind,
         requirement: rule.requirement,
         name,
-        basketName: rule.targetKind === "main_line" ? target?.basketName ?? null : available ? basket?.name ?? null : null,
-        subBasketName: rule.targetKind === "main_line" ? target?.subBasketName ?? null : null,
+        basketName: rule.targetKind === "main_line" ? verifiedLocation?.basketName ?? null : available ? basket?.name ?? null : null,
+        subBasketName: verifiedLocation?.subBasketName ?? null,
         available,
         selected: rule.targetKind === "main_line" ? Boolean(target && isSelected(target.item.mainLineId, target.basketId, target.subBasketId)) :
           available && children.length > 0 && unavailableChildCount === 0 && children.every((child) => child.selected),
@@ -346,8 +349,12 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
           : next.unavailableChildCount === 0 && next.children.length > 0 && next.children.every((child) => child.selected));
         if (!next.available) {
           next.name = matchingName ? name : unavailableName;
-          next.basketName = null;
-          next.subBasketName = null;
+          // A verified location can still identify an incompatible item. A
+          // conflicting rule must never attach its location to another target.
+          if (!matchingName || !verifiedLocation || existing.unavailableReason !== unavailableReason) {
+            next.basketName = null;
+            next.subBasketName = null;
+          }
           next.target = null;
           next.children = [];
         }
@@ -358,5 +365,6 @@ export function buildRoomRecommendations({ catalogue, lines, roomId, roomTypeId,
     }
   }
 
-  return { decisions: [...decisions.values()], guidance, historicalSources: partition.historical, stale };
+  return { decisions: [...decisions.values()], guidance, historicalSources: partition.historical,
+    stale: staleSources.size > 0, staleSources: Array.from(staleSources, ([mainLineId, name]) => ({ mainLineId, name })) };
 }

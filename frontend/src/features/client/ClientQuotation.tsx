@@ -1,5 +1,7 @@
 import { savedEstimateLinePayablePaise, PmcPaymentSummary, clientEstimateTotalPaise } from "../estimates/estimatePmcPaymentPresentation";
 import { isMainLineApplicableToRoom } from "../../../../shared/estimation/estimateRoomOptions";
+import { clientEstimateDescription } from "../../../../shared/estimation/estimateClientDescription";
+import { ClientEstimateCharges } from "../estimates/ClientEstimateCharges";
 import { EstimateSubBasketModes } from "../estimates/EstimateSubBasketModes";
 import { quotationGroupComparison, quotationGroupModeOptions, quotationModeOperations, quotationModeScopeKey, stageQuotationGroupMode, type QuotationModeSelection } from "./clientSubBasketModes";
 import { ProjectId } from "../../components/projects/ProjectId";
@@ -29,7 +31,7 @@ import { refreshEstimateCollaboration } from "../leads/estimateCollaborationQuer
 import { useQuotationRevision } from "../leads/useQuotationRevision";
 import { estimateTiersKeys, getEstimateTiers } from "./estimateTiersApi";
 import { getQuotation, getQuotationSetup, getQuotationCandidates, getQuotationRecommendations, quotationKeys, saveQuotation, type QuotationCandidate, type QuotationConfigureOperation, type QuotationDetail, type QuotationLine, type QuotationGroup, type QuotationOperation } from "./quotationApi";
-import { draftQuotationItem as draftItem, prunePendingQuotationRecommendations, quotationDraftOperations, quotationGroupContains,
+import { draftQuotationItem as draftItem, prunePendingQuotationRecommendations, quotationDraftOperations, quotationGroupContains, quotationPricePending,
   quotationGroupContainsScope, quotationSaveIsConfirmed, type QuotationItemDraft as ItemDraft, type QuotationDraft, type QuotationGroupDraft } from "./clientQuotationDraft";
 import "../../styles/estimator-dashboard.css";
 import "./clientQuotation.css";
@@ -202,6 +204,8 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
   const included = (line: QuotationLine) => !(line.source && pendingGroups.some(({ group }) => quotationGroupContains(group, line))) && (draft?.items[line.id]?.included ?? line.included);
   const currentRoomId = activeRoom?.id ?? "";
   const selectedRows = rows.filter(included);
+  const awaitingPrice = (line: QuotationLine) => included(line) && quotationPricePending(line, draft?.items[line.id]);
+  const pricePending = detail.priceReviewPending || selectedRows.some(awaitingPrice);
   const roomRows = selectedRows.filter(line => line.roomId === currentRoomId);
   const basketMap = new Map((detail.baskets ?? []).map(basket => [basket.id, { ...basket, subBaskets: [...basket.subBaskets] }]));
   // Only saved scope and explicitly added rows become groups, never the browse catalogue.
@@ -215,6 +219,7 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
   }
   const baskets = [...basketMap.values()];
   const subtotal = (lines: readonly QuotationLine[]) => {
+    if (lines.some(awaitingPrice)) return "Subtotal to be confirmed";
     const saved = lines.filter(line => line.included && !addedItems.some(item => item.line.id === line.id));
     const amounts = saved.map(line => savedEstimateLinePayablePaise(line));
     if (amounts.some(amount => amount === null)) return "Visible subtotal unavailable";
@@ -338,7 +343,7 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
   const renderGroupModes = (scope: { roomId: string; mainBasketId?: string; subBasketId?: string | null }, label: string,
     scopeLines: readonly QuotationLine[], group?: QuotationGroup) => {
     const selected = scopeLines.filter(included);
-    if (!selected.length) return undefined;
+    if (!selected.length || selected.some(line => line.priceReview)) return undefined;
     const key = quotationModeScopeKey(scope.roomId, scope.mainBasketId, scope.subBasketId);
     const items = selected.map(line => { const item = draft?.items[line.id] ?? draftItem(line);
       return { ...item, line: { ...item.line, source: line.source, choices: line.choices, pricingModeChoices: line.pricingModeChoices } }; });
@@ -359,7 +364,7 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
       }} />;
   };
   const queryText = viewState.search.trim().toLocaleLowerCase();
-  const matches = (line: QuotationLine) => !queryText || [line.mainLineName, line.mainBasketName, line.subBasketName, line.uomName].some(value => value?.toLocaleLowerCase().includes(queryText));
+  const matches = (line: QuotationLine) => !queryText || [clientEstimateDescription(line).name, line.mainBasketName, line.subBasketName, line.uomName].some(value => value?.toLocaleLowerCase().includes(queryText));
   const visibleBaskets = baskets.filter(basket => roomRows.some(line => line.mainBasketId === basket.id));
   const groups: EstimateShellBasket[] = visibleBaskets.filter(basket => viewState.basketFilter === "all" || basket.id === viewState.basketFilter).map(basket => {
     const scopedRows = roomRows.filter(line => line.mainBasketId === basket.id);
@@ -450,10 +455,10 @@ function ClientQuotationForProject({ projectId, readOnly = false, workspace = fa
     : review?.error ? <Button disabled={busy || review.refreshing} onClick={() => void refreshReview()}>Refresh submitted estimate</Button> : null;
   return <section className={`client-quotation estimate-workspace estimator-dashboard ${view === "configure" ? "estimate-workspace--configure-view" : "estimate-workspace--item-view"}${view === "builder" ? " estimate-workspace--compact-builder" : ""}${workspace ? " client-quotation--workspace" : ""}`} aria-labelledby={`quotation-${projectId}`} ref={sectionRef} tabIndex={-1}>
     <header className="client-quotation__header"><div className="client-quotation__identity"><h2 id={`quotation-${projectId}`} className={workspace ? "sr-only" : undefined}>{revisedQuotation ? "Designer-revised quotation" : "Your quotation"}</h2><p>{detail.phase === "pre" ? "Pre-design approval" : currentApprovalState === "initial_current" ? "Initial approval current" : currentApprovalState === "source_issue" ? "Approval status unavailable" : "Revised quotation approval"}</p>{workspace ? <ProjectId projectNumber={detail.projectNumber} /> : null}</div>
-      <dl>{!detail.isIncomplete && detail.roundOffPaise !== undefined && detail.roundOffPaise !== 0 ? <><dt>Round off</dt><dd>{detail.roundOffPaise < 0 ? "−" : "+"}{money(Math.abs(detail.roundOffPaise))}</dd></> : null}<dt>Saved total including GST</dt><dd>{detail.isIncomplete ? "Incomplete" : money(clientEstimateTotalPaise(detail))}</dd></dl></header>
+      <dl>{!pricePending && <ClientEstimateCharges value={detail} money={money} />}<div><dt>Saved total including GST</dt><dd>{pricePending ? "To be confirmed" : detail.isIncomplete ? "Incomplete" : money(clientEstimateTotalPaise(detail))}</dd></div></dl></header>
     <p className="client-quotation__review-status" role="status">{approvalMessage ?? (notice || quotationReviewCopy(detail))}</p>
     {readOnly ? <p>Read-only estimation preview.</p> : null}
-    <PmcPaymentSummary value={detail.pmcPaymentSummary} />
+    {pricePending ? <p role="status">Your team is confirming item prices. The total is incomplete.</p> : <PmcPaymentSummary value={detail.pmcPaymentSummary} />}
     {!detail.editingAllowed && detail.reviewState !== "approved" ? <p>{detail.editingBlockReason === "not_started" ? "Your team has not started the quotation yet." : "Editing is unavailable for the current review stage."}</p> : null}
     <div className="client-quotation__navigation">
       <nav aria-label="Estimate views"><Button variant="quiet" aria-pressed={view === "builder"} disabled={busy || Boolean(unknownSave)} onClick={() => changeView("builder")}>{setupDraft ? "Save and view items" : "Items"}</Button><Button variant="quiet" aria-pressed={view === "summary"} disabled={busy || Boolean(unknownSave)} onClick={() => changeView("summary")}>{setupDraft ? "Save and view summary" : "Summary"}</Button></nav>

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { currentProposalScope, PROPOSAL_WORK_CATEGORIES, type ProposalScopeConfirmation, type ProposalWorkCategory } from "./estimate-proposal-scope.js";
 import { readProjectNumber } from "./project-number.js";
 import type { EstimateProposalMetadata, EstimateProposalTerms, ProposalPaymentStage } from "../../../shared/estimation/estimateProposal.js";
 
+export { proposalPayments } from "./estimate-proposal-payments.js";
 export type { EstimateProposalMetadata, EstimateProposalTerms, ProposalPaymentStage } from "../../../shared/estimation/estimateProposal.js";
 
 const text = z.string().trim().min(1).max(2000);
@@ -25,11 +27,49 @@ const termsSchema = z.object({
     website: shortText, social: shortText, studioAddress: text }).strict()
 }).strict();
 
-export const estimateProposalSchema = z.object({
-  templateVersion: z.literal("lisno-proposal-v1"), defaultsVersion: z.literal(1),
+export const PROPOSAL_VALIDITY_DAYS = 15;
+export const PROPOSAL_TIMING_PENDING = "To be confirmed after scope review";
+
+const scopedTermsSchema = termsSchema.extend({
+  categories: z.array(z.enum(PROPOSAL_WORK_CATEGORIES)).max(PROPOSAL_WORK_CATEGORIES.length),
+  designApplicable: z.boolean(), executionApplicable: z.boolean(),
+  designWorkingDays: termsSchema.shape.designWorkingDays.nullable(),
+  executionWorkingDays: termsSchema.shape.executionWorkingDays.nullable(),
+  materials: termsSchema.shape.materials.min(0),
+  workflow: z.array(termsSchema.shape.workflow.element).min(1).max(4)
+});
+
+const metadata = {
   issuedAt: z.string().datetime({ offset: true }), validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  reference: shortText, preparedBy: shortText, signatoryName: shortText, terms: termsSchema
-}).strict().superRefine((proposal, context) => {
+  reference: shortText, preparedBy: shortText, signatoryName: shortText
+};
+const phases = (categories: readonly ProposalWorkCategory[]) => ({
+  designApplicable: !categories.length || categories.includes("design"),
+  executionApplicable: !categories.length || categories.some(category => category !== "design")
+});
+const timing = (days: number | null) => days === null ? PROPOSAL_TIMING_PENDING : days + (days === 1 ? " working day" : " working days");
+
+// Historical documents retain their strict original shape and frozen wording.
+export const estimateProposalSchema = z.discriminatedUnion("templateVersion", [
+  z.object({ templateVersion: z.literal("lisno-proposal-v1"), defaultsVersion: z.literal(1), ...metadata, terms: termsSchema }).strict(),
+  z.object({ templateVersion: z.literal("lisno-proposal-v2"), defaultsVersion: z.literal(2), ...metadata, terms: scopedTermsSchema }).strict()
+]).superRefine((proposal, context) => {
+  if (proposal.defaultsVersion === 2) {
+    const terms = proposal.terms;
+    const applicable = phases(terms.categories);
+    if (new Set(terms.categories).size !== terms.categories.length ||
+        terms.designApplicable !== applicable.designApplicable || terms.executionApplicable !== applicable.executionApplicable) {
+      context.addIssue({ code: "custom", path: ["terms", "categories"], message: "Use unique scope categories and matching phases." });
+    }
+    for (const phase of ["design", "execution"] as const) {
+      const row = terms.workflow.find(item => item.id === phase);
+      const days = terms[`${phase}WorkingDays`];
+      if ((!terms.categories.length && days !== null) ||
+          (terms[`${phase}Applicable`] ? row?.timing !== timing(days) : row !== undefined || days !== null)) {
+        context.addIssue({ code: "custom", path: ["terms", "workflow"], message: "Schedule and applicable phases must agree." });
+      }
+    }
+  }
   const stages = proposal.terms.paymentStages;
   if (stages.reduce((sum, stage) => sum + stage.basisPoints, 0) !== 10_000 || new Set(stages.map(stage => stage.id)).size !== stages.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["terms", "paymentStages"], message: "Payment stages must have unique identities and total 100%." });
@@ -45,64 +85,87 @@ export const estimateProposalSchema = z.object({
   }
 });
 
-// Version 1 is retained for historical documents. Change defaults by adding a version,
-// never by reinterpreting the terms already stored in a published snapshot.
-const defaults: EstimateProposalTerms = {
-  designWorkingDays: 21, executionWorkingDays: 60, paymentDueWorkingDays: 3, validityDays: 15,
-  paymentStages: [
-    { id: "booking", title: "Booking advance", trigger: "On signing the agreement", description: "Confirms your project and assigns your design team.", basisPoints: 1000 },
-    { id: "production", title: "Production drawings", trigger: "On sign-off of all production drawings", description: "Lets us order materials, hardware and custom parts.", basisPoints: 4000 },
-    { id: "pre_delivery", title: "Pre-delivery", trigger: "Before materials are sent to site", description: "Delivery is scheduled once this is received.", basisPoints: 2500 },
-    { id: "woodwork", title: "Woodwork delivery", trigger: "On delivery of woodwork, before installation", description: "Usually falls 3-4 days after stage 03.", basisPoints: 2000 },
-    { id: "final", title: "Final stage", trigger: "Before shutter fixing", description: "Before profile shutter delivery, deep cleaning of units and debris cleaning.", basisPoints: 500 }
-  ],
-  clauses: [
-    { id: "scope", title: "Scope", body: "This estimate covers the scope discussed and approved. Any addition, removal or change is re-quoted at standard rates." },
-    { id: "price", title: "Price & discount", body: "The project price applies to the full scope only. If items are removed, pricing is recalculated at actual rates. Any agreed discount cannot be moved to other items and depends on payments arriving on schedule." },
-    { id: "payments", title: "Payments", body: "Each payment is due within 3 working days of its milestone. Late payments may pause work and move the timeline." },
-    { id: "validity", title: "Validity", body: "This estimate is valid until the date shown. After that, rates may be revised to current material and labour costs." },
-    { id: "warranty", title: "Warranty", body: "For items we supply: manufacturer warranty plus our installation warranty. For items you supply: our installation warranty only." },
-    { id: "lights", title: "Lights & fixtures", body: "If you supply lights or fixtures, fixing is charged at a fixed labour rate per fitting. Removed items cannot be swapped for others at the discounted rate." },
-    { id: "hardware", title: "Hardware", body: "Hinges and drawer channels are included where specified. Handles, organisers, special fittings and mechanisms are extra unless listed. Hardware needed later because of design or site changes is added only with your approval." },
-    { id: "changes", title: "Changes after sign-off", body: "Changes need new drawings and fresh orders (most finishes have 15-30 day lead times), so the timeline moves by the time those take." }
-  ],
-  materials: [
-    { area: "Dry areas", specification: "MR-grade plywood, Greenply" },
-    { area: "Wet areas (kitchen, utility)", specification: "BWP plywood, Greenply" },
-    { area: "Hinges", specification: "Hettich soft-close throughout" },
-    { area: "Wardrobe drawers", specification: "Hettich Quadro channels" },
-    { area: "Laminates", specification: "Premium branded only" },
-    { area: "Internals", specification: "High-quality laminate finish" }
-  ],
-  exclusions: [
-    { id: "handles", title: "Handles & knobs", body: "Handles and knobs for non-kitchen units, unless expressly listed. You buy them; we fix them where agreed." },
-    { id: "granite", title: "Granite", body: "Countertop supply and installation, including cutting, edge polishing and sink and hob cut-outs. We coordinate the measurements." },
-    { id: "plumbing", title: "Sink & plumbing", body: "Kitchen sink supply and all plumbing connections, by your plumber." },
-    { id: "appliances", title: "Appliances", body: "Hob, chimney, oven and microwave, supplied and installed by you. We provide the carpentry cut-outs where specified." },
-    { id: "dado", title: "Dado tiles", body: "Supplied by you; fixing can be done by the granite fabricator." },
-    { id: "electrical", title: "Electrical", body: "Wiring, points, switches and light fittings. Grooves for kitchen and wardrobes are included only where listed; we can suggest vendors." },
-    { id: "ceilings", title: "Ceilings & walls", body: "False ceiling, painting, wallpaper and wall treatments, except items expressly included in the detailed estimate." },
-    { id: "civil", title: "Civil & bathrooms", body: "Civil work, flooring, plumbing and bathroom fittings." },
-    { id: "furniture", title: "Furniture & decor", body: "Loose furniture (beds, sofa, dining), curtains, blinds, rugs and decor." },
-    { id: "extras", title: "Additional features", body: "Ledges, back panels and other additional features unless expressly listed in the approved scope." },
-    { id: "building", title: "Society & building", body: "Permissions, lift booking and deposits." },
-    { id: "other", title: "Anything else", body: "Work beyond this estimate is quoted separately for your approval." }
-  ],
-  workflow: [
-    { id: "design", title: "Design", timing: "21 working days", steps: ["Site measurement and detailed brief", "Concept and mood board: materials and palette", "2D layouts and furniture plan", "3D visuals of every room", "Material, finish and fixture selection"] },
-    { id: "selection", title: "Selection & sign-off", timing: "Paced by your approvals", steps: ["Final design presentation", "Material samples approved", "Production drawings signed", "Estimate updated to the final design"] },
-    { id: "execution", title: "Execution", timing: "60 working days", steps: ["Site preparation and protection", "Factory production of all woodwork", "Delivery and installation", "Weekly progress updates"] },
-    { id: "handover", title: "Handover", timing: "Completion", steps: ["Snag walkthrough with you", "All snags closed", "Warranty documents handed over", "Completion certificate"] }
-  ],
-  changeReasons: [
-    { id: "materials", title: "Material lead time", body: "Most finishes and fittings take 15-30 days to arrive once ordered." },
-    { id: "drawings", title: "New drawings", body: "A change means revised drawings, approvals and an updated estimate." },
-    { id: "vendors", title: "Vendor slots", body: "Specialist teams are booked in sequence and may need rescheduling." },
-    { id: "sequence", title: "Site sequence", body: "Work in progress has to be paused, checked and re-planned." }
-  ],
-  company: { name: "Lisno India Pvt Ltd", phone: "+91 98800 05076", email: "info@lisno.co.in", website: "lisno.co.in", social: "@lisnoindia",
-    studioAddress: "3rd Floor, Varthur-Sarjapur Road, opp. Greenwood High School, Chikkavaderapura, Bengaluru 560087" }
-};
+type ProposalLine = Record<string, any>;
+export interface EstimateProposalInput {
+  issuedAt: Date;
+  projectNumber?: string | null;
+  estimateId: string;
+  preparedBy?: string | null;
+  lineItems?: readonly ProposalLine[];
+  confirmation?: ProposalScopeConfirmation | null;
+}
+
+function paymentStages(carpentry: boolean, designOnly: boolean): ProposalPaymentStage[] {
+  return [
+    { id: "booking", title: "Booking advance", trigger: "On signing the agreement", description: "Confirms your project and reserves the team.", basisPoints: 1000 },
+    { id: "scope", title: carpentry ? "Drawing approval" : "Scope approval",
+      trigger: carpentry ? "On sign-off of the agreed drawings" : "On approval of the detailed scope",
+      description: "Confirms the agreed work before it starts.", basisPoints: 4000 },
+    { id: "readiness", title: designOnly ? "Design preparation" : carpentry ? "Pre-delivery" : "Site readiness",
+      trigger: designOnly ? "Before preparing the agreed design" : carpentry ? "Before materials are sent to site" : "When the site is ready for the agreed work",
+      description: designOnly ? "Confirms the design brief." : "Allows the team to schedule the next stage.", basisPoints: 2500 },
+    { id: "completion", title: carpentry ? "Delivery" : "Work completion",
+      trigger: carpentry ? "On delivery of the agreed carpentry, before installation" : "On completion of the agreed work",
+      description: carpentry ? "We check the delivered items against the agreed scope." : "We review the completed work with you.", basisPoints: 2000 },
+    { id: "handover", title: "Final handover", trigger: "At final handover",
+      description: "We close the agreed work and hand it over to you.", basisPoints: 500 }
+  ];
+}
+
+function visibleSpecifications(lines: readonly ProposalLine[]) {
+  const rows = new Map<string, { area: string; specification: string }>();
+  for (const line of lines) {
+    if (!line.included || line.clientVisible === false || typeof line.specification !== "string") continue;
+    const area = String(line.mainLineName || line.roomName || "").trim();
+    const specification = line.specification.trim();
+    // The room detail remains authoritative when a specification is too long for a summary.
+    if (!area || !specification || area.length > 200 || specification.length > 2000) continue;
+    rows.set(JSON.stringify([area, specification]), { area, specification });
+  }
+  return [...rows.values()].slice(0, 16);
+}
+
+function scopedTerms(input: EstimateProposalInput): EstimateProposalTerms {
+  const lines = (input.lineItems ?? []).filter(line => line.included && line.clientVisible !== false);
+  const confirmed = lines.length ? currentProposalScope(lines, input.confirmation) : undefined;
+  const categories = confirmed?.categories ?? [];
+  const { designApplicable, executionApplicable } = phases(categories);
+  const designWorkingDays = designApplicable && categories.length ? confirmed?.designWorkingDays ?? null : null;
+  const executionWorkingDays = executionApplicable && categories.length ? confirmed?.executionWorkingDays ?? null : null;
+  const carpentry = categories.includes("carpentry");
+  const workflow = [];
+  if (designApplicable) workflow.push({ id: "design", title: "Design", timing: timing(designWorkingDays),
+    steps: ["Review your brief and requirements", "Confirm any agreed design details with you"] });
+  workflow.push({ id: "selection", title: "Scope approval", timing: "Before work starts",
+    steps: ["Confirm the work and estimate", ...(carpentry ? ["Approve the agreed carpentry drawings"] : [])] });
+  if (executionApplicable) workflow.push({ id: "execution", title: "Execution", timing: timing(executionWorkingDays),
+    steps: ["Confirm site access and readiness", ...(carpentry ? ["Coordinate carpentry delivery and fitting"] : []),
+      "Carry out the approved work", "Check progress with you"] });
+  workflow.push({ id: "handover", title: "Handover", timing: "Completion",
+    steps: ["Review the completed work together", "Resolve outstanding items in the agreed scope"] });
+  return {
+    designWorkingDays, executionWorkingDays, designApplicable, executionApplicable, categories,
+    paymentDueWorkingDays: 3, validityDays: PROPOSAL_VALIDITY_DAYS,
+    paymentStages: paymentStages(carpentry, !executionApplicable),
+    clauses: [
+      { id: "scope", title: "Scope", body: "This estimate covers the listed work. We will quote additions, removals or changes for your approval." },
+      { id: "price", title: "Price and discount", body: "The price applies to the full scope. Removing items can change the price. Agreed discounts depend on payments arriving on schedule and cannot be transferred to other work." },
+      { id: "payments", title: "Payments", body: "Each payment is due within 3 working days of its milestone. Late payments may pause work and move the timeline." },
+      { id: "validity", title: "Validity", body: "After the validity date, we may update prices to reflect current rates." },
+      ...(executionApplicable ? [{ id: "warranty", title: "Warranty", body: "Warranty coverage follows the terms agreed for each item in the approved scope." }] : [])
+    ],
+    materials: visibleSpecifications(lines),
+    exclusions: [{ id: "other", title: "Work outside this estimate", body: "Any work beyond the listed scope requires a separate quote and your approval." }],
+    workflow,
+    changeReasons: [
+      { id: "scope", title: "Changes to scope", body: "We review the cost and timing of changes with you before proceeding." },
+      { id: "approval", title: "Approvals", body: "Later approvals can change the start date of the next stage." },
+      ...(executionApplicable ? [{ id: "access", title: "Site access", body: "Changes to site access can affect the agreed schedule." }] : [])
+    ],
+    company: { name: "Lisno India Pvt Ltd", phone: "+91 98800 05076", email: "info@lisno.co.in", website: "lisno.co.in", social: "@lisnoindia",
+      studioAddress: "3rd Floor, Varthur-Sarjapur Road, opp. Greenwood High School, Chikkavaderapura, Bengaluru 560087" }
+  };
+}
 
 export function proposalValidityDate(issuedAt: string | Date, days: number): string {
   const instant = new Date(issuedAt);
@@ -113,30 +176,17 @@ export function proposalValidityDate(issuedAt: string | Date, days: number): str
   return expiry.toISOString().slice(0, 10);
 }
 
-export function createEstimateProposal(input: { issuedAt: Date; projectNumber?: string | null; estimateId: string; preparedBy?: string | null }): EstimateProposalMetadata {
+export function createEstimateProposal(input: EstimateProposalInput): EstimateProposalMetadata {
   const projectNumber = readProjectNumber(input.projectNumber);
   return estimateProposalSchema.parse({
-    templateVersion: "lisno-proposal-v1", defaultsVersion: 1,
-    issuedAt: input.issuedAt.toISOString(), validUntil: proposalValidityDate(input.issuedAt, defaults.validityDays),
+    templateVersion: "lisno-proposal-v2", defaultsVersion: 2,
+    issuedAt: input.issuedAt.toISOString(), validUntil: proposalValidityDate(input.issuedAt, PROPOSAL_VALIDITY_DAYS),
     reference: projectNumber ?? input.estimateId, preparedBy: input.preparedBy?.trim() || "Team Lisno",
-    signatoryName: "Authorized signatory", terms: structuredClone(defaults)
+    signatoryName: "Authorized signatory", terms: scopedTerms(input)
   });
 }
 
 export function readEstimateProposal(value: unknown): EstimateProposalMetadata | null {
   const result = estimateProposalSchema.safeParse(value);
   return result.success ? result.data : null;
-}
-
-export function proposalPayments(totalPaise: number, stages: readonly ProposalPaymentStage[]): Array<ProposalPaymentStage & { amountPaise: number }> {
-  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0 || stages.length !== 5 ||
-    stages.some(stage => !Number.isSafeInteger(stage.basisPoints) || stage.basisPoints <= 0 || stage.basisPoints > 10_000) ||
-    stages.reduce((sum, stage) => sum + stage.basisPoints, 0) !== 10_000) throw new TypeError("Invalid proposal payment basis.");
-  let remaining = totalPaise;
-  return stages.map((stage, index) => {
-    // Whole paise only. The final stage receives the sub-paise allocation remainder.
-    const amountPaise = index === stages.length - 1 ? remaining : Number(BigInt(totalPaise) * BigInt(stage.basisPoints) / 10_000n);
-    remaining -= amountPaise;
-    return { ...stage, amountPaise };
-  });
 }

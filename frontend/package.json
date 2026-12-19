@@ -13,13 +13,16 @@
   "dependencies": {
     "@react-three/fiber": "9.8.2",
     "@tanstack/react-query": "^5.101.4",
+    "@tesseract.js-data/eng": "1.0.0",
     "echarts": "^6.1.0",
     "exceljs": "^4.4.0",
     "lucide-react": "^1.27.0",
+    "pdfjs-dist": "4.10.38",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hook-form": "^7.83.0",
     "react-router-dom": "^7.18.4",
+    "tesseract.js": "7.0.0",
     "three": "0.186.1",
     "zod": "^4.4.3"
   },

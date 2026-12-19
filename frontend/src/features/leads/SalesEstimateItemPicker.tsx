@@ -12,7 +12,7 @@ interface Choice {
   message?: string;
 }
 
-export function SalesEstimateItemPicker({ roomName, items, triggerRef, state, refreshing, onRetry, onAdd }: {
+export function SalesEstimateItemPicker({ roomName, items, triggerRef, state, refreshing, onRetry, onAdd, onRequestMissingItem }: {
   roomName: string;
   items: readonly Choice[];
   triggerRef: RefObject<HTMLButtonElement | null>;
@@ -20,6 +20,7 @@ export function SalesEstimateItemPicker({ roomName, items, triggerRef, state, re
   refreshing: boolean;
   onRetry: () => void;
   onAdd: (id: string) => boolean;
+  onRequestMissingItem?: (category?: string) => void;
 }) {
   const panelId = useId();
   const firstSelect = useRef<HTMLSelectElement>(null);
@@ -86,6 +87,11 @@ export function SalesEstimateItemPicker({ roomName, items, triggerRef, state, re
       {refreshing || state === "loading" ? <p role="status">Loading available items…</p> : null}
       {!refreshing && (state === "error" || state === "stale") && <p role="alert">{state === "stale" ? "Available items changed. Refresh before adding." : "Available items could not be loaded."} <button type="button" onClick={onRetry}>Retry items</button></p>}
       {!blocked && !items.length && <p role="status">No eligible items for this room.</p>}
+      {onRequestMissingItem && <button type="button" className="button button--secondary" onClick={() => {
+        const category = [baskets.get(basket), group && groups.get(group)].filter(Boolean).join(" / ");
+        close();
+        onRequestMissingItem(category || undefined);
+      }}>Request missing item</button>}
       {!blocked && selection && (selection.selected || selection.message) && <p role="status">{selection.selected ? "This item is already included in this room." : selection.message}</p>}
     </div>}
     <span role="status" className="sr-only">{receipt}</span>

@@ -28,6 +28,7 @@ vi.mock("./estimateRevisionsApi", async importOriginal => ({
 const permissions: readonly PermissionCode[] = ["estimation.estimate.read", "estimation.estimate.save", "estimation.estimate.submit", "estimation.estimate.send_client"];
 const title = "Before submitting your estimate";
 const response = (data: unknown) => Response.json({ data });
+const ceilingSource = { mainLineId: "ceiling", revisionId: "revision-ceiling", itemVersion: 1, revisionVersion: 1 };
 const fixture = (status: EstimateStatus = "draft"): EstimateDraft => ({
   id: "estimate-one", projectId: "project-one", version: 7,
   propertyType: "2BHK", rooms: [{ id: "living", label: "Living Room", typeId: "living", icon: "", sqft: 200, length: null, width: null }], scopes: ["FC"],
@@ -41,7 +42,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(options: { status?: EstimateStatus; workflow3?: boolean; configured?: boolean;
+function setup(options: { status?: EstimateStatus; workflow3?: boolean; configured?: boolean; missingSource?: boolean;
   amendEstimate?: (estimate: EstimateDraft) => void; revisionGate?: Promise<void>; openRequest?: boolean; customCosting?: CustomCostingWorkspace | "unavailable" } = {}) {
   const estimate = fixture(options.status);
   if (options.workflow3) {
@@ -53,14 +54,16 @@ function setup(options: { status?: EstimateStatus; workflow3?: boolean; configur
   if (options.configured) {
     const line: ConfiguredEstimateLine = { id: "saved-ceiling", source: "configuration", catalogueId: "ceiling",
       roomId: "living", roomName: "Living Room", mainBasketId: "basket", mainBasketName: "Finishes", subBasketId: "sub", subBasketName: "Ceilings",
-      mainLineId: "ceiling", mainLineName: "Ceiling finish", revisionId: "revision-ceiling", uomId: "sqft", uomName: "sq ft", uomCode: "SQFT", uomDecimalScale: 2,
+      mainLineId: ceilingSource.mainLineId, mainLineName: "Ceiling finish", revisionId: ceilingSource.revisionId,
+      sourceItemVersion: ceilingSource.itemVersion, sourceRevisionVersion: ceilingSource.revisionVersion,
+      uomId: "sqft", uomName: "sq ft", uomCode: "SQFT", uomDecimalScale: 2,
       unit: "sq ft", quantity: 200, included: true, pricingMode: "sub_vendor", rateSource: "manual", rate: 95, ratePaise: 9500,
       amount: 19000, amountPaise: 1900000, specification: null };
     estimate.selectedMainBasketIds = ["basket"]; estimate.scopes = []; estimate.lineItems = [line];
   }
   options.amendEstimate?.(estimate);
   const state = { estimate, failure: null as "save" | "saveUnknown" | "submit" | "send" | null, refreshFailure: null as "estimate" | "revision" | null, gate: undefined as Promise<void> | undefined,
-    getGate: undefined as Promise<void> | undefined, revisionGate: options.revisionGate };
+    getGate: undefined as Promise<void> | undefined, revisionGate: options.revisionGate, missingSource: options.missingSource };
   const writes: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -99,10 +102,12 @@ function setup(options: { status?: EstimateStatus; workflow3?: boolean; configur
     if (path === "/projects/project-one/estimate-requirements") return response({ projectId: "project-one", requirementsVersion: 1, estimateVersion: state.estimate.version, phase: "pre", editingAllowed: true, editingBlockReason: null,
       canResolve: true, requirements: options.openRequest ? [{ id: "request-one", status: "open", requestKind: "item", roomId: "living", mainBasketId: "basket", message: "Review ceiling" }] : [], mainBaskets: [], rooms: [], indicativeTotalPaise: 2242000, pricingComplete: true });
     if (path === "/estimation/catalogue") return response({ items: [{ id: "basket", name: "Finishes", displayOrder: 1, subBaskets: [{ id: "sub", basketId: "basket", name: "Ceilings", displayOrder: 1,
-      mainLines: [{ id: "ceiling", mainLineId: "ceiling", basketId: "basket", subBasketId: "sub", name: "Ceiling finish", displayOrder: 1,
-        revisionId: "revision-ceiling", itemVersion: 1, revisionVersion: 1, uom: { id: "sqft", name: "sq ft", code: "SQFT", decimalScale: 2 },
+      mainLines: [{ id: "ceiling", ...ceilingSource, basketId: "basket", subBasketId: "sub", name: "Ceiling finish", displayOrder: 1,
+        uom: { id: "sqft", name: "sq ft", code: "SQFT", decimalScale: 2 },
         modeBaseRatesPaise: { pmc: 9500, sub_vendor: 9500, in_house: null } }] }] }], ineligibleLineCount: 0, pagination: { total: 1, hasMore: false, offset: 0, limit: 100 } });
-    if (path === "/estimation/catalogue/recommendations") return response({ sources: [] });
+    if (path === "/estimation/catalogue/recommendations") return response({
+      sources: state.missingSource ? [] : [{ ...ceilingSource, available: true, rules: [], guidance: [] }]
+    });
     if (path.includes("estimate-plan-change-requests")) return response([]);
     if (path.endsWith("/design-uploads")) return response({ uploads: [], drawings: [] });
     throw new Error(`Unexpected request: ${method} ${path}`);
@@ -363,10 +368,24 @@ describe("Estimator submission checklist integration", () => {
     within(dialog).getAllByRole("checkbox").forEach(check => expect(check).toBeChecked());
   });
 
+  it("keeps Submit blocked with zero requests until retry verifies the missing recommendation source", async () => {
+    const user = userEvent.setup();
+    const data = setup({ workflow3: true, configured: true, missingSource: true });
+    const submit = await screen.findByRole("button", { name: "Submit" });
+    await waitFor(() => expect(submit).toHaveAccessibleDescription(/Living Room: required items need review/));
+    await user.click(submit);
+    expect(screen.queryByRole("dialog", { name: title })).not.toBeInTheDocument();
+    expect(data.writes).toEqual([]);
+    data.state.missingSource = false;
+    await user.click(screen.getByRole("button", { name: "Retry required items" }));
+    expect(await openChecklist(user)).toBeVisible();
+    expect(data.writes).toEqual([]);
+  });
+
   it("explains outstanding client requests when Submit is activated", async () => {
     setup({ workflow3: true, openRequest: true });
     const submit = await screen.findByRole("button", { name: "Submit" });
-    await waitFor(() => expect(submit).toHaveAccessibleDescription("Resolve the open client requests before submitting."));
+    await waitFor(() => expect(submit).toHaveAccessibleDescription("Resolve 1 open client request before submitting."));
     expect(submit).toBeEnabled();
   });
 

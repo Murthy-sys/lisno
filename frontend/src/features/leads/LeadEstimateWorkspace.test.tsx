@@ -1,5 +1,4 @@
-import { withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
-import { pmcPricingFixture } from "./configuredEstimate.test-fixture";
+import { pmcPricingFixture, withZeroImpactCataloguePolicies } from "./configuredEstimate.test-fixture";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -33,6 +32,19 @@ async function completeSubmissionChecklist(user: ReturnType<typeof userEvent.set
 }
 
 const response = (data: unknown) => Response.json({ data: withZeroImpactCataloguePolicies(data) });
+
+// The API returns a verified source even when the item has no recommendation rules.
+function recommendationsWithoutRules(url: string, lines: readonly {
+  mainLineId: string; revisionId: string; itemVersion: number; revisionVersion: number;
+}[]) {
+  const ids = new URL(url, "http://localhost").searchParams.get("mainLineIds")?.split(",") ?? [];
+  return response({ sources: ids.map(mainLineId => {
+    const line = lines.find(item => item.mainLineId === mainLineId);
+    if (!line) throw new Error("Unknown recommendation source " + mainLineId);
+    return { mainLineId, revisionId: line.revisionId, itemVersion: line.itemVersion,
+      revisionVersion: line.revisionVersion, available: true, rules: [], guidance: [] };
+  }) });
+}
 
 type DeliveryStatus = EstimateClientReviewSummary["deliveryStatus"];
 
@@ -246,6 +258,52 @@ function RefetchSavedEstimate() {
 }
 
 describe("LeadEstimateWorkspace", () => {
+  it("refreshes proposal terms after confirming scope without blocking the next draft save", async () => {
+    let version = 4;
+    let confirmation: EstimateDraft["proposalScope"];
+    const initial = estimateFixture("draft");
+    const saveVersions: number[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/leads/lead-1")) return response(leadFixture);
+      if (url.endsWith("/estimates/estimate-1/proposal-scope") && method === "PUT") {
+        const body = JSON.parse(String(init?.body));
+        saveVersions.push(body.expectedVersion);
+        confirmation = body.confirmation;
+        return response({ confirmation, version: ++version });
+      }
+      if (url.endsWith("/estimate-item-reviews/estimates/estimate-1")) return response({ estimateVersion: version, items: [], total: 0 });
+      if (url.endsWith("/leads/lead-1/estimate") && method === "GET") return response({
+        ...initial, version, proposalScope: confirmation, proposalPreview: {
+          templateVersion: "lisno-proposal-v2", issuedAt: "2026-12-01T19:00:00.000Z", validUntil: "2026-12-17",
+          terms: { validityDays: 15, categories: confirmation?.categories ?? [],
+            executionWorkingDays: confirmation?.executionWorkingDays ?? null, designApplicable: false,
+            materials: [], workflow: [], clauses: [], exclusions: [] }
+        }
+      });
+      if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
+        const body = JSON.parse(String(init?.body));
+        saveVersions.push(body.expectedVersion);
+        return response({ ...initial, ...body, proposalScope: confirmation, version: ++version });
+      }
+      throw new Error("Unexpected estimate request " + method + " " + url);
+    });
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Proposal" }));
+    const scope = await screen.findByRole("form", { name: "Confirm proposal scope" });
+    expect(screen.getByText(/Provisional issue date 2 Dec 2026.*17 Dec 2026/)).toBeVisible();
+    await user.click(within(scope).getByLabelText("Ceiling"));
+    await user.type(within(scope).getByLabelText("Execution working days"), "12");
+    await user.click(within(scope).getByRole("button", { name: "Confirm scope and schedule" }));
+    expect(await screen.findByText("12 working days")).toBeVisible();
+    await waitFor(() => expect(screen.getByLabelText("Ceiling")).toBeChecked());
+    expect(screen.queryByText(/Reload the latest saved estimate/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(saveVersions).toEqual([4, 5]));
+  });
+
   it.each([false, true])("refreshes the committed project number when submission fails: %s", async (submit) => {
     const unnumbered = { ...estimateFixture("draft"), projectId: "project-numbered" };
     const numbered = { ...unnumbered, projectNumber: "Lisno000021" };
@@ -663,7 +721,8 @@ describe("LeadEstimateWorkspace", () => {
     const catalogue = {
       items: [{ id: "basket-joinery", name: "Joinery", displayOrder: 1, subBaskets: [{
         id: "sub-wardrobes", basketId: "basket-joinery", name: "Wardrobes", displayOrder: 1,
-        mainLines: [{ id: "line-carcass", showByDefault: true, mainLineId: "line-carcass", basketId: "basket-joinery", subBasketId: "sub-wardrobes", name: "Wardrobe carcass", displayOrder: 1, revisionId: "revision-3", pmcPricing: pmcPricingFixture(9000), modeBaseRatesPaise: { pmc: 9000, sub_vendor: 8005, in_house: 10000 }, uom: { id: "uom-sqft", code: "SQFT", name: "sq ft", decimalScale: 2 } }]
+        mainLines: [{ id: "line-carcass", showByDefault: true, mainLineId: "line-carcass", basketId: "basket-joinery", subBasketId: "sub-wardrobes", name: "Wardrobe carcass", displayOrder: 1, revisionId: "revision-3", itemVersion: 5, revisionVersion: 3,
+          pmcPricing: pmcPricingFixture(9000), modeBaseRatesPaise: { pmc: 9000, sub_vendor: 8005, in_house: 10000 }, uom: { id: "uom-sqft", code: "SQFT", name: "sq ft", decimalScale: 2 } }]
       }] }],
       pagination: { limit: 100, offset: 0, total: 1, hasMore: false }, ineligibleLineCount: 0
     };
@@ -681,6 +740,8 @@ describe("LeadEstimateWorkspace", () => {
         return response(savedEstimate);
       }
       if (url.includes("/estimation/catalogue?") && method === "GET") return response(catalogue);
+      if (url.includes("/estimation/catalogue/recommendations?") && method === "GET")
+        return recommendationsWithoutRules(url, catalogue.items[0].subBaskets[0].mainLines);
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         saves.push(payload);
@@ -694,7 +755,8 @@ describe("LeadEstimateWorkspace", () => {
         const subtotalPaise = amountPaise ?? 0;
         savedEstimate = {
           id: "estimate-configured", version: savedVersion, ...payload, projectNumber: "Lisno000001",
-          lineItems: [{ ...line, id: "estimate-line-stable", mainBasketName: "Joinery", subBasketName: "Wardrobes", mainLineName: "Wardrobe carcass", uomName: "sq ft", uomCode: "SQFT", uomDecimalScale: 2, unit: "sq ft", specification: null, rate: ratePaise === null ? null : ratePaise / 100, amount: amountPaise === null ? null : amountPaise / 100, amountPaise }],
+          lineItems: [{ ...line, id: "estimate-line-stable", sourceItemVersion: line.itemVersion, sourceRevisionVersion: line.revisionVersion,
+            mainBasketName: "Joinery", subBasketName: "Wardrobes", mainLineName: "Wardrobe carcass", uomName: "sq ft", uomCode: "SQFT", uomDecimalScale: 2, unit: "sq ft", specification: null, rate: ratePaise === null ? null : ratePaise / 100, amount: amountPaise === null ? null : amountPaise / 100, amountPaise }],
           subtotalPaise, gstPaise: Math.round(subtotalPaise * .18), totalPaise: subtotalPaise + Math.round(subtotalPaise * .18),
           subtotal: subtotalPaise / 100, gst: Math.round(subtotalPaise * .18) / 100, total: (subtotalPaise + Math.round(subtotalPaise * .18)) / 100,
           status: "draft", approvalRequired: false
@@ -720,6 +782,7 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
 
     await addConfiguredItem(user, "Wardrobe carcass");
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Wardrobe carcass/ }), "1");
     expect(screen.getByRole("region", { name: "Joinery" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Wardrobes" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: /Selling rate.*Wardrobe carcass/ })).toHaveAccessibleName(/sq ft/);
@@ -758,7 +821,7 @@ describe("LeadEstimateWorkspace", () => {
     expect((saves[1]!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({
       source: "configuration", catalogueId: "line-carcass", mainBasketId: "basket-joinery",
       subBasketId: "sub-wardrobes", mainLineId: "line-carcass", revisionId: "revision-3",
-      uomId: "uom-sqft", ratePaise: 8005, quantity: 1, included: true, classification: "standard"
+      uomId: "uom-sqft", ratePaise: 8005, quantity: 1, included: true, classification: "standard", itemVersion: 5, revisionVersion: 3
     });
     expect(saves[1]!.selectedMainBasketIds).toEqual(["basket-joinery"]);
     expect(saves[1]!.selectedMainBasketClassifications).toEqual([{ mainBasketId: "basket-joinery", classification: "standard" }]);
@@ -797,6 +860,7 @@ describe("LeadEstimateWorkspace", () => {
     expect(estimateGets).toBe(2);
 
     conflictOnNextSave = false;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).not.toHaveAttribute("aria-describedby"));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     await completeSubmissionChecklist(user);
     expect(await screen.findByText("Your changes are saved, but submission could not be confirmed. Check the latest estimate and retry Submit if it is still editable.")).toBeVisible();
@@ -845,6 +909,9 @@ describe("LeadEstimateWorkspace", () => {
     await addConfiguredItem(user, "POP false ceiling");
     const rate = screen.getByRole("textbox", { name: /Selling rate.*POP false ceiling/ });
     expect(rate).toHaveValue("1239");
+    const quantity = screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ });
+    expect(quantity).toHaveValue(null);
+    await user.type(quantity, "1");
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(savedInput).not.toBeNull());
@@ -954,6 +1021,10 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /Living & Dining.*₹0/ }));
     await addConfiguredItem(user, "POP false ceiling");
     await addConfiguredItem(user, "Cove in Gypsum");
+    const coveQuantity = screen.getByRole("spinbutton", { name: /Quantity.*Cove in Gypsum/ });
+    expect(coveQuantity).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    await user.type(coveQuantity, "1");
     expect(screen.getByText("₹124 total incl. GST")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await screen.findByText("Estimate draft saved.");
@@ -1036,6 +1107,7 @@ describe("LeadEstimateWorkspace", () => {
     if (kind === "new") {
       await user.click(await screen.findByRole("button", { name: "Continue to item selection" }));
       await addConfiguredItem(user, "POP false ceiling");
+      await user.type(screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling/ }), "1");
     }
     await waitFor(() => {
       expect(screen.getByRole("textbox", { name: /Selling rate/ })).toHaveValue(kind === "new" ? "141.9" : "28.38");
@@ -1256,7 +1328,10 @@ describe("LeadEstimateWorkspace", () => {
     expect(screen.getByRole("radio", { name: /^Standard item type.*Living & Dining/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Living & Dining/ })).not.toBeChecked();
     expect(rate).toHaveValue("265.97");
-    await user.click(screen.getByRole("button", { name: /Master Bedroom.*2 sq|Master Bedroom.*₹343.66/ }));
+    // GST is allocated in line order. The two gross amounts must sum to ₹737.98.
+    expect(screen.getByRole("button", { name: /Living & Dining.*₹332\.47 incl\. GST/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Master Bedroom.*₹405\.51 incl\. GST/ }));
+    expect(screen.getByRole("spinbutton", { name: /Quantity.*POP false ceiling.*Master Bedroom/ })).toHaveValue(2);
     const manualRate = screen.getByRole("textbox", { name: /Selling rate.*Master Bedroom/ });
     expect(manualRate).toHaveValue("202.76");
     expect(screen.getByRole("radio", { name: /^Standard item type.*Master Bedroom/ })).toBeChecked();
@@ -1281,8 +1356,8 @@ describe("LeadEstimateWorkspace", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Summary" }));
     expect(screen.getByText("Total incomplete")).toBeVisible();
-    expect(screen.getByText("₹281.75")).toBeVisible();
-    expect(screen.queryByText("₹343.66")).not.toBeInTheDocument();
+    expect(screen.getByText("₹332.47")).toBeVisible();
+    expect(screen.queryByText("₹405.51")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Proposal" }));
     expect(screen.getByText("Total incomplete")).toBeVisible();
     expect(screen.getByText(/₹265.97 per sq ft/)).toBeVisible();
@@ -1293,23 +1368,23 @@ describe("LeadEstimateWorkspace", () => {
     expect(await screen.findByRole("textbox", { name: /Selling rate.*Living & Dining/ })).toHaveValue("265.97");
     expect(screen.getByRole("radio", { name: /^Standard item type.*Living & Dining/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Living & Dining/ })).not.toBeChecked();
-    await user.click(screen.getByRole("button", { name: /Master Bedroom.*Incomplete before GST/ }));
+    await user.click(screen.getByRole("button", { name: /Master Bedroom.*Incomplete incl\. GST/ }));
     expect(screen.getByRole("textbox", { name: /Selling rate.*Master Bedroom/ })).toHaveValue("");
     expect(screen.getByRole("radio", { name: /^Custom item type.*Master Bedroom/ })).toBeChecked();
     expect(screen.getByRole("switch", { name: /PMC pricing mode.*Master Bedroom/ })).not.toBeChecked();
     expect(screen.queryByRole("radio", { name: /pricing mode/ })).not.toBeInTheDocument();
   });
 
-  it("previews quantity times unit price while only checked items affect totals and the saved draft", async () => {
+  it("previews quantity times unit price and includes checked temporary amounts only after approval", async () => {
     const catalogue = { readyNonActiveSupported: true, ineligibleLineCount: 0,
       pagination: { limit: 100, offset: 0, total: 1, hasMore: false },
       items: [{ id: "basket-pop", name: "POP / Gypsum", displayOrder: 1, directTemporaryItems: [],
         subBaskets: [{ id: "sub-na", basketId: "basket-pop", name: "NA", displayOrder: 1,
           mainLines: [{ id: "line-pop", showByDefault: true, mainLineId: "line-pop", basketId: "basket-pop", subBasketId: "sub-na",
-            name: "POP false ceiling", displayOrder: 1, revisionId: "revision-pop", itemType: "main_line", modeBaseRatesPaise: { pmc: 1000, sub_vendor: 6000, in_house: 9000 },
+            name: "POP false ceiling", displayOrder: 1, revisionId: "revision-pop", itemVersion: 1, revisionVersion: 1, itemType: "main_line", modeBaseRatesPaise: { pmc: 1000, sub_vendor: 6000, in_house: 9000 },
             uom: { id: "uom-sq", code: "SQFT", name: "sq ft", decimalScale: 2 } }],
           temporaryItems: [{ id: "line-cove", showByDefault: true, mainLineId: "line-cove", basketId: "basket-pop", subBasketId: "sub-na",
-            name: "Cove in Gypsum", displayOrder: 2, revisionId: "revision-cove", itemType: "temporary", modeBaseRatesPaise: { pmc: 1500, sub_vendor: 2550, in_house: 3000 },
+            name: "Cove in Gypsum", displayOrder: 2, revisionId: "revision-cove", itemVersion: 2, revisionVersion: 1, itemType: "temporary", modeBaseRatesPaise: { pmc: 1500, sub_vendor: 2550, in_house: 3000 },
             uom: { id: "uom-rft", code: "RFT", name: "Rft", decimalScale: 1 } }]
         }] }]
     };
@@ -1320,12 +1395,22 @@ describe("LeadEstimateWorkspace", () => {
       if (url.endsWith("/leads/lead-1") && method === "GET") return response(leadFixture);
       if (url.endsWith("/leads/lead-1/estimate") && method === "GET") return response(null);
       if (url.includes("/estimation/catalogue?") && method === "GET") return response(catalogue);
+      if (url.includes("/estimation/catalogue/recommendations?") && method === "GET") {
+        const group = catalogue.items[0].subBaskets[0];
+        return recommendationsWithoutRules(url, [...group.mainLines, ...group.temporaryItems]);
+      }
+      if (url.endsWith("/estimate-item-reviews/estimates/estimate-preview")) {
+        const saved = (savedInputs[0]!.lineItems as Array<Record<string, unknown>>)[0]!;
+        return response({ estimateVersion: 1, total: 1, items: [{ estimateId: "estimate-preview", lineId: "saved-cove",
+          roomId: saved.roomId, kind: "price", status: "approved" }] });
+      }
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         savedInputs.push(payload);
         return response({ ...payload, id: "estimate-preview", version: 1, status: "draft", approvalRequired: false,
-          subtotal: 38.25, gst: 6.89, total: 45.14, subtotalPaise: 3825, gstPaise: 689, totalPaise: 4514,
+          subtotal: 38.25, gst: 6.89, total: 45, subtotalPaise: 3825, gstPaise: 689, roundOffPaise: -14, totalPaise: 4500,
           lineItems: (payload.lineItems as Array<Record<string, unknown>>).map((line) => ({ ...line,
+            sourceItemVersion: line.itemVersion, sourceRevisionVersion: line.revisionVersion,
             id: "saved-cove", mainBasketName: "POP / Gypsum", subBasketName: "NA", mainLineName: "Cove in Gypsum",
             uomCode: "RFT", uomName: "Rft", uomDecimalScale: 1, unit: "Rft", specification: null,
             rate: 25.5, amount: 38.25, amountPaise: 3825 })) });
@@ -1352,7 +1437,7 @@ describe("LeadEstimateWorkspace", () => {
     expect(popRate).toBeDisabled();
     expect(popRate).toHaveValue("70.8");
     expect(within(popRow).getByRole("status", { name: /amount for/i })).toHaveTextContent("₹7,080");
-    expect(screen.getByRole("button", { name: /Collapse POP \/ Gypsum, subtotal ₹6,000/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Collapse POP / Gypsum, subtotal ₹7,080" })).toBeVisible();
     expect(screen.getByText("₹7,080 total incl. GST")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
     await user.clear(popQuantity);
@@ -1369,8 +1454,8 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Summary" }));
     const overflowSummary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section") as HTMLElement;
     expect(within(overflowSummary).getByText("Sub-total").closest("span")).toHaveTextContent("Incomplete");
-    expect(within(overflowSummary).getByText("GST @ 18%").closest("span")).toHaveTextContent("Incomplete");
-    expect(within(overflowSummary).getByText("Total (incl. GST)").closest("span")).toHaveTextContent("Incomplete");
+    expect(within(overflowSummary).getByText("GST").closest("span")).toHaveTextContent("Incomplete");
+    expect(within(overflowSummary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent("Incomplete");
     expect(within(overflowSummary).getByText(/Total incomplete: correct the quantity or price/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Estimate Builder" }));
     popRow = screen.getByText("POP false ceiling").closest(".configured-estimate-line") as HTMLElement;
@@ -1387,31 +1472,34 @@ describe("LeadEstimateWorkspace", () => {
     await addConfiguredItem(user, "Cove in Gypsum");
     const coveRow = screen.getByText("Cove in Gypsum").closest(".configured-estimate-line") as HTMLElement;
     const coveQuantity = within(coveRow).getByRole("spinbutton", { name: /Quantity.*Cove in Gypsum/ });
-    const coveRate = within(coveRow).getByRole("textbox", { name: /Selling rate.*Cove in Gypsum/ });
     await user.clear(coveQuantity);
     await user.type(coveQuantity, "1.5");
-    expect(coveRate).toBeDisabled();
-    expect(coveRate).toHaveValue("30.09");
-    expect(within(coveRow).getByRole("status", { name: /amount for/i })).toHaveTextContent("₹45.14");
-
-    expect(screen.getByRole("button", { name: /Collapse POP \/ Gypsum, subtotal ₹38.25/ })).toBeVisible();
-    expect(screen.getByText("₹45 total incl. GST")).toBeVisible();
-    const roomNavigation = screen.getByRole("navigation", { name: "Rooms" });
-    expect(within(roomNavigation).getByRole("button", { name: /Living & Dining.*₹0/ })).toBeVisible();
-    expect(within(roomNavigation).getByRole("button", { name: /Bedroom 1.*₹38.25/ })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Summary" }));
-    const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section") as HTMLElement;
-    expect(within(summary).getByText("Sub-total").closest("span")).toHaveTextContent("₹38.25");
-    expect(within(summary).getByText("GST @ 18%").closest("span")).toHaveTextContent("₹6.89");
-    expect(within(summary).getByText("Total (incl. GST)").closest("span")).toHaveTextContent("₹45");
-    expect(within(summary).getByText("Round off").closest("span")).toHaveTextContent("−₹0.14");
-
+    expect(within(coveRow).getByRole("status", { name: /Selling rate.*Cove in Gypsum/ })).toHaveTextContent("To be confirmed");
+    expect(within(coveRow).getByRole("status", { name: /amount for/i })).toHaveTextContent("To be confirmed");
+    expect(screen.getByRole("button", { name: /Collapse POP \/ Gypsum, subtotal Incomplete/ })).toBeVisible();
+    expect(screen.getByText("Total incomplete")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(savedInputs).toHaveLength(1));
     expect(savedInputs[0]!.lineItems).toEqual([expect.objectContaining({
       source: "configuration", itemType: "temporary", roomName: "Bedroom 1", mainLineId: "line-cove",
-      uomId: "uom-rft", quantity: 1.5, ratePaise: 2550, included: true
+      uomId: "uom-rft", quantity: 1.5, quantityBasis: "manual", ratePaise: 2550, included: true
     })]);
+    const coveRate = await screen.findByRole("textbox", { name: /Selling rate.*Cove in Gypsum/ });
+    expect(coveRate).toBeDisabled();
+    expect(coveRate).toHaveValue("30.09");
+    expect(screen.getByRole("status", { name: /Amount for.*Cove in Gypsum/ })).toHaveTextContent("₹45.14");
+
+    expect(screen.getByRole("button", { name: "Collapse POP / Gypsum, subtotal ₹45.14" })).toBeVisible();
+    expect(screen.getByText("₹45 total incl. GST")).toBeVisible();
+    const roomNavigation = screen.getByRole("navigation", { name: "Rooms" });
+    expect(within(roomNavigation).getByRole("button", { name: /Living & Dining.*₹0/ })).toBeVisible();
+    expect(within(roomNavigation).getByRole("button", { name: /Bedroom 1.*₹45\.14 incl\. GST/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Summary" }));
+    const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section") as HTMLElement;
+    expect(within(summary).getByText("Sub-total").closest("span")).toHaveTextContent("₹38.25");
+    expect(within(summary).getByText("GST (18%)").closest("span")).toHaveTextContent("₹6.89");
+    expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent(/₹45$/);
+    expect(within(summary).getByText("Round off").closest("span")).toHaveTextContent("−₹0.14");
   });
 
   it("selects empty baskets and saves direct and grouped temporary items with real parent IDs", async () => {
@@ -1429,12 +1517,23 @@ describe("LeadEstimateWorkspace", () => {
     };
     const saves: Array<Record<string, unknown>> = [];
     let savedEstimate: Record<string, unknown> | null = null;
+    let pricesApproved = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (url.endsWith("/leads/lead-1") && method === "GET") return response(leadFixture);
       if (url.endsWith("/leads/lead-1/estimate") && method === "GET") return response(savedEstimate);
       if (url.includes("/estimation/catalogue?") && method === "GET") return response(catalogue);
+      if (url.includes("/estimation/catalogue/recommendations?") && method === "GET") {
+        const paint = catalogue.items[1];
+        return recommendationsWithoutRules(url, [...paint.directTemporaryItems, ...paint.subBaskets[0].temporaryItems]);
+      }
+      if (url.endsWith("/estimate-item-reviews/estimates/estimate-temporary")) {
+        const items = (savedEstimate!.lineItems as Array<Record<string, unknown>>).filter(line => line.included)
+          .map(line => ({ estimateId: "estimate-temporary", lineId: line.id, roomId: line.roomId, kind: "price",
+            status: pricesApproved ? "approved" : "pending" }));
+        return response({ estimateVersion: savedEstimate!.version, total: items.length, items });
+      }
       if (url.endsWith("/leads/lead-1/estimate") && method === "PUT") {
         const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
         saves.push(payload);
@@ -1492,7 +1591,9 @@ describe("LeadEstimateWorkspace", () => {
     expect(screen.queryByRole("radio", { name: /item type for Main Basket/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
     await addConfiguredItem(user, "Site protection");
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Site protection/ }), "1");
     await addConfiguredItem(user, "Finish sample");
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Finish sample/ }), "1");
     expect(screen.getByRole("region", { name: "Direct items in Painting" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Decorative paints" })).toBeVisible();
     expect(screen.queryByText(/Temporary item ·/)).not.toBeInTheDocument();
@@ -1500,11 +1601,11 @@ describe("LeadEstimateWorkspace", () => {
     expect(screen.getByText(/Inactive source$/)).toBeVisible();
     expect(screen.queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).toHaveAccessibleDescription(/needs price approval/));
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    expect(screen.getByRole("dialog", { name: "Before submitting your estimate" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Site protection/ })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Finish sample/ })).toBeDisabled();
+    expect(screen.queryByRole("dialog", { name: "Before submitting your estimate" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: /Selling rate.*Site protection/ })).toHaveTextContent("To be confirmed");
+    expect(screen.getByRole("status", { name: /Selling rate.*Finish sample/ })).toHaveTextContent("To be confirmed");
     await user.clear(screen.getByRole("spinbutton", { name: /Quantity.*Site protection/ }));
     await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Site protection/ }), "1.25");
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
@@ -1522,15 +1623,22 @@ describe("LeadEstimateWorkspace", () => {
     expect(await screen.findByText(/^Draft source$/)).toBeVisible();
     expect(screen.getByText(/^Inactive source$/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Proposal" }));
-    expect(screen.getByText(/Painting · Temporary item · 1.25 sq ft/)).toBeVisible();
-    expect(screen.getByText(/Painting \/ Decorative paints · Temporary item/)).toBeVisible();
+    expect(screen.getByText(/Painting · signature · 1.25 sq ft · To be confirmed/)).toBeVisible();
+    expect(screen.getByText(/Painting \/ Decorative paints · signature · 1 each · To be confirmed/)).toBeVisible();
+    expect(screen.queryByText(/Temporary item/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText("To be confirmed")).toHaveLength(2);
 
     view.unmount();
+    pricesApproved = true;
     renderWorkspace();
     expect(await screen.findByRole("checkbox", { name: /Site protection/ })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Finish sample/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Site protection/ })).toHaveValue("94.46");
+    expect(await screen.findByRole("textbox", { name: /Selling rate.*Site protection/ })).toHaveValue("94.46");
     expect(screen.getByRole("textbox", { name: /Selling rate.*Finish sample/ })).toHaveValue("12.98");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).not.toHaveAttribute("aria-describedby"));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.getByRole("dialog", { name: "Before submitting your estimate" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^(?:Save and edit|Edit|View) baskets$/ }));
@@ -1562,7 +1670,7 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
     expect(screen.getByRole("checkbox", { name: /Site protection/ })).not.toBeChecked();
     await addConfiguredItem(user, "Site protection");
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Site protection/ })).toHaveValue("94.46");
+    expect(screen.getByRole("status", { name: /Selling rate.*Site protection/ })).toHaveTextContent("To be confirmed");
     expect(screen.queryByRole("radio", { name: /item type/ })).not.toBeInTheDocument();
   });
 
@@ -1665,6 +1773,7 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /^(?:Add|Added) Active basket$/ }));
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
     await addConfiguredItem(user, "Wall paint");
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Wall paint/ }), "1");
     expect(screen.getByRole("textbox", { name: /Selling rate.*Wall paint/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByText("Estimate draft saved.")).toBeVisible();
@@ -1757,7 +1866,8 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /^(?:Add|Added) POP \/ Gypsum$/ }));
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
     await addConfiguredItem(user, "Cove in Gypsum");
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Cove in Gypsum/ })).toBeDisabled();
+    expect(screen.getByRole("status", { name: /Selling rate.*Cove in Gypsum/ })).toHaveTextContent("To be confirmed");
+    await user.type(screen.getByRole("spinbutton", { name: /Quantity.*Cove in Gypsum/ }), "1");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByText(/Configuration changed since you opened this estimate/)).toBeVisible();
     expect((saves[0]!.lineItems as Array<Record<string, unknown>>)[0]).toMatchObject({ itemVersion: 5, revisionVersion: 2 });
@@ -1765,7 +1875,7 @@ describe("LeadEstimateWorkspace", () => {
     await waitFor(() => expect(catalogueReads).toBe(2));
     await waitFor(() => expect(screen.queryByText(/Configuration changed since you opened this estimate/)).not.toBeInTheDocument());
     expect(screen.getByRole("checkbox", { name: /Cove in Gypsum/ })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Cove in Gypsum/ })).toHaveValue("23.6");
+    expect(screen.getByRole("status", { name: /Selling rate.*Cove in Gypsum/ })).toHaveTextContent("To be confirmed");
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     expect(screen.getByText(/Unit changed from Running foot to Square foot/)).toBeVisible();
     await user.clear(screen.getByRole("spinbutton", { name: /Quantity \(Square foot\).*Cove in Gypsum/ }));
@@ -1807,7 +1917,7 @@ describe("LeadEstimateWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /^(?:Add|Added) POP \/ Gypsum$/ }));
     await user.click(screen.getByRole("button", { name: "Continue to item selection" }));
     await addConfiguredItem(user, "Cove in Gypsum");
-    expect(screen.getByRole("textbox", { name: /Selling rate.*Cove in Gypsum/ })).toBeDisabled();
+    expect(screen.getByRole("status", { name: /Selling rate.*Cove in Gypsum/ })).toHaveTextContent("To be confirmed");
     await user.click(screen.getAllByRole("button", { name: "Refresh available items" })[0]!);
     const unavailable = await screen.findByRole("region", { name: "Unavailable new selections" });
     expect(within(unavailable).getByRole("checkbox", { name: /Cove in Gypsum/ })).toBeChecked();

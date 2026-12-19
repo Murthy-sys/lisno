@@ -37,7 +37,7 @@ export async function quotationPricingModeChoices(line: Row, source: QuotationSo
   return options;
 }
 
-export async function quotationCandidateFor(estimate: Row, source: QuotationSource) {
+export async function quotationCandidateFor(estimate: Row, source: QuotationSource, client = false) {
   const prior = estimate.lineItems.find((line: Row) => line.mainLineId === source.line.mainLineId);
   let modeTier = prior?.modeTier ?? source.line.applicableTiers[0] ?? "signature";
   const pricingMode = quotationSavedMode(estimate, source.line.mainLineId);
@@ -46,9 +46,22 @@ export async function quotationCandidateFor(estimate: Row, source: QuotationSour
   const pricingModeChoices = await quotationPricingModeChoices(choiceLine, source);
   const choices = pricingModeChoices.find(option => option.pricingMode === pricingMode)?.choices ?? await quotationTierChoices(choiceLine, source);
   if (!prior) modeTier = choices.find(choice => choice.available)?.modeTier ?? modeTier;
+  const restricted = client && (source.line.itemType === "temporary" || prior?.itemType === "temporary");
+  // The current option identifies the item for quantity and room edits. Never
+  // project a candidate's unreviewed price, component breakdown or other tiers.
+  const selection = restricted ? choices.filter(choice => choice.modeTier === modeTier).map(choice => ({
+    modeTier: choice.modeTier, available: choice.available, source: choice.source, unavailableReason: choice.unavailableReason,
+    ratePaise: null, amountPaise: null
+  })) : choices;
   return { mainLineId: source.line.mainLineId, applicableRoomCategories: source.line.applicableRoomCategories ?? [], name: source.line.name, source: quotationSourceIdentity(source),
-    ...quotationSourceGrouping(source), pricingMode, modeTier, classification, pricingModeChoices, dimensionsMandatory: source.line.dimensionsMandatory,
-    dimensionRule: source.line.dimensionRule, uomName: source.line.uom.name, choices };
+    ...quotationSourceGrouping(source), pricingMode, modeTier, classification, pricingModeChoices: restricted ? [] : pricingModeChoices,
+    ...(restricted && { priceReview: "pending" as const }), dimensionsMandatory: source.line.dimensionsMandatory,
+    dimensionRule: source.line.dimensionRule, uomName: source.line.uom.name, choices: selection };
+}
+
+export function quotationCandidateAvailable(candidate: Awaited<ReturnType<typeof quotationCandidateFor>>) {
+  return candidate.priceReview ? candidate.choices.some(choice => choice.available)
+    : candidate.pricingModeChoices.some(option => option.choices.some(choice => choice.available));
 }
 
 const unavailable = (): never => {
@@ -103,7 +116,7 @@ export interface QuotationRecommendationInput {
 }
 
 /** Read-only projection: never return raw rules, hidden IDs, internal reasons or hidden counts. */
-export async function readQuotationRecommendations(estimate: Row, input: QuotationRecommendationInput) {
+export async function readQuotationRecommendations(estimate: Row, input: QuotationRecommendationInput, client = false) {
   if (estimate.version !== input.expectedVersion) {
     throw new ApiError(409, "ESTIMATE_VERSION_CONFLICT", "The quotation changed. Refresh before continuing.");
   }
@@ -136,8 +149,8 @@ export async function readQuotationRecommendations(estimate: Row, input: Quotati
   }
   const edges = await quotationMandatoryTargets(sourceIds, sources, undefined, relationships);
   const candidates = new Map<string, Awaited<ReturnType<typeof quotationCandidateFor>>>();
-  for (const target of sources.values()) candidates.set(target.line.mainLineId, await quotationCandidateFor(estimate, target));
-  const candidateAvailable = (id: string) => candidates.get(id)?.pricingModeChoices.some(option => option.choices.some(choice => choice.available)) === true;
+  for (const target of sources.values()) candidates.set(target.line.mainLineId, await quotationCandidateFor(estimate, target, client));
+  const candidateAvailable = (id: string) => candidates.has(id) && quotationCandidateAvailable(candidates.get(id)!);
   const unpricedTargets = [...sources.values()].filter(target => !candidateAvailable(target.line.mainLineId));
   const requiresPriceReview = relationships.sources.some(relation => relation.rules.some(rule => {
     if (rule.requirement !== "must") return false;

@@ -13,7 +13,8 @@ vi.mock("./estimateRevisionsApi", async importOriginal => ({
   getEstimateRevisions: vi.fn(async () => ({ items: [], pagination: { limit: 20, nextCursor: null } }))
 }));
 
-function setup(subtotalPaise: number, gstPaise: number, frozen = false, pmc = false) {
+function setup(subtotalPaise: number, gstPaise: number, frozen = false, pmc = false,
+  { quantity = 1, ratePaise = subtotalPaise, rateSource = "manual", inHouse = false } = {}) {
   const draft = {
     id: "estimate-rounding", version: 1, status: frozen ? "sent_to_client" : "draft", approvalRequired: false,
     propertyType: "2BHK", rooms: [{ id: "room-living", label: "Living Room", typeId: "living", sqft: 300 }],
@@ -22,10 +23,11 @@ function setup(subtotalPaise: number, gstPaise: number, frozen = false, pmc = fa
     subtotal: subtotalPaise / 100, gst: gstPaise / 100, total: (subtotalPaise + gstPaise) / 100,
     lineItems: [{ id: "saved-line", source: "configuration", catalogueId: "main-line", roomId: "room-living", roomName: "Living Room",
       mainBasketId: "basket", mainBasketName: "Finishes", subBasketId: "sub", subBasketName: "Walls", mainLineId: "main-line", mainLineName: "Wall finish",
-      itemType: "main_line", classification: "special", pricingMode: pmc ? "pmc" : "sub_vendor", modeTier: "signature", rateSource: "manual",
+      itemType: "main_line", classification: "special", pricingMode: pmc ? "pmc" : "sub_vendor", modeTier: "signature", rateSource,
+      ...(inHouse ? { pricingMode: "in_house", inHouseUsage: "estimator" } : {}),
       revisionId: "revision", sourceItemVersion: 1, sourceRevisionVersion: 1,
       uomId: "uom", uomName: "sq ft", uomCode: "SQFT", uomDecimalScale: 2, unit: "sq ft", specification: null,
-      quantity: 1, ratePaise: subtotalPaise, rate: subtotalPaise / 100, amountPaise: subtotalPaise, amount: subtotalPaise / 100, included: true }]
+      quantity, ratePaise, rate: ratePaise / 100, amountPaise: subtotalPaise, amount: subtotalPaise / 100, included: true }]
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = String(input);
@@ -70,14 +72,51 @@ describe("staff final estimate rounding", () => {
     await user.click(screen.getByRole("button", { name: "Summary" }));
     const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section")!;
     expect(within(summary).getByText("Sub-total").closest("span")).toHaveTextContent(`₹${subtotalPaise / 100}`);
-    expect(within(summary).getByText("GST @ 18%").closest("span")).toHaveTextContent(`₹${gstPaise / 100}`);
+    expect(within(summary).getByText("GST (18%)").closest("span")).toHaveTextContent(`₹${gstPaise / 100}`);
     expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent(total);
     expect(within(summary).getByText("Round off").closest("span")).toHaveTextContent(adjustment);
     expect(screen.getByText(`${total} total incl. GST`)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Proposal" }));
-    expect(screen.getByText("Item prices and amounts include 18% GST.")).toBeVisible();
+    expect(screen.getByText("Item prices and amounts include GST (18%).")).toBeVisible();
+    expect(screen.queryByText(/At listed rate/)).not.toBeInTheDocument();
     expect(screen.getByText(new RegExp(`per sq ft`)).closest("div")!.querySelector("strong")).toHaveTextContent(`₹${(subtotalPaise + gstPaise) / 100}`);
     expect(screen.getByText(new RegExp(`per sq ft`))).toHaveTextContent(`₹${(subtotalPaise + gstPaise) / 100} per sq ft`);
+  });
+
+  it.each([
+    { scenario: "a saved quantity adjustment", frozen: true, subtotalPaise: 460000, gstPaise: 82800,
+      item: { quantity: 40, ratePaise: 10000, rateSource: "configuration" },
+      rate: /40 sq ft · ₹\s*118 per sq ft/, amount: "₹5,428",
+      details: /At listed rate ₹\s*4,720 \+ quantity adjustment ₹\s*708 = ₹\s*5,428/ },
+    { scenario: "a saved in-house unit rate with no component pricing basis", frozen: true, subtotalPaise: 1218462, gstPaise: 219323,
+      item: { quantity: 96, ratePaise: 11538, rateSource: "configuration", inHouse: true },
+      rate: /96 sq ft · ₹136\.15 per sq ft/, amount: "₹14,377.85",
+      details: /At listed rate ₹13,070\.40 \+ quantity adjustment ₹1,307\.45 = ₹14,377\.85/ },
+    { scenario: "negative rounding on a saved rate", frozen: true, subtotalPaise: 134615, gstPaise: 24231,
+      item: { quantity: 10, ratePaise: 13462, rateSource: "configuration" },
+      rate: /10 sq ft · ₹\s*158\.85 per sq ft/, amount: "₹1,588.46",
+      details: /At listed rate ₹\s*1,588\.50 [-−] rounding ₹\s*0\.04 = ₹\s*1,588\.46/ },
+    { scenario: "positive rounding on a draft", frozen: false, subtotalPaise: 303, gstPaise: 55,
+      item: { quantity: 3, ratePaise: 101, rateSource: "manual" },
+      rate: /3 sq ft · ₹\s*1\.19 per sq ft/, amount: "₹3.58",
+      details: /At listed rate ₹\s*3\.57 \+ rounding ₹\s*0\.01 = ₹\s*3\.58/ }
+  ])("explains $scenario next to the Proposal line without changing its payable", async ({ frozen, subtotalPaise, gstPaise, item, rate, amount, details }) => {
+    setup(subtotalPaise, gstPaise, frozen, false, item);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Proposal" }));
+    const row = (await screen.findByText(rate)).closest("div")!;
+    expect(within(row).getByText(amount, { selector: "strong" })).toBeVisible();
+    expect(row).toHaveTextContent(details);
+  });
+
+  it("keeps the saved payable visible when the displayed rate times quantity exceeds safe paise", async () => {
+    setup(7_632_922_242_055_642, 1_373_926_003_570_016, true, false,
+      { quantity: 763_063_305_214, ratePaise: 10003, rateSource: "configuration" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Proposal" }));
+    const row = (await screen.findByText(/₹118\.04 per sq ft/)).closest("div")!;
+    expect(within(row).getByRole("strong")).toHaveTextContent("₹9,00,68,48,24,56,256.58");
+    expect(row).not.toHaveTextContent("At listed rate");
   });
 
   it("labels an unmarked historical PMC estimate as total payable without attributing the old price to the vendor", async () => {
@@ -93,7 +132,7 @@ describe("staff final estimate rounding", () => {
     await user.click(await screen.findByRole("button", { name: "Summary" }));
     const summary = screen.getByRole("heading", { name: "Estimate summary" }).closest("section")!;
     expect(within(summary).getByText("Total payable (incl. GST)").closest("span")).toHaveTextContent("₹102.52");
-    expect(within(summary).getByText("GST @ 18%").closest("span")).toHaveTextContent("₹15.64");
+    expect(within(summary).getByText("GST (18%)").closest("span")).toHaveTextContent("₹15.64");
     expect(within(summary).queryByText("Round off")).not.toBeInTheDocument();
   });
 });

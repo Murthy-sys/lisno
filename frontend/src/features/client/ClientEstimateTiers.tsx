@@ -2,6 +2,8 @@ import { savedEstimateLinePayablePaise, PmcPaymentSummary, PmcPaymentLine, clien
 import { EstimateSubBasketModes } from "../estimates/EstimateSubBasketModes";
 import { EstimateLineTierDetails } from "../estimates/EstimateLineTierDetails";
 import { estimatePriceIncludingGst } from "../../../../shared/estimation/estimateGstPresentation";
+import { clientEstimateDescription } from "../../../../shared/estimation/estimateClientDescription";
+import { ClientEstimateCharges } from "../estimates/ClientEstimateCharges";
 import { hasGovernedInHousePrice, lineAggregatePrice } from "../estimates/estimateAggregatePresentation";
 import type { EstimateTierComparisonInput } from "../estimates/estimateTierComparisonApi";
 import { ESTIMATE_COMPONENT_PRICING_BASIS, readEstimateComponentPricing } from "../../../../shared/estimation/estimateComponentPricing";
@@ -198,7 +200,7 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
 
   return <section className="client-estimate-tiers" aria-labelledby={`estimate-tiers-${projectId}`}>
     <header className="client-estimate-tiers__header"><div><h2 id={`estimate-tiers-${projectId}`}>Working estimate tiers</h2><p>Choose a mode beside each Sub Basket and enter required item dimensions. Your team’s submitted estimate remains separate below.</p></div>
-      <dl>{!detail.isIncomplete && detail.roundOffPaise !== undefined && detail.roundOffPaise !== 0 ? <><dt>Round off</dt><dd>{detail.roundOffPaise < 0 ? "−" : "+"}{money(Math.abs(detail.roundOffPaise))}</dd></> : null}<dt>Current total including GST</dt><dd>{detail.isIncomplete ? "Incomplete" : money(clientEstimateTotalPaise(detail))}</dd></dl></header>
+      <dl><ClientEstimateCharges value={detail} money={money} /><div><dt>Current total including GST</dt><dd>{detail.priceReviewPending ? "To be confirmed" : detail.isIncomplete ? "Incomplete" : money(clientEstimateTotalPaise(detail))}</dd></div></dl></header>
     <PmcPaymentSummary value={detail.pmcPaymentSummary} />
     {!detail.editingAllowed ? <p role="status">{detail.editingBlockReason === "review_pending" ? "A submitted estimate is awaiting review. Request changes below before changing tiers."
       : detail.editingBlockReason === "not_started" ? "Your team has not started the estimate yet." : "This estimate is closed for changes."}</p> : null}
@@ -229,15 +231,16 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
           ...(hasGovernedInHousePrice(line.choices.find(choice => choice.modeTier === (selected?.modeTier ?? line.modeTier))) ? {} : { selectedInHouseComponentIds: selected?.selectedInHouseComponentIds ?? line.selectedInHouseComponentIds ?? [] }),
           ...(line.dimensionsMandatory && line.dimensions ? { dimensions: line.dimensions, ...(line.dimensionRule ? { expectedDimensionRule: line.dimensionRule } : {}) } : {}) } : null;
       });
-      const comparison: EstimateTierComparisonInput | undefined = first.mainBasketId && first.roomId && descriptors.every(value => value !== null)
+      const restricted = group.lines.some(line => line.priceReview);
+      const comparison: EstimateTierComparisonInput | undefined = !restricted && first.mainBasketId && first.roomId && descriptors.every(value => value !== null)
         ? { expectedVersion: detail.estimateVersion ?? undefined, mainBasketId: first.mainBasketId, subBasketId: first.subBasketId ?? null,
           roomId: first.roomId, lines: descriptors.filter((value): value is NonNullable<typeof value> => value !== null) } : undefined;
       return <section key={group.key} aria-label={group.label} className="client-estimate-tiers__group"><h3>{group.label}</h3>
-        <EstimateSubBasketModes label={group.label} value={draft?.groupKey === group.key && draft.mode !== "mode" && group.lines.every(line => (draft.lines[line.id]?.modeTier ?? line.modeTier) === draft.mode) ? draft.mode : "mode"} options={options}
+        {!restricted && <EstimateSubBasketModes label={group.label} value={draft?.groupKey === group.key && draft.mode !== "mode" && group.lines.every(line => (draft.lines[line.id]?.modeTier ?? line.modeTier) === draft.mode) ? draft.mode : "mode"} options={options}
           readOnly={!detail.editingAllowed} disabled={!mayEdit || needsReview || Boolean(dimensionsDraft) || Boolean(draft && draft.groupKey !== group.key) ||
             group.lines.some(line => line.dimensionsMandatory && (line.dimensionsNeedReview || !calculateDimensionQuantity(line.dimensionRule, line.dimensions)))}
           onChange={mode => selectGroup(group, mode)} comparison={comparison ? { target: { kind: "project", id: projectId }, input: comparison } : undefined}
-          detailsDisabledReason={comparison ? undefined : "Current source details are unavailable for these items."} />
+          detailsDisabledReason={comparison ? undefined : "Current source details are unavailable for these items."} />}
       {group.lines.map(line => {
       const selectedDraft = draft?.lines[line.id];
       const editing = Boolean(selectedDraft);
@@ -246,9 +249,10 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
       const selected = selectedDraft?.selectedInHouseComponentIds ?? line.selectedInHouseComponentIds ?? [];
       const dimensionsRequired = Boolean(line.dimensionsMandatory && (line.dimensionsNeedReview || !calculateDimensionQuantity(line.dimensionRule, line.dimensions)));
       const disabled = !mayEdit || needsReview || dimensionsRequired || Boolean(dimensionsDraft) || Boolean(draft && draft.groupKey !== group.key);
-      const label = `${line.mainLineName} in ${line.roomName}`;
+      const { name } = clientEstimateDescription(line);
+      const label = `${name} in ${line.roomName}`;
       return <div className="client-estimate-tiers__line" key={line.id}>
-        <div className="client-estimate-tiers__line-heading"><div><h3>{line.mainLineName}</h3><p>{line.roomName} · {line.quantity} {line.uomName}</p></div><p>Saved amount incl. GST <strong>{money(savedEstimateLinePayablePaise(line))}</strong></p></div>
+        <div className="client-estimate-tiers__line-heading"><div><h3>{name}</h3><p>{line.roomName} · {line.quantity} {line.uomName}</p></div><p>Saved amount incl. GST <strong>{line.priceReview === "pending" ? "To be confirmed" : money(savedEstimateLinePayablePaise(line))}</strong></p></div>
         <PmcPaymentLine value={line.pmcPaymentSplit} />
         <EstimateLineTierDetails rowKey={line.id} label={label} tier={tier} description={choice?.source ? choice.description : null} />
         {line.dimensionsMandatory ? dimensionsDraft?.lineId === line.id ? <div>
@@ -258,7 +262,7 @@ export function ClientEstimateTiers({ projectId }: { projectId: string }) {
             onConfirm={() => setDimensionsDraft({ ...dimensionsDraft, needsReview: false })} />
         </div> : <div className="client-estimate-tiers__measurements">
           {line.dimensions ? <p>{line.dimensionsNeedReview ? "Recorded dimensions need review." : `Dimensions: ${line.dimensions.length} × ${line.dimensions.width} × ${line.dimensions.height} ${line.dimensionRule?.inputUnit ?? ""} (L × W × H)`}</p> : <p>Length, width and height are required.</p>}
-          {detail.editingAllowed ? <Button variant="secondary" disabled={!mayEdit || Boolean(draft || dimensionsDraft) || !line.dimensionRule || !measurementSource(line)} onClick={() => startDimensions(line)}>{line.dimensions ? "Edit dimensions" : "Enter dimensions"} for {line.mainLineName}</Button> : null}
+          {detail.editingAllowed ? <Button variant="secondary" disabled={!mayEdit || Boolean(draft || dimensionsDraft) || !line.dimensionRule || !measurementSource(line)} onClick={() => startDimensions(line)}>{line.dimensions ? "Edit dimensions" : "Enter dimensions"} for {name}</Button> : null}
           {!line.dimensionRule ? <p>A matching area unit must be configured before dimensions can be entered.</p> : null}
         </div> : null}
         {dimensionsRequired && !dimensionsDraft ? <p>Save required dimensions before choosing a tier.</p> : null}
